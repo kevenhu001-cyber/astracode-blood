@@ -121,8 +121,18 @@ struct DesktopState {
     clipboard_write_request: str = ""
     clipboard_paste_requested: bool = false
     terminal_link_request: str = ""
+    terminal_file_request: str = ""
+    terminal_file_line: u64 = 0
+    terminal_file_col: u64 = 0
     terminal_title: str = ""
     terminal_cwd: str = ""
+    file_preview_open: bool = false
+    file_preview_path: str = ""
+    file_preview_text: str = ""
+    file_preview_line: u64 = 0
+    file_preview_col: u64 = 0
+    file_preview_error: str = ""
+    file_preview_truncated: bool = false
 }
 
 enum Msg {
@@ -196,6 +206,7 @@ enum Msg {
     ImportCatalogModel { index: u64 }
     CatalogDone { provider_key: str, text: str, is_error: bool }
     CatalogLoaded { provider_key: str, entries: Vec<core.CatalogModelInfo>, error: str }
+    CloseFilePreview
     CloseOverlays
     NewSession
     Quit
@@ -404,6 +415,66 @@ fn terminal_path_display(uri_or_path: str) -> str {
     let out = "…"
     out.push(path[tail_start..path.len()])
     out
+}
+
+fn terminal_uri_to_path(uri_or_path: str) -> str {
+    let start = 0u64
+    if uri_or_path.starts_with("file://") {
+        if uri_or_path.len() > 7u64 && uri_or_path.byte(7u64) == 47u8 {
+            start = 7u64
+        } else {
+            start = uri_or_path.len()
+            for i in 7u64..uri_or_path.len() {
+                if uri_or_path.byte(i) == 47u8 {
+                    start = i
+                    break
+                }
+            }
+            if start >= uri_or_path.len() { return uri_or_path.clone() }
+        }
+    }
+    uri_or_path[start..uri_or_path.len()].clone()
+}
+
+fn hex_decode_byte(b: u8) -> u8 {
+    if b >= 48u8 && b <= 57u8 { b - 48u8 } else if b >= 65u8 && b <= 70u8 { b - 55u8 } else if b >= 97u8 && b <= 102u8 { b - 87u8 } else { 255u8 }
+}
+
+fn percent_decode_path(text: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())
+    let i = 0u64
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 37u8 && i + 2u64 < text.len() {
+            let hi = hex_decode_byte(text.byte(i + 1u64))
+            let lo = hex_decode_byte(text.byte(i + 2u64))
+            if hi != 255u8 && lo != 255u8 {
+                out.push_byte(hi * 16u8 + lo)
+                i += 3u64
+                continue
+            }
+        }
+        out.push_byte(b)
+        i += 1u64
+    }
+    out.into_str_lossy()
+}
+
+fn is_absolute_file_path(path: str) -> bool {
+    if path.starts_with("/") || path.starts_with("\\") { return true }
+    if path.len() >= 3u64 && path.byte(1u64) == 58u8 {
+        let drive = path.byte(0u64)
+        if (drive >= 65u8 && drive <= 90u8) || (drive >= 97u8 && drive <= 122u8) { return true }
+    }
+    false
+}
+
+fn resolve_terminal_file_path(path: str, cwd_uri: str, workspace: str) -> str {
+    let decoded = percent_decode_path(terminal_uri_to_path(path))
+    if is_absolute_file_path(decoded) { return decoded }
+    let base = percent_decode_path(terminal_uri_to_path(if cwd_uri.is_empty() { workspace.clone() } else { cwd_uri.clone() }))
+    if base.is_empty() { return decoded }
+    std.path.join(base, decoded)
 }
 
 fn ascii_lower(text: str) -> str {
@@ -1906,6 +1977,88 @@ fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s:
     v.button_box(key, label, .Fill, .Fixed { pt: 30.0 }, st, .PickSettingsSection { section: section.clone() })
 }
 
+fn file_line_number_label(n: u64) -> str {
+    if n < 10u64 { "   $n" } else if n < 100u64 { "  $n" } else if n < 1000u64 { " $n" } else { "$n" }
+}
+
+fn file_preview_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.file_preview_open { return }
+    let t = chrome_theme(s.theme)
+    let scrim = ui.Color.from_rgb(0x000000u32, 0.58)
+    v.stack("file-preview-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) }), w: .Fill, h: .Fill }) { mut v =>
+        v.rect("file-preview-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseFilePreview)
+        v.decorative()
+        v.col("file-preview-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("file-preview-panel", ui.Box { style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(t.surface)
+                border_w: 1.0
+                border: .Some(t.border)
+                radius: 16.0
+                pad: ui.Insets.all(14.0)
+                shadow_blur: 16.0
+                shadow_dy: 5.0
+                shadow_alpha: if s.theme is .Dark { 0.38 } else { 0.14 }
+                fade_enter: true
+                enter_dy: 10.0
+                fade_exit: true
+            }), w: .Fixed(760.0), h: .Fixed(540.0), gap: 10.0 }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .CloseFilePreview)
+                v.row("file-preview-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    app_icon(mut v, "file-preview-icon", s, ICON_FILE_CODE, 16.0)
+                    v.col("file-preview-title-wrap", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("file-preview-name", path_basename(s.file_preview_path), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_SEMIBOLD), text_trim: .Cap }))
+                        v.text("file-preview-path", s.file_preview_path, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
+                    }
+                    if s.file_preview_line > 0u64 {
+                        let position_text = if s.file_preview_col > 0u64 { "Line ${s.file_preview_line}:${s.file_preview_col}" } else { "Line ${s.file_preview_line}" }
+                        v.text("file-preview-position", position_text, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(7.0, 3.0), radius: 6.0, bg: .Some(hero_default_fill(s.theme).with_alpha(0.55)) }))
+                    }
+                    ghost_icon_button(mut v, "file-preview-close", ICON_CLOSE, false, s, .CloseFilePreview)
+                }
+                if !s.file_preview_error.is_empty() {
+                    v.col("file-preview-error-card", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme).with_alpha(0.55)), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
+                        app_icon(mut v, "file-preview-error-icon", s, ICON_ERROR, 18.0)
+                        v.text("file-preview-error-text", s.file_preview_error, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
+                    }
+                } else {
+                    v.col("file-preview-code-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(if s.theme is .Dark { ui.Color.from_rgb(0x171717u32, 1.0) } else { ui.Color.from_rgb(0xf8fafcu32, 1.0) }), radius: 12.0, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.xy(4.0, 6.0) }) { mut v =>
+                        v.scroll("file-preview-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                            let lines = std.text.split(s.file_preview_text, "\n")
+                            let raw_total = lines.len()
+                            let total = if raw_total > 1u64 && lines[raw_total - 1u64].is_empty() { raw_total - 1u64 } else { raw_total }
+                            let target = s.file_preview_line
+                            let desired_start = if target > 20u64 { target - 20u64 } else { 0u64 }
+                            let fallback_start = if total > 40u64 { total - 40u64 } else { 0u64 }
+                            let start = if desired_start >= total { fallback_start } else { desired_start }
+                            let max_end = start + 600u64
+                            let end = if total < max_end { total } else { max_end }
+                            for i in start..end {
+                                let line_no = i + 1u64
+                                let highlighted = target == line_no
+                                let row_bg = if highlighted { t.accent.with_alpha(if s.theme is .Dark { 0.16 } else { 0.12 }) } else { ui.Color.clear() }
+                                v.row("file-preview-line-row$i", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0, pad: ui.Insets.xy(8.0, 2.0), style: v.style(ui.Style { bg: .Some(row_bg), radius: 4.0 }) }) { mut v =>
+                                    v.text("file-preview-line-no$i", file_line_number_label(line_no), v.style(ui.Style { color: .Some(if highlighted { t.accent } else { t.subtle }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+                                    v.text("file-preview-line-text$i", if lines[i].is_empty() { " " } else { lines[i].clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+                                }
+                            }
+                            if total > end {
+                                v.text("file-preview-omitted", "… ${total - end} more lines", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(48.0, 8.0) }))
+                            }
+                        }
+                    }
+                    if s.file_preview_truncated {
+                        v.text("file-preview-truncated", "Preview truncated to the first 256 KiB", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(4.0, 0.0) }))
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
@@ -2641,6 +2794,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     }
     composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, empty_composer_w, active_composer_w)
     session_menu_overlay(mut v, s, sidebar_w, review_w, viewport_w)
+    file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
     }
     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Send)
@@ -3325,7 +3479,13 @@ fn drain_terminal_pane_actions(mut s: DesktopState, tab_id: u64, mut actions: Ve
                     .Url(url) => {
                         if is_safe_terminal_url(url) { s.terminal_link_request = move url }
                     },
-                    .File { .. } => (),
+                    .File { path, line, col } => {
+                        let ix = terminal_tab_index(s, tab_id)
+                        let cwd = if ix < s.terminal_tabs.len() { s.terminal_tabs[ix].cwd.clone() } else { "".clone() }
+                        s.terminal_file_request = resolve_terminal_file_path(path, cwd, s.workspace)
+                        s.terminal_file_line = if line is .Some(n) { n } else { 0u64 }
+                        s.terminal_file_col = if col is .Some(n) { n } else { 0u64 }
+                    },
                 }
             },
             .CopyText(text) => {
@@ -3365,6 +3525,57 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
         s.terminal_link_request = ""
         let _ = spawn_system_opener(target)
     }
+}
+
+fn service_terminal_file_preview(mut s: DesktopState) needs { std.sys.Fs } {
+    if s.terminal_file_request.is_empty() { return }
+    let path = s.terminal_file_request.clone()
+    let line = s.terminal_file_line
+    let col = s.terminal_file_col
+    s.terminal_file_request = ""
+    s.terminal_file_line = 0u64
+    s.terminal_file_col = 0u64
+    let bytes_result: std.Result<Vec<u8>, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.read(path)?)
+    } catch {
+        err => .Err(err),
+    }
+    if bytes_result is .Err(_) {
+        s.file_preview_open = true
+        s.file_preview_path = path.clone()
+        s.file_preview_line = line
+        s.file_preview_col = col
+        s.file_preview_text = ""
+        s.file_preview_truncated = false
+        s.file_preview_error = "Unable to read file"
+        return
+    }
+    let .Ok(bytes) = bytes_result else { return }
+    let binary = false
+    let scan_len = if bytes.len() < 4096u64 { bytes.len() } else { 4096u64 }
+    for i in 0..scan_len {
+        if bytes[i] == 0u8 { binary = true }
+    }
+    if binary {
+        s.file_preview_open = true
+        s.file_preview_path = path.clone()
+        s.file_preview_line = line
+        s.file_preview_col = col
+        s.file_preview_text = ""
+        s.file_preview_truncated = false
+        s.file_preview_error = "Binary files cannot be previewed"
+        return
+    }
+    let cap = 262144u64
+    let text_len = if bytes.len() > cap { cap } else { bytes.len() }
+    let text = std.text.from_utf8_lossy(bytes[0u64..text_len])
+    s.file_preview_open = true
+    s.file_preview_path = path.clone()
+    s.file_preview_line = line
+    s.file_preview_col = col
+    s.file_preview_text = text
+    s.file_preview_truncated = bytes.len() > cap
+    s.file_preview_error = ""
 }
 
 fn feed_terminal_output(mut s: DesktopState, tab_id: u64, move data: Vec<u8>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
@@ -4783,6 +4994,10 @@ fn on(
         .ToggleSteps => { s.show_steps = !s.show_steps }
         .ToggleReviewCollapse => { s.review_collapsed = !s.review_collapsed }
         .ToggleReview => { s.review_visible = !s.review_visible }
+        .CloseFilePreview => {
+            s.file_preview_open = false
+            s.file_preview_error = ""
+        }
         .CloseOverlays => {
             s.slash_menu_dismissed = true
             if s.model_open { s.model_open = false }
@@ -4790,6 +5005,7 @@ fn on(
             if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
             if s.search_open { s.search_open = false; s.session_search.set("") }
             if s.show_settings { s.show_settings = false }
+            if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
         }
         .NewSession => {
             s.messages.clear()
@@ -5046,6 +5262,7 @@ fn run_window(
             sh.poll_inputs_with(16u64, mut into, mut scene, mut state, text, draw, on)
         }
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
+        service_terminal_file_preview(mut state)
         if open {
             let kind = scene.step_host_with(state, mut sh, draw)
             if !(kind is ui.engine.FrameKind.Idle) {
@@ -5302,4 +5519,13 @@ test "terminal cwd display extracts local file uri path" {
     assert terminal_path_display("file://host/tmp/work") == "/tmp/work"
     assert terminal_path_display("file:///tmp/work") == "/tmp/work"
     assert terminal_path_display("/tmp/work") == "/tmp/work"
+}
+
+
+test "terminal file links resolve relative to shell cwd" {
+    assert terminal_uri_to_path("file://host/tmp/work") == "/tmp/work"
+    assert percent_decode_path("/tmp/my%20project/src%25x") == "/tmp/my project/src%x"
+    assert resolve_terminal_file_path("src/main.blood", "file://host/tmp/work", "/tmp/workspace") == "/tmp/work/src/main.blood"
+    assert resolve_terminal_file_path("/absolute/file.blood", "file://host/tmp/work", "/tmp/workspace") == "/absolute/file.blood"
+    assert resolve_terminal_file_path("src/main.blood", "", "/tmp/workspace") == "/tmp/workspace/src/main.blood"
 }

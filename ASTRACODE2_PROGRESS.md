@@ -512,7 +512,7 @@
 - Added ZCode-style terminal tabs: tabs are scoped to the active workspace, use project-derived labels (`project`, `project 2`, …), show running-state dots, support activation, plus creation, and real close/dispose behavior. Closing the panel still only hides the terminal and does not kill shells.
 - Implemented cross-workspace retention: switching projects hides the old workspace's tabs but keeps their shell processes and pane buffers alive; switching back restores the existing tabs instead of resetting scrollback or concatenating prompts.
 - Linux GUI validation proved independent tab input, buffer retention across tab switches, cross-workspace shell retention, and real process disposal on tab close (child bash count dropped from 2 to 1). Evidence: `evidence/ui/terminal-tabs/`; workspace tests pass 64/64.
-- Honest boundary: the current manager uses eight fixed scoped worker slots for the lifetime of one app run and does not reuse slots after close. This is a Blood structured-concurrency implementation boundary, not intentional product semantics; dynamic worker ownership needs a safer channel/startup design. Terminal file links, bell side effects and richer OSC actions remain unimplemented.
+- Honest boundary: the current manager uses eight fixed scoped worker slots for the lifetime of one app run and does not reuse slots after close. This is a Blood structured-concurrency implementation boundary, not intentional product semantics; dynamic worker ownership needs a safer channel/startup design. Terminal bell side effects and richer OSC actions remain unimplemented.
 
 ## 2026-12-27 — ZCode-style bottom terminal frame
 
@@ -520,3 +520,10 @@
 - Changed the terminal surface to top-only workspace rounding, closer to ZCode's bottom-dock frame language.
 - Fixed a real workspace-switch rendering bug: because Astracode does not yet retain hidden per-workspace shells, switching projects now resets the terminal pane/title/cwd along with the restarted shell. This prevents stale scrollback and concatenated prompts; it also makes the current limitation visually honest rather than implying retention.
 - Linux GUI evidence: `evidence/ui/terminal-layout/`.
+
+## 2026-12-27 — Terminal file-link preview
+
+- Wired `ui.terminal.LinkTarget.File` into the desktop host instead of ignoring it. Ctrl/Cmd-clicking compiler-style or shell-printed file links now opens a native file preview dialog with real disk contents, line numbers, target-line highlight, exact path, and line/column position metadata.
+- Added cautious path handling for OSC 7 file URIs, percent-encoded paths, absolute POSIX/Windows paths, and cwd-relative links; binary files and unreadable paths produce explicit error states rather than empty panels.
+- Linux GUI validation used real terminal keyboard input (`echo preview-long.blood:32:5`), Ctrl-clicked the detected output link, verified exact line/column metadata, centered target-line rendering, aligned multi-digit line numbers, and closed it with Escape without disrupting the shell. Evidence: `evidence/ui/file-preview/`; workspace tests pass 65/65.
+- Honest boundary: preview content is capped at 256 KiB/600 rendered rows around the target line, but Blood's current filesystem API reads the file before truncation rather than streaming a range. Column metadata is displayed in the header while highlighting remains line-level.
