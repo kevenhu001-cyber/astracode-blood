@@ -500,7 +500,10 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
             fail tool_error(pre_hook.reason, call.name, true)
         }
         let outcome: std.Result<str, ToolError> = try {
-            if call.name == "web_fetch" {
+            if call.name == "web_search" {
+                let args = parse_tool_args(call)?
+                .Ok(web_search_tool(args)?)
+            } else if call.name == "web_fetch" {
                 let args = parse_tool_args(call)?
                 .Ok(web_fetch_tool(args)?)
             } else if call.name == "mcp_list_servers" {
@@ -583,6 +586,7 @@ pub fn host_tool_specs() -> Vec<ToolSpec> {
         tool_spec("memory_delete", "Delete a persistent memory entry by id or unique id prefix.", "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}"),
         tool_spec("list_skills", "List project and user skills available to this workspace.", "{\"type\":\"object\",\"properties\":{}}"),
         tool_spec("use_skill", "Load the full instructions for a named skill before performing its workflow.", "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}"),
+        tool_spec("web_search", "Search the web and return normalized title/url/snippet results. Uses Tavily when TAVILY_API_KEY is set, otherwise the real DuckDuckGo Lite endpoint.", "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"max_results\":{\"type\":\"integer\"}},\"required\":[\"query\"]}"),
         tool_spec("web_fetch", "Fetch a bounded UTF-8 web page or text resource by URL.", "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"max_chars\":{\"type\":\"integer\"}},\"required\":[\"url\"]}"),
         tool_spec("mcp_list_servers", "List configured MCP servers and their transport status.", "{\"type\":\"object\",\"properties\":{}}"),
         tool_spec("mcp_list_tools", "List tools exposed by a configured streamable HTTP MCP server.", "{\"type\":\"object\",\"properties\":{\"server\":{\"type\":\"string\"}},\"required\":[\"server\"]}"),

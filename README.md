@@ -17,6 +17,7 @@ This repository is under active reconstruction and is not yet a finished replace
 - autonomous agent loop, retries, cancellation, mid-run steering, context compaction and cost estimates
 - workspace file, patch/diff, shell, Git, skill, parallel read-only and bounded subagent tools
 - streamable HTTP and stdio MCP initialize/tools/list/tools/call
+- real web search (Tavily API or keyless DuckDuckGo Lite fallback) and web fetch tools
 - basic stdio LSP hover/document symbols/definition/references using original `.astra/lsp.json` format
 - persistent user memory with CLI management and agent memory_write/search/list/delete tools
 - global command hooks, permission approval, privacy-preserving audit metadata

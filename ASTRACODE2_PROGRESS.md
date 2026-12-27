@@ -188,3 +188,9 @@
 - Memory 第一阶段完成：持久 `memory.jsonl`、CLI `memory list/add/search/remove`、agent `memory_write/search/list/delete`，CLI 与真实 agent 工具流均已验证；证据在 `evidence/memory/`；core 36/36。向量检索、自动注入和 dream/remember 工作流未完成。
 
 - TUI slash commands 第一批完成并单测验证：`/new` `/model` `/memory` `/remember` `/mcps` `/doctor` `/context` `/export` `/fork` `/rewind` 操作真实配置、记忆和会话状态，不是静态占位。CLI 修复 `agent` 子命令被误拼进 prompt 的问题，新增 `--plan`：强制只读权限并注入计划模式系统提示；实测 write_file 被拒且 workspace 未创建文件，证据在 `evidence/plan/`。
+
+## 2026-12-27 — Real web search integration
+
+- Added `web_search` with normalized JSON output, Tavily support (`TAVILY_API_KEY`, `TAVILY_BASE_URL`) and keyless DuckDuckGo Lite fallback.
+- Validated Tavily through a local protocol mock and DuckDuckGo through the real public Lite endpoint; real query returned blood-lang.org and repository results. Evidence: `evidence/websearch/`.
+- Regression: `blood test core` passed 39/39.
