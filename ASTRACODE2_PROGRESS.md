@@ -722,3 +722,10 @@
 - Sending a prompt expands exact `@path` tokens with bounded UTF-8 file contents (up to three files, 12KiB each) for the provider while keeping the visible user bubble concise. Exact token matching prevents partial-path false positives, and session titles strip attachment bodies.
 - Linux GUI validation covered menu opening, file insertion, keyboard Down/Enter selection, and sending a real mention with a clean session title. Evidence: `evidence/file-mentions/`; desktop tests pass 33/33.
 - Boundary: mentions are textual tokens rather than richly styled composer chips because Blood text fields do not yet expose inline object/attachment spans; paths with whitespace are not yet supported, binary files are not represented, and the index refreshes on startup/project switch rather than continuously.
+
+
+## 2026-12-28 — Keyboard-complete slash and mention menus
+
+- Added keyboard navigation to the desktop `@` file mention menu: Up/Down wraps through filtered files, Enter inserts the selection, Escape dismisses the menu, and the active row is visibly highlighted.
+- Added the same interaction contract to slash commands. Enter now inserts the highlighted command instead of requiring a mouse click; exact commands followed by whitespace close the autocomplete menu rather than leaving a stale one-item popup.
+- Linux GUI validation covered mention keyboard insertion and slash keyboard selection/insertion. Evidence: `evidence/file-mentions/` and `evidence/ui-slash-keyboard/`; desktop tests pass 33/33.

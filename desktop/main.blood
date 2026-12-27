@@ -131,6 +131,7 @@ struct DesktopState {
     mention_query: str = ""
     mention_items: Vec<str> = []
     mention_index: u64 = 0
+    slash_index: u64 = 0
     clipboard_write_request: str = ""
     clipboard_paste_requested: bool = false
     terminal_link_request: str = ""
@@ -157,6 +158,9 @@ enum Msg {
     MentionMove { forward: bool }
     PickMentionSelection
     DismissMentionMenu
+    SlashMove { forward: bool }
+    PickSlashSelection
+    DismissSlashMenu
     TogglePromptMenu
     ToggleSessionSearch
     ToggleSessionMenu
@@ -1633,7 +1637,7 @@ fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s:
     v.on_click(.SelectWorkspace { index })
 }
 
-fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool) {
+fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool, slash_open: bool) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child("prompt")
     let st = v.style(ui.Style {
@@ -1650,10 +1654,10 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
     })
     v.text_field("prompt", placeholder, f, .{ style: st }, |move c| composer_changed(move c))
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else { .Pass },
-        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else { .Pass },
-        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if mention_open { .Send(Msg.PickMentionSelection) } else { .Send(Msg.Send) },
-        ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Send(Msg.Send) },
+        ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else if slash_open { .Send(Msg.DismissSlashMenu) } else { .Pass },
         _ => .Pass,
     })
 }
@@ -2518,7 +2522,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let shell_total_h = shell_h + 30.0
     v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_total_h), pad: ui.Insets { left: 0.0, top: shell_pad_y, right: 0.0, bottom: 0.0 }, gap: shell_gap }) { mut v =>
         v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything" } else { "Ask for follow-up changes" }, s.mention_open)
+            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything" } else { "Ask for follow-up changes" }, s.mention_open, slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed).len() > 0u64)
         }
         v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
@@ -3191,6 +3195,10 @@ fn slash_command_specs() -> Vec<SlashCommandSpec> {
 
 fn slash_menu_prefix(value: str, dismissed: bool) -> str {
     if dismissed { return "" }
+    if !value.is_empty() {
+        let last = value.byte(value.len() - 1u64)
+        if last == 32u8 || last == 9u8 || last == 10u8 || last == 13u8 { return "" }
+    }
     let trimmed = value.trim()
     if !trimmed.starts_with("/") { return "" }
     let space_ix = trimmed.find(" ") ?? 0u64
@@ -3261,14 +3269,14 @@ fn mention_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32)
     }
 }
 
-fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, theme: ui.tokens.Theme) {
+fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, active: bool, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     let key = "slash-command-$index"
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         radius: 6.0
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(hero_hover_fill(theme))
+        bg: .Some(if active { hero_default_fill(theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(theme) } else { hero_hover_fill(theme) })
         pressed_bg: .Some(hero_pressed_fill(theme))
         pad: ui.Insets.xy(8.0, 4.0)
         transition: .Curve(ui.motion.SNAP.enter)
@@ -3310,7 +3318,7 @@ fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             }) }) { mut v =>
                 v.text("slash-menu-heading", "COMMANDS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
                 for i in 0..matches.len() {
-                    slash_menu_item(mut v, i, matches[i], s.theme)
+                    slash_menu_item(mut v, i, matches[i], i == s.slash_index, s.theme)
                 }
             }
             v.spacer("slash-menu-rest", .Fill, .Fill)
@@ -5677,6 +5685,7 @@ fn on(
         .Composer { change } => {
             let _ = s.composer.apply_change(change)
             s.slash_menu_dismissed = false
+            s.slash_index = 0u64
             update_mention_state(mut s)
         }
         .InsertSlashCommand { command, insert_argument } => {
@@ -5918,6 +5927,20 @@ fn on(
         }
         .DismissMentionMenu => {
             s.mention_open = false
+        }
+        .SlashMove { forward } => {
+            let matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
+            s.slash_index = moved_mention_index(s.slash_index, matches.len(), forward)
+        }
+        .PickSlashSelection => {
+            let matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
+            if s.slash_index < matches.len() {
+                let spec = matches[s.slash_index].clone()
+                cmds.send(.InsertSlashCommand { command: spec.command, insert_argument: spec.insert_argument })
+            }
+        }
+        .DismissSlashMenu => {
+            s.slash_menu_dismissed = true
         }
         .PromptPreset { text } => {
             s.composer.set(text)
@@ -7548,6 +7571,7 @@ test "desktop slash autocomplete filters command prefixes" {
     assert slash_menu_matches("/mod", false).len() == 1u64
     assert slash_menu_matches("/mod", false)[0u64].command == "/model"
     assert slash_menu_matches("/rename title", false).len() == 0u64
+    assert slash_menu_matches("/rename ", false).len() == 0u64
     assert slash_menu_matches("/", true).len() == 0u64
 }
 
