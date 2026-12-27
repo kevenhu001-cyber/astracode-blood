@@ -235,3 +235,8 @@
 - Fixed real interaction defects found during GUI testing: composer controls were hard to hit because the input area overlapped them; Escape previously quit the whole app instead of closing transient UI; working-status chip incorrectly expanded across the top bar.
 - Regression before commit: core 46/46, TUI 3/3, CLI check, desktop check/build all pass.
 - Honest remaining UI gaps: integrated terminal, provider editing, richer diff actions, command palette, frame-by-frame motion comparison, and final cross-platform visual validation are still incomplete.
+
+## 2026-12-27 — Windows CI background-test fix
+
+- Fixed a real cross-platform test defect: the POSIX background-runner assertions now run only off Windows, while the Windows runner-shape assertion remains Windows-only. Windows CI failure was reproduced from job log and is not being dismissed as flaky.
+- Regression after fix: core 46/46 on Linux.
