@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -711,17 +711,63 @@ fn mcp_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.St
 }
 
 
+
+fn tasks_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    let root = core.config_home()
+    let text: str = ""
+    if args.len() == 1u64 || args[1] == "list" {
+        text = core.background_list_tool(root) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: ${err.message}")
+                return 1u8
+            },
+        }
+    } else if args[1] == "start" && args.len() > 2u64 {
+        let command = "".clone()
+        for i in 2u64..args.len() {
+            if !command.is_empty() { command.push(" ") }
+            command.push(args[i])
+        }
+        let value = core.jobject()
+        core.jput_str(mut value, "command", command)
+        let value = core.jdone(move value)
+        text = core.background_tool("background_start", value, ".", root) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: ${err.message}")
+                return 1u8
+            },
+        }
+    } else if (args[1] == "status" || args[1] == "output" || args[1] == "cancel") && args.len() > 2u64 {
+        let value = core.jobject()
+        core.jput_str(mut value, "id", args[2])
+        let value = core.jdone(move value)
+        let name = "background_${args[1]}"
+        text = core.background_tool(name, value, "", root) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: ${err.message}")
+                return 1u8
+            },
+        }
+    } else {
+        std.sys.Stdio.eprintln("astracode: usage: tasks list | tasks start COMMAND... | tasks status ID | tasks output ID | tasks cancel ID")
+        return 2u8
+    }
+    out_ignore("$text
+")
+    0u8
+}
+
 fn completions_command(shell: str) -> u8 needs { std.sys.Stdio } {
     if shell == "bash" {
-        out_ignore("complete -W 'agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models' astracode\n")
+        out_ignore("complete -W 'agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models tasks tasks tasks' astracode\n")
         return 0u8
     }
     if shell == "zsh" {
-        out_ignore("#compdef astracode\n_arguments '1:command:(agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models)'\n")
+        out_ignore("#compdef astracode\n_arguments '1:command:(agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models tasks tasks tasks)'\n")
         return 0u8
     }
     if shell == "fish" {
-        out_ignore("complete -c astracode -f -a 'agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models'\n")
+        out_ignore("complete -c astracode -f -a 'agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models tasks tasks tasks'\n")
         return 0u8
     }
     std.sys.Stdio.eprintln("astracode: usage: astracode completions bash|zsh|fish")
@@ -780,6 +826,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     if command == "providers" { return providers_command(args) }
     if command == "mcp" { return mcp_command(args) }
     if command == "memory" { return memory_command(args) }
+    if command == "tasks" { return tasks_command(args) }
     if command == "sync-models" {
         let provider = if args.len() > 1u64 && !args[1].starts_with("--") { args[1] } else { "" }
         return sync_models_command(provider)

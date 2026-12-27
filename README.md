@@ -22,6 +22,7 @@ This repository is under active reconstruction and is not yet a finished replace
 - persistent user memory with CLI management and agent memory_write/search/list/delete tools
 - global command hooks, permission approval, privacy-preserving audit metadata
 - persistent sessions, resume, fork, rewind, export and usage reporting
+- detached background shell tasks with persistent output, CLI management and process-group cancellation
 - Linux desktop motion/permission UI and Linux DEB packaging
 - cross-platform CI for Linux, macOS and Windows, including a Windows MSI build path
 

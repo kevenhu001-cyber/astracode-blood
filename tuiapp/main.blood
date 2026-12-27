@@ -243,6 +243,37 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
         s.messages.push("remembered ${entry.id}".clone())
         return true
     }
+    if prompt == "/tasks" {
+        let text = core.background_list_tool(root) catch {
+            err => {
+                s.messages.push("error: could not list background tasks: ${err.message}".clone())
+                return true
+            },
+        }
+        let parsed = std.json.Value.parse(text) catch {
+            _ => {
+                s.messages.push("error: background task list was invalid".clone())
+                return true
+            },
+        }
+        if parsed is std.json.Value.List { .. } {
+            if parsed.len() == 0u64 {
+                s.messages.push("background tasks: none".clone())
+            } else {
+                s.messages.push("background tasks:".clone())
+                let shown = if parsed.len() < 8u64 { parsed.len() } else { 8u64 }
+                for i in 0..shown {
+                    if parsed.at_view(i) is .Some(task) {
+                        let id = core.jget(task, "id") ?? ""
+                        let state = core.jget(task, "state") ?? ""
+                        let command = core.jget(task, "command") ?? ""
+                        s.messages.push("$id [$state] $command".clone())
+                    }
+                }
+            }
+        }
+        return true
+    }
     if prompt == "/mcps" {
         let config = core.load_config_at(root) catch { _ => core.default_config() }
         if config.mcp_servers.len() == 0u64 {
@@ -423,6 +454,7 @@ priv fn draw(mut s: TuiState, mut v: tui.View<Msg>) {
             tui.kit.KeyHint { key: "shift+enter", label: "newline" },
             tui.kit.KeyHint { key: "/model", label: "models" },
             tui.kit.KeyHint { key: "/memory", label: "memory" },
+            tui.kit.KeyHint { key: "/tasks", label: "tasks" },
             tui.kit.KeyHint { key: "ctrl+c", label: "cancel" },
             tui.kit.KeyHint { key: "ctrl+q", label: "quit" },
         ]

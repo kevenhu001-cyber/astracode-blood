@@ -199,3 +199,10 @@
 
 - Fixed LSP indexing race: definition/reference requests now retry both null and initially empty location arrays for a bounded period after `didOpen`.
 - Real rust-analyzer definition now returns `file:///tmp/rust-lsp-workspace/src/main.rs` range line 0 character 3-6 for the `add` call. Evidence: `evidence/lsp/rust-definition-session.json`.
+
+## 2026-12-27 — Detached background tasks
+
+- Added `background_start/status/output/list/cancel` agent tools backed by detached OS processes and persistent per-task files.
+- Added CLI `tasks list/start/status/output/cancel`; `/tasks` in TUI lists real background tasks.
+- Linux validation: a command completed with exit 0 and persisted stdout; `tasks cancel` signalled the whole process group, produced exit code 143, and left no surviving `sleep` child. Evidence: `evidence/background/`.
+- Windows uses `taskkill /PID /T /F`; compile-level implementation exists but runtime remains unverified until Windows Runner validation.

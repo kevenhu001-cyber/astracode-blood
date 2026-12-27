@@ -533,6 +533,9 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
             } else if call.name == "lsp" {
                 let args = parse_tool_args(call)?
                 .Ok(lsp_tool(args, workspace, config_root)?)
+            } else if call.name.starts_with("background_") {
+                let args = parse_tool_args(call)?
+                .Ok(background_tool(call.name, args, workspace, config_root)?)
             } else if call.name == "parallel_tools" {
                 let args = parse_tool_args(call)?
                 .Ok(parallel_tools_tool(args, workspace, config_root)?)
@@ -579,6 +582,11 @@ pub fn host_tool_specs() -> Vec<ToolSpec> {
         tool_spec("list_dir", "List files and directories inside the workspace.", "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}"),
         tool_spec("search_files", "Recursively find workspace files containing exact text. Skips .git, target and node_modules.", "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"}},\"required\":[\"text\"]}"),
         tool_spec("shell", "Run a shell command in the workspace and capture stdout, stderr and exit status.", "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"timeout_ms\":{\"type\":\"integer\"}},\"required\":[\"command\"]}"),
+        tool_spec("background_start", "Start a detached shell command in the workspace. Output and exit status are persisted so they survive client restarts.", "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"]}"),
+        tool_spec("background_status", "Check whether a detached background task is running or completed.", "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}"),
+        tool_spec("background_output", "Read stdout and stderr captured from a detached background task.", "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"max_chars\":{\"type\":\"integer\"}},\"required\":[\"id\"]}"),
+        tool_spec("background_list", "List detached background tasks for this Astracode installation.", "{\"type\":\"object\",\"properties\":{}}"),
+        tool_spec("background_cancel", "Send a termination signal to a detached background task by id.", "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}},\"required\":[\"id\"]}"),
         tool_spec("git", "Run git in the workspace with an argument vector.", "{\"type\":\"object\",\"properties\":{\"args\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"args\"]}"),
         tool_spec("memory_write", "Write persistent user memory with optional tags. Use only for durable user/project facts, not temporary task state.", "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"text\"]}"),
         tool_spec("memory_search", "Search persistent user memory by exact text or tag.", "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"max_results\":{\"type\":\"integer\"}}}"),

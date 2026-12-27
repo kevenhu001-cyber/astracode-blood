@@ -1,0 +1,285 @@
+namespace core
+
+fn background_error(message: str, tool: str) -> ToolError {
+    tool_error(message, tool)
+}
+
+pub fn background_tasks_root(config_root: str) -> str {
+    std.path.join(config_root, "background-tasks")
+}
+
+fn background_task_dir(config_root: str, id: str) -> str {
+    std.path.join(background_tasks_root(config_root), id)
+}
+
+fn shell_single_quote(text: str) -> str {
+    let escaped = std.text.replace(text, "'", "'\\''")
+    "'$escaped'"
+}
+
+fn windows_batch_quote(text: str) -> str {
+    let escaped = std.text.replace(text, "\"", "\"\"")
+    "\"$escaped\""
+}
+
+/// Builds the small runner script that records exit status separately from
+/// command output. The user command is intentionally inserted as shell text:
+/// background_start is a shell execution tool and is approval-gated like shell.
+pub fn background_runner_script(command: str, workspace: str, dir: str) -> str {
+    if std.os.target_os() == 2u8 {
+        let script = "@echo off\r\ncd /d "
+        script.push(windows_batch_quote(workspace))
+        script.push("\r\n(\r\n")
+        script.push(command)
+        script.push("\r\n) > ")
+        script.push(windows_batch_quote(std.path.join(dir, "stdout.log")))
+        script.push(" 2> ")
+        script.push(windows_batch_quote(std.path.join(dir, "stderr.log")))
+        script.push("\r\nset \"astral_code=%ERRORLEVEL%\"\r\n")
+        script.push("> ")
+        script.push(windows_batch_quote(std.path.join(dir, "exit.txt")))
+        script.push(" echo %astral_code%\r\n")
+        script
+    } else {
+        let script = "#!/bin/sh\ncd "
+        script.push(shell_single_quote(workspace))
+        script.push(" || exit 90\n(\n")
+        script.push(command)
+        script.push("\n) > ")
+        script.push(shell_single_quote(std.path.join(dir, "stdout.log")))
+        script.push(" 2> ")
+        script.push(shell_single_quote(std.path.join(dir, "stderr.log")))
+        script.push(" &\nchild=$$!\ntrap 'printf %s 143 > ")
+        script.push(shell_single_quote(std.path.join(dir, "exit.txt")))
+        script.push("; kill -TERM \"$$child\" 2>/dev/null; exit 143' TERM INT\nwait \"$$child\"\ncode=$$?\nprintf '%s' \"$$code\" > ")
+        script.push(shell_single_quote(std.path.join(dir, "exit.txt")))
+        script.push("\n")
+        script
+    }
+}
+
+fn write_background_metadata(config_root: str, id: str, command: str, workspace: str, pid: u32, started_ns: u64) needs { std.sys.Fs } fails { ToolError } {
+    let o = jobject()
+    jput_str(mut o, "id", id)
+    jput_str(mut o, "command", command)
+    jput_str(mut o, "workspace", workspace)
+    jput_u64(mut o, "pid", pid.to_u64())
+    jput_u64(mut o, "started_ns", started_ns)
+    let path = std.path.join(background_task_dir(config_root, id), "task.json")
+    std.sys.write_text(path, jencode(jdone(move o))) catch {
+        e => fail tool_error("could not write background task metadata: $e", "background_start"),
+    }
+}
+
+fn read_background_metadata(config_root: str, id: str, tool: str) -> std.json.Value needs { std.sys.Fs } fails { ToolError } {
+    let path = std.path.join(background_task_dir(config_root, id), "task.json")
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => fail tool_error("background task not found or unreadable: $id", tool),
+        std.Malformed { .. } => fail tool_error("background task metadata is not UTF-8: $id", tool),
+    }
+    std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => fail tool_error("background task metadata is invalid JSON: $id", tool),
+    }
+}
+
+fn read_optional_text(path: str, max_chars: u64) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => "" }
+    if text.len() > max_chars {
+        let clipped = text[text.len() - max_chars..text.len()]
+        "[truncated to last bytes]\n$clipped"
+    } else {
+        text
+    }
+}
+
+fn background_state_json(meta: view std.json.Value, config_root: str) -> std.json.Value needs { std.sys.Fs } {
+    let id = value_str_at(meta, "id") ?? ""
+    let dir = background_task_dir(config_root, id)
+    let exit_path = std.path.join(dir, "exit.txt")
+    let has_exit = std.sys.Fs.exists(exit_path) catch { _ => false }
+    let exit_text = if has_exit { read_optional_text(exit_path, 32u64).trim().clone() } else { "" }
+    let o = jobject()
+    jput_str(mut o, "id", id)
+    jput_str(mut o, "command", value_str_at(meta, "command") ?? "")
+    jput_str(mut o, "workspace", value_str_at(meta, "workspace") ?? "")
+    jput_u64(mut o, "pid", if meta.get_view("pid") is .Some(v) { v.as_u64() ?? 0u64 } else { 0u64 })
+    jput_str(mut o, "state", if has_exit { "completed" } else { "running" })
+    if has_exit {
+        jput_str(mut o, "exit_code", exit_text)
+    }
+    jdone(move o)
+}
+
+/// Starts a detached shell command and records all state in files under the
+/// Astracode config directory. This deliberately uses a detached OS process
+/// rather than in-memory task state, so output survives agent turns and client
+/// restarts.
+pub fn background_start_tool(args: view std.json.Value, workspace: str, config_root: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { ToolError }
+{
+    let tool = "background_start"
+    let command = required_arg(args, "command", tool)?
+    if command.trim().is_empty() { fail background_error("command must not be empty", tool) }
+    let workspace = std.path.resolve(workspace) catch { _ => workspace.clone() }
+    let root = background_tasks_root(config_root)
+    std.sys.Fs.make_dir_all(root) catch { e => fail background_error("could not create background task root: $e", tool) }
+    let seed = "$command|$workspace|${std.sys.Clock.wall().ns.to_u64()}"
+    let base = hex64(fnv1a64(seed))
+    let id = base[0u64..12u64].clone()
+    let dir = background_task_dir(config_root, id)
+    std.sys.Fs.make_dir_all(dir) catch { e => fail background_error("could not create background task directory: $e", tool) }
+    let script = background_runner_script(command, workspace, dir)
+    let script_name = if std.os.target_os() == 2u8 { "runner.bat" } else { "runner.sh" }
+    let script_path = std.path.join(dir, script_name)
+    std.sys.write_text(script_path, script) catch { e => fail background_error("could not write runner script: $e", tool) }
+
+    let process_command = if std.os.target_os() == 2u8 {
+        let c = std.sys.command("cmd.exe")
+        std.sys.arg(mut c, "/d")
+        std.sys.arg(mut c, "/c")
+        std.sys.arg(mut c, script_path)
+        c
+    } else {
+        let c = std.sys.command("/bin/sh")
+        std.sys.arg(mut c, script_path)
+        c
+    }
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions.piped()
+    options.stdin = std.sys.StdinMode.Null
+    options.stdout = std.sys.Stream.Null
+    options.stderr = std.sys.Stream.Null
+    options.own_group = true
+    options.detached = true
+    let child: std.sys.IoChild = try {
+        std.sys.spawn_io(process_command, options)?
+    } catch {
+        e => fail background_error("could not spawn background command: $e", tool),
+    }
+    let pid_result = std.sys.IoChild.detach(move child)
+    let pid = match pid_result {
+        .Ok(value) => value,
+        .Err(detach_error) => {
+            let std.sys.IoDetachError { child: failed_child, error } = move detach_error
+            std.sys.IoChild.abort(move failed_child)
+            fail background_error("could not detach background command: $error", tool)
+        },
+    }
+    let started = std.sys.Clock.wall().ns.to_u64()
+    write_background_metadata(config_root, id, command, workspace, pid, started)?
+    let o = jobject()
+    jput_str(mut o, "id", id)
+    jput_str(mut o, "state", "running")
+    jput_u64(mut o, "pid", pid.to_u64())
+    jput_str(mut o, "directory", dir)
+    jencode(jdone(move o))
+}
+
+pub fn background_status_tool(args: view std.json.Value, config_root: str) -> str needs { std.sys.Fs } fails { ToolError } {
+    let tool = "background_status"
+    let id = required_arg(args, "id", tool)?
+    let meta = read_background_metadata(config_root, id, tool)?
+    jencode(background_state_json(meta, config_root))
+}
+
+pub fn background_output_tool(args: view std.json.Value, config_root: str) -> str needs { std.sys.Fs } fails { ToolError } {
+    let tool = "background_output"
+    let id = required_arg(args, "id", tool)?
+    let meta = read_background_metadata(config_root, id, tool)?
+    let dir = background_task_dir(config_root, id)
+    let max_chars = optional_u64(args, "max_chars", 12000u64)
+    let state = background_state_json(meta, config_root)
+    let o = jobject()
+    jput_value(mut o, "task", state)
+    jput_str(mut o, "stdout", read_optional_text(std.path.join(dir, "stdout.log"), max_chars))
+    jput_str(mut o, "stderr", read_optional_text(std.path.join(dir, "stderr.log"), max_chars))
+    jencode(jdone(move o))
+}
+
+pub fn background_list_tool(config_root: str) -> str needs { std.sys.Fs } fails { ToolError } {
+    let root = background_tasks_root(config_root)
+    let items = std.buf.new<std.json.Value>()
+    if std.sys.Fs.exists(root) catch { _ => false } {
+        let entries = std.sys.Fs.list(root) catch {
+            e => fail background_error("could not list background tasks: $e", "background_list"),
+        }
+        for entry in entries {
+            if entry.kind != std.sys.FileKind.Dir { continue }
+            let meta_path = std.path.join(std.path.join(root, entry.name), "task.json")
+            let text = std.sys.Fs.read_text(meta_path) catch { _ => continue }
+            let meta = std.json.Value.parse(text) catch { _ => continue }
+            std.buf.push(mut items, background_state_json(meta, config_root))
+        }
+    }
+    jencode(jlist(move items))
+}
+
+pub fn background_cancel_tool(args: view std.json.Value, config_root: str) -> str needs { std.sys.Fs, std.sys.Process } fails { ToolError } {
+    let tool = "background_cancel"
+    let id = required_arg(args, "id", tool)?
+    let meta = read_background_metadata(config_root, id, tool)?
+    let pid = if meta.get_view("pid") is .Some(v) { v.as_u64() ?? 0u64 } else { 0u64 }
+    if pid == 0u64 { fail background_error("background task has no pid: $id", tool) }
+    let command = if std.os.target_os() == 2u8 {
+        let c = std.sys.command("taskkill.exe")
+        std.sys.arg(mut c, "/PID")
+        std.sys.arg(mut c, "$pid")
+        std.sys.arg(mut c, "/T")
+        std.sys.arg(mut c, "/F")
+        c
+    } else {
+        // The runner is spawned in its own process group. Signal the whole
+        // group so shell children such as `sleep` do not become orphans; write
+        // the exit marker ourselves because the group signal also stops the
+        // runner before its shell trap can complete.
+        let exit_path = std.path.join(background_task_dir(config_root, id), "exit.txt")
+        std.sys.write_text(exit_path, "143") catch { _ => () }
+        let c = std.sys.command("/bin/sh")
+        std.sys.arg(mut c, "-c")
+        std.sys.arg(mut c, "kill -TERM -$pid 2>/dev/null || kill -TERM $pid 2>/dev/null")
+        c
+    }
+    let output = std.sys.Process.run_status(command) catch {
+        e => fail background_error("could not signal background task $id: $e", tool),
+    }
+    let signalled = output.status is std.sys.Exit.Code { code: 0u8 }
+    let o = jobject()
+    jput_str(mut o, "id", id)
+    jput_bool(mut o, "signalled", signalled)
+    if !signalled {
+        jput_str(mut o, "stderr", output.stderr)
+    }
+    jencode(jdone(move o))
+}
+
+pub fn background_tool(name: str, args: view std.json.Value, workspace: str, config_root: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { ToolError }
+{
+    if name == "background_start" {
+        background_start_tool(args, workspace, config_root)?
+    } else if name == "background_status" {
+        background_status_tool(args, config_root)?
+    } else if name == "background_output" {
+        background_output_tool(args, config_root)?
+    } else if name == "background_list" {
+        background_list_tool(config_root)?
+    } else if name == "background_cancel" {
+        background_cancel_tool(args, config_root)?
+    } else {
+        fail background_error("unknown background tool: $name", name)
+    }
+}
+
+test "background runner script quotes posix paths" {
+    let script = background_runner_script("printf hi", "/tmp/a project", "/tmp/task dir")
+    assert script.contains("cd '/tmp/a project'")
+    assert script.contains("printf hi")
+    assert script.contains("exit.txt")
+}
+
+test "background runner script has windows shape on windows only" {
+    if std.os.target_os() == 2u8 {
+        let script = background_runner_script("echo hi", "C:\\repo", "C:\\task")
+        assert script.contains("@echo off")
+        assert script.contains("exit.txt")
+    }
+}
