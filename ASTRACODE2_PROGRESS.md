@@ -460,3 +460,8 @@
 - Desktop sessions now accumulate input/output tokens and cost across multiple agent runs, persist cumulative `total_usage`, restore it when reopening sessions, preserve it when forking, and reset it for new/deleted/workspace-switched sessions.
 - The composer shows a restrained ZCode-style usage summary (`30 in · 9 out · $0.05` format) instead of appending noisy token system messages to the transcript; compact token/cost formatting is unit-tested.
 - Linux GUI validation with the local OpenAI-compatible mock produced the expected `30 in · 9 out` summary and persisted exact cumulative totals in the session JSON (`evidence/ui/usage/`).
+
+## 2026-12-27 — System workspace picker
+
+- Open workspace now has a real Browse action in addition to manual path entry. macOS/Windows route through Blood `ui.desktop` native directory dialogs; Linux uses an installed `kdialog` or `zenity` when available and honestly falls back to manual path entry otherwise.
+- Linux GUI validation opened a real KDialog directory picker, selected `/tmp/astra-other-project`, populated the workspace path, and Add switched the active project/session context (`evidence/ui/workspace-picker/`).

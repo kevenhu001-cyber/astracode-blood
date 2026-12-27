@@ -149,6 +149,7 @@ enum Msg {
     OpenSession { index: u64 }
     SelectWorkspace { index: u64 }
     ToggleAddWorkspace
+    BrowseWorkspace
     WorkspacePath { change: ui.FieldChange }
     AddWorkspace
     ToggleTheme
@@ -1991,6 +1992,65 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 
+fn run_picker_command(program: str, args: Vec<str>) -> (i64, str) needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd.timeout_ns = 10u64 * 1000000000u64
+    let out = std.sys.Process.run_status(cmd) catch { _ => return (-1i64, "") }
+    let code = match out.status {
+        .Code(code) => code.to_i64(),
+        .Signal { number } => -(number.to_i64()),
+        .Unknown => -1i64,
+    }
+    (code, out.stdout)
+}
+
+fn picker_command_available(program: str) -> bool needs { std.sys.Process } {
+    let args: Vec<str> = []
+    args.push("--version".clone())
+    run_picker_command(program, args).0 == 0i64
+}
+
+fn pick_workspace_directory() -> (bool, bool, str) needs { ui.desktop.Host, std.sys.Process } {
+    if std.os.target() is .Linux {
+        if picker_command_available("kdialog") {
+            let args: Vec<str> = []
+            args.push("--title".clone())
+            args.push("Open workspace".clone())
+            args.push("--getexistingdirectory".clone())
+            let result = run_picker_command("kdialog", args)
+            if result.0 == 0i64 && !result.1.trim().is_empty() { return (true, true, result.1.trim().clone()) }
+            return (false, true, "")
+        }
+        if picker_command_available("zenity") {
+            let args: Vec<str> = []
+            args.push("--file-selection".clone())
+            args.push("--directory".clone())
+            args.push("--title=Open workspace".clone())
+            let result = run_picker_command("zenity", args)
+            if result.0 == 0i64 && !result.1.trim().is_empty() { return (true, true, result.1.trim().clone()) }
+            return (false, true, "")
+        }
+        return (false, false, "")
+    }
+    let result: std.Result<Option<Vec<str>>, ui.desktop.Error> = try {
+        .Ok(ui.desktop.open_files(ui.desktop.OpenFileOptions {
+            title: .Some("Open workspace".clone()),
+            prompt: .Some("Open".clone()),
+            can_choose_files: false,
+            can_choose_directories: true,
+        })?)
+    } catch {
+        err => .Err(err),
+    }
+    if result is .Err(_) { return (false, false, "") }
+    let .Ok(paths) = result else { return (false, false, "") }
+    match paths {
+        .Some(files) => if files.len() > 0u64 { (true, true, files[0u64].clone()) } else { (false, true, "") },
+        .None => (false, true, ""),
+    }
+}
+
 fn compact_token_count(n: u64) -> str {
     if n >= 1000000u64 {
         "${n / 1000000u64}.${(n % 1000000u64) / 100000u64}m"
@@ -2095,6 +2155,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     v.col("workspace-add", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
                         v.row("workspace-add-row", ui.Box { h: .Fixed(32.0), align: .Center, gap: 4.0 }) { mut v =>
                             v.text_field("workspace-path", "/path/to/project", s.workspace_path, .{ style: settings_input_style(mut v, s.theme, s.workspace_path.value.is_empty()) }, |move c| workspace_path_changed(move c))
+                        }
+                        v.row("workspace-add-actions", ui.Box { h: .Fixed(30.0), align: .Center, justify: .End, gap: 4.0 }) { mut v =>
+                            secondary_button(mut v, "workspace-browse", "Browse", false, s.theme, .BrowseWorkspace)
                             solid_button(mut v, "workspace-add-submit", "Add", 50.0, s.theme, .AddWorkspace)
                         }
                         if !s.workspace_error.is_empty() {
@@ -3190,7 +3253,7 @@ fn on(
     perm: PermissionUi,
     cancel_sink: std.sync.Sink<u64>,
     steer_sink: std.sync.Sink<str>,
-) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, ui.desktop.Host } {
     match msg {
         .Composer { change } => { let _ = s.composer.apply_change(change) }
         .SessionSearch { change } => { let _ = s.session_search.apply_change(change) }
@@ -3466,6 +3529,15 @@ fn on(
                     s.review_collapsed = false
                     s.running = false
                 }
+            }
+        }
+        .BrowseWorkspace => {
+            let picked = pick_workspace_directory()
+            if picked.0 {
+                s.workspace_path.set(picked.2)
+                s.workspace_error = ""
+            } else if !picked.1 {
+                s.workspace_error = "No system folder picker available; enter a path".clone()
             }
         }
         .ToggleAddWorkspace => {
@@ -4360,7 +4432,7 @@ fn run_window(
 }
 
 fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
-    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker, pty.PtySys, std.os.Libc }
+    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker, pty.PtySys, std.os.Libc, ui.desktop.Host }
 {
     let req_ch = std.sync.Channel.new<AgentRequest>(8u64)
     let req_sink = req_ch.sink()
@@ -4426,7 +4498,7 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
 }
 
 fn launch_with_router(move state: DesktopState, move config: core.AstraConfig) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc, ui.desktop.Host }
 {
     let policy = core.PermissionPolicy { mode: state.permission_mode.clone() }
     let permission_requests = std.sync.Channel.unbounded<core.PermissionRequest>()
@@ -4457,7 +4529,7 @@ fn readonly_permission_ui() -> (PermissionUi, std.sync.Shared<std.sync.Mutex<cor
 
 pub fn main() -> u8 {
     let http_config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         let state = load_state()
         let root = core.config_home()
         let config = core.load_config_at(root) catch { _ => core.default_config() }
