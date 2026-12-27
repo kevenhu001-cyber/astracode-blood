@@ -47,7 +47,7 @@
 - [x] partial 工作区/多项目管理（Desktop 可发现历史/显式记住的工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；项目列表现在持久化在 config.json，CLI `workspace list/add/remove/current` 已实测；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
 - [x] partial worktree 管理（CLI `worktree list/add/remove/prune` 已通过真实 Git 仓库创建/删除分支工作树验证；Desktop 图形化 worktree 管理待实现）
 - [x] partial MCP 客户端/服务器管理（streamable HTTP 与 stdio MCP initialize/initialized/tools/list/tools/call 均已用真实本地服务联通；CLI 可 `mcp list/add/add-stdio/remove`；持久会话、自动工具命名空间/权限隔离待实现）
-- [x] partial Skills、项目指令、插件第一阶段（项目/用户规则加载并注入 system prompt；`.astra`/`.agents`/Claude/Cursor skill 发现与 `list_skills`/`use_skill` 工具已实现；插件 manifest/目录发现、项目级 trust/untrust、CLI/Desktop/TUI `/plugins` 可见性和受信任 plugin skills/commands 激活已实测；插件 hooks/MCP/LSP/agents/marketplace/inline components 未实现；hooks 另见权限节）
+- [x] partial Skills、项目指令、插件第一阶段（项目/用户规则加载并注入 system prompt；`.astra`/`.agents`/Claude/Cursor skill 发现与 `list_skills`/`use_skill` 工具已实现；插件 manifest/目录发现、项目级 trust/untrust、CLI/Desktop/TUI `/plugins` 可见性、受信任 plugin skills/commands 激活及受信任插件 `hooks/hooks.json` 真实执行（含插件 root/data 环境变量）已实测；插件 MCP/LSP/agents/marketplace/inline components 未实现；其他 hooks 另见权限节）
 
 ## 权限、安全与审计
 

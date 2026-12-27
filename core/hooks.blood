@@ -8,6 +8,8 @@ pub struct HookCommand {
     pub url: str = "",
     pub timeout_seconds: u64 = 5,
     pub source: str = "",
+    pub plugin_root: str = "",
+    pub plugin_name: str = "",
 }
 
 pub struct HookDecision {
@@ -143,6 +145,25 @@ pub fn untrust_folder(workspace: str, config_root: str) -> bool needs { std.sys.
     removed
 }
 
+
+fn plugin_hook_data_dir(config_root: str, plugin_name: str) -> str {
+    std.path.join(std.path.join(config_root, "plugin-data"), plugin_name)
+}
+
+fn discover_plugin_hooks(config_root: str, workspace: str, mut out: Vec<HookCommand>) needs { std.sys.Fs } {
+    for plugin in discover_plugins(workspace, config_root) {
+        if !plugin.trusted || plugin.hooks_path.is_empty() { continue }
+        if read_text_optional(plugin.hooks_path) is .Some(text) {
+            let before = out.len()
+            parse_hook_file(text, plugin.hooks_path.clone(), mut out)
+            for i in before..out.len() {
+                out[i].plugin_root = plugin.path.clone()
+                out[i].plugin_name = plugin.name.clone()
+            }
+        }
+    }
+}
+
 /// Discovers trusted global hooks plus project hooks only when the workspace
 /// folder has explicit trust. Project hooks can execute arbitrary commands, so
 /// repository-local files are never loaded merely because a directory was opened.
@@ -152,6 +173,7 @@ pub fn discover_hooks(config_root: str, workspace: str) -> Vec<HookCommand> need
     if is_folder_trusted(workspace, config_root) {
         discover_hooks_in_dir(std.path.join(std.path.join(workspace, ".astra"), "hooks"), mut out)
     }
+    discover_plugin_hooks(config_root, workspace, mut out)
     out
 }
 
@@ -236,7 +258,14 @@ fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, c
         std.sys.arg(mut c, "cat \"$1\" | eval \"$2\"")
         std.sys.arg(mut c, "astra-hook")
         std.sys.arg(mut c, payload_path.clone())
-        std.sys.arg(mut c, hook.command.clone())
+        let hook_command = "export ASTRA_HOOK_EVENT=${shell_single_quote(event)} ASTRA_WORKSPACE_ROOT=${shell_single_quote(workspace)} CLAUDE_PROJECT_DIR=${shell_single_quote(workspace)}; "
+        if !hook.plugin_root.is_empty() {
+            let data_dir = plugin_hook_data_dir(config_root, hook.plugin_name)
+            std.sys.Fs.make_dir_all(data_dir) catch { _ => () }
+            hook_command.push("export ASTRA_PLUGIN_ROOT=${shell_single_quote(hook.plugin_root)} ASTRA_PLUGIN_DATA=${shell_single_quote(data_dir)} CLAUDE_PLUGIN_ROOT=${shell_single_quote(hook.plugin_root)} CLAUDE_PLUGIN_DATA=${shell_single_quote(data_dir)}; ")
+        }
+        hook_command.push(hook.command.clone())
+        std.sys.arg(mut c, hook_command)
         c
     }
     cmd.cwd = workspace.clone()
@@ -294,6 +323,26 @@ test "hook json discovery parses command handlers" {
         assert hooks.len() == 1u64
         assert hooks[0].command == "echo guard"
         assert hooks[0].timeout_seconds == 3u64
+    }
+}
+
+
+test "trusted plugin hooks are discovered only after plugin trust" {
+    provide { std.sys.MemFs } {
+        let root = "/homeastra"
+        let plugin = "/repo/.astra/plugins/tools"
+        std.sys.Fs.make_dir_all("$plugin/hooks")?
+        std.sys.write_text("$plugin/hooks/hooks.json", "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"write_file\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo plugin\",\"timeout\":4}]}]}}")?
+        let before = discover_hooks(root, "/repo")
+        assert before.len() == 0u64
+        trust_plugin(plugin, root)?
+        let hooks = discover_hooks(root, "/repo")
+        assert hooks.len() == 1u64
+        assert hooks[0].command == "echo plugin"
+        assert hooks[0].plugin_root == plugin
+        assert hooks[0].plugin_name == "tools"
+        assert untrust_plugin(plugin, root)?
+        assert discover_hooks(root, "/repo").len() == 0u64
     }
 }
 
