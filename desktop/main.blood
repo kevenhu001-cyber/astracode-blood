@@ -989,21 +989,34 @@ fn section_label(mut v: ui.View<Msg>, key: str, label: str, theme: ui.tokens.The
     v.text(key, label, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_SEMIBOLD) }))
 }
 
-fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, theme: ui.tokens.Theme) {
+fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, running: bool, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
-    let id = v.scope_id().child("session-${index}")
+    let key = "s$index"
+    let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         pad: ui.Insets.xy(10.0, 4.0)
         radius: 8.0
         bg: .Some(if current { hero_default_fill(theme) } else { ui.Color.clear() })
         hover_bg: .Some(hero_hover_fill(theme))
-        border_w: 0.0
-        border: .Some(ui.Color.clear())
-        color: .Some(if current { t.text } else { t.muted })
-        font: ui.Font.sized(14.0, if current { FONT_MEDIUM } else { FONT_REGULAR })
+        pressed_bg: .Some(hero_pressed_fill(theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+        clip_children: true
         focus_for: id
     })
-    v.button_box("s$index", title, .Fill, .Fixed { pt: 32.0 }, st, .OpenSession { index })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        v.row("status-slot", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, pad: ui.Insets.zero() }) { mut v =>
+            let dot_color = if running {
+                ui.Color.from_rgb(0x22c55eu32, 1.0)
+            } else if current {
+                t.text.with_alpha(0.72)
+            } else {
+                t.subtle.with_alpha(0.46)
+            }
+            v.rect("status-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(dot_color), radius: 3.0, pad: ui.Insets.zero() }) })
+        }
+        v.text("title", title, v.style(ui.Style { color: .Some(if current { t.text } else { t.muted }), font: ui.Font.sized(14.0, if current { FONT_MEDIUM } else { FONT_REGULAR }), text_trim: .Cap }))
+    }
+    v.on_click(.OpenSession { index })
 }
 
 fn suggestion_card(mut v: ui.View<Msg>, key: str, title: str, body: str, prompt: str, theme: ui.tokens.Theme) {
@@ -1604,7 +1617,12 @@ fn catalog_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.CatalogModelIn
         v.on_click(.PickCatalogModel { index })
         v.col("catalog-entry-main", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
             v.text("catalog-entry-name", if entry.display_name.is_empty() { entry.backend_id.clone() } else { entry.display_name.clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
-            v.text("catalog-entry-meta", "${entry.backend_id} · ${entry.context_window} ctx", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_REGULAR) }))
+            let cost_meta = if entry.input_cost_per_million > 0.0 || entry.output_cost_per_million > 0.0 {
+                " · $${entry.input_cost_per_million}/$${entry.output_cost_per_million} per M"
+            } else {
+                ""
+            }
+            v.text("catalog-entry-meta", "${entry.backend_id} · ${entry.context_window} ctx$cost_meta", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_REGULAR), text_trim: .Cap }))
         }
         if entry.reasoning {
             v.text("catalog-entry-reasoning", "reasoning", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(10.0, FONT_REGULAR), pad: ui.Insets.xy(4.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(theme).with_alpha(0.48)) }))
@@ -1919,7 +1937,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-                v.scroll("projects-and-sessions", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.xy(0.0, 0.0) }) { mut v =>
+                v.scroll("projects-and-sessions", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
                     for wi in 0..s.workspaces.len() {
                         let workspace_active = s.workspaces[wi] == s.workspace
                         project_row(mut v, wi, s.workspaces[wi], workspace_active, s)
@@ -1938,7 +1956,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                     v.row("session-indent$i", ui.Box { w: .Fill }) { mut v =>
                                         v.spacer("session-indent-space$i", .Fixed(28.0), .Fixed(1.0))
                                         v.col("session-row-wrap$i", ui.Box { w: .Fill }) { mut v =>
-                                            session_row(mut v, i, session_title, current, s.theme)
+                                            session_row(mut v, i, session_title, current, current && s.running, s.theme)
                                         }
                                     }
                                     }
@@ -1967,7 +1985,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     ghost_icon_button(mut v, "top-sessions", ICON_SIDEBAR, false, s, .ToggleSidebar)
                     ghost_icon_button(mut v, "top-new", ICON_COMPOSE, false, s, .NewSession)
                 }
-                v.text("top-task-title", session_display_title(s), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_SEMIBOLD), pad: ui.Insets.xy(5.0, 6.0) }))
+                v.text("top-task-title", session_display_title(s), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_SEMIBOLD), pad: ui.Insets.xy(5.0, 6.0), text_trim: .Cap }))
                 v.row("top-workspace-chip", ui.Box { w: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(hero_default_fill(s.theme).with_alpha(0.55)) }) }) { mut v =>
                     app_icon(mut v, "top-workspace-icon", s, ICON_FOLDER, 13.0)
                     v.text("top-workspace", path_basename(s.workspace), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
@@ -2080,10 +2098,14 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill, pad: ui.Insets { left: 0.0, top: 1.0, right: 4.0, bottom: 4.0 } }) { mut v =>
             v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.xy(14.0, 12.0), gap: 10.0 }) { mut v =>
                 let stats = diff_stats(s.latest_diff)
+                let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
+                let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
                 v.row("review-head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     v.text("review-title", "Review", title_st)
                     v.spacer("review-fill", .Fill, .Fill)
-                    v.text("review-stats", "+${stats.0} -${stats.1}", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                    let stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
+                    v.text("review-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: stat_st }))
+                    v.text("review-stats-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: stat_st }))
                     ghost_icon_button(mut v, "close-review", ICON_CLOSE, false, s, .ToggleReview)
                 }
                 v.text("review-caption", "Changes proposed in this session", small_st)
@@ -2092,14 +2114,16 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     v.row("session-changes-head", ui.Box { w: .Fill, align: .Center }) { mut v =>
                         v.text("session-changes-label", "Session changes", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
                         v.spacer("session-changes-fill", .Fill, .Fill)
-                        toolbar_button(mut v, "collapse-review", if s.review_collapsed { "Expand all" } else { "Collapse all" }, false, s.theme, .ToggleReviewCollapse)
+                        secondary_button(mut v, "collapse-review", if s.review_collapsed { "Expand all" } else { "Collapse all" }, false, s.theme, .ToggleReviewCollapse)
                     }
                     if !changed_file.is_empty() {
                         v.row("review-file-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 8.0 }) }) { mut v =>
                             app_icon(mut v, "review-file-icon-image", s, ICON_FILE_CODE, 14.0)
                             v.text("review-file-path", changed_file, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_REGULAR) }))
                             v.spacer("review-file-fill", .Fill, .Fill)
-                            v.text("review-file-stats", "+${stats.0} -${stats.1}", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                            let file_stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
+                            v.text("review-file-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: file_stat_st }))
+                            v.text("review-file-stats-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: file_stat_st }))
                         }
                     }
                     if !s.review_collapsed {

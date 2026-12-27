@@ -412,3 +412,9 @@
 - Added real TUI slash commands for session inspection and lifecycle: `/session-info`, `/usage`, `/history`, `/rename`, `/delete`, and `/quit`. `/rename` updates durable session titles through the normal session store and subsequent agent runs preserve the renamed title rather than overwriting it with the first prompt.
 - Added per-session cumulative token/cost accounting in TUI state so `/usage` reports accumulated usage across multiple runs instead of only the latest completion line.
 - Coverage: `blood test tuiapp` 3/3 passed with MemFs assertions for rename persistence and delete behavior; `blood build tuiapp -o target/bin/astracode-tui` passed.
+
+## 2026-12-27 — ZCode workbench detail pass
+
+- Refined active workbench details rather than changing the design direction: session rows now use a real 16px leading status slot with running/current/idle dot states, ellipsize long titles, keep an 8px right sidebar inset, and animate hover/press states; the top task title now ellipsizes instead of clipping mid-word.
+- Review panel details now use separated green/red diff counters, a real bordered secondary Collapse all control, and consistent row-level count styling. Catalog rows expose models.dev input/output cost metadata when present.
+- Linux GUI evidence: `evidence/ui/zai-detail2/active-review.png`; workspace tests 54/54 passed and desktop rebuilt successfully.
