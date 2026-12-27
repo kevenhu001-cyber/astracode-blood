@@ -12,6 +12,7 @@ pub struct PluginDef {
     pub command_dirs: Vec<str> = [],
     pub agent_dirs: Vec<str> = [],
     pub hooks_path: str = "",
+    pub inline_hooks_json: str = "",
     pub mcp_path: str = "",
     pub inline_mcp_json: str = "",
     pub lsp_path: str = "",
@@ -168,6 +169,7 @@ fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) 
     let command_dirs: Vec<str> = []
     let agent_dirs: Vec<str> = []
     let hooks_path = ""
+    let inline_hooks_json = ""
     let mcp_path = ""
     let inline_mcp_json = ""
     let lsp_path = ""
@@ -184,6 +186,15 @@ fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) 
             command_dirs = plugin_manifest_dir_paths(parsed, "commands", path, "commands")
             agent_dirs = plugin_manifest_dir_paths(parsed, "agents", path, "agents")
             hooks_path = plugin_manifest_file_path(parsed, "hooks", path, "hooks/hooks.json")
+            if parsed.get_view("hooks") is .Some(field) && field is std.json.Value.Object { .. } {
+                if field.get_view("hooks") is .Some(_) {
+                    inline_hooks_json = jencode(field.to_owned())
+                } else {
+                    let wrapper = jobject()
+                    jput_value(mut wrapper, "hooks", field.to_owned())
+                    inline_hooks_json = jencode(jdone(move wrapper))
+                }
+            }
             mcp_path = plugin_manifest_file_path(parsed, "mcpServers", path, ".mcp.json")
             if parsed.get_view("mcpServers") is .Some(field) && field is std.json.Value.Object { .. } {
                 let inline = if field.get_view("mcpServers") is .Some(nested) { nested.to_owned() } else { field.to_owned() }
@@ -208,7 +219,7 @@ fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) 
     command_dirs = plugin_existing_dirs(command_dirs)
     agent_dirs = plugin_existing_dirs(agent_dirs)
     let trusted = scope == "user" || scope == "cli" || is_plugin_trusted(path, config_root)
-    PluginDef { name, version, description, path: path.clone(), scope: scope.clone(), trusted, has_manifest, skill_dirs, command_dirs, agent_dirs, hooks_path, mcp_path, inline_mcp_json, lsp_path, inline_lsp_json }
+    PluginDef { name, version, description, path: path.clone(), scope: scope.clone(), trusted, has_manifest, skill_dirs, command_dirs, agent_dirs, hooks_path, inline_hooks_json, mcp_path, inline_mcp_json, lsp_path, inline_lsp_json }
 }
 
 fn scan_plugins_root(mut out: Vec<PluginDef>, root: str, scope: str, config_root: str) needs { std.sys.Fs } {

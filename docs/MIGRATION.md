@@ -47,7 +47,7 @@
 - [x] partial 工作区/多项目管理（Desktop 可发现历史/显式记住的工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；项目列表现在持久化在 config.json，CLI `workspace list/add/remove/current` 已实测；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
 - [x] partial worktree 管理（CLI `worktree list/add/remove/prune` 已通过真实 Git 仓库创建/删除分支工作树验证；Desktop 图形化 worktree 管理待实现）
 - [x] partial MCP 客户端/服务器管理（streamable HTTP 与 stdio MCP initialize/initialized/tools/list/tools/call 均已用真实本地服务联通；CLI 可 `mcp list/add/add-stdio/remove`；项目根到 cwd 的 `.mcp.json` 已在 folder trust 后挂载并按深层覆盖浅层、项目覆盖用户/插件合并；持久会话、自动工具命名空间/权限隔离待实现）
-- [x] partial Skills、项目指令、插件第一阶段（项目/用户规则加载并注入 system prompt；`.astra`/`.agents`/Claude/Cursor skill 发现与 `list_skills`/`use_skill` 工具已实现；插件 manifest/目录发现、项目级 trust/untrust、CLI/Desktop/TUI `/plugins` 可见性、受信任 plugin skills/commands 激活及受信任插件 `hooks/hooks.json` 真实执行（含插件 root/data 环境变量）及受信任插件 `.mcp.json`/inline MCP server 挂载已实测（含真实 stdio MCP tools/list/tools/call）；插件 marketplace、agent 完整 schema/并行后台编排、LSP env/socket/persistent diagnostics、MCP env/OAuth/headers/变量替换未实现；其他 hooks 另见权限节）
+- [x] partial Skills、项目指令、插件第一阶段（项目/用户规则加载并注入 system prompt；`.astra`/`.agents`/Claude/Cursor skill 发现与 `list_skills`/`use_skill` 工具已实现；插件 manifest/目录发现、项目级 trust/untrust、CLI/Desktop/TUI `/plugins` 可见性、受信任 plugin skills/commands 激活及受信任插件 `hooks/hooks.json` 与 inline manifest hooks 真实发现/执行（含插件 root/data 环境变量）及受信任插件 `.mcp.json`/inline MCP server 挂载已实测（含真实 stdio MCP tools/list/tools/call）；插件 marketplace、agent 完整 schema/并行后台编排、LSP env/socket/persistent diagnostics、MCP env/OAuth/headers/变量替换未实现；其他 hooks 另见权限节）
 
 ## 权限、安全与审计
 
@@ -56,7 +56,7 @@
 - [x] partial 交互式审批（CLI once/session/deny；Desktop/TUI Allow once/Always/Reject 已实测；rejection feedback 与细粒度规则待实现）
 - [x] partial 审批会话记忆（Desktop/ChannelPermissions 按工具名记忆 Always；细粒度路径/命令规则待实现）
 - [ ] todo 沙箱隔离
-- [x] partial Hooks（global/project command+HTTP hooks、真实 regex matcher、project folder trust、PreToolUse deny/updatedInput、PostToolUse context/output replacement 已实测；完整生命周期事件、ask/defer、严格 schema-shape validation、hook UI、Claude/Cursor/settings/plugin 来源待实现）
+- [x] partial Hooks（global/project command+HTTP hooks、真实 regex matcher、project folder trust、PreToolUse deny/updatedInput、PostToolUse context/output replacement 已实测；完整生命周期事件、ask/defer、严格 schema-shape validation、hook UI、Claude/Cursor/settings 来源待实现）
 - [x] partial 操作审计日志（宿主工具调用写入 `audit.jsonl`，记录时间、workspace、工具、结果、参数长度及 FNV 摘要，不复制可能含密钥的参数正文；权限审批细节与统一安全审计 UI 待实现）
 - [ ] todo 密钥零化与系统凭据后端
 

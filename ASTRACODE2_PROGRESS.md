@@ -20,7 +20,7 @@
 - Added per-plugin-root trust storage with CLI `plugin list/trust/untrust`. Untrusted project plugins remain metadata-visible but their skills/commands are not activated, matching the original security model’s passive-first behavior.
 - Trusted plugin `skills/` and `commands/` now participate in the existing skill discovery/`use_skill` path; Desktop `/plugins` and TUI `/plugins` show real trust/scope/component state.
 - Real filesystem CLI integration covered untrusted→trusted→untrusted transitions. Evidence: `evidence/plugin-foundation/`; regression core 64/64, TUI 4/4, desktop 29/29.
-- Boundary: plugin agents, marketplace/install/update, inline hooks, LSP env/socket/persistent diagnostics, MCP env/OAuth/headers/variable substitution/persistent sessions, Windows plugin-hook environment injection, project `.mcp.json` env/OAuth/headers/variable substitution/persistent sessions, and compatibility with the original plaintext trust-store filename remain unimplemented.
+- Boundary: plugin agents, marketplace/install/update, LSP env/socket/persistent diagnostics, MCP env/OAuth/headers/variable substitution/persistent sessions, Windows plugin-hook environment injection, project `.mcp.json` env/OAuth/headers/variable substitution/persistent sessions, and compatibility with the original plaintext trust-store filename remain unimplemented.
 
 ## 2026-12-28 — Persistent multi-project workspaces
 
