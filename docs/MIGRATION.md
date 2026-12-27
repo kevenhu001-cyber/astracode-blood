@@ -68,7 +68,7 @@
 - [x] done CLI 实时流式事件渲染（本地协议集成通过）
 - [ ] todo 原版完整 CLI 参数兼容层
 - [ ] partial TUI 全屏交互界面（多行输入、异步流式、工具时间线、权限审批、多轮会话已实测；命令/会话/主题/终端面板待实现）
-- [ ] partial ChatGPT/Apps SDK 风格 Blood 原生桌面 UI（原生窗口、200px 侧栏、会话区、胶囊输入框、真实 Apps SDK 图标、模型选择、主题切换、异步流式、权限审批卡、运行活动胶囊、取消按钮、动画 diff/permission/settings 面板、浮动菜单；仍需多轮视觉/交互打磨）
+- [ ] partial ChatGPT/Apps SDK 风格 Blood 原生桌面 UI（原生窗口、200px 侧栏、会话区、胶囊输入框、真实 Apps SDK 图标、模型选择、主题切换、异步流式、权限审批卡、运行活动胶囊、取消按钮、动画 diff/permission/settings 面板、浮动菜单、实时 provider/model 设置；仍需多轮视觉/交互打磨）
 - [ ] partial 深色/浅色主题、动画、设置页、Diff 面板、终端面板（主题切换与 Diff 面板已有；动画/完整设置/终端待实现）
 
 ## 原版命令迁移（首批清单）
@@ -87,7 +87,7 @@
 - [ ] todo TUI/Desktop headless + GUI 测试
 - [ ] todo 性能/稳定性/长会话测试
 - [ ] partial Linux AppImage/DEB（DEB 曾构建并 smoke test；AppImage 未完成；最新 UI 资产版安装包待 CI 验证）
-- [ ] partial Windows MSI/EXE（MSI 曾构建并 smoke test；最新 UI 资产版安装包待 CI 验证；EXE bootstrapper 未完成）
+- [ ] partial Windows MSI/EXE（MSI 曾构建并 smoke test；最新 UI 资产版 WiX GUID 回归已修复、待 CI 验证；EXE bootstrapper 未完成）
 - [ ] partial macOS DMG（DMG 曾构建并挂载 smoke test；最新 UI 资产版安装包待 CI 验证）
 - [ ] partial GitHub Actions 跨平台构建（Linux/Windows/macOS workflow 已建立并曾通过；最新 UI 资产版待本轮 CI 验证）
 - [ ] todo MP4 端到端视频、截图、日志、性能报告

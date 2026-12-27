@@ -493,13 +493,33 @@ fn routed_provider_parts(config: AstraConfig, model: str) -> Option<(ProviderCon
     .None
 }
 
+pub fn router_config_replace(config: std.sync.Shared<std.sync.Mutex<AstraConfig>>, move next: AstraConfig) {
+    std.sync.Shared.with_mutex<AstraConfig, ()>(config, |mut inner: AstraConfig| -> () {
+        inner = move next
+    })
+}
+
+pub fn router_config_snapshot(config: std.sync.Shared<std.sync.Mutex<AstraConfig>>) -> AstraConfig {
+    std.sync.Shared.with_mutex<AstraConfig, AstraConfig>(config, |mut inner: AstraConfig| -> AstraConfig {
+        inner.clone()
+    })
+}
+
+pub fn release_router_config(move config: std.sync.Shared<std.sync.Mutex<AstraConfig>>) {
+    std.sync.Shared.release_mutex<AstraConfig>(move config)
+}
+
 /// Dynamic BYOK provider router. Unlike a launch-time concrete provider, this
 /// layer chooses the configured provider for every completion request, so a
 /// desktop/TUI session can switch across OpenAI, Anthropic, Gemini, and
 /// OpenAI-compatible endpoints without restarting the client.
-pub layer RouterProvider(config: AstraConfig): ModelProvider needs { http.Client } {
+pub layer RouterProvider(move config: std.sync.Shared<std.sync.Mutex<AstraConfig>>): ModelProvider needs { http.Client } {
+    defer release_router_config(move config)
+
     fn complete(request: CompletionRequest, sink: std.sync.Sink<AgentEvent>) -> CompletionResult fails { ProviderError } {
-        let selected = routed_provider_parts(config, request.model)
+        let selected = std.sync.Shared.with_mutex<AstraConfig, Option<(ProviderConfig, str)>>(config, |mut inner: AstraConfig| -> Option<(ProviderConfig, str)> {
+            routed_provider_parts(inner, request.model)
+        })
         if selected is .None {
             fail provider_error("no enabled configured model matches ${request.model}")
         }
@@ -549,4 +569,20 @@ test "provider router maps model ids to their configured provider" {
         assert false
     }
     assert routed_provider_parts(config, "missing") is .None
+}
+
+test "router config shared registry can be replaced while keeping a snapshot" {
+    let shared = std.sync.Shared.new_mutex<AstraConfig>(AstraConfig {
+        providers: [ProviderConfig { id: "one", kind: "openai", base_url: "" }],
+        models: [ModelConfig { id: "first", provider_id: "one", model: "first-backend" }],
+    })
+    router_config_replace(shared, AstraConfig {
+        providers: [ProviderConfig { id: "two", kind: "anthropic", base_url: "" }],
+        models: [ModelConfig { id: "second", provider_id: "two", model: "second-backend" }],
+    })
+    let snapshot = router_config_snapshot(shared)
+    assert snapshot.providers.len() == 1u64
+    assert snapshot.providers[0].id == "two"
+    assert snapshot.models[0].model == "second-backend"
+    std.sync.Shared.release_mutex<AstraConfig>(move shared)
 }

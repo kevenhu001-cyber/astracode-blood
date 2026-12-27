@@ -21,6 +21,10 @@ struct DesktopState {
     prompt_open: bool = false
     search_open: bool = false
     session_search: ui.TextField = ui.TextField {}
+    settings_base_url: ui.TextField = ui.TextField {}
+    settings_api_key: ui.TextField = ui.TextField {}
+    settings_model: ui.TextField = ui.TextField {}
+    settings_status: str = ""
     user_name: str = "Local user"
     icons: Vec<ui.ImageId> = []
     stream_open: bool = false
@@ -51,6 +55,10 @@ enum Msg {
     TogglePromptMenu
     ToggleSessionSearch
     SessionSearch { change: ui.FieldChange }
+    SettingsBaseUrl { change: ui.FieldChange }
+    SettingsApiKey { change: ui.FieldChange }
+    SettingsModel { change: ui.FieldChange }
+    SaveProviderSettings
     Send
     CancelRun
     ToggleModelMenu
@@ -94,6 +102,7 @@ linear struct PermissionUi {
     requests: std.sync.Channel<core.PermissionRequest>,
     response_sink: std.sync.Sink<core.PermissionDecision>,
     ends: std.sync.Shared<std.sync.Mutex<core.PermissionChannelEnds>>,
+    router_config: std.sync.Shared<std.sync.Mutex<core.AstraConfig>>,
 }
 
 priv const FONT_REGULAR: u8 = ui.FACE_USER
@@ -129,6 +138,18 @@ fn composer_changed(move change: ui.FieldChange) -> Msg {
 
 fn session_search_changed(move change: ui.FieldChange) -> Msg {
     .SessionSearch { change: move change }
+}
+
+fn settings_base_url_changed(move change: ui.FieldChange) -> Msg {
+    .SettingsBaseUrl { change: move change }
+}
+
+fn settings_api_key_changed(move change: ui.FieldChange) -> Msg {
+    .SettingsApiKey { change: move change }
+}
+
+fn settings_model_changed(move change: ui.FieldChange) -> Msg {
+    .SettingsModel { change: move change }
 }
 
 fn pick_model(index: u64) -> Msg {
@@ -1129,9 +1150,22 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     section_label(mut v, "settings-model-label", "MODEL", s.theme)
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, FONT_REGULAR) })
-                    v.col("settings-model-card", ui.Box { style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 16.0, squircle: true, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 5.0 }) { mut v =>
-                        v.text("settings-model", s.model_id, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                    v.col("settings-model-card", ui.Box { style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 16.0, squircle: true, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 7.0 }) { mut v =>
+                        v.text("settings-model", s.models[s.selected_model], v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
                         v.text("settings-model-note", if s.context_window > 0u64 { "Context window: ${s.context_window} tokens" } else { "Context window: provider default" }, small_st)
+                        let input_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_REGULAR), bg: .Some(hero_surface_tertiary(s.theme)), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(9.0, 6.0) })
+                        v.text("settings-backend-label", "Backend model", small_st)
+                        v.text_field("settings-backend-model", "Backend model", s.settings_model, .{ style: input_st }, |move c| settings_model_changed(move c))
+                        v.text("settings-base-url-label", "API base URL", small_st)
+                        v.text_field("settings-base-url", "https://api.openai.com/v1", s.settings_base_url, .{ style: input_st }, |move c| settings_base_url_changed(move c))
+                        v.text("settings-api-key-label", "API key (blank keeps the current key)", small_st)
+                        v.text_field("settings-api-key", "Paste a provider API key", s.settings_api_key, .{ style: input_st }, |move c| settings_api_key_changed(move c))
+                        v.row("settings-model-actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                            solid_button(mut v, "save-provider-settings", "Save", 74.0, s.theme, .SaveProviderSettings)
+                            if !s.settings_status.is_empty() {
+                                v.text("settings-save-status", s.settings_status, small_st)
+                            }
+                        }
                     }
                     section_label(mut v, "settings-permission-label", "PERMISSIONS", s.theme)
                     v.col("settings-permission-card", ui.Box { style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 16.0, squircle: true, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 8.0 }) { mut v =>
@@ -1618,6 +1652,22 @@ fn answer_permission(mut s: DesktopState, perm: PermissionUi, move decision: cor
     let _ = perm.response_sink.try_send(move decision)
 }
 
+fn populate_provider_settings(mut s: DesktopState, config: core.AstraConfig) {
+    s.settings_model.set(s.model_id.clone())
+    s.settings_api_key.set("")
+    s.settings_base_url.set("")
+    s.settings_status = ""
+    for m in config.models {
+        if m.model == s.model_id || m.id == s.model_id {
+            for p in config.providers {
+                if p.id == m.provider_id {
+                    s.settings_base_url.set(core.provider_base_url(p))
+                }
+            }
+        }
+    }
+}
+
 fn on(
     mut s: DesktopState,
     move msg: Msg,
@@ -1627,10 +1677,13 @@ fn on(
     perm: PermissionUi,
     cancel_sink: std.sync.Sink<u64>,
     steer_sink: std.sync.Sink<str>,
-) -> ui.Cmds<Msg> needs { std.sys.Fs } {
+) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env } {
     match msg {
         .Composer { change } => { let _ = s.composer.apply_change(change) }
         .SessionSearch { change } => { let _ = s.session_search.apply_change(change) }
+        .SettingsBaseUrl { change } => { let _ = s.settings_base_url.apply_change(change) }
+        .SettingsApiKey { change } => { let _ = s.settings_api_key.apply_change(change) }
+        .SettingsModel { change } => { let _ = s.settings_model.apply_change(change) }
         .PromptPreset { text } => {
             s.composer.set(text)
             s.prompt_open = false
@@ -1733,8 +1786,68 @@ fn on(
                 }
             }
         }
+        .SaveProviderSettings => {
+            let backend_model = s.settings_model.value.trim()
+            if backend_model.is_empty() {
+                s.settings_status = "Backend model is required".clone()
+            } else {
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                let found = false
+                for mi in 0..updated.models.len() {
+                    if !found && (updated.models[mi].model == s.model_id || updated.models[mi].id == s.model_id) {
+                        let provider_id = updated.models[mi].provider_id.clone()
+                        updated.models[mi].model = backend_model.clone()
+                        for pi in 0..updated.providers.len() {
+                            if updated.providers[pi].id == provider_id {
+                                let base_url = s.settings_base_url.value.trim()
+                                if base_url == core.default_base_url(updated.providers[pi].kind) {
+                                    updated.providers[pi].base_url = ""
+                                } else {
+                                    updated.providers[pi].base_url = base_url.clone()
+                                }
+                                let api_key = s.settings_api_key.value.trim()
+                                if !api_key.is_empty() {
+                                    updated.providers[pi].api_key = api_key.clone()
+                                }
+                            }
+                        }
+                        found = true
+                    }
+                }
+                if !found {
+                    s.settings_status = "Current model is not in config".clone()
+                } else {
+                    let save_result: std.Result<(), core.StoreError> = try {
+                        .Ok(core.save_config_at(s.config_root, updated.clone())?)
+                    } catch {
+                        err => .Err(err),
+                    }
+                    if save_result is .Err(err) {
+                        s.messages.push("Astracode error: could not save provider settings: ${err.message}".clone())
+                    }
+                    if save_result is .Ok(_) {
+                        let resolved = core.resolve_config_api_keys(updated.clone())
+                        core.router_config_replace(perm.router_config, move resolved)
+                        s.model_id = backend_model.clone()
+                        if s.selected_model < s.model_backend_ids.len() {
+                            s.model_backend_ids[s.selected_model] = backend_model.clone()
+                        }
+                        s.settings_api_key.set("")
+                        s.settings_status = "Saved; active immediately".clone()
+                    } else {
+                        s.settings_status = "Save failed".clone()
+                    }
+                }
+            }
+        }
         .ToggleTheme => { s.theme = match s.theme { .Dark => .Light, .Light => .Dark } }
-        .ToggleSettings => { s.show_settings = !s.show_settings }
+        .ToggleSettings => {
+            s.show_settings = !s.show_settings
+            if s.show_settings {
+                let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                populate_provider_settings(mut s, current_config)
+            }
+        }
         .SetPermissionMode { mode } => {
             s.permission_mode = mode.clone()
             core.permission_channel_set_mode(perm.ends, mode)
@@ -1978,13 +2091,14 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
         std.sync.Sink.release(move ui_sink)
         std.sync.Sink.release(move cancel_sink)
         std.sync.Sink.release(move steer_sink)
-        let PermissionUi { requests: perm_requests, response_sink: perm_response_sink, ends: perm_ends } = move perm
+        let PermissionUi { requests: perm_requests, response_sink: perm_response_sink, ends: perm_ends, router_config } = move perm
         std.sync.Channel.close(req_ch)
         std.sync.Channel.close(ui_ch)
         std.sync.Channel.close(cancel_ch)
         std.sync.Channel.close(steer_ch)
         std.sync.Sink.release(move perm_response_sink)
         core.release_permission_shared_ends(move perm_ends)
+        core.release_router_config(move router_config)
         std.sync.Channel.close(perm_requests)
         let _ = std.sync.Channel.into_vec(move req_ch)
         let _ = std.sync.Channel.into_vec(move ui_ch)
@@ -2005,8 +2119,10 @@ fn launch_with_router(move state: DesktopState, move config: core.AstraConfig) -
     let permission_response_sink = permission_responses.sink()
     let ends = std.sync.Shared.new_mutex<core.PermissionChannelEnds>(core.PermissionChannelEnds.new(permission_request_sink, move permission_responses, move policy))
     let ui_ends = std.sync.Shared.share<std.sync.Mutex<core.PermissionChannelEnds>>(ends)
-    let perm = PermissionUi { requests: move permission_requests, response_sink: permission_response_sink, ends: ui_ends }
-    provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move ends), core.RouterProvider(config) } {
+    let router_config = std.sync.Shared.new_mutex<core.AstraConfig>(config)
+    let ui_router_config = std.sync.Shared.share<std.sync.Mutex<core.AstraConfig>>(router_config)
+    let perm = PermissionUi { requests: move permission_requests, response_sink: permission_response_sink, ends: ui_ends, router_config: ui_router_config }
+    provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move ends), core.RouterProvider(move router_config) } {
         run_ui(move state, move perm)
     }
 }
@@ -2018,7 +2134,8 @@ fn readonly_permission_ui() -> (PermissionUi, std.sync.Shared<std.sync.Mutex<cor
     let response_sink = responses.sink()
     let ends = std.sync.Shared.new_mutex<core.PermissionChannelEnds>(core.PermissionChannelEnds.new(request_sink, move responses, core.PermissionPolicy { mode: "readonly" }))
     let ui_ends = std.sync.Shared.share<std.sync.Mutex<core.PermissionChannelEnds>>(ends)
-    let perm = PermissionUi { requests: move requests, response_sink: response_sink, ends: ui_ends }
+    let router_config = std.sync.Shared.new_mutex<core.AstraConfig>(core.default_config())
+    let perm = PermissionUi { requests: move requests, response_sink: response_sink, ends: ui_ends, router_config }
     (move perm, move ends)
 }
 

@@ -258,3 +258,12 @@
 - Real Linux GUI evidence: `evidence/ui/appsdk-empty-dark.png`, `appsdk-empty-light.png`, `appsdk-prompt-menu-light.png`, `appsdk-active-review-dark.png`, and `appsdk-active-model-menu-dark.png` are running-application captures, not mockups.
 - Regression before commit: core 46/46 passing (26 executed + 20 cached), CLI/TUI/desktop `blood check` pass, Linux desktop release build passes.
 - Honest remaining gaps: native Linux server-side window titlebar cannot yet be hidden by upstream Blood standard windows; settings still cannot edit providers/models/API keys; inline Markdown is still simplified; integrated terminal and multiline composer remain missing; Windows/macOS visual runtime behavior and installer asset inclusion for this exact revision remain CI-pending.
+
+## 2026-12-27 — Live provider settings and dynamic model router
+
+- Reworked `RouterProvider` around a shared mutable provider/model registry guarded by `std.sync.Mutex`: completion requests read a snapshot of the current route under the lock, while UI code can replace the registry without restarting the app. Added `router_config_replace/snapshot` helpers and core coverage.
+- Desktop Settings now edits the selected model's backend model id, provider API base URL, and API key. Blank API key preserves the existing configured/environment key. Saving writes `config.json`, resolves environment-backed keys only in memory, and immediately replaces the live router registry.
+- Real Linux GUI validation: edited `mock-model` to `mock-model-2` in Settings, verified `config.json` preserved the custom mock base URL, sent a new prompt without restarting, approved `write_file`, and the mock OpenAI server received both agent round trips. Evidence: `evidence/ui/appsdk-settings-provider-dark.png` and `appsdk-dynamic-router-complete.png`.
+- Fixed the Windows MSI regression from the prior Apps SDK asset commit: multi-file font/icon WiX components now use stable explicit component GUIDs instead of invalid auto-generated GUIDs.
+- Regression: core 47/47 passing (27 executed + 20 cached), TUI 3/3, CLI/TUI/desktop `blood check` pass, Linux desktop release build passes.
+- Honest remaining gaps: pasted API keys are still stored in the local JSON config rather than an OS credential backend; provider add/delete and model add/delete UI remain missing; API-key input is not masked because upstream single-line fields do not yet expose a password mode; Windows/macOS runtime visual behavior remains unverified.
