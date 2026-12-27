@@ -493,3 +493,9 @@
 - Added defense-in-depth URL validation: only clean `http://` and `https://` URLs without whitespace/control bytes are opened; terminal file links remain intentionally unhandled rather than guessing an editor or cwd.
 - Linux GUI validation used a test `xdg-open` double and recorded exactly `https://example.com/docs` after Ctrl+clicking the terminal output (`evidence/ui/terminal-links/`); desktop targeted tests pass 11/11.
 - Honest remaining terminal gaps: multiple tabs, per-workspace hidden-session retention, terminal file-link handling, bell/title/cwd side effects, and richer OSC actions are still missing.
+
+## 2026-12-27 — Terminal title and cwd state
+
+- Drained `PaneAction.TitleChanged` and `PaneAction.CwdChanged` into desktop state. OSC title sequences now replace the terminal header title, and OSC 7 file URIs are rendered as concise local paths instead of the workspace fallback.
+- Linux GUI validation emitted real OSC 0/7 sequences from the embedded shell and confirmed the header changed to `Build shell` + `/tmp/astra-visual-test2` (`evidence/ui/terminal-state/`).
+- Shell startup integration for automatic OSC 7 emission remains platform/shell-specific and is not yet imposed on user shells; programs or shell configurations that already emit these sequences are now surfaced correctly.
