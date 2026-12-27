@@ -206,3 +206,9 @@
 - Added CLI `tasks list/start/status/output/cancel`; `/tasks` in TUI lists real background tasks.
 - Linux validation: a command completed with exit 0 and persisted stdout; `tasks cancel` signalled the whole process group, produced exit code 143, and left no surviving `sleep` child. Evidence: `evidence/background/`.
 - Windows uses `taskkill /PID /T /F`; compile-level implementation exists but runtime remains unverified until Windows Runner validation.
+
+## 2026-12-27 — Hook trust, HTTP hooks, rewrites
+
+- Upgraded hooks: real regex matchers through Blood `pkg/regex`, command and HTTP handlers, trusted project `.astra/hooks`, CLI `trust/untrust` and agent `--trust`, TUI `/hooks` and `/hooks-trust`.
+- Added PreToolUse `updatedInput` and PostToolUse `additionalContext`/`updatedToolOutput` handling. Validation: untrusted project hook did not run; after trust a command hook blocked writes; an HTTP hook received the real JSON payload and blocked writes; a rewrite hook redirected `hello.txt` to `hooked.txt` and replaced the model-visible output. Evidence: `evidence/hooks/`.
+- Honest remaining gap: hooks still execute inside the tool executor after the agent permission decision, so ordering is not yet the original pre-permission semantics; full lifecycle events and ask/defer are pending.

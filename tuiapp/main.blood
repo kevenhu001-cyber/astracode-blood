@@ -286,6 +286,27 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
         }
         return true
     }
+    if prompt == "/hooks-trust" {
+        core.trust_folder(s.workspace, root) catch {
+            err => {
+                s.messages.push("error: could not trust workspace: ${err.message}".clone())
+                return true
+            },
+        }
+        s.messages.push("trusted workspace for project hooks/MCP/LSP: ${s.workspace}".clone())
+        return true
+    }
+    if prompt == "/hooks" {
+        let hooks = core.discover_hooks(root, s.workspace)
+        let trusted = core.is_folder_trusted(s.workspace, root)
+        s.messages.push("hooks: ${hooks.len()} handlers; project_trust=$trusted".clone())
+        let shown = if hooks.len() < 8u64 { hooks.len() } else { 8u64 }
+        for i in 0..shown {
+            let target = if hooks[i].kind == "http" { hooks[i].url.clone() } else { hooks[i].command.clone() }
+            s.messages.push("${hooks[i].event} ${hooks[i].matcher}: ${hooks[i].kind} $target".clone())
+        }
+        return true
+    }
     if prompt == "/doctor" {
         let config_path = core.config_path_at(root)
         let exists = std.sys.Fs.exists(config_path) catch { _ => false }

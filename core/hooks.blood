@@ -3,7 +3,9 @@ namespace core
 pub struct HookCommand {
     pub event: str,
     pub matcher: str = "",
-    pub command: str,
+    pub kind: str = "command",
+    pub command: str = "",
+    pub url: str = "",
     pub timeout_seconds: u64 = 5,
     pub source: str = "",
 }
@@ -12,6 +14,8 @@ pub struct HookDecision {
     pub allowed: bool = true,
     pub reason: str = "",
     pub context: str = "",
+    pub updated_input_json: str = "",
+    pub replacement_output: str = "",
 }
 
 fn hook_str(v: view std.json.Value, key: str) -> str {
@@ -25,14 +29,10 @@ fn hook_u64(v: view std.json.Value, key: str, fallback: u64) -> u64 {
 fn hook_matcher_matches(matcher: str, tool: str) -> bool {
     if matcher.is_empty() || matcher == "*" { return true }
     if matcher == tool { return true }
-    let start = 0u64
-    for i in 0..matcher.len() {
-        if matcher.byte(i) == '|' {
-            if matcher[start..i] == tool { return true }
-            start = i + 1u64
-        }
+    let compiled = regex.Matcher.compile(matcher, regex.CompileOptions { budget: regex.BudgetMode.Runtime }) catch {
+        regex.Refused { .. } => return false,
     }
-    start < matcher.len() && matcher[start..matcher.len()] == tool
+    regex.is_match(compiled, tool)
 }
 
 fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
@@ -48,10 +48,16 @@ fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
                         if group.get_view("hooks") is .Some(handlers) {
                             for hi in 0..handlers.len() {
                                 if handlers.at_view(hi) is .Some(handler) {
-                                    if hook_str(handler, "type") == "command" {
+                                    let kind = hook_str(handler, "type")
+                                    if kind == "command" {
                                         let command = hook_str(handler, "command")
                                         if !command.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), matcher: matcher.clone(), command, timeout_seconds: hook_u64(handler, "timeout", 5u64), source: source.clone() })
+                                            out.push(HookCommand { event: event.clone(), matcher: matcher.clone(), kind, command, timeout_seconds: hook_u64(handler, "timeout", 5u64), source: source.clone() })
+                                        }
+                                    } else if kind == "http" {
+                                        let url = hook_str(handler, "url")
+                                        if !url.is_empty() {
+                                            out.push(HookCommand { event: event.clone(), matcher: matcher.clone(), kind, url, timeout_seconds: hook_u64(handler, "timeout", 5u64), source: source.clone() })
                                         }
                                     }
                                 }
@@ -64,21 +70,87 @@ fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
     }
 }
 
-/// Discovers global command hooks from `$ASTRACODE_HOME/hooks/*.json`. Project
-/// hooks are intentionally not auto-trusted yet; folder trust is a separate
-/// security feature still pending in the rewrite.
-pub fn discover_hooks(config_root: str) -> Vec<HookCommand> needs { std.sys.Fs } {
-    let out: Vec<HookCommand> = []
-    let dir = std.path.join(config_root, "hooks")
-    let entries = std.sys.Fs.list(dir) catch { _ => return out }
+fn discover_hooks_in_dir(dir: str, mut out: Vec<HookCommand>) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch { _ => return }
     for entry in entries {
-        if entry.name.ends_with(".json") {
+        if entry.kind == std.sys.FileKind.File && entry.name.ends_with(".json") {
             let path = std.path.join(dir, entry.name)
             let text = std.sys.Fs.read_text(path) catch { _ => "" }
             if !text.is_empty() {
                 parse_hook_file(text, path, mut out)
             }
         }
+    }
+}
+
+pub fn trusted_folders_path(config_root: str) -> str {
+    std.path.join(config_root, "trusted-folders.json")
+}
+
+pub fn load_trusted_folders(config_root: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(trusted_folders_path(config_root)) catch { _ => return [] }
+    let value = std.json.Value.parse(text) catch { _ => return [] }
+    let out: Vec<str> = []
+    if value is std.json.Value.List { .. } {
+        for i in 0..value.len() {
+            if value.at_view(i) is .Some(item) {
+                if item.as_str() is .Some(path) && !path.is_empty() { out.push(path.clone()) }
+            }
+        }
+    }
+    out
+}
+
+pub fn save_trusted_folders(config_root: str, folders: Vec<str>) needs { std.sys.Fs } fails { StoreError } {
+    std.sys.Fs.make_dir_all(config_root) catch { e => fail StoreError.io(config_root, e) }
+    let items = std.buf.new<std.json.Value>()
+    for folder in folders {
+        std.buf.push(mut items, jstr(folder))
+    }
+    std.sys.write_text(trusted_folders_path(config_root), jencode(jlist(move items))) catch {
+        e => fail StoreError.io(trusted_folders_path(config_root), e),
+    }
+}
+
+pub fn is_folder_trusted(workspace: str, config_root: str) -> bool needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    let target = std.path.normalize_in(flavor, workspace)
+    for folder in load_trusted_folders(config_root) {
+        let root = std.path.normalize_in(flavor, folder)
+        if target == root || std.path.is_under_in(flavor, target, root) { return true }
+    }
+    false
+}
+
+pub fn trust_folder(workspace: str, config_root: str) needs { std.sys.Fs } fails { StoreError } {
+    let resolved = std.path.resolve(workspace) catch { _ => workspace.clone() }
+    let folders = load_trusted_folders(config_root)
+    for existing in folders {
+        if existing == resolved { return }
+    }
+    folders.push(resolved)
+    save_trusted_folders(config_root, folders)?
+}
+
+pub fn untrust_folder(workspace: str, config_root: str) -> bool needs { std.sys.Fs } fails { StoreError } {
+    let resolved = std.path.resolve(workspace) catch { _ => workspace.clone() }
+    let kept: Vec<str> = []
+    let removed = false
+    for folder in load_trusted_folders(config_root) {
+        if folder == resolved { removed = true } else { kept.push(folder.clone()) }
+    }
+    if removed { save_trusted_folders(config_root, kept)? }
+    removed
+}
+
+/// Discovers trusted global hooks plus project hooks only when the workspace
+/// folder has explicit trust. Project hooks can execute arbitrary commands, so
+/// repository-local files are never loaded merely because a directory was opened.
+pub fn discover_hooks(config_root: str, workspace: str) -> Vec<HookCommand> needs { std.sys.Fs } {
+    let out: Vec<HookCommand> = []
+    discover_hooks_in_dir(std.path.join(config_root, "hooks"), mut out)
+    if is_folder_trusted(workspace, config_root) {
+        discover_hooks_in_dir(std.path.join(std.path.join(workspace, ".astra"), "hooks"), mut out)
     }
     out
 }
@@ -106,7 +178,8 @@ fn hook_exit_code(out: std.sys.Output) -> i64 {
 fn parse_hook_decision(stdout: str, move decision: HookDecision) -> HookDecision {
     let value = std.json.Value.parse(stdout) catch { _ => return decision }
     if value.get_view("decision") is .Some(x) {
-        if (x.as_str() ?? "") == "block" {
+        let word = x.as_str() ?? ""
+        if word == "block" || word == "deny" {
             decision.allowed = false
             decision.reason = hook_str(value, "reason")
         }
@@ -114,11 +187,43 @@ fn parse_hook_decision(stdout: str, move decision: HookDecision) -> HookDecision
     if value.get_view("additionalContext") is .Some(x) {
         decision.context = x.as_str() ?? ""
     }
+    if value.get_view("hookSpecificOutput") is .Some(specific) {
+        if specific.get_view("additionalContext") is .Some(x) {
+            decision.context = x.as_str() ?? ""
+        }
+        if specific.get_view("permissionDecision") is .Some(x) {
+            let word = x.as_str() ?? ""
+            if word == "deny" || word == "block" {
+                decision.allowed = false
+                decision.reason = hook_str(specific, "permissionDecisionReason")
+                if decision.reason.is_empty() { decision.reason = hook_str(value, "reason") }
+            }
+        }
+        if specific.get_view("updatedInput") is .Some(updated) {
+            if updated is std.json.Value.Object { .. } {
+                decision.updated_input_json = jencode(updated.to_owned())
+            }
+        }
+        if specific.get_view("updatedToolOutput") is .Some(updated) {
+            decision.replacement_output = if updated.as_str() is .Some(text) { text.clone() } else { jencode(updated.to_owned()) }
+        } else if specific.get_view("updatedMCPToolOutput") is .Some(updated) {
+            decision.replacement_output = if updated.as_str() is .Some(text) { text.clone() } else { jencode(updated.to_owned()) }
+        }
+    }
     decision
 }
 
-fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let decision = HookDecision {}
+    if hook.kind == "http" {
+        let headers: Vec<(str, str)> = [("content-type", "application/json")]
+        let response = http.Client.post(hook.url, http.ClientBody.Json { data: hook_payload(event, call, workspace) }, http.RequestOptions { headers: move headers, max_response_bytes: .Some(200000u64) }) catch {
+            _ => return decision,
+        }
+        if response.status < 200u16 || response.status >= 300u16 { return decision }
+        let body = response.text() catch { _ => return decision }
+        return parse_hook_decision(body, move decision)
+    }
     let dir = std.path.join(config_root, "tmp")
     std.sys.Fs.make_dir_all(dir) catch { _ => return decision }
     let payload_path = std.path.join(dir, "hook-${hex64(std.sys.Clock.now())}-${hex64(fnv1a64(call.arguments_json))}.json")
@@ -149,14 +254,20 @@ fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, c
     parse_hook_decision(ran.stdout, move decision)
 }
 
-pub fn run_hooks(event: str, call: ToolCall, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn run_hooks(event: str, call: ToolCall, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let combined = HookDecision {}
-    for hook in discover_hooks(config_root) {
+    for hook in discover_hooks(config_root, workspace) {
         if hook.event == event && hook_matcher_matches(hook.matcher, call.name) {
             let decision = run_one_hook(hook, event, call, workspace, config_root)
             if !decision.context.is_empty() {
                 if !combined.context.is_empty() { combined.context.push("\n") }
                 combined.context.push(decision.context)
+            }
+            if !decision.updated_input_json.is_empty() {
+                combined.updated_input_json = decision.updated_input_json.clone()
+            }
+            if !decision.replacement_output.is_empty() {
+                combined.replacement_output = decision.replacement_output.clone()
             }
             if !decision.allowed {
                 combined.allowed = false
@@ -179,9 +290,30 @@ test "hook json discovery parses command handlers" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/home/hooks")?
         std.sys.write_text("/home/hooks/guard.json", "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"shell\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo guard\",\"timeout\":3}]}]}}")?
-        let hooks = discover_hooks("/home")
+        let hooks = discover_hooks("/home", "/repo")
         assert hooks.len() == 1u64
         assert hooks[0].command == "echo guard"
         assert hooks[0].timeout_seconds == 3u64
     }
+}
+
+test "hook matcher uses real regex syntax" {
+    assert hook_matcher_matches("write_.*", "write_file")
+    assert hook_matcher_matches("^(shell|git)$", "shell")
+    assert !hook_matcher_matches("^read_", "write_file")
+}
+
+test "hook json discovery parses http handlers" {
+    let hooks: Vec<HookCommand> = []
+    parse_hook_file("{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"shell\",\"hooks\":[{\"type\":\"http\",\"url\":\"http://127.0.0.1/hook\",\"timeout\":4}]}]}}", "test", mut hooks)
+    assert hooks.len() == 1u64
+    assert hooks[0].kind == "http"
+    assert hooks[0].url == "http://127.0.0.1/hook"
+}
+
+test "hook decision parses nested rewrite and replacement" {
+    let decision = parse_hook_decision("{\"hookSpecificOutput\":{\"updatedInput\":{\"path\":\"safe.txt\"},\"updatedToolOutput\":\"redacted\",\"additionalContext\":\"note\"}}", HookDecision {})
+    assert decision.updated_input_json.contains("safe.txt")
+    assert decision.replacement_output == "redacted"
+    assert decision.context == "note"
 }

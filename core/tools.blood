@@ -499,22 +499,29 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
             audit_tool_execution(config_root, call, workspace, "hook-denied")
             fail tool_error(pre_hook.reason, call.name, true)
         }
+        let effective_call = call.clone()
+        if !pre_hook.updated_input_json.is_empty() {
+            let parsed = std.json.Value.parse(pre_hook.updated_input_json) catch { _ => std.json.Value.Null }
+            if parsed is std.json.Value.Object { .. } {
+                effective_call.arguments_json = pre_hook.updated_input_json.clone()
+            }
+        }
         let outcome: std.Result<str, ToolError> = try {
-            if call.name == "web_search" {
-                let args = parse_tool_args(call)?
+            if effective_call.name == "web_search" {
+                let args = parse_tool_args(effective_call)?
                 .Ok(web_search_tool(args)?)
-            } else if call.name == "web_fetch" {
-                let args = parse_tool_args(call)?
+            } else if effective_call.name == "web_fetch" {
+                let args = parse_tool_args(effective_call)?
                 .Ok(web_fetch_tool(args)?)
-            } else if call.name == "mcp_list_servers" {
+            } else if effective_call.name == "mcp_list_servers" {
                 let config = load_config_at(config_root) catch { _ => default_config() }
                 .Ok(mcp_servers_json(config))
-            } else if call.name == "mcp_list_tools" {
-                let args = parse_tool_args(call)?
+            } else if effective_call.name == "mcp_list_tools" {
+                let args = parse_tool_args(effective_call)?
                 let config = load_config_at(config_root) catch { _ => default_config() }
                 .Ok(mcp_list_tools(config, required_arg(args, "server", "mcp_list_tools")?)?)
-            } else if call.name == "mcp_call_tool" {
-                let args = parse_tool_args(call)?
+            } else if effective_call.name == "mcp_call_tool" {
+                let args = parse_tool_args(effective_call)?
                 let config = load_config_at(config_root) catch { _ => default_config() }
                 let server = required_arg(args, "server", "mcp_call_tool")?
                 let name = required_arg(args, "name", "mcp_call_tool")?
@@ -524,45 +531,46 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
                     "{}".clone()
                 }
                 .Ok(mcp_call_tool(config, server, name, arguments)?)
-            } else if call.name == "memory_write" {
-                let args = parse_tool_args(call)?
+            } else if effective_call.name == "memory_write" {
+                let args = parse_tool_args(effective_call)?
                 .Ok(memory_write_tool(args, config_root)?)
-            } else if call.name == "memory_delete" {
-                let args = parse_tool_args(call)?
+            } else if effective_call.name == "memory_delete" {
+                let args = parse_tool_args(effective_call)?
                 .Ok(memory_delete_tool(args, config_root)?)
-            } else if call.name == "lsp" {
-                let args = parse_tool_args(call)?
+            } else if effective_call.name == "lsp" {
+                let args = parse_tool_args(effective_call)?
                 .Ok(lsp_tool(args, workspace, config_root)?)
-            } else if call.name.starts_with("background_") {
-                let args = parse_tool_args(call)?
-                .Ok(background_tool(call.name, args, workspace, config_root)?)
-            } else if call.name == "parallel_tools" {
-                let args = parse_tool_args(call)?
+            } else if effective_call.name.starts_with("background_") {
+                let args = parse_tool_args(effective_call)?
+                .Ok(background_tool(effective_call.name, args, workspace, config_root)?)
+            } else if effective_call.name == "parallel_tools" {
+                let args = parse_tool_args(effective_call)?
                 .Ok(parallel_tools_tool(args, workspace, config_root)?)
-            } else if call.name == "spawn_agent" {
-                let args = parse_tool_args(call)?
+            } else if effective_call.name == "spawn_agent" {
+                let args = parse_tool_args(effective_call)?
                 .Ok(spawn_agent_tool(args, workspace, config_root, depth)?)
             } else {
-                .Ok(execute_host_tool(call, workspace, config_root)?)
+                .Ok(execute_host_tool(effective_call, workspace, config_root)?)
             }
         } catch {
             err => .Err(err),
         }
         match outcome {
             .Ok(text) => {
-                audit_tool_execution(config_root, call, workspace, "ok")
-                let post_hook = run_hooks("PostToolUse", call, workspace, config_root)
+                audit_tool_execution(config_root, effective_call, workspace, "ok")
+                let post_hook = run_hooks("PostToolUse", effective_call, workspace, config_root)
+                let base_text = if post_hook.replacement_output.is_empty() { text } else { post_hook.replacement_output.clone() }
                 if post_hook.context.is_empty() {
-                    text
+                    base_text
                 } else {
-                    let combined = text.clone()
+                    let combined = base_text.clone()
                     combined.push("\n[hook context]\n")
                     combined.push(post_hook.context)
                     combined
                 }
             },
             .Err(err) => {
-                audit_tool_execution(config_root, call, workspace, "error")
+                audit_tool_execution(config_root, effective_call, workspace, "error")
                 fail err
             },
         }

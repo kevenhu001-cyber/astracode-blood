@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -712,6 +712,34 @@ fn mcp_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.St
 
 
 
+
+fn trust_command(args: Vec<str>, remove: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let root = core.config_home()
+    let path = if args.len() > 1u64 && !args[1].starts_with("--") { args[1] } else { "." }
+    let workspace = canonical_workspace(path)
+    if remove {
+        let removed = core.untrust_folder(workspace, root) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: could not update trust store: ${err.message}")
+                return 1u8
+            },
+        }
+        if removed { out_ignore("untrusted: $workspace
+") } else { out_ignore("not trusted: $workspace
+") }
+        return 0u8
+    }
+    core.trust_folder(workspace, root) catch {
+        err => {
+            std.sys.Stdio.eprintln("astracode: could not update trust store: ${err.message}")
+            return 1u8
+        },
+    }
+    out_ignore("trusted: $workspace
+")
+    0u8
+}
+
 fn tasks_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
     let root = core.config_home()
     let text: str = ""
@@ -759,15 +787,15 @@ fn tasks_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
 
 fn completions_command(shell: str) -> u8 needs { std.sys.Stdio } {
     if shell == "bash" {
-        out_ignore("complete -W 'agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models tasks tasks tasks' astracode\n")
+        out_ignore("complete -W 'agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models tasks trust untrust tasks tasks' astracode\n")
         return 0u8
     }
     if shell == "zsh" {
-        out_ignore("#compdef astracode\n_arguments '1:command:(agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models tasks tasks tasks)'\n")
+        out_ignore("#compdef astracode\n_arguments '1:command:(agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models tasks trust untrust tasks tasks)'\n")
         return 0u8
     }
     if shell == "fish" {
-        out_ignore("complete -c astracode -f -a 'agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models tasks tasks tasks'\n")
+        out_ignore("complete -c astracode -f -a 'agent inspect doctor configure mcp plugin memory models sessions usage setup share wrap export trace update version completions worktree disk-usage workspace dashboard providers sync-models tasks trust untrust tasks tasks'\n")
         return 0u8
     }
     std.sys.Stdio.eprintln("astracode: usage: astracode completions bash|zsh|fish")
@@ -826,6 +854,8 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     if command == "providers" { return providers_command(args) }
     if command == "mcp" { return mcp_command(args) }
     if command == "memory" { return memory_command(args) }
+    if command == "trust" { return trust_command(args, false) }
+    if command == "untrust" { return trust_command(args, true) }
     if command == "tasks" { return tasks_command(args) }
     if command == "sync-models" {
         let provider = if args.len() > 1u64 && !args[1].starts_with("--") { args[1] } else { "" }
@@ -843,10 +873,19 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     }
     let model = if arg_value(args, "-m").is_empty() { arg_value(args, "--model") } else { arg_value(args, "-m") }
     let cwd = arg_value(args, "--cwd")
+    let workspace = canonical_workspace(if cwd.is_empty() { "." } else { cwd })
+    if has_flag(args, "--trust") {
+        core.trust_folder(workspace, core.config_home()) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: could not trust workspace: ${err.message}")
+                return 1u8
+            },
+        }
+    }
     run_prompt(
         prompt,
         model,
-        canonical_workspace(if cwd.is_empty() { "." } else { cwd }),
+        workspace,
         has_flag(args, "--always-approve") || has_flag(args, "--yolo") || has_flag(args, "--dangerously-skip-permissions"),
         has_flag(args, "--readonly") || has_flag(args, "--no-write"),
         has_flag(args, "--plan"),
