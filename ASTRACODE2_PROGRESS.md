@@ -418,3 +418,10 @@
 - Refined active workbench details rather than changing the design direction: session rows now use a real 16px leading status slot with running/current/idle dot states, ellipsize long titles, keep an 8px right sidebar inset, and animate hover/press states; the top task title now ellipsizes instead of clipping mid-word.
 - Review panel details now use separated green/red diff counters, a real bordered secondary Collapse all control, and consistent row-level count styling. Catalog rows expose models.dev input/output cost metadata when present.
 - Linux GUI evidence: `evidence/ui/zai-detail2/active-review.png`; workspace tests 54/54 passed and desktop rebuilt successfully.
+
+## 2026-12-27 — Clean empty state and provider key-source visibility
+
+- Removed the oversized empty-state watermark that visually collided with the greeting, reduced the greeting to a quieter 24pt scale, and revalidated the empty composer layout in the real Linux window.
+- Desktop provider creation now infers standard API-key environment variables when no plaintext key is pasted (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`); saving a direct key clears the env reference, while existing keyless providers gain the standard env fallback rather than silently becoming unusable.
+- Provider rows now expose only the key source (`env VAR`, `stored key`, or `no key`) and disabled state, never the secret value. Desktop unit coverage added for provider-kind env inference.
+- Linux GUI evidence: `evidence/ui/zai-detail2/empty-clean.png`, `evidence/ui/zai-detail2/provider-env.png`.

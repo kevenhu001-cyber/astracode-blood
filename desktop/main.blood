@@ -1733,7 +1733,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                         } else {
                             v.text("settings-base-url-label", "API base URL", small_st)
                             v.text_field("settings-base-url", "https://api.openai.com/v1", s.settings_base_url, .{ style: settings_input_style(mut v, s.theme, s.settings_base_url.value.is_empty()) }, |move c| settings_base_url_changed(move c))
-                            v.text("settings-api-key-label", "API key (blank keeps the current key)", small_st)
+                            v.text("settings-api-key-label", "API key (blank uses env var / keeps current)", small_st)
                             v.text_field("settings-api-key", "Paste a provider API key", s.settings_api_key, .{ style: settings_input_style(mut v, s.theme, s.settings_api_key.value.is_empty()) }, |move c| settings_api_key_changed(move c))
                         }
                         v.row("settings-model-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
@@ -1801,7 +1801,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     if s.settings_section == "providers" {
                     section_label(mut v, "settings-provider-manager-label", "PROVIDERS", s.theme)
                     v.col("settings-provider-manager-card", ui.Box { style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 7.0 }) { mut v =>
-                        v.text("provider-manager-note", "Edit, disable, or delete provider accounts independently", small_st)
+                        v.text("provider-manager-note", "Edit providers; blank keys use standard environment variables when available", small_st)
                         if s.provider_manage_ids.len() == 0u64 {
                             v.text("provider-manager-empty", "No providers configured", small_st)
                         } else {
@@ -1814,7 +1814,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             v.text_field("provider-edit-kind", "openai, anthropic, gemini, or openai-compatible", s.provider_edit_kind, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_kind.value.is_empty()) }, |move c| provider_edit_kind_changed(move c))
                             v.text("provider-edit-base-url-label", "API base URL", small_st)
                             v.text_field("provider-edit-base-url", "https://api.openai.com/v1", s.provider_edit_base_url, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_base_url.value.is_empty()) }, |move c| provider_edit_base_url_changed(move c))
-                            v.text("provider-edit-api-key-label", "API key (blank keeps the current key)", small_st)
+                            v.text("provider-edit-api-key-label", "API key (blank uses env var / keeps current)", small_st)
                             v.text_field("provider-edit-api-key", "Paste a provider API key", s.provider_edit_api_key, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key.value.is_empty()) }, |move c| provider_edit_api_key_changed(move c))
                             v.row("provider-manager-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                                 solid_button(mut v, "save-managed-provider", "Save", 74.0, s.theme, .SaveManagedProvider)
@@ -2015,12 +2015,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         let empty_top_space = viewport_h * 0.25 - terminal_extra
                         v.spacer("empty-top-space", .Fixed(1.0), .Fixed(if empty_top_space < 24.0 { 24.0 } else { empty_top_space }))
                         v.stack("welcome-brand", ui.Box { w: .Fill, h: .Fixed(142.0) }) { mut v =>
-                            v.row("welcome-watermark-row", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                                v.decorative()
-                                v.text("welcome-watermark", "A", v.style(ui.Style { color: .Some(t.subtle.with_alpha(0.045)), font: ui.Font.aligned(190.0, FONT_REGULAR, .Center) }))
-                            }
                             v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                                v.text("welcome-title", "Ready when you are.", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, FONT_MEDIUM) }))
+                                v.text("welcome-title", "Ready when you are.", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(24.0, FONT_MEDIUM) }))
                             }
                         }
                         v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(26.0))
@@ -2817,6 +2813,14 @@ fn answer_permission(mut s: DesktopState, perm: PermissionUi, move decision: cor
     let _ = perm.response_sink.try_send(move decision)
 }
 
+fn default_api_key_env_for_kind(kind: str) -> str {
+    if kind == "openai" { "OPENAI_API_KEY".clone() }
+    else if kind == "anthropic" { "ANTHROPIC_API_KEY".clone() }
+    else if kind == "gemini" { "GEMINI_API_KEY".clone() }
+    else if kind == "openai-compatible" { "OPENAI_COMPATIBLE_API_KEY".clone() }
+    else { "".clone() }
+}
+
 fn valid_provider_kind(kind: str) -> bool {
     kind == "openai" || kind == "anthropic" || kind == "gemini" || kind == "openai-compatible"
 }
@@ -2871,7 +2875,14 @@ fn sync_provider_manager(mut s: DesktopState, config: core.AstraConfig) {
     for p in config.providers {
         s.provider_manage_ids.push(p.id.clone())
         let suffix = if p.enabled { "".clone() } else { " · disabled".clone() }
-        s.provider_manage_labels.push("${p.id} · ${p.kind}${suffix}".clone())
+        let key_source = if !p.api_key_env.is_empty() {
+            " · env ${p.api_key_env}"
+        } else if !p.api_key.is_empty() {
+            " · stored key"
+        } else {
+            " · no key"
+        }
+        s.provider_manage_labels.push("${p.id} · ${p.kind}${key_source}${suffix}".clone())
     }
     if s.provider_manage_ids.len() == 0u64 {
         s.provider_manage_index = 0u64
@@ -3418,9 +3429,11 @@ fn on(
                 let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
                 let provider_id = next_provider_id(updated)
                 let stored_base_url = if base_url == core.default_base_url(kind) { "".clone() } else { base_url.clone() }
+                let api_key = s.provider_edit_api_key.value.trim()
                 updated.providers.push(core.ProviderConfig {
                     id: provider_id.clone(), kind: kind.clone(), base_url: stored_base_url,
-                    api_key: s.provider_edit_api_key.value.trim(), enabled: true,
+                    api_key_env: if api_key.is_empty() { default_api_key_env_for_kind(kind) } else { "".clone() },
+                    api_key: api_key.clone(), enabled: true,
                 })
                 let snapshot = updated.clone()
                 if save_and_replace_router(s.config_root, perm, move updated) {
@@ -3449,6 +3462,9 @@ fn on(
                         let api_key = s.provider_edit_api_key.value.trim()
                         if !api_key.is_empty() {
                             updated.providers[pi].api_key = api_key.clone()
+                            updated.providers[pi].api_key_env = ""
+                        } else if updated.providers[pi].api_key.is_empty() && updated.providers[pi].api_key_env.is_empty() {
+                            updated.providers[pi].api_key_env = default_api_key_env_for_kind(kind)
                         }
                         found = true
                     }
@@ -3616,9 +3632,11 @@ fn on(
                             let display_name = s.settings_display_name.value.trim()
                             if !use_existing_provider {
                                 let stored_base_url = if base_url == core.default_base_url(kind) { "".clone() } else { base_url.clone() }
+                                let api_key = s.settings_api_key.value.trim()
                                 updated.providers.push(core.ProviderConfig {
                                     id: provider_id.clone(), kind: kind.clone(), base_url: stored_base_url,
-                                    api_key: s.settings_api_key.value.trim(), enabled: true,
+                                    api_key_env: if api_key.is_empty() { default_api_key_env_for_kind(kind) } else { "".clone() },
+                                    api_key: api_key.clone(), enabled: true,
                                 })
                             }
                             updated.models.push(core.ModelConfig {
@@ -3658,6 +3676,9 @@ fn on(
                                 let api_key = s.settings_api_key.value.trim()
                                 if !api_key.is_empty() {
                                     updated.providers[pi].api_key = api_key.clone()
+                                    updated.providers[pi].api_key_env = ""
+                                } else if updated.providers[pi].api_key.is_empty() && updated.providers[pi].api_key_env.is_empty() {
+                                    updated.providers[pi].api_key_env = default_api_key_env_for_kind(updated.providers[pi].kind)
                                 }
                             }
                         }
@@ -4170,4 +4191,12 @@ test "terminal height clamp bounds interactive resize" {
     assert clamp_terminal_height(80.0) == 140.0
     assert clamp_terminal_height(220.0) == 220.0
     assert clamp_terminal_height(700.0) == 460.0
+}
+
+test "provider kinds infer secure environment variable fallbacks" {
+    assert default_api_key_env_for_kind("openai") == "OPENAI_API_KEY"
+    assert default_api_key_env_for_kind("anthropic") == "ANTHROPIC_API_KEY"
+    assert default_api_key_env_for_kind("gemini") == "GEMINI_API_KEY"
+    assert default_api_key_env_for_kind("openai-compatible") == "OPENAI_COMPATIBLE_API_KEY"
+    assert default_api_key_env_for_kind("other") == ""
 }

@@ -30,7 +30,7 @@
 - [x] done Gemini generateContent/streamGenerateContent 适配器（文本与 functionCall；本地协议集成通过）
 - [x] partial models.dev 目录同步与本地缓存（CLI `sync-models` 已真实下载 api.json、缓存并导入 OpenAI 工具模型；Anthropic/Google 路径已实现但尚未逐 provider 实测）
 - [x] partial 自定义供应商/模型删除、切换 UI/命令（CLI providers/models add/remove/use 与 models.dev 元数据已实现；Desktop 选择器映射真实 model id，Settings 可新增/编辑/删除模型并即时生效，新增模型可选择既有 provider 或新建 provider；provider 也可独立新增、编辑、启用/禁用和删除（删除时级联清理其 model routes）；models.dev OpenAI/Anthropic/Gemini 目录同步已在桌面端实测；图形化缓存目录浏览、筛选、成本/上下文元数据、选择性导入并切换模型已在 Linux GUI 实测）
-- [ ] todo 安全凭据存储（OS keychain 或加密存储）
+- [ ] partial 安全凭据存储（Desktop 新供应商支持标准环境变量回退并显示 key source，避免必须明文落盘；OS keychain/加密存储仍未实现）
 
 ## 工具与工作区
 
