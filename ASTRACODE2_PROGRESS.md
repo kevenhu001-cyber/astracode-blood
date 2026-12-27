@@ -480,3 +480,9 @@
 - `PaneAction.CopyText` now writes to the host clipboard and `PaneAction.RequestPaste` reads it back into `ui.terminal`'s paste path, including upstream safe-paste behavior for pasted content.
 - Linux GUI validation proved both directions: composer text pasted into the terminal executed successfully, and drag-selected terminal output copied with Ctrl+Shift+C pasted back into the composer. Evidence: `evidence/ui/terminal-clipboard/`; desktop targeted tests pass 10/10.
 - Honest remaining terminal gaps: multiple tabs and ZCode-style per-workspace hidden-session retention are still missing; link opening, bell/title/cwd side effects and richer OSC actions are still ignored.
+
+## 2026-12-27 — ZCode-style draft prompt details
+
+- Reworked the empty draft composition area closer to ZCode's measured structure: the greeting is now a compact 30px role instead of a large fixed brand block, and the composer group sits in a tighter operational arrangement.
+- Added real suggested-prompt chips below the empty composer using ZCode's h-32 / rounded-lg / 16px-gap visual contract. They are functional rather than decorative: clicking one inserts the corresponding repository prompt and restores composer focus/caret.
+- Linux GUI validation covered the empty state and real prompt insertion (`evidence/ui/draft-suggestions/`).

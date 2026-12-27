@@ -1372,6 +1372,36 @@ fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
     v.on_click(.ToggleModelMenu)
 }
 
+fn suggested_prompt_chip(mut v: ui.View<Msg>, key: str, icon: u64, label: str, prompt: str, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let text_color = t.text.with_alpha(if s.theme is .Dark { 0.72 } else { 0.76 })
+    let st = v.style(ui.Style {
+        radius: 8.0
+        border_w: 1.0
+        border: .Some(hero_separator(s.theme))
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        pad: ui.Insets.xy(12.0, 5.0)
+        transition: .Curve(ui.motion.SNAP.enter)
+        fade_enter: true
+        enter_dy: 4.0
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 6.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 14.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(text_color), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+    }
+    v.on_click(.PromptPreset { text: prompt.clone() })
+}
+
+fn suggested_prompts_row(mut v: ui.View<Msg>, s: DesktopState) {
+    v.row("draft-suggested-prompts", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
+        suggested_prompt_chip(mut v, "draft-prompt-explain", ICON_SEARCH, "Explain this repo", "Explain this repository's structure and key modules.", s)
+        suggested_prompt_chip(mut v, "draft-prompt-bug", ICON_FILE_CODE, "Find a bug", "Inspect this repository for a concrete bug and propose a minimal fix.", s)
+        suggested_prompt_chip(mut v, "draft-prompt-feature", ICON_COMPOSE, "Add a feature", "Implement a small useful feature in this repository and validate it.", s)
+    }
+}
+
 fn prompt_menu_item(mut v: ui.View<Msg>, key: str, title: str, prompt: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child(key)
@@ -2388,13 +2418,13 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         let terminal_extra = if empty_terminal_h > 220.0 { empty_terminal_h - 220.0 } else { 0.0 }
                         let empty_top_space = viewport_h * 0.25 - terminal_extra
                         v.spacer("empty-top-space", .Fixed(1.0), .Fixed(if empty_top_space < 24.0 { 24.0 } else { empty_top_space }))
-                        v.stack("welcome-brand", ui.Box { w: .Fill, h: .Fixed(142.0) }) { mut v =>
-                            v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                                v.text("welcome-title", "Ready when you are.", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(24.0, FONT_MEDIUM) }))
-                            }
+                        v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
+                            v.text("welcome-title", "Ready when you are.", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(30.0, FONT_MEDIUM) }))
                         }
-                        v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(26.0))
+                        v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(34.0))
                         composer_with_menus(mut v, s, empty_composer_w)
+                        v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
+                        suggested_prompts_row(mut v, s)
                         let empty_perm_h = v.spring("empty-permission-height", if s.pending_permissions.len() > 0u64 { 136.0 } else { 0.0 }, ui.motion.SETTLE)
                         if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                             v.spacer("empty-composer-permission-space", .Fixed(1.0), .Fixed(12.0))
@@ -3625,6 +3655,9 @@ fn on(
         .PromptPreset { text } => {
             s.composer.set(text)
             s.prompt_open = false
+            if s.messages.len() == 0u64 {
+                cmds.focus(ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt"))
+            }
         }
         .TogglePromptMenu => {
             s.prompt_open = !s.prompt_open
