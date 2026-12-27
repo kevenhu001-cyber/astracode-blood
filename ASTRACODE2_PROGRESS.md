@@ -425,3 +425,9 @@
 - Desktop provider creation now infers standard API-key environment variables when no plaintext key is pasted (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`); saving a direct key clears the env reference, while existing keyless providers gain the standard env fallback rather than silently becoming unusable.
 - Provider rows now expose only the key source (`env VAR`, `stored key`, or `no key`) and disabled state, never the secret value. Desktop unit coverage added for provider-kind env inference.
 - Linux GUI evidence: `evidence/ui/zai-detail2/empty-clean.png`, `evidence/ui/zai-detail2/provider-env.png`.
+
+## 2026-12-27 — Provider environment-variable migration path
+
+- Provider settings now expose a real API-key environment-variable field. Entering an env var and leaving the direct-key field blank clears the stored plaintext key and moves that provider to env-based resolution; pasting a direct key remains an explicit alternative and clears the env reference for that save.
+- Linux GUI validation selected `anthropic-mock`, entered `ANTHROPIC_API_KEY`, saved, and confirmed the durable config changed from `api_key='mock-key', api_key_env=''` to `api_key='', api_key_env='ANTHROPIC_API_KEY'` (`evidence/security/provider-env-migration.txt`). The visual fixture was restored after validation.
+- Provider settings panel height was adjusted for the added control and re-screenshotted (`evidence/ui/zai-detail2/provider-envfield.png`).

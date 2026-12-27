@@ -50,6 +50,7 @@ struct DesktopState {
     provider_edit_kind: ui.TextField = ui.TextField {}
     provider_edit_base_url: ui.TextField = ui.TextField {}
     provider_edit_api_key: ui.TextField = ui.TextField {}
+    provider_edit_api_key_env: ui.TextField = ui.TextField {}
     provider_edit_enabled: bool = true
     provider_status: str = ""
     adding_provider: bool = false
@@ -119,6 +120,7 @@ enum Msg {
     ProviderEditKind { change: ui.FieldChange }
     ProviderEditBaseUrl { change: ui.FieldChange }
     ProviderEditApiKey { change: ui.FieldChange }
+    ProviderEditApiKeyEnv { change: ui.FieldChange }
     SaveManagedProvider
     ToggleAddProvider
     ToggleManagedProviderEnabled
@@ -294,6 +296,10 @@ fn provider_edit_base_url_changed(move change: ui.FieldChange) -> Msg {
 
 fn provider_edit_api_key_changed(move change: ui.FieldChange) -> Msg {
     .ProviderEditApiKey { change: move change }
+}
+
+fn provider_edit_api_key_env_changed(move change: ui.FieldChange) -> Msg {
+    .ProviderEditApiKeyEnv { change: move change }
 }
 
 fn pick_model(index: u64) -> Msg {
@@ -1664,7 +1670,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                 let desired_panel_h = if s.settings_section == "model" {
                     if s.adding_model || s.catalog_browser_open { 620.0 } else { 532.0 }
                 } else if s.settings_section == "providers" {
-                    if s.adding_provider { 590.0 } else { 500.0 }
+                    if s.adding_provider { 648.0 } else { 552.0 }
                 } else {
                     228.0
                 }
@@ -1814,7 +1820,9 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             v.text_field("provider-edit-kind", "openai, anthropic, gemini, or openai-compatible", s.provider_edit_kind, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_kind.value.is_empty()) }, |move c| provider_edit_kind_changed(move c))
                             v.text("provider-edit-base-url-label", "API base URL", small_st)
                             v.text_field("provider-edit-base-url", "https://api.openai.com/v1", s.provider_edit_base_url, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_base_url.value.is_empty()) }, |move c| provider_edit_base_url_changed(move c))
-                            v.text("provider-edit-api-key-label", "API key (blank uses env var / keeps current)", small_st)
+                            v.text("provider-edit-api-key-env-label", "API key environment variable", small_st)
+                            v.text_field("provider-edit-api-key-env", "OPENAI_API_KEY", s.provider_edit_api_key_env, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key_env.value.is_empty()) }, |move c| provider_edit_api_key_env_changed(move c))
+                            v.text("provider-edit-api-key-label", "API key (blank keeps current; env var overrides stored key)", small_st)
                             v.text_field("provider-edit-api-key", "Paste a provider API key", s.provider_edit_api_key, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key.value.is_empty()) }, |move c| provider_edit_api_key_changed(move c))
                             v.row("provider-manager-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                                 solid_button(mut v, "save-managed-provider", "Save", 74.0, s.theme, .SaveManagedProvider)
@@ -2904,6 +2912,7 @@ fn populate_managed_provider_settings(mut s: DesktopState, config: core.AstraCon
     s.provider_edit_kind.set("")
     s.provider_edit_base_url.set("")
     s.provider_edit_api_key.set("")
+    s.provider_edit_api_key_env.set("")
     s.provider_edit_enabled = true
     s.provider_status = ""
     s.adding_provider = false
@@ -2914,6 +2923,7 @@ fn populate_managed_provider_settings(mut s: DesktopState, config: core.AstraCon
         if p.id == selected_id {
             s.provider_edit_kind.set(p.kind.clone())
             s.provider_edit_base_url.set(core.provider_base_url(p))
+            s.provider_edit_api_key_env.set(p.api_key_env.clone())
             s.provider_edit_enabled = p.enabled
         }
     }
@@ -3036,6 +3046,7 @@ fn on(
         .ProviderEditKind { change } => { let _ = s.provider_edit_kind.apply_change(change) }
         .ProviderEditBaseUrl { change } => { let _ = s.provider_edit_base_url.apply_change(change) }
         .ProviderEditApiKey { change } => { let _ = s.provider_edit_api_key.apply_change(change) }
+        .ProviderEditApiKeyEnv { change } => { let _ = s.provider_edit_api_key_env.apply_change(change) }
         .CatalogSearch { change } => { let _ = s.catalog_search.apply_change(change) }
         .ToggleTerminal => {
             s.terminal_visible = !s.terminal_visible
@@ -3419,6 +3430,7 @@ fn on(
             let provider_id = selected_managed_provider_id(s)
             let kind = s.provider_edit_kind.value.trim()
             let base_url = s.provider_edit_base_url.value.trim()
+            let api_key_env_input = s.provider_edit_api_key_env.value.trim()
             if provider_id.is_empty() {
                 s.provider_status = "Select a provider first".clone()
             } else if !valid_provider_kind(kind) {
@@ -3430,9 +3442,14 @@ fn on(
                 let provider_id = next_provider_id(updated)
                 let stored_base_url = if base_url == core.default_base_url(kind) { "".clone() } else { base_url.clone() }
                 let api_key = s.provider_edit_api_key.value.trim()
+                let api_key_env = if api_key.is_empty() {
+                    if api_key_env_input.is_empty() { default_api_key_env_for_kind(kind) } else { api_key_env_input.clone() }
+                } else {
+                    "".clone()
+                }
                 updated.providers.push(core.ProviderConfig {
                     id: provider_id.clone(), kind: kind.clone(), base_url: stored_base_url,
-                    api_key_env: if api_key.is_empty() { default_api_key_env_for_kind(kind) } else { "".clone() },
+                    api_key_env: api_key_env.clone(),
                     api_key: api_key.clone(), enabled: true,
                 })
                 let snapshot = updated.clone()
@@ -3463,7 +3480,10 @@ fn on(
                         if !api_key.is_empty() {
                             updated.providers[pi].api_key = api_key.clone()
                             updated.providers[pi].api_key_env = ""
-                        } else if updated.providers[pi].api_key.is_empty() && updated.providers[pi].api_key_env.is_empty() {
+                        } else if !api_key_env_input.is_empty() {
+                            updated.providers[pi].api_key = ""
+                            updated.providers[pi].api_key_env = api_key_env_input.clone()
+                        } else if updated.providers[pi].api_key.is_empty() {
                             updated.providers[pi].api_key_env = default_api_key_env_for_kind(kind)
                         }
                         found = true
@@ -3492,6 +3512,7 @@ fn on(
                 s.provider_edit_kind.set("openai")
                 s.provider_edit_base_url.set(core.default_base_url("openai"))
                 s.provider_edit_api_key.set("")
+                s.provider_edit_api_key_env.set("")
                 s.provider_edit_enabled = true
             } else {
                 let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
