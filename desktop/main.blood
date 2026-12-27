@@ -85,6 +85,9 @@ struct DesktopState {
     session_cache: Vec<core.Session> = []
     session_seq: u64 = 0
     latest_diff: str = ""
+    staged_diff: str = ""
+    review_group: str = "unstaged"
+    confirm_revert_all: bool = false
     input_cost_per_million: f64 = 0.0
     output_cost_per_million: f64 = 0.0
     context_window: u64 = 0
@@ -197,6 +200,10 @@ enum Msg {
     ToggleReviewCollapse
     ToggleReviewFile { path: str }
     ToggleReview
+    CycleReviewGroup
+    StageAllReview
+    UnstageAllReview
+    RevertAllReview
     ToggleTerminal
     NewTerminalTab
     ActivateTerminalTab { id: u64 }
@@ -457,10 +464,10 @@ fn append_git_diff_piece(mut text: str, piece: str) {
     text.push(piece)
 }
 
-fn workspace_git_snapshot(workspace: str) -> (bool, bool, str) needs { std.sys.Process } {
+fn workspace_git_snapshot(workspace: str) -> (bool, bool, str, str) needs { std.sys.Process } {
     let probe_args: Vec<str> = ["rev-parse", "--is-inside-work-tree"]
     let probe = run_workspace_git(workspace, probe_args)
-    if probe.0 != 0i64 || probe.1.trim() != "true" { return (false, false, "") }
+    if probe.0 != 0i64 || probe.1.trim() != "true" { return (false, false, "", "") }
 
     let status_args: Vec<str> = ["status", "--porcelain"]
     let status = run_workspace_git(workspace, status_args)
@@ -470,6 +477,10 @@ fn workspace_git_snapshot(workspace: str) -> (bool, bool, str) needs { std.sys.P
     let unstaged_args: Vec<str> = ["diff", "--no-ext-diff", "--unified=3", "--"]
     let unstaged = run_workspace_git(workspace, unstaged_args)
     if unstaged.0 == 0i64 { append_git_diff_piece(mut combined, unstaged.1) }
+
+    let staged_args: Vec<str> = ["diff", "--cached", "--no-ext-diff", "--unified=3", "--"]
+    let staged = run_workspace_git(workspace, staged_args)
+    let staged_diff = if staged.0 == 0i64 { staged.1.clone() } else { "".clone() }
 
     let untracked_args: Vec<str> = ["ls-files", "--others", "--exclude-standard"]
     let untracked = run_workspace_git(workspace, untracked_args)
@@ -489,21 +500,43 @@ fn workspace_git_snapshot(workspace: str) -> (bool, bool, str) needs { std.sys.P
         }
     }
 
-    (true, dirty, truncate_diff_lines(combined, 600u64))
+    (true, dirty, truncate_diff_lines(combined, 600u64), truncate_diff_lines(staged_diff, 600u64))
+}
+
+fn review_group_has_diff(s: DesktopState, group: str) -> bool {
+    if group == "staged" { !s.staged_diff.is_empty() } else { !s.latest_diff.is_empty() }
+}
+
+fn active_review_diff(s: DesktopState) -> str {
+    if s.review_group == "staged" { s.staged_diff.clone() } else { s.latest_diff.clone() }
+}
+
+fn any_review_diff(s: DesktopState) -> bool {
+    !s.latest_diff.is_empty() || !s.staged_diff.is_empty()
+}
+
+fn normalize_review_group(mut s: DesktopState) {
+    if s.review_group == "staged" && s.staged_diff.is_empty() && !s.latest_diff.is_empty() {
+        s.review_group = "unstaged"
+    } else if s.review_group != "staged" && s.latest_diff.is_empty() && !s.staged_diff.is_empty() {
+        s.review_group = "staged"
+    }
 }
 
 fn refresh_workspace_review(mut s: DesktopState) needs { std.sys.Fs, std.sys.Process } {
     s.workspace_branch = workspace_git_branch(s.workspace)
     let snapshot = workspace_git_snapshot(s.workspace)
     if snapshot.0 {
-        if !snapshot.1 {
-            s.latest_diff = ""
-            s.review_visible = false
-        } else if !snapshot.2.is_empty() {
-            s.latest_diff = snapshot.2.clone()
-            s.review_visible = true
-        }
+        s.latest_diff = snapshot.2.clone()
+        s.staged_diff = snapshot.3.clone()
+        s.review_visible = snapshot.1 && (!snapshot.2.is_empty() || !snapshot.3.is_empty())
+        normalize_review_group(mut s)
+    } else {
+        s.latest_diff = ""
+        s.staged_diff = ""
+        s.review_visible = false
     }
+    s.confirm_revert_all = false
 }
 
 fn split_diff_file_chunks(diff: str) -> Vec<str> {
@@ -714,6 +747,22 @@ fn strip_terminal_control(text: str) -> str {
         i += 1u64
     }
     out.into_str_lossy()
+}
+
+
+test "review group falls back to the nonempty diff group" {
+    let s = DesktopState {}
+    s.latest_diff = ""
+    s.staged_diff = "diff --git a/a b/a"
+    s.review_group = "unstaged"
+    normalize_review_group(mut s)
+    assert s.review_group == "staged"
+    s.latest_diff = "diff --git a/a b/a"
+    normalize_review_group(mut s)
+    assert s.review_group == "staged"
+    s.staged_diff = ""
+    normalize_review_group(mut s)
+    assert s.review_group == "unstaged"
 }
 
 test "workspace containment accepts descendants and rejects siblings" {
@@ -3504,6 +3553,23 @@ fn clamp_content_width(width: f32) -> f32 {
     if width < 360.0 { 360.0 } else if width > 744.0 { 744.0 } else { width }
 }
 
+
+fn review_actions_overlay(mut v: ui.View<Msg>, s: DesktopState) {
+    let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("review-actions-position", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(0.0, 10.0), style: overlay_st }) { mut v =>
+        v.row("review-actions-center", ui.Box { w: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.row("review-actions-pill", ui.Box { h: .Fixed(34.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0, 3.0), style: v.style(ui.Style { bg: .Some(composer_surface_fill(s.theme)), radius: 999.0, border_w: 0.0, border: .Some(ui.Color.clear()), shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 } }) }) { mut v =>
+                danger_button(mut v, "revert-all-review", if s.confirm_revert_all { "Confirm revert" } else { "Revert all" }, s.confirm_revert_all, s.theme, .RevertAllReview)
+                if s.review_group == "staged" {
+                    secondary_button(mut v, "unstage-all-review", "Unstage all", false, s.theme, .UnstageAllReview)
+                } else {
+                    secondary_button(mut v, "stage-all-review", "Stage all", false, s.theme, .StageAllReview)
+                }
+            }
+        }
+    }
+}
+
 fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_index: u64) {
     let t = chrome_theme(s.theme)
     let path = diff_file_path(chunk)
@@ -3592,7 +3658,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let viewport_w = v.width()
     let viewport_h = v.height()
     let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 264.0 } else { 0.0 }, ui.motion.SETTLE)
-    let show_review = !s.latest_diff.is_empty() && s.review_visible
+    let show_review = any_review_diff(s) && s.review_visible
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.36
     let review_panel_w = if review_auto_w < 320.0 { 320.0 } else if review_auto_w > 460.0 { 460.0 } else { review_auto_w }
@@ -3710,7 +3776,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     }
                     v.text("top-task-title", session_display_title(s), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_SEMIBOLD), pad: ui.Insets.xy(4.0, 6.0), text_trim: .Cap }))
                     v.spacer("top-fill", .Fill, .Fill)
-                    if !s.latest_diff.is_empty() {
+                    if any_review_diff(s) {
                         toolbar_button(mut v, "toggle-review-panel", "Review", s.review_visible, s.theme, .ToggleReview)
                     }
                     if s.running {
@@ -3791,7 +3857,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
 
         if review_w > 1.0 {
-            if s.latest_diff.is_empty() {
+            let active_diff = active_review_diff(s)
+            if active_diff.is_empty() {
                 v.col("workspace-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
                     v.col("workspace-empty-panel", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
                         v.text("workspace-empty-label", "Nothing here yet", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
@@ -3800,12 +3867,17 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             } else {
             v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
             v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
-                let stats = diff_stats(s.latest_diff)
-                let file_chunks = split_diff_file_chunks(s.latest_diff)
+                let stats = diff_stats(active_diff)
+                let file_chunks = split_diff_file_chunks(active_diff)
                 let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
                 let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
                 v.row("review-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-                    v.text("review-title", "Unstaged ${file_chunks.len()}", title_st)
+                    let group_label = if s.review_group == "staged" { "Staged" } else { "Unstaged" }
+                    v.row("review-group-trigger", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter) }) }) { mut v =>
+                        v.text("review-title", "${group_label} ${file_chunks.len()}", title_st)
+                        app_icon(mut v, "review-group-chevron", s, ICON_CHEVRON_DOWN, 12.0)
+                    }
+                    v.on_click(.CycleReviewGroup)
                     v.spacer("review-fill", .Fill, .Fill)
                     let stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
                     v.text("review-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: stat_st }))
@@ -3813,10 +3885,13 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     ghost_icon_button(mut v, "close-review", ICON_CLOSE, false, s, .ToggleReview)
                 }
                 v.col("review-change-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
-                    v.scroll("diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-                        for file_index in 0..file_chunks.len() {
-                            review_file_section(mut v, s, file_chunks[file_index], file_index)
+                    v.stack("review-body-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.scroll("diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                            for file_index in 0..file_chunks.len() {
+                                review_file_section(mut v, s, file_chunks[file_index], file_index)
+                            }
                         }
+                        review_actions_overlay(mut v, s)
                     }
                 }
             }
@@ -5718,6 +5793,7 @@ fn on(
                     s.total_output_tokens = loaded.total_usage.output_tokens
                     s.total_cost_usd = loaded.total_usage.cost_usd
                     s.latest_diff = ""
+                    s.staged_diff = ""
                     s.review_visible = false
                     append_history_view(mut s, loaded.messages.clone())
                     s.review_collapsed = false
@@ -5827,6 +5903,7 @@ fn on(
                         s.total_cost_usd = 0.0
                         s.stream_open = false
                         s.latest_diff = ""
+                        s.staged_diff = ""
                         s.review_visible = false
                         s.review_collapsed = false
                         refresh_workspace_review(mut s)
@@ -6331,6 +6408,7 @@ fn on(
                     s.total_cost_usd = 0.0
                     s.composer.set("")
                     s.latest_diff = ""
+                    s.staged_diff = ""
                     s.review_visible = false
                     s.stream_open = false
                     s.session_seq += 1u64
@@ -6375,6 +6453,47 @@ fn on(
         .ToggleReviewCollapse => { s.review_collapsed = !s.review_collapsed }
         .ToggleReviewFile { path } => { toggle_review_file_collapse(mut s, path.clone()) }
         .ToggleReview => { s.review_visible = !s.review_visible }
+        .CycleReviewGroup => {
+            s.review_group = if s.review_group == "staged" { "unstaged".clone() } else { "staged".clone() }
+            normalize_review_group(mut s)
+            s.confirm_revert_all = false
+        }
+        .StageAllReview => {
+            let args: Vec<str> = ["add", "-A"]
+            let result = run_workspace_git(s.workspace, args)
+            if result.0 == 0i64 {
+                refresh_workspace_review(mut s)
+            } else {
+                s.messages.push("Astracode error: git add failed: ${result.2}".clone())
+            }
+        }
+        .UnstageAllReview => {
+            let args: Vec<str> = ["reset", "-q", "--", "."]
+            let result = run_workspace_git(s.workspace, args)
+            if result.0 == 0i64 {
+                refresh_workspace_review(mut s)
+            } else {
+                s.messages.push("Astracode error: git unstage failed: ${result.2}".clone())
+            }
+        }
+        .RevertAllReview => {
+            if !s.confirm_revert_all {
+                s.confirm_revert_all = true
+            } else {
+                let reset_args: Vec<str> = ["reset", "-q", "--", "."]
+                let reset = run_workspace_git(s.workspace, reset_args)
+                let restore_args: Vec<str> = ["restore", "--worktree", "--", "."]
+                let restore = run_workspace_git(s.workspace, restore_args)
+                let clean_args: Vec<str> = ["clean", "-fd"]
+                let clean = run_workspace_git(s.workspace, clean_args)
+                if reset.0 == 0i64 && restore.0 == 0i64 && clean.0 == 0i64 {
+                    refresh_workspace_review(mut s)
+                } else {
+                    s.messages.push("Astracode error: git revert failed: ${reset.2} ${restore.2} ${clean.2}".clone())
+                    refresh_workspace_review(mut s)
+                }
+            }
+        }
         .WorkspaceFilesChanged { paths, count, overflow } => {
             if count > 0u64 || overflow {
                 let relevant = overflow
@@ -6418,6 +6537,8 @@ fn on(
             s.total_cost_usd = 0.0
             s.stream_open = false
             s.latest_diff = ""
+            s.staged_diff = ""
+            s.review_group = "unstaged"
             s.review_collapsed = false
             s.show_steps = false
             s.prompt_open = false

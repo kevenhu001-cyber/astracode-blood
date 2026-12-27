@@ -1,11 +1,18 @@
 # Astracode 2.0 持续开发进度
 
+## 2026-12-28 — Codex Review groups and git actions
+
+- Split the live workspace snapshot into independent unstaged and staged diff groups. Review now auto-selects the nonempty group, can be toggled between `Unstaged` and `Staged`, and no longer combines unrelated staged/untracked output under the wrong label.
+- Added real floating Codex-style Review actions: `Stage all` executes `git add -A`, `Unstage all` executes `git reset -q -- .`, and destructive `Revert all` requires a second `Confirm revert` click before reset/restore/clean. Actions refresh through the live watcher and keep the correct group visible.
+- Linux GUI validation covered unstaged→staged→unstaged transitions, mixed `MM` staged/unstaged grouping, and confirmed destructive revert to a clean worktree. Evidence: `evidence/review-groups-actions/`.
+- Boundary: `Revert all` intentionally reverts the whole workspace rather than only the selected group; the selector is click-to-toggle rather than a full dropdown, and per-file/hunk actions remain unimplemented.
+
 ## 2026-12-28 — Live filesystem watching for workspace Review
 
 - Integrated Blood `pkg/watch` into the desktop shell with a dedicated watcher worker, bounded request channel, gitignore-aware recursive Linux inotify backend, overflow rescan, workspace reattach on project switching, and clean shutdown.
 - Fixed asynchronous desktop repaint semantics: terminal/catalog/permission/watch channel updates are drained after each UI poll and invalidate the scene only when messages were consumed, so idle background changes repaint without waiting for user input or an active agent timer.
 - Linux GUI validation externally deleted an untracked file and then edited a tracked file while the app was idle; Review first changed to the empty workspace state and then live-updated to the new `hello.txt` diff. Evidence: `evidence/file-watch-live/`; desktop tests pass 27/27.
-- Boundary: watcher errors are non-modal Astracode messages, staged changes still have no separate Review group, newline-containing paths remain unsupported, untracked expansion is capped at 12 files, and Stage/Revert actions are not implemented.
+- Boundary: watcher errors are non-modal Astracode messages, staged changes still have no separate Review group, newline-containing paths remain unsupported, untracked expansion is capped at 12 files, and per-file/hunk actions are not implemented.
 
 ## 2026-12-27
 
@@ -668,4 +675,4 @@
 - Replaced the Review pane's dependency on recorded tool diffs with a real git worktree snapshot loaded at startup, after agent completion/failure, and across workspace/session transitions. The snapshot covers tracked unstaged modifications and synthesizes unified diffs for untracked files.
 - Reworked Review rendering into independent multi-file sections with per-file add/delete counts, middle-truncated paths, collapse/expand interaction, hidden git metadata, and preserved line-number gutters/highlighting.
 - Linux GUI validation used one tracked modification plus one untracked file and confirmed correct startup rendering and per-file collapse. Evidence: `evidence/review-live-worktree/`; desktop tests pass 26/26.
-- Boundary: Review now live-updates through filesystem watching; staged diffs are not yet shown as a separate Review group, untracked expansion is capped at 12 files, and no Stage/Revert actions are implemented yet.
+- Boundary: Review now live-updates through filesystem watching; staged diffs are not yet shown as a separate Review group, untracked expansion is capped at 12 files; Stage/Unstage/Revert-all actions exist, but per-file and hunk actions are not implemented yet.
