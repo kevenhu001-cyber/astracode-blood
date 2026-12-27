@@ -72,7 +72,8 @@
 
 来源：`xai-grok-pager/src/app/cli.rs` 与用户指南。目标是逐项映射或明确替代。
 
-- [ ] partial `agent`, `inspect`, `doctor`, `leader`, `configure`, `mcp`, `plugin`, `memory`, `models`, `sessions`, `usage`, `setup`, `share`, `wrap`, `export`, `trace`, `update`, `version`, `completions`, `worktree`, `disk-usage`, `workspace`, `dashboard`（已迁移 inspect/doctor/configure/models/sessions/usage/export/version 的核心形态；其余待实现；`mcp` 已有 list/add/add-stdio/remove）
+- [ ] partial `agent`, `inspect`, `doctor`, `leader`, `configure`, `mcp`, `plugin`, `memory`, `models`, `sessions`, `usage`, `setup`, `share`, `wrap`, `export`, `trace`, `update`, `version`, `completions`, `worktree`, `disk-usage`, `workspace`, `dashboard`（已迁移 inspect/doctor/configure/models/sessions/usage/export/version 的核心形态；其余待实现；`mcp` 已有 list/add/add-stdio/remove；`memory` 已有 list/add/search/remove 与 agent 工具）
+- [x] partial memory 系统（持久 JSONL 用户记忆、CLI list/add/search/remove、agent memory_write/search/list/delete 已验证；向量检索、自动注入、`/remember`/`/dream`/`/flush` 与内存整理工作流待实现）
 - [ ] todo slash commands：`/new` `/resume` `/dashboard` `/compact` `/context` `/session-info` `/fork` `/rewind` `/edit-prompt` `/copy` `/export` `/quit` `/home` `/delete` `/rename` `/model` `/effort` `/always-approve` `/auto` `/multiline` `/history` `/compact-mode` `/vim-mode` `/minimal` `/fullscreen` `/plan` `/view-plan` `/memory` `/flush` `/dream` `/remember` `/hooks` `/plugins` `/marketplace` `/skills` `/imagine` `/imagine-video` `/loop` `/goal` `/deep-research` `/workflow` `/workflows` `/theme` `/feedback` `/btw` `/mcps` `/doctor` `/release-notes` `/docs` `/tutorial` `/import-claude`
 
 ## 测试、发行与证据

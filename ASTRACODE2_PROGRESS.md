@@ -184,3 +184,5 @@
 
 - LSP 第一阶段完成：实现 Content-Length framed stdio LSP 客户端、`.astra/lsp.json` 项目/用户配置子集、server-to-client request 应答、异步索引重试、hover/definition/references/document_symbols。真实 rust-analyzer 验证：hover 返回 `fn add` 文档，document_symbols 返回 `add`/`main`；definition 协议联通但返回空数组，已如实记录待查。证据在 `evidence/lsp/`，core 35/35。
 - 跨平台安装包 CI 首次全绿：Windows MSI、Linux DEB、macOS DMG 均完成构建并在对应 runner 上执行安装/解包验证；校验文件路径和 LF 格式已修复。
+
+- Memory 第一阶段完成：持久 `memory.jsonl`、CLI `memory list/add/search/remove`、agent `memory_write/search/list/delete`，CLI 与真实 agent 工具流均已验证；证据在 `evidence/memory/`；core 36/36。向量检索、自动注入和 dream/remember 工作流未完成。

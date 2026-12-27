@@ -606,6 +606,67 @@ fn sessions_command(workspace: str, args: Vec<str>) -> u8 needs { std.sys.Env, s
 }
 
 
+
+fn memory_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let root = core.config_home()
+    if args.len() == 1u64 || args[1] == "list" {
+        for entry in core.load_memory_at(root) {
+            out_ignore("${entry.id}\t${entry.text}\n")
+        }
+        return 0u8
+    }
+    if args[1] == "add" && args.len() > 2u64 {
+        let text = "".clone()
+        let tags: Vec<str> = []
+        let in_tags = false
+        for i in 2u64..args.len() {
+            if args[i] == "--tags" {
+                in_tags = true
+                continue
+            }
+            if in_tags {
+                for tag in args[i].split(",") {
+                    if !tag.trim().is_empty() { tags.push(tag.trim().clone()) }
+                }
+            } else {
+                if !text.is_empty() { text.push(" ") }
+                text.push(args[i])
+            }
+        }
+        let entry = core.add_memory_at(root, text, tags) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: could not write memory: ${err.message}")
+                return 1u8
+            },
+        }
+        out_ignore("saved memory: ${entry.id}\n")
+        return 0u8
+    }
+    if args[1] == "search" && args.len() > 2u64 {
+        let query = args[2]
+        for entry in core.search_memory_entries(core.load_memory_at(root), query, 50u64) {
+            out_ignore("${entry.id}\t${entry.text}\n")
+        }
+        return 0u8
+    }
+    if args[1] == "remove" && args.len() > 2u64 {
+        let removed = core.remove_memory_at(root, args[2]) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: could not remove memory: ${err.message}")
+                return 1u8
+            },
+        }
+        if !removed {
+            std.sys.Stdio.eprintln("astracode: memory not found: ${args[2]}")
+            return 1u8
+        }
+        out_ignore("removed memory: ${args[2]}\n")
+        return 0u8
+    }
+    std.sys.Stdio.eprintln("astracode: usage: memory list | memory add TEXT [--tags a,b] | memory search QUERY | memory remove ID")
+    2u8
+}
+
 fn mcp_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let root = core.config_home()
     let config = core.load_config_at(root) catch { _ => core.default_config() }
@@ -716,6 +777,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     }
     if command == "providers" { return providers_command(args) }
     if command == "mcp" { return mcp_command(args) }
+    if command == "memory" { return memory_command(args) }
     if command == "sync-models" {
         let provider = if args.len() > 1u64 && !args[1].starts_with("--") { args[1] } else { "" }
         return sync_models_command(provider)

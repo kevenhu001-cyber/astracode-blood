@@ -1,0 +1,160 @@
+namespace core
+
+@derive(std.Json)
+pub struct MemoryEntry {
+    pub id: str = "",
+    pub created_ns: u64 = 0,
+    pub text: str = "",
+    pub tags: Vec<str> = [],
+}
+
+pub fn memory_file_at(root: str) -> str {
+    std.path.join(root, "memory.jsonl")
+}
+
+pub fn load_memory_at(root: str) -> Vec<MemoryEntry> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(memory_file_at(root)) catch {
+        std.sys.IoError { .. } => return [],
+        std.Malformed { .. } => return [],
+    }
+    let out: Vec<MemoryEntry> = []
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        let entry = std.json.decode<MemoryEntry>(line) catch {
+            _ => continue,
+        }
+        out.push(entry)
+    }
+    out
+}
+
+fn save_memory_entries_at(root: str, entries: Vec<MemoryEntry>) needs { std.sys.Fs } fails { StoreError } {
+    std.sys.Fs.make_dir_all(root) catch {
+        e => fail StoreError { message: "could not create memory directory: $e", path: root.clone() },
+    }
+    let text = "".clone()
+    for entry in entries {
+        text.push(std.json.encode(entry))
+        text.push("\n")
+    }
+    std.sys.write_text(memory_file_at(root), text) catch {
+        e => fail StoreError { message: "could not write memory: $e", path: memory_file_at(root) },
+    }
+}
+
+pub fn add_memory_at(root: str, text: str, tags: Vec<str>) -> MemoryEntry needs { std.sys.Fs, std.sys.Clock } fails { StoreError } {
+    if text.trim().is_empty() { fail StoreError { message: "memory text must not be empty" } }
+    let entries = load_memory_at(root)
+    let now = std.sys.Clock.wall().ns.to_u64()
+    let entry = MemoryEntry { id: "mem-${now}-${entries.len()}", created_ns: now, text: text.clone(), tags: tags.clone() }
+    entries.push(entry.clone())
+    save_memory_entries_at(root, entries)?
+    entry
+}
+
+pub fn remove_memory_at(root: str, id_or_prefix: str) -> bool needs { std.sys.Fs } fails { StoreError } {
+    let entries = load_memory_at(root)
+    let kept: Vec<MemoryEntry> = []
+    let removed = false
+    for entry in entries {
+        if !removed && (entry.id == id_or_prefix || entry.id.starts_with(id_or_prefix)) {
+            removed = true
+        } else {
+            kept.push(entry.clone())
+        }
+    }
+    if removed { save_memory_entries_at(root, kept)? }
+    removed
+}
+
+pub fn search_memory_entries(entries: Vec<MemoryEntry>, query: str, max_results: u64) -> Vec<MemoryEntry> {
+    let out: Vec<MemoryEntry> = []
+    for entry in entries {
+        if query.is_empty() || entry.text.contains(query) || entry.tags.contains(query) {
+            out.push(entry.clone())
+            if out.len() >= max_results { break }
+        }
+    }
+    out
+}
+
+pub fn memory_entries_json(entries: Vec<MemoryEntry>) -> str {
+    let items = std.buf.new<std.json.Value>()
+    for entry in entries {
+        let tags = std.buf.new<std.json.Value>()
+        for tag in entry.tags {
+            std.buf.push(mut tags, jstr(tag))
+        }
+        let o = jobject()
+        jput_str(mut o, "id", entry.id)
+        jput_u64(mut o, "created_ns", entry.created_ns)
+        jput_str(mut o, "text", entry.text)
+        jput_value(mut o, "tags", jlist(move tags))
+        std.buf.push(mut items, jdone(move o))
+    }
+    jencode(jlist(move items))
+}
+
+fn string_vec_arg(args: view std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if args.get_view(key) is .Some(list) {
+        if list is std.json.Value.List { .. } {
+            for i in 0..list.len() {
+                if list.at_view(i) is .Some(item) {
+                    if item.as_str() is .Some(text) { out.push(text.clone()) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Agent-facing memory write. This is persistent user memory, not a hidden
+/// prompt injection: sessions inspect it only through explicit tools for now.
+pub fn memory_write_tool(args: view std.json.Value, config_root: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { ToolError } {
+    let text = required_arg(args, "text", "memory_write")?
+    let entry = add_memory_at(config_root, text, string_vec_arg(args, "tags")) catch {
+        err => fail tool_error(err.message, "memory_write", false, true),
+    }
+    let o = jobject()
+    jput_bool(mut o, "ok", true)
+    jput_str(mut o, "id", entry.id)
+    jencode(jdone(move o))
+}
+
+pub fn memory_delete_tool(args: view std.json.Value, config_root: str) -> str needs { std.sys.Fs } fails { ToolError } {
+    let id = required_arg(args, "id", "memory_delete")?
+    let removed = remove_memory_at(config_root, id) catch {
+        err => fail tool_error(err.message, "memory_delete", false, true),
+    }
+    let o = jobject()
+    jput_bool(mut o, "ok", removed)
+    jput_str(mut o, "id", id)
+    jencode(jdone(move o))
+}
+
+pub fn memory_read_tool(name: str, args: view std.json.Value, config_root: str) -> str needs { std.sys.Fs } fails { ToolError } {
+    let entries = load_memory_at(config_root)
+    if name == "memory_list" {
+        memory_entries_json(entries)
+    } else {
+        let query = if value_str_at(args, "query") is .Some(text) { text.clone() } else { "" }
+        let max_results = if args.get_view("max_results") is .Some(v) { v.as_u64() ?? 20u64 } else { 20u64 }
+        memory_entries_json(search_memory_entries(entries, query, max_results))
+    }
+}
+
+test "memory add search remove jsonl" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let first = add_memory_at("/homeastra", "User prefers concise answers", ["preference"])?
+        let second = add_memory_at("/homeastra", "Project uses Blood", ["project"])?
+        assert first.id != second.id
+        let entries = load_memory_at("/homeastra")
+        assert entries.len() == 2u64
+        let found = search_memory_entries(entries, "Blood", 10u64)
+        assert found.len() == 1u64
+        assert found[0].text == "Project uses Blood"
+        assert remove_memory_at("/homeastra", first.id)?
+        assert load_memory_at("/homeastra").len() == 1u64
+    }
+}
