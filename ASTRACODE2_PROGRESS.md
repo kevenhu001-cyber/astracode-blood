@@ -296,3 +296,8 @@
 
 - Fixed a real migration defect exposed by the visual fixture: if `default_model` is empty or points at a deleted/disabled route, provider selection now falls back to the first enabled configured model before considering the OpenAI environment fallback. Added core unit tests for missing-default recovery and valid-default precedence; core is 49/49.
 - Settings placeholders now render in the muted foreground while real values render in the primary foreground, within the limits of the upstream single-color text-field API. Verified in a real Linux window that a previously broken empty-default config now opens with `mock-model` populated and the correct provider base URL. Evidence: `evidence/ui/appsdk-settings-fallback-fixed.png`.
+
+## 2026-12-27 — Desktop keyboard shortcuts
+
+- Added real global desktop shortcuts using the platform-primary modifier (`Ctrl` on Linux/Windows, `Cmd` on macOS through Blood's modifier mapping): primary+K opens and focuses session search, primary+N starts a new chat, primary+M opens the model menu, and primary+, opens Settings. Enter sends and Escape closes overlays as before.
+- Real Linux validation: Ctrl+K focused the sidebar search field and typing `write` filtered the session list to `write hello`. Evidence: `evidence/ui/appsdk-shortcut-search.png`.
