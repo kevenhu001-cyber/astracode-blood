@@ -243,18 +243,28 @@ pub fn plugins_json(workspace: str, config_root: str) -> str needs { std.sys.Fs 
     jencode(jlist(move items))
 }
 
+
+fn test_fs_root() -> str {
+    if std.os.target_os() == 2u8 { "C:\\testfs" } else { "/testfs" }
+}
+
 test "plugin manifest discovers trusted user skills metadata" {
     provide { std.sys.MemFs } {
-        let root = "/homeastra"
-        std.sys.Fs.make_dir_all("$root/plugins/review/skills/reviewer")?
-        std.sys.write_text("$root/plugins/review/plugin.json", "{\"name\":\"review\",\"version\":\"1.0\",\"description\":\"review plugin\",\"skills\":[\"skills\"]}")?
-        std.sys.write_text("$root/plugins/review/skills/reviewer/SKILL.md", "---\nname: reviewer\ndescription: review carefully\n---\nReview body")?
-        let plugins = discover_plugins("/repo", root)
+        let fs_root = test_fs_root()
+        let root = std.path.join(fs_root, "homeastra")
+        let workspace = std.path.join(fs_root, "repo")
+        let plugin = std.path.join(std.path.join(root, "plugins"), "review")
+        let skill_root = std.path.join(plugin, "skills")
+        let reviewer = std.path.join(skill_root, "reviewer")
+        std.sys.Fs.make_dir_all(reviewer)?
+        std.sys.write_text(std.path.join(plugin, "plugin.json"), "{\"name\":\"review\",\"version\":\"1.0\",\"description\":\"review plugin\",\"skills\":[\"skills\"]}")?
+        std.sys.write_text(std.path.join(reviewer, "SKILL.md"), "---\nname: reviewer\ndescription: review carefully\n---\nReview body")?
+        let plugins = discover_plugins(workspace, root)
         assert plugins.len() == 1u64
         assert plugins[0].name == "review"
         assert plugins[0].trusted
-        assert plugins[0].skill_dirs == ["$root/plugins/review/skills"]
-        let json = plugins_json("/repo", root)
+        assert plugins[0].skill_dirs == [skill_root]
+        let json = plugins_json(workspace, root)
         assert json.contains("\"name\":\"review\"")
         assert json.contains("\"trusted\":true")
     }
@@ -262,14 +272,17 @@ test "plugin manifest discovers trusted user skills metadata" {
 
 test "project plugin paths are contained and trust can be granted" {
     provide { std.sys.MemFs } {
-        let root = "/homeastra"
-        let plugin = "/repo/.astra/plugins/tools"
-        std.sys.Fs.make_dir_all("$plugin/skills")?
-        std.sys.write_text("$plugin/plugin.json", "{\"name\":\"tools\",\"skills\":[\"../outside\",\"skills\"]}")?
-        let plugins = discover_plugins("/repo", root)
+        let fs_root = test_fs_root()
+        let root = std.path.join(fs_root, "homeastra")
+        let workspace = std.path.join(fs_root, "repo")
+        let plugin = std.path.join(std.path.join(std.path.join(workspace, ".astra"), "plugins"), "tools")
+        let skill_root = std.path.join(plugin, "skills")
+        std.sys.Fs.make_dir_all(skill_root)?
+        std.sys.write_text(std.path.join(plugin, "plugin.json"), "{\"name\":\"tools\",\"skills\":[\"../outside\",\"skills\"]}")?
+        let plugins = discover_plugins(workspace, root)
         assert plugins.len() == 1u64
         assert !plugins[0].trusted
-        assert plugins[0].skill_dirs == ["$plugin/skills"]
+        assert plugins[0].skill_dirs == [skill_root]
         assert !is_plugin_trusted(plugin, root)
         trust_plugin(plugin, root)?
         assert is_plugin_trusted(plugin, root)

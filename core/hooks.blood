@@ -329,20 +329,23 @@ test "hook json discovery parses command handlers" {
 
 test "trusted plugin hooks are discovered only after plugin trust" {
     provide { std.sys.MemFs } {
-        let root = "/homeastra"
-        let plugin = "/repo/.astra/plugins/tools"
-        std.sys.Fs.make_dir_all("$plugin/hooks")?
-        std.sys.write_text("$plugin/hooks/hooks.json", "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"write_file\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo plugin\",\"timeout\":4}]}]}}")?
-        let before = discover_hooks(root, "/repo")
+        let fs_root = test_fs_root()
+        let root = std.path.join(fs_root, "homeastra")
+        let workspace = std.path.join(fs_root, "repo")
+        let plugin = std.path.join(std.path.join(std.path.join(workspace, ".astra"), "plugins"), "tools")
+        let hooks_dir = std.path.join(plugin, "hooks")
+        std.sys.Fs.make_dir_all(hooks_dir)?
+        std.sys.write_text(std.path.join(hooks_dir, "hooks.json"), "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"write_file\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo plugin\",\"timeout\":4}]}]}}")?
+        let before = discover_hooks(root, workspace)
         assert before.len() == 0u64
         trust_plugin(plugin, root)?
-        let hooks = discover_hooks(root, "/repo")
+        let hooks = discover_hooks(root, workspace)
         assert hooks.len() == 1u64
         assert hooks[0].command == "echo plugin"
         assert hooks[0].plugin_root == plugin
         assert hooks[0].plugin_name == "tools"
         assert untrust_plugin(plugin, root)?
-        assert discover_hooks(root, "/repo").len() == 0u64
+        assert discover_hooks(root, workspace).len() == 0u64
     }
 }
 
