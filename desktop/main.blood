@@ -4,6 +4,10 @@ struct DesktopState {
     theme: ui.tokens.Theme = .Dark
     workspace: str = "."
     workspace_branch: str = ""
+    workspaces: Vec<str> = []
+    adding_workspace: bool = false
+    workspace_path: ui.TextField = ui.TextField {}
+    workspace_error: str = ""
     model_id: str = ""
     models: Vec<str> = []
     model_config_ids: Vec<str> = []
@@ -73,6 +77,10 @@ enum Msg {
     ToggleModelMenu
     PickModel { index: u64 }
     OpenSession { index: u64 }
+    SelectWorkspace { index: u64 }
+    ToggleAddWorkspace
+    WorkspacePath { change: ui.FieldChange }
+    AddWorkspace
     ToggleTheme
     ToggleSettings
     SetPermissionMode { mode: str }
@@ -152,6 +160,10 @@ fn composer_changed(move change: ui.FieldChange) -> Msg {
 
 fn session_search_changed(move change: ui.FieldChange) -> Msg {
     .SessionSearch { change: move change }
+}
+
+fn workspace_path_changed(move change: ui.FieldChange) -> Msg {
+    .WorkspacePath { change: move change }
 }
 
 fn settings_base_url_changed(move change: ui.FieldChange) -> Msg {
@@ -322,6 +334,22 @@ fn sidebar_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x181818u32, 1.0) } else { ui.Color.from_rgb(0xf9f9f9u32, 1.0) }
 }
 
+fn hero_primary_solid(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xf3f3f3u32, 1.0) } else { ui.Color.from_rgb(0x131313u32, 1.0) }
+}
+
+fn hero_primary_solid_hover(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xedededu32, 1.0) } else { ui.Color.from_rgb(0x181818u32, 1.0) }
+}
+
+fn hero_primary_solid_active(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xdcdcdcu32, 1.0) } else { ui.Color.from_rgb(0x1c1c1cu32, 1.0) }
+}
+
+fn hero_primary_text(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x0d0d0du32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
+}
+
 fn solid_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, theme: ui.tokens.Theme, move msg: Msg) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child(key)
@@ -329,10 +357,10 @@ fn solid_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, theme: ui
         font: ui.Font.aligned(13.0, FONT_SEMIBOLD, .Center)
         pad: ui.Insets.xy(12.0, 8.0)
         radius: 9.0
-        bg: .Some(t.accent)
-        hover_bg: .Some(t.accent.with_alpha(0.88))
-        pressed_bg: .Some(t.accent.with_alpha(0.72))
-        color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0))
+        bg: .Some(hero_primary_solid(theme))
+        hover_bg: .Some(hero_primary_solid_hover(theme))
+        pressed_bg: .Some(hero_primary_solid_active(theme))
+        color: .Some(hero_primary_text(theme))
         focus_for: id
     })
     v.button_box(key, label, .Fixed { pt: width }, .Fixed { pt: 32.0 }, st, move msg)
@@ -762,6 +790,31 @@ fn suggestion_card(mut v: ui.View<Msg>, key: str, title: str, body: str, prompt:
         v.text("body", body, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, FONT_REGULAR) }))
     }
     v.on_click(.PromptPreset { text: prompt.clone() })
+}
+
+fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let key = "project-$index"
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 0.0)
+        radius: 8.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(31.0), align: .Center, gap: 7.0, style: st }) { mut v =>
+        if active {
+            app_icon(mut v, "project-disclosure-$index", s, ICON_CHEVRON_DOWN, 12.0)
+        } else {
+            v.spacer("project-disclosure-space-$index", .Fixed(12.0), .Fixed(1.0))
+        }
+        app_icon(mut v, "project-icon-$index", s, ICON_FOLDER, 15.0)
+        v.text("project-name-$index", path_basename(workspace), v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(13.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+    }
+    v.on_click(.SelectWorkspace { index })
 }
 
 fn top_status_chip(mut v: ui.View<Msg>, running: bool, theme: ui.tokens.Theme) {
@@ -1291,30 +1344,46 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     }
                 }
                 v.spacer("sidebar-nav-gap", .Fixed(1.0), .Fixed(10.0))
-                v.text("projects-label", "Projects", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(9.0, 3.0) }))
-                v.row("project-row", ui.Box { h: .Fixed(31.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
-                    app_icon(mut v, "project-disclosure", s, ICON_CHEVRON_DOWN, 12.0)
-                    app_icon(mut v, "project-icon", s, ICON_FOLDER, 15.0)
-                    v.text("project-name", path_basename(s.workspace), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_REGULAR) }))
+                v.row("projects-header", ui.Box { h: .Fixed(25.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+                    v.text("projects-label", "Projects", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                    v.spacer("projects-header-fill", .Fill, .Fill)
+                    ghost_icon_button(mut v, "add-workspace-toggle", ICON_PLUS, s.adding_workspace, s, .ToggleAddWorkspace)
                 }
-                v.scroll("sessions", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.xy(0.0, 0.0) }) { mut v =>
-                    if s.sessions.len() == 0u64 {
-                        v.text("empty-chats", "No chats yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(27.0, 8.0) }))
-                    } else {
-                        for i in 0..s.sessions.len() {
-                            let session_title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
-                            let current = s.session_cache.len() > i && s.session_cache[i].id == s.session_id
-                            let query = ascii_lower(s.session_search.value.trim())
-                            let haystack = ascii_lower(session_title)
-                            let query_pos = haystack.find(query) ?? haystack.len + 1u64
-                            let matches = query.is_empty() || query_pos <= haystack.len
-                            if matches {
-                            v.row("session-indent$i", ui.Box { w: .Fill }) { mut v =>
-                                v.spacer("session-indent-space$i", .Fixed(18.0), .Fixed(1.0))
-                                v.col("session-row-wrap$i", ui.Box { w: .Fill }) { mut v =>
-                                    session_row(mut v, i, session_title, current, s.theme)
+                if s.adding_workspace {
+                    v.col("workspace-add", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
+                        v.row("workspace-add-row", ui.Box { h: .Fixed(32.0), align: .Center, gap: 4.0 }) { mut v =>
+                            v.text_field("workspace-path", "/path/to/project", s.workspace_path, .{ style: settings_input_style(mut v, s.theme, s.workspace_path.value.is_empty()) }, |move c| workspace_path_changed(move c))
+                            solid_button(mut v, "workspace-add-submit", "Add", 50.0, s.theme, .AddWorkspace)
+                        }
+                        if !s.workspace_error.is_empty() {
+                            v.text("workspace-add-error", s.workspace_error, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xef4444u32, 1.0)), font: ui.Font.sized(10.0, FONT_REGULAR) }))
+                        }
+                    }
+                }
+                v.scroll("projects-and-sessions", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.xy(0.0, 0.0) }) { mut v =>
+                    for wi in 0..s.workspaces.len() {
+                        let workspace_active = s.workspaces[wi] == s.workspace
+                        project_row(mut v, wi, s.workspaces[wi], workspace_active, s)
+                        if workspace_active {
+                            if s.sessions.len() == 0u64 {
+                                v.text("empty-chats", "No chats yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(27.0, 8.0) }))
+                            } else {
+                                for i in 0..s.sessions.len() {
+                                    let session_title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
+                                    let current = s.session_cache.len() > i && s.session_cache[i].id == s.session_id
+                                    let query = ascii_lower(s.session_search.value.trim())
+                                    let haystack = ascii_lower(session_title)
+                                    let query_pos = haystack.find(query) ?? haystack.len + 1u64
+                                    let matches = query.is_empty() || query_pos <= haystack.len
+                                    if matches {
+                                    v.row("session-indent$i", ui.Box { w: .Fill }) { mut v =>
+                                        v.spacer("session-indent-space$i", .Fixed(18.0), .Fixed(1.0))
+                                        v.col("session-row-wrap$i", ui.Box { w: .Fill }) { mut v =>
+                                            session_row(mut v, i, session_title, current, s.theme)
+                                        }
+                                    }
+                                    }
                                 }
-                            }
                             }
                         }
                     }
@@ -1822,6 +1891,7 @@ fn on(
     match msg {
         .Composer { change } => { let _ = s.composer.apply_change(change) }
         .SessionSearch { change } => { let _ = s.session_search.apply_change(change) }
+        .WorkspacePath { change } => { let _ = s.workspace_path.apply_change(change) }
         .SettingsBaseUrl { change } => { let _ = s.settings_base_url.apply_change(change) }
         .SettingsApiKey { change } => { let _ = s.settings_api_key.apply_change(change) }
         .SettingsModel { change } => { let _ = s.settings_model.apply_change(change) }
@@ -1930,6 +2000,98 @@ fn on(
                     append_history_view(mut s, loaded.messages.clone())
                     s.review_collapsed = false
                     s.running = false
+                }
+            }
+        }
+        .ToggleAddWorkspace => {
+            s.adding_workspace = !s.adding_workspace
+            s.workspace_error = ""
+            if s.adding_workspace {
+                s.workspace_path.set("")
+                cmds.focus(ui.key("root-stack").child("root").child("session-sidebar").child("workspace-add").child("workspace-add-row").child("workspace-path"))
+            }
+        }
+        .AddWorkspace => {
+            let raw_input = s.workspace_path.value.trim()
+            if raw_input.is_empty() {
+                s.workspace_error = "Enter a project path".clone()
+            } else {
+                let expanded = if raw_input == "~" {
+                    std.sys.Env.var("HOME") ?? raw_input.clone()
+                } else if raw_input.starts_with("~/") {
+                    let home = std.sys.Env.var("HOME") ?? ""
+                    if home.is_empty() { raw_input.clone() } else { std.path.join(home, raw_input[2u64..raw_input.len()].clone()) }
+                } else {
+                    raw_input.clone()
+                }
+                let resolved = std.path.resolve(expanded) catch { _ => expanded.clone() }
+                let stat_result: std.Result<std.sys.Stat, std.sys.IoError> = try {
+                    .Ok(std.sys.Fs.stat(resolved)?)
+                } catch {
+                    err => .Err(err),
+                }
+                if stat_result is .Ok(st) && st.kind is std.sys.FileKind.Dir {
+                    let existing = false
+                    let existing_index = 0u64
+                    for wi in 0..s.workspaces.len() {
+                        if s.workspaces[wi] == resolved {
+                            existing = true
+                            existing_index = wi
+                        }
+                    }
+                    let target_index = if existing {
+                        existing_index
+                    } else {
+                        s.workspaces.push(resolved.clone())
+                        s.workspaces.len() - 1u64
+                    }
+                    s.adding_workspace = false
+                    s.workspace_path.set("")
+                    s.workspace_error = ""
+                    cmds.send(.SelectWorkspace { index: target_index })
+                } else {
+                    s.workspace_error = "Project folder does not exist".clone()
+                }
+            }
+        }
+        .SelectWorkspace { index } => {
+            if index < s.workspaces.len() {
+                let next_workspace = s.workspaces[index].clone()
+                if next_workspace != s.workspace {
+                    if s.running {
+                        s.messages.push("Finish or cancel the current run before switching projects.".clone())
+                    } else {
+                        if s.history.len() > 0u64 {
+                            let title = ""
+                            for mi in 0..s.history.len() {
+                                if title.is_empty() && s.history[mi].role == "user" {
+                                    title = s.history[mi].content.clone()
+                                }
+                            }
+                            let snapshot = core.Session {
+                                id: s.session_id.clone(), workspace: s.workspace.clone(), title,
+                                model: s.model_id.clone(), messages: s.history.clone(),
+                            }
+                            let _ = try { core.save_session_at(s.config_root, snapshot)? } catch { core.StoreError { .. } => () }
+                        }
+                        s.workspace = next_workspace.clone()
+                        s.workspace_branch = workspace_git_branch(next_workspace)
+                        let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
+                        s.sessions = move next_sessions
+                        s.session_cache = move next_cache
+                        s.messages.clear()
+                        s.composer.set("")
+                        s.history.clear()
+                        s.stream_open = false
+                        s.latest_diff = ""
+                        s.review_visible = false
+                        s.review_collapsed = false
+                        s.show_steps = false
+                        s.prompt_open = false
+                        s.last_duration_ms = 0u64
+                        s.session_seq += 1u64
+                        s.session_id = "workspace-${s.session_seq}".clone()
+                    }
                 }
             }
         }
@@ -2139,6 +2301,24 @@ fn on(
     move cmds
 }
 
+fn load_workspace_sessions(root: str, workspace: str) -> (Vec<str>, Vec<core.Session>) needs { std.sys.Fs } {
+    let session_ids = core.list_session_ids_at(root, workspace) catch { _ => [] }
+    let sessions: Vec<str> = []
+    let session_cache: Vec<core.Session> = []
+    for id in session_ids {
+        let loaded: std.Result<core.Session, core.StoreError> = try {
+            .Ok(core.load_session_at(root, workspace, id)?)
+        } catch {
+            err => .Err(err),
+        }
+        if loaded is .Ok(session) {
+            sessions.push(id.clone())
+            session_cache.push(session)
+        }
+    }
+    (sessions, session_cache)
+}
+
 fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let root = core.config_home()
     let config = core.load_config_at(root) catch { _ => core.default_config() }
@@ -2159,18 +2339,12 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
         }
     }
     let workspace = std.path.resolve(".") catch { _ => "." }
-    let session_ids = core.list_session_ids_at(root, workspace) catch { _ => [] }
-    let sessions: Vec<str> = []
-    let session_cache: Vec<core.Session> = []
-    for id in session_ids {
-        let loaded: std.Result<core.Session, core.StoreError> = try {
-            .Ok(core.load_session_at(root, workspace, id)?)
-        } catch {
-            err => .Err(err),
-        }
-        if loaded is .Ok(session) {
-            sessions.push(id.clone())
-            session_cache.push(session)
+    let (sessions, session_cache) = load_workspace_sessions(root, workspace)
+    let known_workspaces = core.list_workspaces_at(root)
+    let workspaces: Vec<str> = [workspace.clone()]
+    for known in known_workspaces {
+        if known != workspace {
+            workspaces.push(known.clone())
         }
     }
     if models.len() == 0u64 {
@@ -2183,7 +2357,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
     }
     let now = std.sys.Clock.now()
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
-    DesktopState { workspace, workspace_branch: workspace_git_branch(workspace), models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), session_cache: move session_cache, user_name }
+    DesktopState { workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), session_cache: move session_cache, user_name }
 }
 
 fn current_executable_path() -> str needs { ExePathSys } {

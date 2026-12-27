@@ -44,7 +44,7 @@
 - [x] partial Web fetch（http/https 正文提取与 JSON 输出已实现；HTML 清洗/robots/重定向策略待完善）
 - [ ] todo 集成终端/PTY
 - [ ] todo 文件监听
-- [ ] todo 工作区/多项目管理
+- [x] partial 工作区/多项目管理（Desktop 可发现历史工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
 - [ ] todo worktree 管理
 - [x] partial MCP 客户端/服务器管理（streamable HTTP 与 stdio MCP initialize/initialized/tools/list/tools/call 均已用真实本地服务联通；CLI 可 `mcp list/add/add-stdio/remove`；持久会话、自动工具命名空间/权限隔离待实现）
 - [x] partial Skills、项目指令（项目/用户规则加载并注入 system prompt；`.astra`/`.agents`/Claude/Cursor skill 发现与 `list_skills`/`use_skill` 工具已实现；plugins/hooks 待实现）
@@ -68,7 +68,7 @@
 - [x] done CLI 实时流式事件渲染（本地协议集成通过）
 - [ ] todo 原版完整 CLI 参数兼容层
 - [ ] partial TUI 全屏交互界面（多行输入、异步流式、工具时间线、权限审批、多轮会话已实测；命令/会话/主题/终端面板待实现）
-- [ ] partial ChatGPT/Apps SDK 风格 Blood 原生桌面 UI（原生窗口、200px 侧栏、会话区、胶囊输入框、真实 Apps SDK 图标、模型选择、主题切换、异步流式、权限审批卡、运行活动胶囊、取消按钮、动画 diff/permission/settings 面板、浮动菜单、实时 provider/model 设置；仍需多轮视觉/交互打磨）
+- [ ] partial ChatGPT/Apps SDK 风格 Blood 原生桌面 UI（原生窗口、200px 侧栏、会话区、胶囊输入框、真实 Apps SDK 图标、模型选择、主题切换、异步流式、权限审批卡、运行活动胶囊、取消按钮、动画 diff/permission/settings 面板、浮动菜单、实时 provider/model 设置、多项目切换/添加；仍需多轮视觉/交互打磨）
 - [ ] partial 深色/浅色主题、动画、设置页、Diff 面板、终端面板（主题切换与 Diff 面板已有；动画/完整设置/终端待实现）
 
 ## 原版命令迁移（首批清单）
@@ -81,7 +81,7 @@
 
 ## 测试、发行与证据
 
-- [x] done Blood core 单元测试（46 个当前通过）
+- [x] done Blood core 单元测试（49 个当前通过）
 - [x] done Linux CLI 编译与 smoke test（version/doctor/configure/models/sessions）
 - [ ] partial 真实模型 API 端到端测试（三种协议本地集成与桌面端到端已通过；真实商业 API key 尚未配置/验证）
 - [ ] todo TUI/Desktop headless + GUI 测试
