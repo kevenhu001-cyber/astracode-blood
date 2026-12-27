@@ -104,6 +104,92 @@ fn process_env_var(name: str) -> str needs { std.sys.Process } {
     ""
 }
 
+fn process_env_entries() -> Vec<str> needs { std.sys.Process } {
+    let cmd = if std.os.target_os() == 2u8 {
+        std.sys.Command.win_shell("cmd.exe", "set")
+    } else {
+        std.sys.command("/usr/bin/env")
+    }
+    let out = std.sys.Process.run_status(cmd) catch { _ => return [] }
+    let entries: Vec<str> = []
+    for line in out.stdout.lines() {
+        if line.contains("=") { entries.push(line.clone()) }
+    }
+    entries
+}
+
+fn env_entry_matches(entry: str, name: str) -> bool {
+    entry.len() > name.len() && entry[0u64..name.len()] == name && entry.byte(name.len()) == '='
+}
+
+fn env_value_from(entries: Vec<str>, name: str) -> str {
+    for entry in entries {
+        if env_entry_matches(entry, name) {
+            return entry[name.len() + 1u64..entry.len()].clone()
+        }
+    }
+    ""
+}
+
+fn upsert_env_entry(mut entries: Vec<str>, name: str, value: str) {
+    if !valid_env_name(name) { return }
+    for i in 0..entries.len() {
+        if env_entry_matches(entries[i], name) {
+            entries[i] = "$name=$value"
+            return
+        }
+    }
+    entries.push("$name=$value")
+}
+
+fn expand_env_refs_from(value: str, entries: Vec<str>) -> str {
+    let out = ""
+    let segment_start = 0u64
+    let i = 0u64
+    while i < value.len() {
+        if value.byte(i) != '$' {
+            i += 1u64
+            continue
+        }
+        let name_start = if i + 1u64 < value.len() && value.byte(i + 1u64) == '{' { i + 2u64 } else { i + 1u64 }
+        let braced = name_start == i + 2u64
+        let name_end = name_start
+        while name_end < value.len() {
+            let b = value.byte(name_end)
+            let ok = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+            if !ok { break }
+            name_end += 1u64
+        }
+        if name_end == name_start || (braced && (name_end >= value.len() || value.byte(name_end) != '}')) {
+            i += 1u64
+            continue
+        }
+        let name = value[name_start..name_end].clone()
+        let end = if braced { name_end + 1u64 } else { name_end }
+        out.push(value[segment_start..i])
+        out.push(env_value_from(entries.clone(), name))
+        i = end
+        segment_start = i
+    }
+    out.push(value[segment_start..value.len()])
+    out
+}
+
+fn expanded_mcp_value(value: str, entries: Vec<str>) -> str {
+    expand_env_refs_from(value, entries)
+}
+
+fn merged_mcp_env(server: McpServerConfig) -> Option<Vec<str>> needs { std.sys.Process } {
+    if server.env_names.len() == 0u64 { return .None }
+    let entries = process_env_entries()
+    for i in 0..server.env_names.len() {
+        if i < server.env_values.len() {
+            upsert_env_entry(mut entries, server.env_names[i], expanded_mcp_value(server.env_values[i], entries.clone()))
+        }
+    }
+    .Some(entries)
+}
+
 fn mcp_post(server: McpServerConfig, body: str, session_id: str) -> (str, str) needs { std.sys.Process, http.Client } fails { ToolError } {
     if server.kind != "http" && server.kind != "streamable-http" {
         fail mcp_tool_error("MCP server '${server.id}' uses unsupported stdio transport in this build; configure a streamable HTTP endpoint", "mcp")
@@ -126,6 +212,14 @@ fn mcp_post(server: McpServerConfig, body: str, session_id: str) -> (str, str) n
         let token = process_env_var(server.token_env)
         if !token.is_empty() {
             options.bearer = .Some(token)
+        }
+    }
+    if server.header_names.len() > 0u64 {
+        let env_entries = process_env_entries()
+        for i in 0..server.header_names.len() {
+            if i < server.header_values.len() && !server.header_names[i].is_empty() {
+                options.headers.push((server.header_names[i].clone(), expanded_mcp_value(server.header_values[i], env_entries.clone())))
+            }
         }
     }
     let response = http.Client.post(server.url, http.ClientBody.Json { data: body.clone() }, options) catch {
@@ -220,4 +314,18 @@ test "mcp extracts one shot sse json" {
     let text = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true},\"id\":2}\n\n"
     assert mcp_response_json(text).contains("\"ok\":true")
     assert mcp_response_json("{\"plain\":true}") == "{\"plain\":true}"
+}
+
+
+test "mcp env expansion handles braced bare and unknown variables" {
+    let entries: Vec<str> = ["PATH=/bin", "MCP_TOKEN=secret", "EMPTY="]
+    assert expand_env_refs_from("$$MCP_TOKEN", entries.clone()) == "secret"
+    assert expand_env_refs_from("prefix-$${MCP_TOKEN}-suffix", entries.clone()) == "prefix-secret-suffix"
+    assert expand_env_refs_from("$$UNKNOWN", entries.clone()) == ""
+    assert expand_env_refs_from("literal $", entries.clone()) == "literal $"
+    let merged: Vec<str> = ["PATH=/bin", "TOKEN=old"]
+    upsert_env_entry(mut merged, "TOKEN", "new")
+    upsert_env_entry(mut merged, "NEW", "value")
+    assert env_value_from(merged.clone(), "TOKEN") == "new"
+    assert env_value_from(merged, "NEW") == "value"
 }

@@ -738,3 +738,11 @@
 - Fixed linked-worktree branch detection: `.git` files containing `gitdir:` are now resolved to the linked HEAD, so the composer correctly shows `feature` inside a linked worktree.
 - Linux GUI validation used a real repository with `main` and `feature` worktrees. Evidence: `evidence/ui-worktrees/`; desktop tests pass 35/35.
 - Boundary: graphical creation/removal/pruning of worktrees is still CLI-only; the menu is a switcher, not yet a full worktree manager.
+
+
+## 2026-12-28 — MCP environment and HTTP header configuration
+
+- Extended the MCP config schema with parallel environment/header vectors and parser support for Claude-compatible `.mcp.json`/plugin `env` and `headers` objects. HTTP requests now include configured headers, and stdio children receive a merged parent+custom environment instead of silently dropping server env maps.
+- Implemented bounded `$VAR`/`${VAR}` expansion from the parent process environment. Unknown variables expand empty; secret values are used in process/request construction but not printed in CLI output.
+- Real Linux validation: a trusted project stdio MCP server received `MCP_TEST_ENV=outer-child` and `STATIC=yes`; a local streamable HTTP MCP server received `X-Test=outer-header` on initialize/initialized/tools/list. Evidence: `evidence/mcp-env-headers/`; workspace tests pass 105/105.
+- Boundary: OAuth discovery/refresh, persistent MCP process/session reuse, per-server cwd/timeout lifecycle controls, and CLI/Desktop editing of env/header maps remain unimplemented.

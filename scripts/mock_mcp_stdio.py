@@ -1,4 +1,4 @@
-import sys,json
+import sys,json,os
 for line in sys.stdin:
     line=line.strip()
     if not line: continue
@@ -13,6 +13,8 @@ for line in sys.stdin:
         out={'jsonrpc':'2.0','id':mid,'result':{'tools':[{'name':'echo','description':'Echo text','inputSchema':{'type':'object','properties':{'text':{'type':'string'}},'required':['text']}}]}}
     elif method=='tools/call':
         text=(msg.get('params') or {}).get('arguments',{}).get('text','')
+        if text == 'envprobe':
+            text = 'env:' + os.environ.get('MCP_TEST_ENV','') + ':' + os.environ.get('STATIC','')
         out={'jsonrpc':'2.0','id':mid,'result':{'content':[{'type':'text','text':'stdio echo:'+text}],'isError':False}}
     else:
         out={'jsonrpc':'2.0','id':mid,'error':{'code':-32601,'message':'method not found'}}
