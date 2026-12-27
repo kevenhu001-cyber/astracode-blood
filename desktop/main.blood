@@ -21,6 +21,9 @@ struct DesktopState {
     theme: ui.tokens.Theme = .Dark
     workspace: str = "."
     workspace_branch: str = ""
+    worktree_open: bool = false
+    worktree_paths: Vec<str> = []
+    worktree_branches: Vec<str> = []
     workspaces: Vec<str> = []
     adding_workspace: bool = false
     workspace_path: ui.TextField = ui.TextField {}
@@ -196,6 +199,8 @@ enum Msg {
     ToggleAgentMode
     ToggleModelMenu
     TogglePermissionMenu
+    ToggleWorktreeMenu
+    PickWorktree { index: u64 }
     PickModel { index: u64 }
     OpenSession { index: u64 }
     SelectWorkspace { index: u64 }
@@ -420,7 +425,14 @@ fn pick_model(index: u64) -> Msg {
 
 fn workspace_git_branch(workspace: str) -> str needs { std.sys.Fs } {
     let head_path = std.path.join(workspace, ".git/HEAD")
-    let head = std.sys.Fs.read_text(head_path) catch { _ => return "" }
+    let git_link = std.sys.Fs.read_text(std.path.join(workspace, ".git")) catch { _ => "" }
+    let resolved_head_path = if git_link.starts_with("gitdir: ") {
+        let gitdir = git_link[8u64..git_link.len()].trim()
+        std.path.join_in(std.path.host_flavor(), gitdir, "HEAD")
+    } else {
+        head_path
+    }
+    let head = std.sys.Fs.read_text(resolved_head_path) catch { _ => return "" }
     let clean = head.trim()
     if clean.starts_with("ref: refs/heads/") {
         clean["ref: refs/heads/".len()..clean.len()].clone()
@@ -458,6 +470,56 @@ fn run_workspace_git(workspace: str, git_args: Vec<str>) -> (i64, str, str) need
         .Unknown => -1i64,
     }
     (code, out.stdout, out.stderr)
+}
+
+fn parse_worktree_porcelain(text: str, current_workspace: str, current_branch: str) -> (Vec<str>, Vec<str>) {
+    let paths: Vec<str> = []
+    let branches: Vec<str> = []
+    for raw in std.text.split(text, "\n") {
+        let line = raw.trim()
+        if line.starts_with("worktree ") {
+            paths.push(line[9u64..line.len()].clone())
+            branches.push("".clone())
+        } else if line.starts_with("HEAD ") && branches.len() > 0u64 {
+            let ix = branches.len() - 1u64
+            if branches[ix].is_empty() {
+                let sha = line[5u64..line.len()].clone()
+                branches[ix] = if sha.len() > 12u64 { sha[0u64..12u64].clone() } else { sha }
+            }
+        } else if line.starts_with("branch refs/heads/") && branches.len() > 0u64 {
+            branches[branches.len() - 1u64] = line["branch refs/heads/".len()..line.len()].clone()
+        } else if line == "detached" && branches.len() > 0u64 {
+            branches[branches.len() - 1u64] = "detached".clone()
+        }
+    }
+    if paths.len() == 0u64 {
+        paths.push(current_workspace.clone())
+        branches.push(if current_branch.is_empty() { "current" } else { current_branch.clone() })
+    }
+    for i in 0..paths.len() {
+        if branches[i].is_empty() && paths[i] == current_workspace {
+            branches[i] = if current_branch.is_empty() { "current".clone() } else { current_branch.clone() }
+        } else if branches[i].is_empty() {
+            branches[i] = "detached".clone()
+        }
+    }
+    (paths, branches)
+}
+
+fn discover_workspace_worktrees(workspace: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Process } {
+    let branch = workspace_git_branch(workspace)
+    let args: Vec<str> = ["worktree", "list", "--porcelain"]
+    let result = run_workspace_git(workspace, args)
+    if result.0 != 0i64 {
+        return ([workspace.clone()], [if branch.is_empty() { "current".clone() } else { branch }])
+    }
+    parse_worktree_porcelain(result.1, workspace, branch)
+}
+
+fn refresh_workspace_worktrees(mut s: DesktopState) needs { std.sys.Fs, std.sys.Process } {
+    let discovered = discover_workspace_worktrees(s.workspace)
+    s.worktree_paths = discovered.0
+    s.worktree_branches = discovered.1
 }
 
 fn truncate_diff_lines(text: str, max_lines: u64) -> str {
@@ -2535,7 +2597,8 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         v.row("composer-work-strip", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 22.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 0.0, radii: .Some(ui.CornerRadii.new(0.0, 0.0, 20.0, 20.0)), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
             v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                 app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 14.0)
-                v.text("composer-workspace", "Work locally", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
+                v.text("composer-workspace", "Work locally", v.style(ui.Style { color: .Some(if s.worktree_open { t.text } else { t.muted }), font: ui.Font.sized(13.0, if s.worktree_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
+                app_icon(mut v, "composer-workspace-chevron", s, ICON_CHEVRON_DOWN, 12.0)
             }
             if !s.workspace_branch.is_empty() {
                 v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
@@ -2544,6 +2607,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 }
             }
         }
+        v.on_click(.ToggleWorktreeMenu)
     }
     v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(8.0))
 }
@@ -2560,14 +2624,16 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
 
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, terminal_h: f32, empty_composer_w: f32, active_composer_w: f32) {
     let slash_matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
-    let slash_open = !s.prompt_open && !s.model_open && !s.permission_open && !s.mention_open && slash_matches.len() > 0u64
-    if !s.prompt_open && !s.model_open && !s.permission_open && !s.mention_open && !slash_open { return }
+    let slash_open = !s.prompt_open && !s.model_open && !s.permission_open && !s.mention_open && !s.worktree_open && slash_matches.len() > 0u64
+    if !s.prompt_open && !s.model_open && !s.permission_open && !s.mention_open && !s.worktree_open && !slash_open { return }
     let model_menu_extent = 70.0 + (30.0 * s.models.len().to_f32()) + 150.0
     let capped_model_extent = if model_menu_extent > 360.0 { 360.0 } else { model_menu_extent }
     let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
     let slash_extent = if raw_slash_extent > 286.0 { 286.0 } else { raw_slash_extent }
     let mention_extent = 36.0 + (30.0 * s.mention_items.len().to_f32())
-    let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.permission_open { 184.0 } else if s.mention_open { mention_extent } else { slash_extent }
+    let raw_worktree_extent = 36.0 + (42.0 * s.worktree_paths.len().to_f32())
+    let worktree_extent = if raw_worktree_extent > 320.0 { 320.0 } else { raw_worktree_extent }
+    let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.permission_open { 184.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
     let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - 136.0 }
@@ -2588,6 +2654,8 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
                         model_menu_above_composer(mut v, s, composer_w)
                     } else if s.permission_open {
                         permission_menu_above_composer(mut v, s, composer_w)
+                    } else if s.worktree_open {
+                        worktree_menu_above_composer(mut v, s, composer_w)
                     } else if s.mention_open {
                         mention_menu_above_composer(mut v, s, composer_w)
                     } else {
@@ -3214,6 +3282,64 @@ fn slash_menu_matches(value: str, dismissed: bool) -> Vec<SlashCommandSpec> {
         if spec.command.starts_with(prefix) { matches.push(spec.clone()) }
     }
     matches
+}
+
+fn worktree_menu_item(mut v: ui.View<Msg>, index: u64, path: str, branch: str, active: bool, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let key = "worktree-item-$index"
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: 6.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        pad: ui.Insets.xy(8.0, 4.0)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "worktree-icon-$index", s, ICON_BRANCH, 15.0)
+        v.col("worktree-text-$index", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            v.text("worktree-branch-$index", branch, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, if active { FONT_MEDIUM } else { FONT_REGULAR }), text_trim: .Cap }))
+            v.text("worktree-path-$index", ui.tokens.fit(path, 54u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
+        }
+        if active { app_icon(mut v, "worktree-check-$index", s, ICON_CHECK, 14.0) }
+    }
+    v.on_click(.PickWorktree { index })
+}
+
+fn worktree_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    if !s.worktree_open { return }
+    let t = chrome_theme(s.theme)
+    v.row("worktree-menu-center", ui.Box { w: .Fill }) { mut v =>
+        v.spacer("worktree-menu-left", .Fill, .Fill)
+        v.row("worktree-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+            let raw_h = 36.0 + (42.0 * s.worktree_paths.len().to_f32())
+            let menu_h = if raw_h > 320.0 { 320.0 } else { raw_h }
+            v.scroll("worktree-menu", ui.Box { w: .Fixed(390.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
+                pad: ui.Insets.all(4.0)
+                radius: 8.0
+                bg: .Some(t.surface)
+                border_w: 0.0
+                border: .Some(hero_separator(s.theme))
+                shadow_blur: 15.0
+                shadow_dy: 10.0
+                shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                blocks_input: true
+                fade_enter: true
+                enter_dy: -5.0
+                fade_exit: true
+            }) }) { mut v =>
+                v.text("worktree-menu-heading", "WORKTREES", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                for i in 0..s.worktree_paths.len() {
+                    let branch = if i < s.worktree_branches.len() { s.worktree_branches[i].clone() } else { "detached".clone() }
+                    worktree_menu_item(mut v, i, s.worktree_paths[i], branch, s.worktree_paths[i] == s.workspace, s)
+                }
+            }
+            v.spacer("worktree-menu-rest", .Fill, .Fill)
+        }
+        v.spacer("worktree-menu-right", .Fill, .Fill)
+    }
 }
 
 fn mention_menu_item(mut v: ui.View<Msg>, index: u64, path: str, active: bool, s: DesktopState) {
@@ -5951,7 +6077,7 @@ fn on(
         }
         .TogglePromptMenu => {
             s.prompt_open = !s.prompt_open
-            if s.prompt_open { s.model_open = false; s.permission_open = false }
+            if s.prompt_open { s.model_open = false; s.permission_open = false; s.worktree_open = false }
         }
         .ToggleSessionSearch => {
             s.search_open = !s.search_open
@@ -6118,11 +6244,48 @@ fn on(
         }
         .ToggleModelMenu => {
             s.model_open = !s.model_open
-            if s.model_open { s.prompt_open = false; s.permission_open = false }
+            if s.model_open { s.prompt_open = false; s.permission_open = false; s.worktree_open = false }
         }
         .TogglePermissionMenu => {
             s.permission_open = !s.permission_open
-            if s.permission_open { s.prompt_open = false; s.model_open = false }
+            if s.permission_open { s.prompt_open = false; s.model_open = false; s.worktree_open = false }
+        }
+        .ToggleWorktreeMenu => {
+            s.worktree_open = !s.worktree_open
+            if s.worktree_open {
+                refresh_workspace_worktrees(mut s)
+                s.prompt_open = false
+                s.model_open = false
+                s.permission_open = false
+            }
+        }
+        .PickWorktree { index } => {
+            s.worktree_open = false
+            if index < s.worktree_paths.len() {
+                let target = s.worktree_paths[index].clone()
+                if target != s.workspace && !s.running {
+                    let existing = false
+                    let existing_index = 0u64
+                    for wi in 0..s.workspaces.len() {
+                        if s.workspaces[wi] == target {
+                            existing = true
+                            existing_index = wi
+                        }
+                    }
+                    let target_index = if existing {
+                        existing_index
+                    } else {
+                        s.workspaces.push(target.clone())
+                        let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                        let updated = core.remember_workspace_in_config(move updated, target.clone())
+                        core.save_config_at(s.config_root, updated) catch { _ => () }
+                        s.workspaces.len() - 1u64
+                    }
+                    cmds.send(.SelectWorkspace { index: target_index })
+                } else if target != s.workspace && s.running {
+                    s.messages.push("Finish or cancel the current run before switching worktrees.".clone())
+                }
+            }
         }
         .PickModel { index } => {
             s.selected_model = index
@@ -6266,6 +6429,7 @@ fn on(
                         s.review_visible = false
                         s.review_collapsed = false
                         refresh_workspace_review(mut s)
+                        refresh_workspace_worktrees(mut s)
                         s.show_steps = false
                         s.prompt_open = false
                         s.last_duration_ms = 0u64
@@ -6882,6 +7046,7 @@ fn on(
             if s.model_open { s.model_open = false }
             if s.prompt_open { s.prompt_open = false }
             if s.permission_open { s.permission_open = false }
+            if s.worktree_open { s.worktree_open = false }
             if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
             if s.search_open { s.search_open = false; s.session_search.set("") }
             if s.show_settings { s.show_settings = false }
@@ -6996,6 +7161,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let state = DesktopState { theme: if config.theme == "light" { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, user_name }
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
+    refresh_workspace_worktrees(mut state)
     state
 }
 
@@ -7713,4 +7879,29 @@ test "mention keyboard selection wraps within filtered files" {
     assert moved_mention_index(0u64, 3u64, false) == 2u64
     assert moved_mention_index(1u64, 3u64, false) == 0u64
     assert moved_mention_index(0u64, 0u64, true) == 0u64
+}
+
+
+test "git worktree porcelain parser reads paths branches and detached heads" {
+    let parsed = parse_worktree_porcelain("worktree /repo\nHEAD 1111111111112222\nbranch refs/heads/main\n\nworktree /repo-wt\nHEAD abcdefabcdefabcdef\nbranch refs/heads/feature\n", "/repo", "main")
+    assert parsed.0.len() == 2u64
+    assert parsed.0[0u64] == "/repo"
+    assert parsed.0[1u64] == "/repo-wt"
+    assert parsed.1[0u64] == "main"
+    assert parsed.1[1u64] == "feature"
+    let detached = parse_worktree_porcelain("worktree /repo\nHEAD abcdefabcdefabcdef\ndetached\n", "/repo", "")
+    assert detached.1[0u64] == "detached"
+    let fallback = parse_worktree_porcelain("", "/repo", "main")
+    assert fallback.0.len() == 1u64 && fallback.1[0u64] == "main"
+}
+
+
+test "workspace branch reads linked worktree gitdir head" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/repo/.git/worktrees/feature")?
+        std.sys.write_text("/repo/.git/worktrees/feature/HEAD", "ref: refs/heads/feature\n")?
+        std.sys.Fs.make_dir_all("/repo-feature")?
+        std.sys.write_text("/repo-feature/.git", "gitdir: /repo/.git/worktrees/feature\n")?
+        assert workspace_git_branch("/repo-feature") == "feature"
+    }
 }

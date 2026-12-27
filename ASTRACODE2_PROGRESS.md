@@ -729,3 +729,12 @@
 - Added keyboard navigation to the desktop `@` file mention menu: Up/Down wraps through filtered files, Enter inserts the selection, Escape dismisses the menu, and the active row is visibly highlighted.
 - Added the same interaction contract to slash commands. Enter now inserts the highlighted command instead of requiring a mouse click; exact commands followed by whitespace close the autocomplete menu rather than leaving a stale one-item popup.
 - Linux GUI validation covered mention keyboard insertion and slash keyboard selection/insertion. Evidence: `evidence/file-mentions/` and `evidence/ui-slash-keyboard/`; desktop tests pass 33/33.
+
+
+## 2026-12-28 — Real desktop worktree switching
+
+- Replaced the previously passive composer “Work locally” strip with a real worktree control. Opening it runs `git worktree list --porcelain`, parses branch/detached state, and shows each worktree path in a native menu.
+- Selecting a worktree switches the active workspace through the normal project/session/watch/terminal transition path and remembers it in the persistent project list. Switching is blocked while an agent run is active rather than corrupting the run context.
+- Fixed linked-worktree branch detection: `.git` files containing `gitdir:` are now resolved to the linked HEAD, so the composer correctly shows `feature` inside a linked worktree.
+- Linux GUI validation used a real repository with `main` and `feature` worktrees. Evidence: `evidence/ui-worktrees/`; desktop tests pass 35/35.
+- Boundary: graphical creation/removal/pruning of worktrees is still CLI-only; the menu is a switcher, not yet a full worktree manager.
