@@ -321,3 +321,10 @@
 - Fixed startup model selection synchronization: the desktop now marks the configured default model as selected instead of showing the first menu row while secretly using another backend model. Settings repopulates after save, so the existing provider's real base URL is shown immediately.
 - Settings is now scrollable when the tall new-provider form would overflow the window, instead of clipping the modal off-screen. The dark-mode switch now uses the Apps SDK dimensions (32×19 track, 13 px thumb) and correct dark/light checked track colors.
 - Evidence: `evidence/ui/appsdk-provider-choice.png`, `evidence/ui/appsdk-settings-selected-model.png`, `evidence/ui/appsdk-settings-scroll.png`. Regression: core 49/49; CLI/TUI/Desktop checks pass.
+
+## 2026-12-27 — Permissioned desktop terminal panel
+
+- Added a real desktop terminal panel, available from the sidebar in both empty and active states. It executes shell commands in the selected workspace on a background worker, keeps the UI responsive, renders stdout/stderr in the panel, supports a Run button and Ctrl+Enter, and caps displayed output.
+- Terminal commands flow through the existing permission broker rather than bypassing it: a shell request produced the real permission card in the empty state, and after `Allow once` the command `printf 'terminal-ok\n'` executed and rendered `terminal-ok`. Permission decisions no longer inject fake transcript messages or switch an empty workspace into conversation mode.
+- Terminal executions now write privacy-preserving audit records to the configured Astracode home. This is an integrated shell-command terminal, not yet a full interactive PTY/terminal emulator; that remains honestly pending in the migration matrix.
+- Evidence: `evidence/ui/appsdk-terminal-permission.png`, `evidence/ui/appsdk-terminal-output.png`. Regression: core 49/49, TUI 3/3, CLI/TUI/Desktop checks pass.
