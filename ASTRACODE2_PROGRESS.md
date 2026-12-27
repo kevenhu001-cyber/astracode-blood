@@ -406,3 +406,9 @@
 - Reworked the settings dialog from one long scrolling form into a ZCode-style sectioned preference surface: left navigation for Model, Providers, Permissions and Appearance; only the selected section is shown; panel height animates to fit the section instead of leaving a large empty modal.
 - Standardized settings actions into real visual button hierarchy: primary save, secondary neutral actions, and destructive red remove actions. Catalog actions now have explicit Sync/Browse labels and consistent bordered controls.
 - Linux GUI evidence: `evidence/ui/settings-sections/` (model, providers, permissions). Workspace tests remained 54/54 before the final button-style-only refinement.
+
+## 2026-12-27 — TUI session management commands
+
+- Added real TUI slash commands for session inspection and lifecycle: `/session-info`, `/usage`, `/history`, `/rename`, `/delete`, and `/quit`. `/rename` updates durable session titles through the normal session store and subsequent agent runs preserve the renamed title rather than overwriting it with the first prompt.
+- Added per-session cumulative token/cost accounting in TUI state so `/usage` reports accumulated usage across multiple runs instead of only the latest completion line.
+- Coverage: `blood test tuiapp` 3/3 passed with MemFs assertions for rename persistence and delete behavior; `blood build tuiapp -o target/bin/astracode-tui` passed.
