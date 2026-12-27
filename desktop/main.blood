@@ -2998,25 +2998,89 @@ fn terminal_shell_worker(
     }
 }
 
-priv const TERMINAL_WORKER_SLOTS: u64 = 8u64
+struct TerminalWorkerRegistry {
+    keys: Vec<u64> = []
+    sinks: Vec<std.sync.Sink<TerminalRequest>> = Vec.new_linear<std.sync.Sink<TerminalRequest>>()
+}
+
+fn terminal_registry_send(registry: std.sync.Shared<std.sync.Mutex<TerminalWorkerRegistry>>, key: u64, move req: TerminalRequest) -> bool {
+    std.sync.Shared.with_mutex<TerminalWorkerRegistry,bool>(registry, |mut reg: TerminalWorkerRegistry| -> bool {
+        for i in 0..reg.keys.len() {
+            if reg.keys[i] == key {
+                return reg.sinks[i].try_send(move req) is .Ok(_)
+            }
+        }
+        false
+    })
+}
+
+fn terminal_registry_has_key(registry: std.sync.Shared<std.sync.Mutex<TerminalWorkerRegistry>>, key: u64) -> bool {
+    std.sync.Shared.with_mutex<TerminalWorkerRegistry,bool>(registry, |mut reg: TerminalWorkerRegistry| -> bool {
+        for i in 0..reg.keys.len() {
+            if reg.keys[i] == key { return true }
+        }
+        false
+    })
+}
+
+fn terminal_registry_remove(registry: std.sync.Shared<std.sync.Mutex<TerminalWorkerRegistry>>, key: u64) -> bool {
+    std.sync.Shared.with_mutex<TerminalWorkerRegistry,bool>(registry, |mut reg: TerminalWorkerRegistry| -> bool {
+        for i in 0..reg.keys.len() {
+            if reg.keys[i] == key {
+                let _ = reg.keys.remove(i) catch { std.NotFound {} => 0u64 }
+                let sink = reg.sinks.remove(i) catch { std.NotFound {} => return false }
+                std.sync.Sink.release(move sink)
+                return true
+            }
+        }
+        false
+    })
+}
+
+fn terminal_registry_close_all(registry: std.sync.Shared<std.sync.Mutex<TerminalWorkerRegistry>>) {
+    let sinks = std.sync.Shared.with_mutex<TerminalWorkerRegistry,Vec<std.sync.Sink<TerminalRequest>>>(registry, |mut reg: TerminalWorkerRegistry| -> Vec<std.sync.Sink<TerminalRequest>> {
+        reg.keys.clear()
+        std.mem.replace(mut reg.sinks, Vec.new_linear<std.sync.Sink<TerminalRequest>>())
+    })
+    Vec.drain_with<std.sync.Sink<TerminalRequest>>(move sinks, |move sink: std.sync.Sink<TerminalRequest>| {
+        std.sync.Sink.release(move sink)
+    })
+}
+
+fn wait_terminal_registration(registry: std.sync.Shared<std.sync.Mutex<TerminalWorkerRegistry>>, key: u64) -> bool needs { std.tasks.Tasks } {
+    for _ in 0..5000u64 {
+        if terminal_registry_has_key(registry, key) { return true }
+        let _ = std.tasks.sleep(std.time.millis(1i64)) catch { std.tasks.Cancelled {} => return false }
+    }
+    false
+}
+
+fn terminal_dynamic_worker(
+    worker_key: u64,
+    registry: std.sync.Shared<std.sync.Mutex<TerminalWorkerRegistry>>,
+    ui_sink: std.sync.Sink<Msg>,
+) needs { pty.PtySys, std.os.Libc } {
+    let ch = std.sync.Channel.new<TerminalRequest>(64u64)
+    let sink = ch.sink()
+    let _ = std.sync.Shared.with_mutex<TerminalWorkerRegistry,bool>(registry, |mut reg: TerminalWorkerRegistry| -> bool {
+        reg.keys.push(worker_key)
+        reg.sinks.push_linear(move sink)
+        true
+    })
+    terminal_shell_worker(ch, ui_sink)
+    std.sync.Channel.close(ch)
+    let _ = std.sync.Channel.into_vec(move ch)
+}
 
 fn desktop_terminal_worker(
     req_ch: std.sync.Channel<TerminalRequest>,
     ui_sink: std.sync.Sink<Msg>,
 ) needs { std.tasks.Tasks, pty.PtySys, std.os.Libc } {
-    let channels: Vec<std.sync.Channel<TerminalRequest>> = Vec.new_linear<std.sync.Channel<TerminalRequest>>()
-    let sinks: Vec<std.sync.Sink<TerminalRequest>> = Vec.new_linear<std.sync.Sink<TerminalRequest>>()
-    for i in 0..TERMINAL_WORKER_SLOTS {
-        let ch = std.sync.Channel.new<TerminalRequest>(64u64)
-        let sink = ch.sink()
-        channels.push_linear(move ch)
-        sinks.push_linear(move sink)
-    }
-    let used_slots: Vec<bool> = []
-    for i in 0..TERMINAL_WORKER_SLOTS { used_slots.push(false) }
-    let terminal_slots: Vec<u64> = []
-    let terminal_worker_slots: Vec<u64> = []
+    let registry = std.sync.Shared.new_mutex<TerminalWorkerRegistry>(TerminalWorkerRegistry {})
+    let terminal_ids: Vec<u64> = []
+    let terminal_keys: Vec<u64> = []
     let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+    let next_worker_key = 1u64
     scope {
         loop {
             let req = req_ch.recv() catch {
@@ -3024,58 +3088,59 @@ fn desktop_terminal_worker(
             }
             if req.operation == "start" {
                 let existing = false
-                for i in 0..terminal_slots.len() {
-                    if terminal_slots[i] == req.id { existing = true }
+                for i in 0..terminal_ids.len() {
+                    if terminal_ids[i] == req.id { existing = true }
                 }
                 if existing { continue }
-                let slot = TERMINAL_WORKER_SLOTS
-                for i in 0..TERMINAL_WORKER_SLOTS {
-                    if slot == TERMINAL_WORKER_SLOTS && !used_slots[i] { slot = i }
-                }
-                if slot == TERMINAL_WORKER_SLOTS {
-                    let _ = ui_sink.send(Msg.TerminalLine { text: "Terminal session limit reached" })
-                    let _ = ui_sink.send(Msg.TerminalDone { id: req.id, text: "Terminal session limit reached" })
-                    continue
-                }
-                used_slots[slot] = true
-                terminal_slots.push(req.id)
-                terminal_worker_slots.push(slot)
+                let worker_key = next_worker_key
+                next_worker_key += 1u64
+                terminal_ids.push(req.id)
+                terminal_keys.push(worker_key)
                 let task = fork {
-                    terminal_shell_worker(channels[slot], ui_sink)
+                    terminal_dynamic_worker(worker_key, registry, ui_sink)
                 }
                 tasks.push_linear(move task)
-                let _ = sinks[slot].try_send(move req)
+                if !wait_terminal_registration(registry, worker_key) {
+                    let _ = ui_sink.send(Msg.TerminalLine { text: "Terminal worker did not initialize" })
+                    let _ = ui_sink.send(Msg.TerminalDone { id: req.id, text: "Terminal worker initialization timed out" })
+                    continue
+                }
+                if !terminal_registry_send(registry, worker_key, move req) {
+                    let _ = ui_sink.send(Msg.TerminalLine { text: "Terminal worker queue is unavailable" })
+                }
                 continue
             }
             let found = false
             let found_ix = 0u64
-            for i in 0..terminal_slots.len() {
-                if terminal_slots[i] == req.id {
+            for i in 0..terminal_ids.len() {
+                if terminal_ids[i] == req.id {
                     found = true
                     found_ix = i
                 }
             }
             if !found { continue }
-            let slot = terminal_worker_slots[found_ix]
+            let worker_key = terminal_keys[found_ix]
             if req.operation == "close" {
                 let stop = TerminalRequest { id: req.id, operation: "stop" }
-                let _ = sinks[slot].try_send(move stop)
-                let _ = terminal_slots.remove(found_ix) catch { std.NotFound {} => 0u64 }
-                let _ = terminal_worker_slots.remove(found_ix) catch { std.NotFound {} => 0u64 }
-            } else {
-                let _ = sinks[slot].try_send(move req)
+                let _ = terminal_registry_send(registry, worker_key, move stop)
+                let _ = terminal_registry_remove(registry, worker_key)
+                let _ = terminal_ids.remove(found_ix) catch { std.NotFound {} => 0u64 }
+                let _ = terminal_keys.remove(found_ix) catch { std.NotFound {} => 0u64 }
+                let task = tasks.remove(found_ix) catch { std.NotFound {} => continue }
+                let _ = std.tasks.Task.join(move task)
+            } else if !terminal_registry_send(registry, worker_key, move req) {
+                let _ = ui_sink.send(Msg.TerminalLine { text: "Terminal worker queue is unavailable" })
             }
         }
-        Vec.drain_with<std.sync.Sink<TerminalRequest>>(move sinks, |move sink: std.sync.Sink<TerminalRequest>| {
-            std.sync.Sink.release(move sink)
-        })
+        terminal_registry_close_all(registry)
         Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move tasks, |move task: std.tasks.Task<(), std.tasks.NoError>| {
             let _ = std.tasks.Task.join(move task)
         })
     }
-    Vec.drain_with<std.sync.Channel<TerminalRequest>>(move channels, |move ch: std.sync.Channel<TerminalRequest>| {
-        std.sync.Channel.close(ch)
-        let _ = std.sync.Channel.into_vec(move ch)
+    std.sync.Shared.release_mutex_with<TerminalWorkerRegistry>(move registry, |move reg: TerminalWorkerRegistry| {
+        Vec.drain_with<std.sync.Sink<TerminalRequest>>(move reg.sinks, |move sink: std.sync.Sink<TerminalRequest>| {
+            std.sync.Sink.release(move sink)
+        })
     })
 }
 

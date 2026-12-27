@@ -1,0 +1,14 @@
+Validated on Linux GUI against the real running desktop application:
+
+- Removed the previous fixed eight-worker terminal slot table and replaced it with dynamically scoped PTY workers.
+- Opened ten terminal tabs through the real terminal tab UI; the first eight-plus tabs previously would have hit the hard cap, but all ten spawned independent `/bin/bash --noprofile --norc -i` child processes.
+- Typed `echo dyn-worker-ok` into the active terminal through real keyboard input; the shell echoed and executed the command successfully, proving input routing reaches dynamically registered workers.
+- Closed the active terminal tab with its real close button. The direct child bash count dropped from 10 to 9, proving the worker stopped and disposed the PTY process rather than only hiding the tab.
+- Created a replacement tab after the close; bash count returned to 10. This verifies that terminal capacity is no longer consumed permanently by closed workers.
+- Repeated close/recreate cycles five times while watching `/proc/<pid>/status` Threads. Thread count remained stable at 50 and bash count remained stable at 10, indicating closed dynamic worker tasks are joined rather than accumulating threads.
+- Desktop targeted tests passed 13/13 after the rewrite.
+
+Implementation notes:
+- Each dynamic worker owns its request channel and registers its sink under a copyable worker key in a mutex-protected registry. This avoids moving non-copy channels/strings into Blood fork jobs and avoids borrowing elements of growable linear vectors across structured-concurrency lifetimes.
+- Closing a tab sends `stop`, releases/removes that worker sink, joins the worker task, and removes the routing entry.
+- Natural shell exit still leaves a completed worker routing entry until the user closes the tab; the process itself is gone and task completion is harmless, but proactive metadata cleanup is not implemented.

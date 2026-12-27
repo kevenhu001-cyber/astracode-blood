@@ -42,7 +42,7 @@
 - [x] partial LSP 集成（兼容 `.astra/lsp.json` 的 command/args/extensionToLanguage/startupTimeout 子集；真实 rust-analyzer hover 与 document_symbols 已验证；definition/references 已通过真实 rust-analyzer 验证；持久会话、诊断、socket transport、workspaceOpen、重启监管待实现）
 - [x] done Web search（Tavily API 与 keyless DuckDuckGo Lite 真实结果解析；真实公开 endpoint 已返回 blood-lang.org/GitHub 结果）
 - [x] partial Web fetch（http/https 正文提取与 JSON 输出已实现；HTML 清洗/robots/重定向策略待完善）
-- [ ] partial 集成终端/PTY（桌面端已接入 Blood `ui.terminal` + `pkg/pty` 的真实终端仿真：直接键盘输入、ANSI 颜色、清屏/全屏程序、shell history 方向键、动态 PTY resize 与可拖拽终端面板已 Linux GUI 实测；终端剪贴板复制/粘贴已 Linux GUI 实测；http(s) 链接 Ctrl/Cmd 点击打开、文件链接原生预览、OSC title/cwd 状态、多 tab、按 workspace 隐藏 shell 保活已 Linux GUI 实测；当前 worker 槽位上限/bell/更丰富 OSC 待实现）
+- [ ] partial 集成终端/PTY（桌面端已接入 Blood `ui.terminal` + `pkg/pty` 的真实终端仿真：直接键盘输入、ANSI 颜色、清屏/全屏程序、shell history 方向键、动态 PTY resize 与可拖拽终端面板已 Linux GUI 实测；终端剪贴板复制/粘贴已 Linux GUI 实测；http(s) 链接 Ctrl/Cmd 点击打开、文件链接原生预览、OSC title/cwd 状态、多 tab、按 workspace 隐藏 shell 保活已 Linux GUI 实测；bell/更丰富 OSC、自然退出后的后台元数据主动清理待实现）
 - [ ] todo 文件监听
 - [x] partial 工作区/多项目管理（Desktop 可发现历史工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
 - [x] partial worktree 管理（CLI `worktree list/add/remove/prune` 已通过真实 Git 仓库创建/删除分支工作树验证；Desktop 图形化 worktree 管理待实现）

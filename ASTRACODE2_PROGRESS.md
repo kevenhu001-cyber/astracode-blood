@@ -527,3 +527,10 @@
 - Added cautious path handling for OSC 7 file URIs, percent-encoded paths, absolute POSIX/Windows paths, and cwd-relative links; binary files and unreadable paths produce explicit error states rather than empty panels.
 - Linux GUI validation used real terminal keyboard input (`echo preview-long.blood:32:5`), Ctrl-clicked the detected output link, verified exact line/column metadata, centered target-line rendering, aligned multi-digit line numbers, and closed it with Escape without disrupting the shell. Evidence: `evidence/ui/file-preview/`; workspace tests pass 65/65.
 - Honest boundary: preview content is capped at 256 KiB/600 rendered rows around the target line, but Blood's current filesystem API reads the file before truncation rather than streaming a range. Column metadata is displayed in the header while highlighting remains line-level.
+
+## 2026-12-27 — Dynamic terminal workers
+
+- Removed the fixed eight-slot terminal worker table. Each terminal now starts a dynamically scoped PTY worker that owns its own request channel and registers its sink under a copyable worker key in a mutex-protected registry, avoiding both non-copy fork captures and growable-vector borrows.
+- Closing a terminal tab now sends `stop`, removes/releases the worker sink, joins the finished worker task, and removes routing metadata, so terminal capacity is no longer permanently consumed by closed tabs.
+- Linux GUI validation opened ten concurrent terminal tabs (past the previous cap), executed real keyboard input in the active shell, verified close/recreate process counts, and repeated five close/recreate cycles with stable application thread count (50) and bash count (10). Evidence: `evidence/ui/dynamic-terminals/`; desktop targeted tests pass 13/13.
+- Honest boundary: if a shell exits naturally, the PTY process/task is gone but the manager does not yet proactively remove routing metadata until the tab is closed or the app shuts down. Bell and richer OSC side effects remain unimplemented.
