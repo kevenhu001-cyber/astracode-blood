@@ -14,7 +14,7 @@
 - [x] partial 并行工具调用（`parallel_tools` 可并发执行最多 8 个只读文件/search/list 查询并保序合并；自动调度模型返回的多个 mutating tool calls 待实现）
 - [x] partial 子 Agent 编排（`spawn_agent` 以有界深度真实运行子 Agent、独立消息/usage/turns 并返回最终文本；并行子 Agent 与嵌套递归编排待实现）
 - [x] partial 长时间后台任务（detached OS 进程、输出/退出状态持久化、CLI `tasks list/start/status/output/cancel`、agent background_* 工具、POSIX 进程组取消已实测；Windows taskkill 路径已实现但尚未 Runner 实测；无富交互任务 UI）
-- [x] partial 计划模式（CLI `--plan` 与 Desktop composer Plan 模式已实测：强制只读权限并注入计划系统提示；TUI/完整计划审阅工作流待实现）
+- [x] partial 计划模式（CLI `--plan`、Desktop composer Plan 模式与 TUI `/plan` 已实测：强制只读权限并注入计划系统提示；完整计划审阅工作流待实现）
 - [x] partial 上下文压缩、Token 统计、费用估算（近似 token 统计、阈值压缩、压缩事件与费率成本已实现并单测；精确 tokenizer 与模型-specific 策略待实现）
 - [x] done 会话 JSON 持久化保存/读取/列表
 - [x] partial 会话恢复（Desktop 可点击恢复；CLI `--resume` 可继续持久化会话；`export` Markdown 已实现；fork/rewind/share 待实现）
@@ -45,7 +45,7 @@
 - [ ] partial 集成终端/PTY（桌面端 workspace shell 面板已实测：命令执行、权限审批、输出渲染；完整交互式 PTY/终端仿真待实现）
 - [ ] todo 文件监听
 - [x] partial 工作区/多项目管理（Desktop 可发现历史工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
-- [ ] todo worktree 管理
+- [x] partial worktree 管理（CLI `worktree list/add/remove/prune` 已通过真实 Git 仓库创建/删除分支工作树验证；Desktop 图形化 worktree 管理待实现）
 - [x] partial MCP 客户端/服务器管理（streamable HTTP 与 stdio MCP initialize/initialized/tools/list/tools/call 均已用真实本地服务联通；CLI 可 `mcp list/add/add-stdio/remove`；持久会话、自动工具命名空间/权限隔离待实现）
 - [x] partial Skills、项目指令（项目/用户规则加载并注入 system prompt；`.astra`/`.agents`/Claude/Cursor skill 发现与 `list_skills`/`use_skill` 工具已实现；plugins/hooks 待实现）
 
@@ -77,7 +77,7 @@
 
 - [ ] partial `agent`, `inspect`, `doctor`, `leader`, `configure`, `mcp`, `plugin`, `memory`, `models`, `sessions`, `usage`, `setup`, `share`, `wrap`, `export`, `trace`, `update`, `version`, `completions`, `worktree`, `disk-usage`, `workspace`, `dashboard`（已迁移 inspect/doctor/configure/models/sessions/usage/export/version 的核心形态；其余待实现；`mcp` 已有 list/add/add-stdio/remove；`memory` 已有 list/add/search/remove 与 agent 工具；`--plan` 已实现为强制只读+计划系统提示）
 - [x] partial memory 系统（持久 JSONL 用户记忆、CLI list/add/search/remove、agent memory_write/search/list/delete 已验证；向量检索、自动注入、`/remember`/`/dream`/`/flush` 与内存整理工作流待实现）
-- [ ] todo slash commands：`/new` `/resume` `/dashboard` `/compact` `/session-info` `/edit-prompt` `/copy` `/export` `/quit` `/home` `/delete` `/rename` `/effort` `/always-approve` `/auto` `/multiline` `/history` `/compact-mode` `/vim-mode` `/minimal` `/fullscreen` `/plan` `/view-plan` `/flush` `/dream` `/hooks` `/plugins` `/marketplace` `/skills` `/imagine` `/imagine-video` `/loop` `/goal` `/deep-research` `/workflow` `/workflows` `/theme` `/feedback` `/btw` `/release-notes` `/docs` `/tutorial` `/import-claude`（TUI 已实装 `/new` `/model` `/memory` `/remember` `/mcps` `/doctor` `/context` `/export` `/fork` `/rewind`；其余待实现）
+- [ ] todo slash commands：`/new` `/resume` `/dashboard` `/compact` `/session-info` `/edit-prompt` `/copy` `/export` `/quit` `/home` `/delete` `/rename` `/effort` `/always-approve` `/auto` `/multiline` `/history` `/compact-mode` `/vim-mode` `/minimal` `/fullscreen` `/plan` `/view-plan` `/flush` `/dream` `/hooks` `/plugins` `/marketplace` `/skills` `/imagine` `/imagine-video` `/loop` `/goal` `/deep-research` `/workflow` `/workflows` `/theme` `/feedback` `/btw` `/release-notes` `/docs` `/tutorial` `/import-claude`（TUI 已实装 `/new` `/model` `/memory` `/remember` `/mcps` `/doctor` `/context` `/export` `/fork` `/rewind` `/plan` `/auto` `/always-approve` `/ask`；其余待实现）
 
 ## 测试、发行与证据
 

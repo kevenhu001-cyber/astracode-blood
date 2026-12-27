@@ -223,7 +223,11 @@ pub fn run_agent_with_control(
             fail_if_cancelled(cancel_ch, cancel_key, sink)?
             emit_agent_event(sink, AgentEvent.ToolCallStarted { call: call.clone() })
             emit_agent_event(sink, AgentEvent.PermissionRequested { call: call.clone() })
-            let decision = PermissionBroker.authorize(call.clone(), workspace)
+            let decision = if options.permission_mode.is_empty() {
+                PermissionBroker.authorize(call.clone(), workspace)
+            } else {
+                PermissionPolicy { mode: options.permission_mode.clone() }.decision(call.clone())
+            }
             let allowed = match decision {
                 PermissionDecision.Allow => true,
                 PermissionDecision.AllowForSession => true,
@@ -361,6 +365,26 @@ test "agent loop records permission denial as tool output" {
         if outcome is .Ok(result) {
             assert result.turns == 2u64
             assert result.messages[2].content.contains("permission denied")
+        } else {
+            assert false
+        }
+    }
+}
+
+test "agent per-run plan mode overrides host approval" {
+    provide { ScriptedTestProvider, EchoTestTools, AllowTestPermissions } {
+        let ch = std.sync.Channel.new<AgentEvent>(64u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = try {
+            .Ok(run_agent("/repo", "test-model", [ChatMessage.user("go")], AgentRunOptions { permission_mode: "plan" }, sink)?)
+        } catch {
+            err => .Err(err),
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        if outcome is .Ok(result) {
+            assert result.messages[2].error
+            assert result.messages[2].content.contains("read-only mode")
         } else {
             assert false
         }

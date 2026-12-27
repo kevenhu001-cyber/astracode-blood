@@ -365,3 +365,9 @@
 - Desktop Settings now has a real catalog browser for OpenAI, Anthropic, and Gemini: load cached entries asynchronously, filter by name/backend id, scroll dense rows, select a model, and import only that selected route. Import creates the canonical provider when needed, writes config, refreshes the live router/model picker, selects the imported model, and repopulates the settings form consistently.
 - Real Linux GUI validation: browsed Anthropic entries from the cached 7.2 MB models.dev document, selected `anthropic/claude-opus-4-7`, clicked Import selected, and verified `config.json` gained both the `anthropic` provider and the exact `claude-opus-4-7` route. Evidence: `evidence/ui/catalog-browser/`.
 - Regression: core catalog unit coverage includes list parsing and duplicate detection; `blood check desktop` passes. Full workspace tests/build are recorded with the commit.
+
+## 2026-12-27 — CLI worktree management and cross-interface permission modes
+
+- Implemented real CLI Git worktree management: `astracode worktree list/add/remove/prune` forwards structured Git arguments without shell interpolation. Linux validation created `/tmp/wt-feature` with branch `feature-test`, verified the checked-out file existed, then removed the worktree successfully.
+- Added per-run permission-mode overrides to the shared core agent options. This is not just a UI label: plan/readonly deny mutating tools before touching the interactive broker, while auto/always-approve use the same central policy semantics. Default mode remains empty so interactive broker approvals still work.
+- TUI now implements `/plan`, `/auto`, `/always-approve`, `/ask` (`/default` alias), shows the active mode in the status bar, and sends the matching per-run override. Desktop Plan mode now also sends the per-run override as defense in depth. Core regression covers plan overriding an otherwise approving host broker.
