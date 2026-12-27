@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+VERSION=${1:-0.1.0}
+BINDIR=${2:-dist/macos-arm64}
+OUT=${3:-dist/astracode_${VERSION}_macos_arm64.dmg}
+APP="$BINDIR/Astracode.app"
+DMGROOT="$BINDIR/dmgroot"
+rm -rf "$APP" "$DMGROOT"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$DMGROOT"
+cp "$BINDIR/astracode-desktop" "$APP/Contents/MacOS/astracode-desktop"
+cp "$BINDIR/astracode" "$APP/Contents/MacOS/astracode"
+cp "$BINDIR/astracode-tui" "$APP/Contents/MacOS/astracode-tui"
+chmod 755 "$APP/Contents/MacOS/astracode-desktop" "$APP/Contents/MacOS/astracode" "$APP/Contents/MacOS/astracode-tui"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Astracode</string>
+  <key>CFBundleDisplayName</key><string>Astracode</string>
+  <key>CFBundleIdentifier</key><string>dev.astracode.desktop</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleExecutable</key><string>astracode-desktop</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+cp -R "$APP" "$DMGROOT/Astracode.app"
+ln -s /Applications "$DMGROOT/Applications"
+hdiutil create -volname Astracode -srcfolder "$DMGROOT" -ov -format UDZO "$OUT" >/dev/null
+shasum -a 256 "$OUT" > "$OUT.sha256"
+echo "$OUT"

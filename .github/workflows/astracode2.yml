@@ -78,10 +78,18 @@ jobs:
           cd dist/linux-x86_64
           sha256sum astracode astracode-tui astracode-desktop > SHA256SUMS.txt
           tar -czf ../astracode-linux-x86_64.tar.gz astracode astracode-tui astracode-desktop SHA256SUMS.txt
+      - name: Build Linux DEB installer
+        working-directory: .
+        run: |
+          ./packaging/linux/build-deb.sh 0.1.0 dist/linux-x86_64/astracode dist/linux-x86_64/astracode-tui dist/linux-x86_64/astracode-desktop dist/astracode_0.1.0_amd64.deb
+          sha256sum dist/astracode_0.1.0_amd64.deb > dist/astracode_0.1.0_amd64.deb.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: astracode-linux-x86_64
-          path: dist/astracode-linux-x86_64.tar.gz
+          path: |
+            dist/astracode-linux-x86_64.tar.gz
+            dist/astracode_0.1.0_amd64.deb
+            dist/astracode_0.1.0_amd64.deb.sha256
 
   macos:
     runs-on: macos-15
@@ -98,24 +106,32 @@ jobs:
       - name: Test core
         working-directory: .
         run: blood test core
-      - name: Build macOS CLI and TUI
+      - name: Build macOS CLI, TUI and desktop
         working-directory: .
         run: |
           mkdir -p dist/macos-arm64
           blood check cli
           blood check tuiapp
+          blood check desktop
           blood build cli -o dist/macos-arm64/astracode
           blood build tuiapp -o dist/macos-arm64/astracode-tui
+          blood build desktop -o dist/macos-arm64/astracode-desktop
       - name: Package macOS binaries
         working-directory: .
         run: |
           cd dist/macos-arm64
-          shasum -a 256 astracode astracode-tui > SHA256SUMS.txt
-          tar -czf ../astracode-macos-arm64.tar.gz astracode astracode-tui SHA256SUMS.txt
+          shasum -a 256 astracode astracode-tui astracode-desktop > SHA256SUMS.txt
+          tar -czf ../astracode-macos-arm64.tar.gz astracode astracode-tui astracode-desktop SHA256SUMS.txt
+      - name: Build macOS DMG installer
+        working-directory: .
+        run: ./packaging/macos/build-dmg.sh 0.1.0 dist/macos-arm64 dist/astracode_0.1.0_macos_arm64.dmg
       - uses: actions/upload-artifact@v4
         with:
           name: astracode-macos-arm64
-          path: dist/astracode-macos-arm64.tar.gz
+          path: |
+            dist/astracode-macos-arm64.tar.gz
+            dist/astracode_0.1.0_macos_arm64.dmg
+            dist/astracode_0.1.0_macos_arm64.dmg.sha256
 
   windows:
     runs-on: windows-2025
