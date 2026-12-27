@@ -1,0 +1,232 @@
+namespace core
+
+/// A spawnable agent profile. Project/user agents and trusted plugin agents
+/// are executable prompt profiles; untrusted plugin entries are metadata-only
+/// and cannot be spawned.
+pub struct AgentDef {
+    pub name: str = "",
+    pub description: str = "",
+    pub path: str = "",
+    pub scope: str = "",
+    pub plugin_name: str = "",
+    pub model: str = "",
+    pub effort: str = "",
+    pub tools: Vec<str> = [],
+    pub body: str = "",
+    pub trusted: bool = true,
+    pub builtin: bool = false,
+}
+
+fn upsert_agent(mut out: Vec<AgentDef>, agent: AgentDef, allow_shadow_builtin: bool) {
+    let found = false
+    let found_index = 0u64
+    for i in 0..out.len() {
+        if out[i].name == agent.name {
+            found = true
+            found_index = i
+        }
+    }
+    if !found {
+        out.push(agent.clone())
+    } else if out[found_index].builtin && allow_shadow_builtin {
+        // Project definitions may deliberately shadow built-ins; user and
+        // plugin definitions do not replace an already visible callable entry.
+        out[found_index] = agent.clone()
+    }
+}
+
+fn parse_agent_markdown(text: str, fallback_name: str) -> AgentDef {
+    let agent = AgentDef { name: fallback_name.clone() }
+    let lines = std.text.split(text, "\n")
+    let in_frontmatter = lines.len() > 0u64 && lines[0].trim() == "---"
+    let body_start = 0u64
+    if in_frontmatter {
+        for i in 1..lines.len() {
+            let line = lines[i].trim()
+            if line == "---" {
+                body_start = i + 1u64
+                break
+            }
+            if line.starts_with("name:") {
+                let value = line[5u64..line.len()].trim()
+                if !value.is_empty() { agent.name = value }
+            } else if line.starts_with("description:") {
+                agent.description = line[12u64..line.len()].trim()
+            } else if line.starts_with("tools:") {
+                agent.tools = parse_tool_list(line[6u64..line.len()])
+            } else if line.starts_with("model:") {
+                agent.model = line[6u64..line.len()].trim()
+            } else if line.starts_with("effort:") {
+                agent.effort = line[7u64..line.len()].trim()
+            }
+        }
+    }
+    let body = ""
+    for i in body_start..lines.len() {
+        if in_frontmatter && i < body_start { continue }
+        if !body.is_empty() { body.push("\n") }
+        body.push(lines[i])
+    }
+    agent.body = body.trim()
+    if agent.description.is_empty() {
+        for line in std.text.split(agent.body, "\n") {
+            let trimmed = line.trim()
+            if !trimmed.is_empty() && !trimmed.starts_with("#") {
+                agent.description = trimmed.clone()
+                break
+            }
+        }
+    }
+    agent
+}
+
+fn scan_agent_file(mut out: Vec<AgentDef>, path: str, fallback_name: str, scope: str, plugin_name: str, executable: bool, allow_shadow_builtin: bool) needs { std.sys.Fs } {
+    if read_text_optional(path) is .Some(text) {
+        let agent = parse_agent_markdown(text, fallback_name)
+        if !plugin_name.is_empty() {
+            agent.name = "$plugin_name:${agent.name}"
+            agent.plugin_name = plugin_name.clone()
+        }
+        agent.path = path.clone()
+        agent.scope = scope.clone()
+        agent.trusted = executable
+        agent.builtin = false
+        if !executable { agent.body = "" }
+        upsert_agent(mut out, agent, allow_shadow_builtin)
+    }
+}
+
+fn scan_agents_root(mut out: Vec<AgentDef>, root: str, scope: str, plugin_name: str, executable: bool, allow_shadow_builtin: bool) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(root) catch { _ => return }
+    for e in entries {
+        if e.kind == std.sys.FileKind.File && e.name.ends_with(".md") {
+            scan_agent_file(mut out, std.path.join(root, e.name), strip_markdown_extension(e.name), scope, plugin_name, executable, allow_shadow_builtin)
+        }
+    }
+}
+
+fn builtin_agent_defs() -> Vec<AgentDef> {
+    [
+        AgentDef {
+            name: "general-purpose",
+            description: "Implement or modify code with the full workspace toolset.",
+            scope: "builtin",
+            body: "You are a general-purpose coding subagent. Complete the delegated implementation task independently, use tools deliberately, verify your work when practical, and report concrete outcomes plus any remaining risks.",
+            builtin: true,
+        },
+        AgentDef {
+            name: "explore",
+            description: "Explore the codebase read-only and report findings.",
+            scope: "builtin",
+            tools: ["read_file", "list_dir", "search_files", "list_skills", "use_skill", "memory_search", "memory_list", "web_search", "web_fetch", "lsp", "mcp_list_servers", "mcp_list_tools", "parallel_tools"],
+            body: "You are an exploration subagent. Investigate the requested code or behavior thoroughly, prefer read-only tools, cite concrete paths and symbols, and report verified facts separately from inferences.",
+            builtin: true,
+        },
+        AgentDef {
+            name: "plan",
+            description: "Analyze a task and produce an implementation plan without editing files.",
+            scope: "builtin",
+            tools: ["read_file", "list_dir", "search_files", "list_skills", "use_skill", "memory_search", "memory_list", "web_search", "web_fetch", "lsp", "mcp_list_servers", "mcp_list_tools", "parallel_tools"],
+            body: "You are a planning subagent. Analyze the request and relevant workspace context, then produce a concise implementation plan with risks and verification steps. Do not edit files.",
+            builtin: true,
+        },
+    ]
+}
+
+/// Discovers built-in, project, user and plugin agent profiles using the
+/// original precedence model: deeper project definitions first, project before
+/// user, and plugin agents under qualified `plugin:agent` names.
+pub fn discover_agent_defs(workspace: str, config_root: str) -> Vec<AgentDef> needs { std.sys.Fs } {
+    let out = builtin_agent_defs()
+    let chain = workspace_chain(workspace)
+    let i = chain.len()
+    while i > 0u64 {
+        i -= 1u64
+        scan_agents_root(mut out, std.path.join(chain[i], ".astra/agents"), "project", "", true, true)
+        scan_agents_root(mut out, std.path.join(chain[i], ".claude/agents"), "project-claude", "", true, true)
+    }
+    scan_agents_root(mut out, std.path.join(config_root, "agents"), "user", "", true, false)
+    for plugin in discover_plugins(workspace, config_root) {
+        for dir in plugin.agent_dirs {
+            scan_agents_root(mut out, dir, "plugin:${plugin.name}", plugin.name, plugin.trusted, false)
+        }
+    }
+    out
+}
+
+pub fn find_agent_def(workspace: str, config_root: str, name: str) -> Option<AgentDef> needs { std.sys.Fs } {
+    for agent in discover_agent_defs(workspace, config_root) {
+        if agent.name == name { return .Some(agent.clone()) }
+    }
+    .None
+}
+
+pub fn tools_for_agent(specs: Vec<ToolSpec>, agent: AgentDef) -> Vec<ToolSpec> {
+    if agent.tools.len() == 0u64 { return specs.clone() }
+    let out: Vec<ToolSpec> = []
+    for spec in specs {
+        let allowed = false
+        for name in agent.tools {
+            if spec.name == name { allowed = true }
+        }
+        if allowed { out.push(spec.clone()) }
+    }
+    out
+}
+
+pub fn agents_json(workspace: str, config_root: str) -> str needs { std.sys.Fs } {
+    let items = std.buf.new<std.json.Value>()
+    for agent in discover_agent_defs(workspace, config_root) {
+        let o = jobject()
+        jput_str(mut o, "name", agent.name)
+        jput_str(mut o, "description", agent.description)
+        jput_str(mut o, "scope", agent.scope)
+        jput_str(mut o, "path", agent.path)
+        jput_str(mut o, "plugin", agent.plugin_name)
+        jput_str(mut o, "model", agent.model)
+        jput_str(mut o, "effort", agent.effort)
+        jput_bool(mut o, "trusted", agent.trusted)
+        jput_bool(mut o, "builtin", agent.builtin)
+        std.buf.push(mut items, jdone(move o))
+    }
+    jencode(jlist(move items))
+}
+
+test "project agents shadow builtins while user agents do not" {
+    provide { std.sys.MemFs } {
+        let workspace = "/testfs/repo/sub"
+        let root = "/testfs/homeastra"
+        std.sys.Fs.make_dir_all("/testfs/repo/.astra/agents")?
+        std.sys.Fs.make_dir_all("$root/agents")?
+        std.sys.write_text("/testfs/repo/.astra/agents/explore.md", "---\nname: explore\ndescription: project explorer\n---\nProject exploration instructions.")?
+        std.sys.write_text("$root/agents/plan.md", "---\nname: plan\ndescription: user planner\n---\nUser planning instructions.")?
+        let agents = discover_agent_defs(workspace, root)
+        assert agents.len() == 3u64
+        assert agents[1].name == "explore"
+        assert agents[1].description == "project explorer"
+        assert agents[1].scope == "project"
+        assert agents[2].name == "plan"
+        assert agents[2].description == "Analyze a task and produce an implementation plan without editing files."
+        assert agents[2].scope == "builtin"
+    }
+}
+
+test "trusted plugin agents are qualified and untrusted agents are metadata only" {
+    provide { std.sys.MemFs } {
+        let root = "/testfs/homeastra"
+        let workspace = "/testfs/repo"
+        let plugin = "/testfs/repo/.astra/plugins/tools"
+        std.sys.Fs.make_dir_all("$plugin/agents")?
+        std.sys.write_text("$plugin/agents/reviewer.md", "---\nname: reviewer\ndescription: plugin reviewer\nmodel: review-model\n---\nReview carefully.")?
+        let agents = discover_agent_defs(workspace, root)
+        assert agents.len() == 4u64
+        assert agents[3].name == "tools:reviewer"
+        assert agents[3].trusted == false
+        assert agents[3].body.is_empty()
+        trust_plugin(plugin, root)?
+        let agents = discover_agent_defs(workspace, root)
+        assert agents[3].trusted
+        assert agents[3].body.contains("Review carefully")
+        assert agents[3].model == "review-model"
+    }
+}

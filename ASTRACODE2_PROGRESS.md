@@ -1,6 +1,14 @@
 # Astracode 2.0 持续开发进度
 
 
+
+## 2026-12-28 — Typed agent profiles
+
+- `spawn_agent` now accepts `type` and resolves built-in `general-purpose`/`explore`/`plan`, project `.astra/agents`, user agents, and trusted plugin `plugin:agent` markdown profiles. Project profiles can shadow built-ins; user profiles cannot, preserving visible=callable behavior.
+- `explore` and `plan` use a real read-only tool subset. Untrusted plugin agents are metadata-visible but cannot spawn.
+- CLI/TUI/Desktop expose agent inspection (`astracode agents` and `/agents`); plugins now parse/default `agents` directories.
+- Real provider validation proved the child plan request carried `Agent profile: plan` and did not offer `write_file`; no file was written.
+
 ## 2026-12-28 — Trusted project MCP config
 
 - Project `.mcp.json` files are now discovered from repository root down to the current workspace only after explicit folder trust. Deeper files override shallower duplicate server ids; effective precedence is project > explicit user config > trusted plugins.

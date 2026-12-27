@@ -10,6 +10,9 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n=int(self.headers.get('content-length','0'))
         body=json.loads(self.rfile.read(n))
+        system_text='\n'.join(m.get('content','') for m in body.get('messages',[]) if m.get('role')=='system')
+        user_text='\n'.join(m.get('content','') for m in body.get('messages',[]) if m.get('role')=='user')
+        tool_names=[t.get('function',{}).get('name','') for t in body.get('tools',[]) if isinstance(t,dict)]
         log_path=os.environ.get('MOCK_OPENAI_LOG')
         if log_path:
             with open(log_path,'a',encoding='utf-8') as log:
@@ -18,8 +21,23 @@ class H(BaseHTTPRequestHandler):
                     'stream':body.get('stream'),
                     'reasoning_effort':body.get('reasoning_effort'),
                     'saw_tool':any(m.get('role')=='tool' for m in body.get('messages',[])),
+                    'saw_plan_profile':'Agent profile: plan' in system_text,
+                    'offers_write_file':'write_file' in tool_names,
                 },separators=(',',':'))+'\n')
         saw_tool=any(m.get('role')=='tool' for m in body.get('messages',[]))
+        def final_events(text):
+            return [
+              {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":text},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":4}},
+            ]
+        if 'Agent profile: plan' in system_text:
+            events=final_events('plan agent response')
+            payload=b''.join(sse(x) for x in events)+b'data: [DONE]\n\n'
+            self.send_response(200)
+            self.send_header('content-type','text/event-stream')
+            self.send_header('content-length',str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         is_compact=any(m.get('role')=='system' and 'compact coding-agent' in m.get('content','') for m in body.get('messages',[]))
         if is_compact and not body.get('stream'):
             payload=json.dumps({
@@ -33,7 +51,10 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
-        if not saw_tool:
+        if not saw_tool and 'delegate to plan agent' in user_text:
+            args='{"type":"plan","prompt":"plan child task","max_turns":1}'
+            events=[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"spawn_agent","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool:
             events=[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         else:
             events=[

@@ -12,7 +12,7 @@
 - [x] partial 追加指令 / steer（Desktop/TUI 运行中输入会经 steer channel 在安全点加入对话；CLI 单轮模式尚无交互 steer）
 - [ ] partial 自动重试与错误恢复策略（retryable provider error 自动重试已测试；更完整分类/退避待实现）
 - [x] partial 并行工具调用（`parallel_tools` 可并发执行最多 8 个只读文件/search/list 查询并保序合并；自动调度模型返回的多个 mutating tool calls 待实现）
-- [x] partial 子 Agent 编排（`spawn_agent` 以有界深度真实运行子 Agent、独立消息/usage/turns 并返回最终文本；并行子 Agent 与嵌套递归编排待实现）
+- [x] partial 子 Agent 编排（`spawn_agent` 以有界深度真实运行子 Agent、独立消息/usage/turns 并返回最终文本；并行/后台子 Agent、嵌套递归编排和完整 agent schema 待实现；typed agent profile（general-purpose/explore/plan、project/user/plugin markdown）已接入 spawn_agent，plan/explore 默认只读工具过滤且 untrusted plugin agent 拒绝执行）
 - [x] partial 长时间后台任务（detached OS 进程、输出/退出状态持久化、CLI `tasks list/start/status/output/cancel`、agent background_* 工具、POSIX 进程组取消已实测；Windows taskkill 路径已实现但尚未 Runner 实测；无富交互任务 UI）
 - [x] partial 计划模式（CLI `--plan`、Desktop composer Plan 模式与 TUI `/plan` 已实测：强制只读权限并注入计划系统提示；完整计划审阅工作流待实现）
 - [x] partial 上下文压缩、Token 统计、费用估算（近似 token 统计、阈值压缩、压缩事件与费率成本已实现并单测；Desktop/TUI `/compact` 已通过真实 worker + mock provider 验证并持久化压缩后的 session；Desktop composer 显示跨 run 累计 input/output/cost 并持久化 session total_usage；精确 tokenizer 与模型-specific 策略待实现）
@@ -47,7 +47,7 @@
 - [x] partial 工作区/多项目管理（Desktop 可发现历史/显式记住的工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；项目列表现在持久化在 config.json，CLI `workspace list/add/remove/current` 已实测；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
 - [x] partial worktree 管理（CLI `worktree list/add/remove/prune` 已通过真实 Git 仓库创建/删除分支工作树验证；Desktop 图形化 worktree 管理待实现）
 - [x] partial MCP 客户端/服务器管理（streamable HTTP 与 stdio MCP initialize/initialized/tools/list/tools/call 均已用真实本地服务联通；CLI 可 `mcp list/add/add-stdio/remove`；项目根到 cwd 的 `.mcp.json` 已在 folder trust 后挂载并按深层覆盖浅层、项目覆盖用户/插件合并；持久会话、自动工具命名空间/权限隔离待实现）
-- [x] partial Skills、项目指令、插件第一阶段（项目/用户规则加载并注入 system prompt；`.astra`/`.agents`/Claude/Cursor skill 发现与 `list_skills`/`use_skill` 工具已实现；插件 manifest/目录发现、项目级 trust/untrust、CLI/Desktop/TUI `/plugins` 可见性、受信任 plugin skills/commands 激活及受信任插件 `hooks/hooks.json` 真实执行（含插件 root/data 环境变量）及受信任插件 `.mcp.json`/inline MCP server 挂载已实测（含真实 stdio MCP tools/list/tools/call）；插件 agents/marketplace、LSP env/socket/persistent diagnostics、MCP env/OAuth/headers/变量替换未实现；其他 hooks 另见权限节）
+- [x] partial Skills、项目指令、插件第一阶段（项目/用户规则加载并注入 system prompt；`.astra`/`.agents`/Claude/Cursor skill 发现与 `list_skills`/`use_skill` 工具已实现；插件 manifest/目录发现、项目级 trust/untrust、CLI/Desktop/TUI `/plugins` 可见性、受信任 plugin skills/commands 激活及受信任插件 `hooks/hooks.json` 真实执行（含插件 root/data 环境变量）及受信任插件 `.mcp.json`/inline MCP server 挂载已实测（含真实 stdio MCP tools/list/tools/call）；插件 marketplace、agent 完整 schema/并行后台编排、LSP env/socket/persistent diagnostics、MCP env/OAuth/headers/变量替换未实现；其他 hooks 另见权限节）
 
 ## 权限、安全与审计
 
@@ -75,7 +75,7 @@
 
 来源：`xai-grok-pager/src/app/cli.rs` 与用户指南。目标是逐项映射或明确替代。
 
-- [ ] partial `agent`, `inspect`, `doctor`, `leader`, `configure`, `mcp`, `plugin`, `memory`, `models`, `sessions`, `usage`, `setup`, `share`, `wrap`, `export`, `trace`, `update`, `version`, `completions`, `worktree`, `disk-usage`, `workspace`, `dashboard`（已迁移 inspect/doctor/configure/models/sessions/usage/export/version/disk-usage(du) 的核心形态；其余待实现；`mcp` 已有 list/add/add-stdio/remove；`workspace` 已有持久化 list/add/remove/current；`plugin` 已有 list/trust/untrust；`mcp`/`lsp` 另有真实调试命令；`memory` 已有 list/add/search/remove 与 agent 工具；`--plan` 已实现为强制只读+计划系统提示）
+- [ ] partial `agent`, `inspect`, `doctor`, `leader`, `configure`, `mcp`, `plugin`, `memory`, `models`, `sessions`, `usage`, `setup`, `share`, `wrap`, `export`, `trace`, `update`, `version`, `completions`, `worktree`, `disk-usage`, `workspace`, `dashboard`（已迁移 inspect/doctor/configure/models/sessions/usage/export/version/disk-usage(du) 的核心形态；其余待实现；`mcp` 已有 list/add/add-stdio/remove；`workspace` 已有持久化 list/add/remove/current；`plugin` 已有 list/trust/untrust；`agents` 已有 list/--json；`mcp`/`lsp` 另有真实调试命令；`memory` 已有 list/add/search/remove 与 agent 工具；`--plan` 已实现为强制只读+计划系统提示）
 - [x] partial memory 系统（持久 JSONL 用户记忆、CLI list/add/search/remove、agent memory_write/search/list/delete 已验证；向量检索、自动注入、`/remember`/`/dream`/`/flush` 与内存整理工作流待实现）
 - [ ] todo slash commands：`/new` `/resume` `/dashboard` `/compact` `/session-info` `/edit-prompt` `/copy` `/export` `/quit` `/home` `/delete` `/rename` `/always-approve` `/auto` `/multiline` `/history` `/compact-mode` `/vim-mode` `/minimal` `/fullscreen` `/plan` `/view-plan` `/flush` `/dream` `/hooks` `/plugins` `/marketplace` `/skills` `/imagine` `/imagine-video` `/loop` `/goal` `/deep-research` `/workflow` `/workflows` `/theme` `/feedback` `/btw` `/release-notes` `/docs` `/tutorial` `/import-claude`（TUI 已实装 `/new` `/model` `/memory` `/remember` `/mcps` `/doctor` `/context` `/export` `/fork` `/rewind` `/compact` `/plan` `/auto` `/always-approve` `/ask` `/session-info` `/usage` `/history` `/rename` `/delete` `/quit`；Desktop 已实装其中 memory/tasks/skills/MCP/hooks/session/context/rewind/compact/effort 等检查与会话命令；`/resume` `/dashboard` `/edit-prompt` `/feedback` `/docs` 等其余命令待实现；Desktop `/copy`、`/theme` 与 `/effort` 已实装，TUI `/effort` 已实装，CLI 支持 `--effort`）
 

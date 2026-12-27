@@ -2998,6 +2998,7 @@ fn slash_command_specs() -> Vec<SlashCommandSpec> {
     specs.push(SlashCommandSpec { command: "/skills", description: "List discovered skills" })
     specs.push(SlashCommandSpec { command: "/mcps", description: "List configured MCP servers" })
     specs.push(SlashCommandSpec { command: "/plugins", description: "List discovered plugins" })
+    specs.push(SlashCommandSpec { command: "/agents", description: "List spawnable agent profiles" })
     specs.push(SlashCommandSpec { command: "/hooks", description: "List discovered hooks" })
     specs.push(SlashCommandSpec { command: "/session-info", description: "Show current session details" })
     specs.push(SlashCommandSpec { command: "/history", description: "Show recent message history" })
@@ -3261,6 +3262,20 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
         }
         return true
     }
+    if command == "/agents" {
+        let agents = core.discover_agent_defs(s.workspace, root)
+        if agents.len() == 0u64 {
+            s.messages.push("agents: none discovered")
+        } else {
+            s.messages.push("agents:")
+            let shown = if agents.len() < 10u64 { agents.len() } else { 10u64 }
+            for i in 0..shown {
+                let state = if agents[i].builtin { "builtin" } else if agents[i].trusted { "enabled" } else { "untrusted metadata" }
+                s.messages.push("${agents[i].name} — ${agents[i].description} [$state, ${agents[i].scope}]".clone())
+            }
+        }
+        return true
+    }
     if command == "/plugins" {
         let plugins = core.discover_plugins(s.workspace, root)
         if plugins.len() == 0u64 {
@@ -3273,6 +3288,7 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
                 let components: Vec<str> = []
                 if plugins[i].skill_dirs.len() > 0u64 { components.push("skills") }
                 if plugins[i].command_dirs.len() > 0u64 { components.push("commands") }
+                if plugins[i].agent_dirs.len() > 0u64 { components.push("agents") }
                 if !plugins[i].hooks_path.is_empty() { components.push("hooks") }
                 if !plugins[i].mcp_path.is_empty() { components.push("mcp") }
                 if !plugins[i].lsp_path.is_empty() { components.push("lsp") }
@@ -3508,7 +3524,7 @@ fn desktop_command_parts(text: str) -> (str, str) {
 }
 
 fn is_desktop_command(command: str) -> bool {
-    command == "/help" || command == "/effort" || command == "/new" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/plugins" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/copy" || command == "/theme" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
+    command == "/help" || command == "/effort" || command == "/new" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/plugins" || command == "/agents" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/copy" || command == "/theme" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
 }
 
 fn desktop_help_text() -> str {
@@ -3520,7 +3536,7 @@ fn desktop_help_text() -> str {
 - `/usage` show cumulative session usage
 - `/compact` compact conversation context with the current model
 - `/memory`, `/remember <fact>` inspect or save persistent memory
-- `/tasks`, `/skills`, `/mcps`, `/hooks` inspect background tasks and extensions
+- `/tasks`, `/skills`, `/mcps`, `/agents`, `/hooks` inspect background tasks and extensions
 - `/session-info`, `/history`, `/doctor`, `/context` inspect state
 - `/rewind <count>` rewind conversation history after saving a backup
 - `/copy [n] [path]` copy a response to the clipboard or a file
@@ -7234,7 +7250,7 @@ test "desktop theme command persists selected theme" {
 }
 
 test "desktop slash autocomplete filters command prefixes" {
-    assert slash_menu_matches("/", false).len() == 29u64
+    assert slash_menu_matches("/", false).len() == 30u64
     assert slash_menu_matches("/mod", false).len() == 1u64
     assert slash_menu_matches("/mod", false)[0u64].command == "/model"
     assert slash_menu_matches("/rename title", false).len() == 0u64

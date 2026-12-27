@@ -285,12 +285,34 @@ fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str,
     let prompt = required_arg(args, "prompt", "spawn_agent")?
     let max_turns = optional_u64(args, "max_turns", 12u64).to_u32()
     let config = load_config_at(config_root) catch { _ => default_config() }
-    let model = optional_arg(args, "model")
-    let model = if model.is_empty() { config.default_model.clone() } else { model }
+    let requested_model = optional_arg(args, "model")
+    let agent_type = optional_arg(args, "type")
+    let agent_profile = if agent_type.is_empty() {
+        AgentDef { name: "general-purpose", builtin: true }
+    } else if find_agent_def(workspace, config_root, agent_type) is .Some(agent) {
+        if !agent.trusted {
+            fail tool_error("agent '$agent_type' is provided by an untrusted plugin and cannot be spawned", "spawn_agent", true)
+        }
+        agent
+    } else {
+        fail tool_error("unknown agent type: $agent_type", "spawn_agent")
+    }
+    let model = if requested_model.is_empty() {
+        if !agent_profile.model.is_empty() { agent_profile.model.clone() } else { config.default_model.clone() }
+    } else { requested_model }
     if model.is_empty() {
         fail tool_error("spawn_agent requires a model argument or configured default_model", "spawn_agent")
     }
     let system_prompt = compose_system_prompt(workspace, config_root, "")
+    if !agent_profile.body.is_empty() {
+        system_prompt.push("
+
+## Agent profile: ")
+        system_prompt.push(agent_profile.name)
+        system_prompt.push("
+")
+        system_prompt.push(agent_profile.body)
+    }
     let events = std.sync.Channel.unbounded<AgentEvent>()
     let sink = events.sink()
     let outcome: std.Result<AgentRunResult, AgentError> = provide { SubagentHostTools(config_root.clone()) } {
@@ -299,7 +321,7 @@ fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str,
                 workspace,
                 model,
                 [ChatMessage.user(prompt)],
-                AgentRunOptions { tools: host_tool_specs(), max_turns, system_prompt },
+                AgentRunOptions { tools: tools_for_agent(host_tool_specs(), agent_profile), max_turns, system_prompt },
                 sink,
             )?)
         } catch {
@@ -624,7 +646,7 @@ pub fn host_tool_specs() -> Vec<ToolSpec> {
         tool_spec("lsp", "Query a configured language server using LSP. Operations: hover, definition, references, document_symbols.", "{\"type\":\"object\",\"properties\":{\"server\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"operation\":{\"type\":\"string\"},\"line\":{\"type\":\"integer\"},\"character\":{\"type\":\"integer\"}},\"required\":[\"server\",\"path\"]}"),
         tool_spec("mcp_call_tool", "Call a tool on a configured streamable HTTP MCP server with a JSON arguments object.", "{\"type\":\"object\",\"properties\":{\"server\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"arguments\":{\"type\":\"object\"}},\"required\":[\"server\",\"name\"]}"),
         tool_spec("parallel_tools", "Run up to 8 independent read-only workspace queries concurrently. Calls contain name and arguments; use for parallel file reads/searches/listing.", "{\"type\":\"object\",\"properties\":{\"calls\":{\"type\":\"array\",\"items\":{\"type\":\"object\"}}},\"required\":[\"calls\"]}"),
-        tool_spec("spawn_agent", "Run a bounded subagent with its own prompt and tool access, then receive its final result. Use for separable research or implementation subtasks.", "{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\"},\"model\":{\"type\":\"string\"},\"max_turns\":{\"type\":\"integer\"}},\"required\":[\"prompt\"]}"),
+        tool_spec("spawn_agent", "Run a bounded subagent with its own prompt and tool access, then receive its final result. Use for separable research or implementation subtasks.", "{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\"},\"model\":{\"type\":\"string\"},\"type\":{\"type\":\"string\"},\"max_turns\":{\"type\":\"integer\"}},\"required\":[\"prompt\"]}"),
     ]
 }
 
@@ -693,6 +715,49 @@ test "configured host tools can spawn a bounded subagent" {
         assert output.contains("\"ok\":true")
         assert output.contains("subagent done")
         assert output.contains("\"turns\":1")
+    }
+}
+
+
+pub layer PlanSubagentTestProvider: ModelProvider {
+    fn complete(request: CompletionRequest, _sink: std.sync.Sink<AgentEvent>) -> CompletionResult fails { ProviderError } {
+        let has_write = false
+        for tool in request.tools {
+            if tool.name == "write_file" { has_write = true }
+        }
+        let text = if request.system_prompt.contains("Agent profile: plan") && !has_write {
+            "plan profile applied read-only"
+        } else {
+            "plan profile missing"
+        }
+        CompletionResult {
+            message: ChatMessage.assistant(text, []),
+            usage: Usage { input_tokens: 2, output_tokens: 1 },
+            finish_reason: "stop",
+        }
+    }
+}
+
+test "typed builtin plan subagent uses profile prompt and read-only tools" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), PlanSubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+        std.sys.Fs.make_dir_all("/homeastra")?
+        save_config_at("/homeastra", AstraConfig { default_model: "test-model" })?
+        let output = ToolExecutor.execute(ToolCall { id: "subplan", name: "spawn_agent", arguments_json: "{\"type\":\"plan\",\"prompt\":\"plan the work\",\"max_turns\":1}" }, "/repo")?
+        assert output.contains("plan profile applied read-only")
+    }
+}
+
+test "untrusted plugin agents cannot be spawned" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), SubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+        std.sys.Fs.make_dir_all("/repo/.astra/plugins/tools/agents")?
+        std.sys.write_text("/repo/.astra/plugins/tools/agents/reviewer.md", "---\nname: reviewer\ndescription: review\n---\nReview carefully.")?
+        let blocked = try {
+            let _ = ToolExecutor.execute(ToolCall { id: "subblocked", name: "spawn_agent", arguments_json: "{\"type\":\"tools:reviewer\",\"prompt\":\"review\"}" }, "/repo")?
+            false
+        } catch {
+            ToolError { .. } => true,
+        }
+        assert blocked
     }
 }
 

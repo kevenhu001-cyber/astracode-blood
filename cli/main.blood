@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -632,6 +632,7 @@ fn plugin_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
             if plugin.skill_dirs.len() > 0u64 { components.push("skills") }
             if plugin.command_dirs.len() > 0u64 { components.push("commands") }
             if !plugin.hooks_path.is_empty() { components.push("hooks") }
+            if plugin.agent_dirs.len() > 0u64 { components.push("agents") }
             if !plugin.mcp_path.is_empty() { components.push("mcp") }
             if !plugin.lsp_path.is_empty() { components.push("lsp") }
             let component_text = ""
@@ -688,6 +689,29 @@ fn plugin_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
     }
     std.sys.Stdio.eprintln("astracode: usage: plugin list | plugin trust PLUGIN | plugin untrust PLUGIN")
     2u8
+}
+
+fn agents_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let root = core.config_home()
+    let workspace = canonical_workspace(".")
+    let agents = core.discover_agent_defs(workspace, root)
+    if has_flag(args, "--json") {
+        out_ignore(core.agents_json(workspace, root))
+        out_ignore("
+")
+        return 0u8
+    }
+    if agents.len() == 0u64 {
+        out_ignore("No agents discovered.
+")
+        return 0u8
+    }
+    for agent in agents {
+        let state = if agent.builtin { "builtin" } else if agent.trusted { "enabled" } else { "untrusted metadata" }
+        out_ignore("${agent.name}	$state	[${agent.scope}]	${agent.description}
+")
+    }
+    0u8
 }
 
 fn memory_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
@@ -1202,6 +1226,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     if command == "mcp" { return mcp_command(args) }
     if command == "memory" { return memory_command(args) }
     if command == "plugin" || command == "plugins" { return plugin_command(args) }
+    if command == "agents" || command == "agent-types" { return agents_command(args) }
     if command == "lsp" { return lsp_command(args) }
     if command == "trust" { return trust_command(args, false) }
     if command == "untrust" { return trust_command(args, true) }
