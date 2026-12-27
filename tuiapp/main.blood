@@ -173,7 +173,148 @@ priv fn send_permission(response_sink: std.sync.Sink<core.PermissionDecision>, m
     let _ = response_sink.try_send(move decision)
 }
 
-priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, steer_sink: std.sync.Sink<str>) needs { std.sys.Env } {
+
+priv fn slash_tail(prompt: str, command: str) -> str {
+    if prompt.len() <= command.len() { return "" }
+    prompt[command.len()..prompt.len()].trim().clone()
+}
+
+/// Handles local slash commands that do not need a model turn. Returns true
+/// when the input was consumed. These operate on real config/session/memory
+/// state rather than rendering static help-only placeholders.
+priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if !prompt.starts_with("/") { return false }
+    let root = core.config_home()
+    if prompt == "/new" {
+        s.messages.clear()
+        s.history.clear()
+        s.latest_diff = ""
+        return true
+    }
+    if prompt == "/model" || prompt.starts_with("/model ") {
+        let config = core.load_config_at(root) catch { _ => core.default_config() }
+        let wanted = slash_tail(prompt, "/model")
+        if wanted.is_empty() {
+            s.messages.push("models:".clone())
+            for model in config.models {
+                let marker = if model.model == s.model_id || model.id == s.model_id { "*" } else { " " }
+                s.messages.push("$marker ${model.id} (${model.provider_id}/${model.model})".clone())
+            }
+            return true
+        }
+        for model in config.models {
+            if model.id == wanted || model.model == wanted {
+                s.model_id = model.model.clone()
+                s.input_cost_per_million = model.input_cost_per_million
+                s.output_cost_per_million = model.output_cost_per_million
+                s.context_window = model.context_window
+                s.messages.push("model switched to ${model.id}".clone())
+                return true
+            }
+        }
+        s.messages.push("error: model not configured: $wanted".clone())
+        return true
+    }
+    if prompt == "/memory" {
+        let entries = core.load_memory_at(root)
+        if entries.len() == 0u64 {
+            s.messages.push("memory: no entries".clone())
+        } else {
+            s.messages.push("memory:".clone())
+            let shown = if entries.len() < 10u64 { entries.len() } else { 10u64 }
+            for i in 0..shown {
+                s.messages.push("${entries[i].id}: ${entries[i].text}".clone())
+            }
+        }
+        return true
+    }
+    if prompt == "/remember" || prompt.starts_with("/remember ") {
+        let text = slash_tail(prompt, "/remember")
+        if text.is_empty() {
+            s.messages.push("error: usage: /remember TEXT".clone())
+            return true
+        }
+        let entry = core.add_memory_at(root, text, ["tui"]) catch {
+            err => {
+                s.messages.push("error: could not remember: ${err.message}".clone())
+                return true
+            },
+        }
+        s.messages.push("remembered ${entry.id}".clone())
+        return true
+    }
+    if prompt == "/mcps" {
+        let config = core.load_config_at(root) catch { _ => core.default_config() }
+        if config.mcp_servers.len() == 0u64 {
+            s.messages.push("mcp: no servers configured".clone())
+        } else {
+            for server in config.mcp_servers {
+                let target = if server.kind == "stdio" { server.command.clone() } else { server.url.clone() }
+                s.messages.push("${server.id}: ${server.kind} $target enabled=${server.enabled}".clone())
+            }
+        }
+        return true
+    }
+    if prompt == "/doctor" {
+        let config_path = core.config_path_at(root)
+        let exists = std.sys.Fs.exists(config_path) catch { _ => false }
+        s.messages.push("doctor: version 0.1.0; config $config_path exists=$exists; workspace ${s.workspace}".clone())
+        return true
+    }
+    if prompt == "/context" {
+        s.messages.push("context: messages=${s.history.len()} window=${s.context_window} latest_diff=${!s.latest_diff.is_empty()} running=${s.running}".clone())
+        return true
+    }
+    if prompt == "/export" {
+        let dir = std.path.join(root, "exports")
+        std.sys.Fs.make_dir_all(dir) catch { _ => () }
+        let path = std.path.join(dir, "${s.session_id}.md")
+        let text = "# Astracode session ${s.session_id}\n\n"
+        for message in s.history {
+            text.push("\n## ${message.role}\n\n${message.content}\n")
+        }
+        std.sys.write_text(path, text) catch {
+            _ => {
+                s.messages.push("error: could not export session".clone())
+                return true
+            },
+        }
+        s.messages.push("exported session: $path".clone())
+        return true
+    }
+    if prompt == "/fork" {
+        let now = std.sys.Clock.now()
+        let fork_id = "${s.session_id}-fork-$now"
+        let session = core.Session { id: fork_id.clone(), workspace: s.workspace.clone(), title: "forked TUI session", model: s.model_id.clone(), messages: s.history.clone() }
+        core.save_session_at(root, session) catch {
+            err => {
+                s.messages.push("error: could not fork session: ${err.message}".clone())
+                return true
+            },
+        }
+        s.messages.push("forked session: $fork_id".clone())
+        return true
+    }
+    if prompt.starts_with("/rewind") {
+        let raw = slash_tail(prompt, "/rewind")
+        let keep = std.num.parse_u64(raw) catch {
+            _ => {
+                s.messages.push("error: usage: /rewind MESSAGE_COUNT".clone())
+                return true
+            },
+        }
+        if keep > s.history.len() {
+            s.messages.push("error: rewind count exceeds history length".clone())
+        } else {
+            s.history.truncate(keep)
+            s.messages.push("rewound conversation to $keep messages".clone())
+        }
+        return true
+    }
+    false
+}
+
+priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, steer_sink: std.sync.Sink<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let prompt = s.input.text().trim()
     if prompt.is_empty() { return }
     if s.running {
@@ -186,10 +327,7 @@ priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, st
         }
         return
     }
-    if prompt == "/new" {
-        s.messages.clear()
-        s.history.clear()
-        s.latest_diff = ""
+    if prompt.starts_with("/") && handle_slash_command(mut s, prompt) {
         s.input.set_text("")
         return
     }
@@ -283,7 +421,8 @@ priv fn draw(mut s: TuiState, mut v: tui.View<Msg>) {
         let hints: Vec<tui.kit.KeyHint> = [
             tui.kit.KeyHint { key: "enter", label: "send" },
             tui.kit.KeyHint { key: "shift+enter", label: "newline" },
-            tui.kit.KeyHint { key: "/new", label: "clear" },
+            tui.kit.KeyHint { key: "/model", label: "models" },
+            tui.kit.KeyHint { key: "/memory", label: "memory" },
             tui.kit.KeyHint { key: "ctrl+c", label: "cancel" },
             tui.kit.KeyHint { key: "ctrl+q", label: "quit" },
         ]
@@ -335,7 +474,7 @@ priv fn on(mut s: TuiState, move msg: Msg) -> tui.Action {
     }
 }
 
-priv fn on_event(mut s: TuiState, ev: terminal.Event, _rx: [u8], req_sink: std.sync.Sink<AgentRequest>, response_sink: std.sync.Sink<core.PermissionDecision>, cancel_sink: std.sync.Sink<u64>, steer_sink: std.sync.Sink<str>) -> tui.Action needs { std.sys.Env } {
+priv fn on_event(mut s: TuiState, ev: terminal.Event, _rx: [u8], req_sink: std.sync.Sink<AgentRequest>, response_sink: std.sync.Sink<core.PermissionDecision>, cancel_sink: std.sync.Sink<u64>, steer_sink: std.sync.Sink<str>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if ev is terminal.Event.Key { code, mods, kind } {
         if (mods & terminal.MOD_CTRL) != 0u8 && (code == 'q' || code == 'Q') {
             if s.permission_pending {
@@ -413,7 +552,7 @@ priv fn initial_state() -> TuiState needs { std.sys.Env, std.sys.Fs, std.sys.Clo
 }
 
 priv fn run_tui(mut state: TuiState, move perm: PermissionUi) -> u8
-    needs { terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
+    needs { terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
 {
     let config = tui.RunConfig { title: "Astracode", tick_ms: 80u64 }
     let rt = tui.Runtime.new<Msg>(100u16, 32u16, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
@@ -537,4 +676,23 @@ test "tui draw includes brand and composer" {
     assert app.contains("Astracode 2.0")
     assert app.contains("What should Astracode build?")
     assert state.input.is_empty()
+}
+
+
+test "tui slash commands use real memory and session state" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Env.Test.set("ASTRACODE_HOME", "/homeastra")
+        let state = TuiState { model_id: "mock-model", workspace: "/repo", session_id: "s-test" }
+        assert handle_slash_command(mut state, "/remember Blood slash test")
+        assert state.messages[state.messages.len() - 1u64].starts_with("remembered mem-")
+        assert handle_slash_command(mut state, "/memory")
+        assert state.messages[state.messages.len() - 1u64].contains("Blood slash test")
+        state.history.push(core.ChatMessage.user("hello"))
+        assert handle_slash_command(mut state, "/export")
+        assert state.messages[state.messages.len() - 1u64].contains("/homeastra/exports/s-test.md")
+        let exported = std.sys.Fs.read_text("/homeastra/exports/s-test.md")?
+        assert exported.contains("hello")
+        assert handle_slash_command(mut state, "/rewind 0")
+        assert state.history.len() == 0u64
+    }
 }
