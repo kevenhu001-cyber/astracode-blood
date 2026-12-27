@@ -219,3 +219,10 @@
 - PostToolUse `updatedToolOutput` replaces only the model-visible output while audit/hook execution continues to use the effective call metadata.
 - Real validation: a trusted project hook redirected `hello.txt` to `hooked.txt` with rewritten content, and the model-visible result became `replacement visible to model` plus hook context. Evidence: `evidence/hooks/rewrite-session.json`.
 - Remaining honest gap: hooks still run inside the executor after the agent permission decision rather than in the original pre-permission position; full hook lifecycle semantics remain pending.
+
+## 2026-12-27 — Skill invocation metadata and prompt injection
+
+- Skill frontmatter now parses `when-to-use`, `argument-hint`, `allowed-tools`, `user-invocable`, `disable-model-invocation`, `model`, and `effort`.
+- Model-invocable skills are advertised in the real system prompt and `disable-model-invocation` rejects `use_skill`; integration evidence shows the mock provider received the project skill metadata. Evidence: `evidence/skills/system-prompt.txt`.
+- TUI `/skills` lists discovered skills and `/skill args` loads the real `SKILL.md` into the model prompt; unit tests cover both paths.
+- Remaining gaps: plugin-qualified names, `allowed-tools` permission semantics, actual model/effort switching, multiline YAML list forms, and compatibility config toggles.

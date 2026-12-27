@@ -5,6 +5,13 @@ pub struct SkillDef {
     pub description: str = "",
     pub path: str = "",
     pub scope: str = "",
+    pub when_to_use: str = "",
+    pub argument_hint: str = "",
+    pub allowed_tools: Vec<str> = [],
+    pub user_invocable: bool = true,
+    pub disable_model_invocation: bool = false,
+    pub model: str = "",
+    pub effort: str = "",
 }
 
 fn skill_name_exists(skills: Vec<SkillDef>, name: str) -> bool {
@@ -22,10 +29,39 @@ fn strip_markdown_extension(name: str) -> str {
     }
 }
 
+fn yaml_bool(text: str, fallback: bool) -> bool {
+    let value = text.trim()
+    if value == "true" || value == "yes" || value == "on" { true }
+    else if value == "false" || value == "no" || value == "off" { false }
+    else { fallback }
+}
+
+fn parse_tool_list(text: str) -> Vec<str> {
+    let cleaned = text.trim()
+    if cleaned.starts_with("[") && cleaned.ends_with("]") && cleaned.len() >= 2u64 {
+        cleaned = cleaned[1u64..cleaned.len() - 1u64].clone()
+    }
+    let cleaned = std.text.replace(cleaned, ",", " ")
+    let out: Vec<str> = []
+    for part in std.text.split(cleaned, " ") {
+        let item = part.trim()
+        if !item.is_empty() { out.push(item.clone()) }
+    }
+    out
+}
+
 pub fn parse_skill_markdown(text: str, fallback_name: str) -> SkillDef {
     let name = fallback_name.clone()
     let description = ""
-    let lines = std.text.split(text, "\n")
+    let when_to_use = ""
+    let argument_hint = ""
+    let allowed_tools: Vec<str> = []
+    let user_invocable = true
+    let disable_model_invocation = false
+    let model = ""
+    let effort = ""
+    let lines = std.text.split(text, "
+")
     let in_frontmatter = lines.len() > 0u64 && lines[0].trim() == "---"
     let body_start = 0u64
     if in_frontmatter {
@@ -40,6 +76,20 @@ pub fn parse_skill_markdown(text: str, fallback_name: str) -> SkillDef {
                 if !value.is_empty() { name = value }
             } else if line.starts_with("description:") {
                 description = line[12u64..line.len()].trim()
+            } else if line.starts_with("when-to-use:") {
+                when_to_use = line[12u64..line.len()].trim()
+            } else if line.starts_with("argument-hint:") {
+                argument_hint = line[14u64..line.len()].trim()
+            } else if line.starts_with("allowed-tools:") {
+                allowed_tools = parse_tool_list(line[14u64..line.len()])
+            } else if line.starts_with("user-invocable:") {
+                user_invocable = yaml_bool(line[15u64..line.len()], true)
+            } else if line.starts_with("disable-model-invocation:") {
+                disable_model_invocation = yaml_bool(line[25u64..line.len()], false)
+            } else if line.starts_with("model:") {
+                model = line[6u64..line.len()].trim()
+            } else if line.starts_with("effort:") {
+                effort = line[7u64..line.len()].trim()
             }
         }
     }
@@ -52,14 +102,14 @@ pub fn parse_skill_markdown(text: str, fallback_name: str) -> SkillDef {
             }
         }
     }
-    SkillDef { name, description }
+    SkillDef { name, description, when_to_use, argument_hint, allowed_tools, user_invocable, disable_model_invocation, model, effort }
 }
 
 fn scan_skill_file(mut out: Vec<SkillDef>, path: str, fallback_name: str, scope: str) needs { std.sys.Fs } {
     if read_text_optional(path) is .Some(text) {
         let skill = parse_skill_markdown(text, fallback_name)
         if !skill_name_exists(out, skill.name) {
-            out.push(SkillDef { name: skill.name.clone(), description: skill.description.clone(), path: path.clone(), scope: scope.clone() })
+            out.push(SkillDef { name: skill.name.clone(), description: skill.description.clone(), path: path.clone(), scope: scope.clone(), when_to_use: skill.when_to_use.clone(), argument_hint: skill.argument_hint.clone(), allowed_tools: skill.allowed_tools.clone(), user_invocable: skill.user_invocable, disable_model_invocation: skill.disable_model_invocation, model: skill.model.clone(), effort: skill.effort.clone() })
         }
     }
 }
@@ -101,6 +151,9 @@ pub fn load_skill(workspace: str, config_root: str, name: str) -> str needs { st
     let skills = discover_skills(workspace, config_root)
     for skill in skills {
         if skill.name == name {
+            if skill.disable_model_invocation {
+                fail tool_error("skill '$name' is user-invocable only; invoke it as /$name", "use_skill", true)
+            }
             let text = std.sys.Fs.read_text(skill.path) catch {
                 _ => fail tool_error("could not read skill: $name", "use_skill"),
             }
@@ -119,6 +172,12 @@ pub fn skills_json(workspace: str, config_root: str) -> str needs { std.sys.Fs }
         jput_str(mut o, "description", skill.description)
         jput_str(mut o, "scope", skill.scope)
         jput_str(mut o, "path", skill.path)
+        jput_str(mut o, "when_to_use", skill.when_to_use)
+        jput_str(mut o, "argument_hint", skill.argument_hint)
+        jput_bool(mut o, "user_invocable", skill.user_invocable)
+        jput_bool(mut o, "disable_model_invocation", skill.disable_model_invocation)
+        jput_str(mut o, "model", skill.model)
+        jput_str(mut o, "effort", skill.effort)
         std.buf.push(mut items, jdone(move o))
     }
     jencode(jlist(move items))
@@ -137,4 +196,33 @@ test "skills are discovered with project precedence and loaded by name" {
         assert skills[0].description == "project commit skill"
         assert load_skill(ws, home, "commit")?.contains("Use project commit steps.")
     }
+}
+
+pub fn find_skill(workspace: str, config_root: str, name: str) -> Option<SkillDef> needs { std.sys.Fs } {
+    for skill in discover_skills(workspace, config_root) {
+        if skill.name == name { return .Some(skill.clone()) }
+    }
+    .None
+}
+
+test "skill frontmatter parses invocation and tool metadata" {
+    let skill = parse_skill_markdown("---
+name: review
+description: review carefully
+when-to-use: use for reviews
+argument-hint: files
+allowed-tools: [read_file, search_files]
+user-invocable: true
+disable-model-invocation: true
+model: mock
+effort: high
+---
+Body", "fallback")
+    assert skill.when_to_use == "use for reviews"
+    assert skill.argument_hint == "files"
+    assert skill.allowed_tools == ["read_file", "search_files"]
+    assert skill.user_invocable
+    assert skill.disable_model_invocation
+    assert skill.model == "mock"
+    assert skill.effort == "high"
 }

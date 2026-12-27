@@ -80,6 +80,17 @@ pub fn load_project_instructions(workspace: str, config_root: str) -> ProjectIns
 pub fn compose_system_prompt(workspace: str, config_root: str, extra: str) -> str needs { std.sys.Fs } {
     let instructions = load_project_instructions(workspace, config_root)
     let prompt = "You are Astracode, an autonomous coding agent. Use tools deliberately, keep changes inside the workspace, verify work with tests or commands when useful, and report concrete outcomes.".clone()
+    let skills = discover_skills(workspace, config_root)
+    if skills.len() > 0u64 {
+        prompt.push("\n\n<available_skills>\n")
+        for skill in skills {
+            if skill.disable_model_invocation { continue }
+            prompt.push("- ${skill.name}: ${skill.description}")
+            if !skill.when_to_use.is_empty() { prompt.push(" Use when: ${skill.when_to_use}") }
+            prompt.push("\n")
+        }
+        prompt.push("Invoke a relevant skill with the use_skill tool before following its workflow.\n</available_skills>")
+    }
     if !instructions.text.is_empty() {
         prompt.push("\n\n")
         prompt.push(instructions.text)
@@ -130,3 +141,26 @@ test "workspace chain walks upward" {
     }
 }
 
+
+test "system prompt advertises model invocable skills only" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo/.astra/skills/review")?
+        std.sys.Fs.make_dir_all("/repo/.astra/skills/private")?
+        std.sys.write_text("/repo/.astra/skills/review/SKILL.md", "---
+name: review
+description: review carefully
+when-to-use: use for code review
+---
+Review")?
+        std.sys.write_text("/repo/.astra/skills/private/SKILL.md", "---
+name: private
+description: hidden
+ disable-model-invocation: true
+---
+Hidden")?
+        let prompt = compose_system_prompt("/repo", "/home", "")
+        assert prompt.contains("review carefully")
+        assert prompt.contains("use_skill")
+        assert !prompt.contains("hidden")
+    }
+}

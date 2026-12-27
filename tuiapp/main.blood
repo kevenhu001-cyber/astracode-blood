@@ -179,6 +179,41 @@ priv fn slash_tail(prompt: str, command: str) -> str {
     prompt[command.len()..prompt.len()].trim().clone()
 }
 
+priv fn slash_command_end(prompt: str) -> u64 {
+    for i in 0..prompt.len() {
+        let b = prompt.byte(i)
+        if b == ' ' || b == '\t' || b == '\n' { return i }
+    }
+    prompt.len()
+}
+
+/// Converts `/skill args` into a real model prompt containing the skill body.
+/// Returns (0, "") when not a skill, (1, prompt) for invocation, or (2, error).
+priv fn skill_invocation_prompt(workspace: str, root: str, prompt: str) -> (u8, str) needs { std.sys.Fs } {
+    if !prompt.starts_with("/") || prompt.len() < 2u64 { return (0u8, "") }
+    let end = slash_command_end(prompt)
+    let name = prompt[1u64..end]
+    if name.contains(":") || name.is_empty() { return (0u8, "") }
+    if core.find_skill(workspace, root, name) is .Some(skill) {
+        if !skill.user_invocable {
+            return (2u8, "error: skill '$name' is not user-invocable".clone())
+        }
+        let args = if end < prompt.len() { prompt[end..prompt.len()].trim().clone() } else { "".clone() }
+        let body = std.sys.Fs.read_text(skill.path) catch {
+            _ => return (2u8, "error: could not read skill '$name'".clone()),
+        }
+        let invocation = "The user explicitly invoked the `$name` skill"
+        if !args.is_empty() {
+            invocation.push(" with these arguments: $args")
+        }
+        invocation.push(". Follow the skill instructions exactly, then complete the task.\n\n<skill name=\"$name\">\n")
+        invocation.push(body)
+        invocation.push("\n</skill>")
+        return (1u8, invocation)
+    }
+    (0u8, "")
+}
+
 /// Handles local slash commands that do not need a model turn. Returns true
 /// when the input was consumed. These operate on real config/session/memory
 /// state rather than rendering static help-only placeholders.
@@ -270,6 +305,20 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
                         s.messages.push("$id [$state] $command".clone())
                     }
                 }
+            }
+        }
+        return true
+    }
+    if prompt == "/skills" {
+        let skills = core.discover_skills(s.workspace, root)
+        if skills.len() == 0u64 {
+            s.messages.push("skills: none discovered".clone())
+        } else {
+            s.messages.push("skills:".clone())
+            let shown = if skills.len() < 12u64 { skills.len() } else { 12u64 }
+            for i in 0..shown {
+                let suffix = if skills[i].user_invocable { "/${skills[i].name}" } else { "not user-invocable" }
+                s.messages.push("$suffix — ${skills[i].description} [${skills[i].scope}]".clone())
             }
         }
         return true
@@ -382,6 +431,17 @@ priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, st
     if prompt.starts_with("/") && handle_slash_command(mut s, prompt) {
         s.input.set_text("")
         return
+    }
+    if prompt.starts_with("/") {
+        let root = core.config_home()
+        let invocation = skill_invocation_prompt(s.workspace, root, prompt)
+        if invocation.0 == 2u8 {
+            s.messages.push(invocation.1.clone())
+            s.input.set_text("")
+            return
+        } else if invocation.0 == 1u8 {
+            prompt = invocation.1.clone()
+        }
     }
     s.history.push(core.ChatMessage.user(prompt.clone()))
     let root = core.config_home()
@@ -747,5 +807,20 @@ test "tui slash commands use real memory and session state" {
         assert exported.contains("hello")
         assert handle_slash_command(mut state, "/rewind 0")
         assert state.history.len() == 0u64
+    }
+}
+
+test "tui slash invocation loads real skill instructions" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Env.Test.set("ASTRACODE_HOME", "/homeastra")
+        std.sys.Fs.make_dir_all("/repo/.astra/skills/review")?
+        std.sys.write_text("/repo/.astra/skills/review/SKILL.md", "---\nname: review\ndescription: review code\nuser-invocable: true\n---\nReview carefully.")?
+        let invocation = skill_invocation_prompt("/repo", "/homeastra", "/review check this patch")
+        assert invocation.0 == 1u8
+        assert invocation.1.contains("Review carefully.")
+        assert invocation.1.contains("check this patch")
+        let state = TuiState { workspace: "/repo" }
+        assert handle_slash_command(mut state, "/skills")
+        assert state.messages[state.messages.len() - 1u64].contains("/review")
     }
 }
