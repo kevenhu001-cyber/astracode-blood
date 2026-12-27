@@ -1,5 +1,13 @@
 namespace desktop
 
+fn new_terminal_pane(theme: ui.tokens.Theme) -> ui.terminal.PaneState {
+    if theme is .Light {
+        ui.terminal.PaneState.new(6u64, 80u64, .Light)
+    } else {
+        ui.terminal.PaneState.new(6u64, 80u64, .Dark)
+    }
+}
+
 struct DesktopState {
     theme: ui.tokens.Theme = .Dark
     workspace: str = "."
@@ -69,8 +77,8 @@ struct DesktopState {
     run_start_tick: u64 = 0
     last_duration_ms: u64 = 0
     terminal_visible: bool = false
-    terminal_input: ui.TextField = ui.TextField {}
     terminal_lines: Vec<str> = []
+    terminal_pane: ui.terminal.PaneState = new_terminal_pane(ui.tokens.Theme.Dark)
     terminal_running: bool = false
     active_terminal_id: u64 = 0
     next_terminal_id: u64 = 1
@@ -128,9 +136,9 @@ enum Msg {
     ToggleReviewCollapse
     ToggleReview
     ToggleTerminal
-    TerminalInput { change: ui.FieldChange }
-    RunTerminalCommand
     TerminalLine { text: str }
+    TerminalOutput { data: Vec<u8> }
+    TerminalEvent { ev: ui.InputEvent }
     TerminalDone { id: u64, text: str }
     SyncModelsDev { provider_key: str }
     BrowseCatalog { provider_key: str }
@@ -174,6 +182,9 @@ struct TerminalRequest {
     config_root: str = ""
     command: str = ""
     operation: str = "write"
+    bytes: Vec<u8> = []
+    rows: u64 = 0u64
+    cols: u64 = 0u64
 }
 
 struct CatalogRequest {
@@ -230,10 +241,6 @@ fn push_terminal_line(mut s: DesktopState, move text: str) {
     while s.terminal_lines.len() > 240u64 {
         let _old = s.terminal_lines.remove(0u64) catch { std.NotFound {} => break }
     }
-}
-
-fn terminal_changed(move change: ui.FieldChange) -> Msg {
-    .TerminalInput { change: move change }
 }
 
 fn catalog_search_changed(move change: ui.FieldChange) -> Msg {
@@ -1321,24 +1328,6 @@ fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
 }
 
 
-fn terminal_input_field(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id) {
-    let t = chrome_theme(theme)
-    let st = v.style(ui.Style {
-        pad: ui.Insets.xy(3.0, 3.0)
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(ui.Color.clear())
-        pressed_bg: .Some(ui.Color.clear())
-        border: .Some(ui.Color.clear())
-        hover_border: .Some(ui.Color.clear())
-        pressed_border: .Some(ui.Color.clear())
-        color: .Some(if f.value.is_empty() { t.muted } else { t.text })
-        font: ui.Font.sized(12.0, ui.FACE_MONO)
-        focus_for: focus_owner
-    })
-    v.text_field("terminal-input", "type a shell command  ·  Enter to send", f, .{ style: st }, |move c| terminal_changed(move c))
-    v.on_key(.Enter, ui.Mods {}, Msg.RunTerminalCommand)
-}
-
 fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     v.col("terminal-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style {
@@ -1363,40 +1352,15 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
             }
             ghost_icon_button(mut v, "close-terminal", ICON_CLOSE, false, s, .ToggleTerminal)
         }
-        v.scroll("terminal-output", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.xy(0.0, 0.0) }) { mut v =>
-            if s.terminal_lines.len() == 0u64 {
-                v.text("terminal-empty", "Interactive workspace shell. Commands you type run directly as your user.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.all(8.0) }))
-            } else {
-                let start = if s.terminal_lines.len() > 80u64 { s.terminal_lines.len() - 80u64 } else { 0u64 }
+        v.col("terminal-output", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            if s.terminal_lines.len() > 0u64 {
+                let start = if s.terminal_lines.len() > 4u64 { s.terminal_lines.len() - 4u64 } else { 0u64 }
                 for i in start..s.terminal_lines.len() {
-                    let entry = s.terminal_lines[i]
-                    let command_line = entry.starts_with("$ ")
-                    let pieces = std.text.split(entry, "\n")
-                    for pi in 0..pieces.len() {
-                        v.text("terminal-line-$i-$pi", pieces[pi], v.style(ui.Style {
-                            color: .Some(if command_line { t.accent } else { t.text })
-                            font: ui.Font.sized(12.0, ui.FACE_MONO)
-                            pad: ui.Insets.xy(8.0, 2.0)
-                        }))
-                    }
+                    v.text("terminal-line-$i", s.terminal_lines[i], v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
                 }
             }
-        }
-        let input_id = v.scope_id().child("terminal-input-row")
-        v.row("terminal-input-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
-            v.text("terminal-prompt", "$", v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
-            terminal_input_field(mut v, s.terminal_input, s.theme, input_id)
-            let run_st = v.style(ui.Style {
-                font: ui.Font.aligned(14.0, FONT_MEDIUM, .Center)
-                pad: ui.Insets.xy(8.0, 2.0)
-                radius: 6.0
-                bg: .Some(hero_primary_solid(s.theme))
-                hover_bg: .Some(hero_primary_solid_hover(s.theme))
-                pressed_bg: .Some(hero_primary_solid_active(s.theme))
-                color: .Some(hero_primary_text(s.theme))
-                focus_for: input_id
-            })
-            v.button_box("terminal-run", "Send", .Fixed { pt: 62.0 }, .Fixed { pt: 24.0 }, run_st, .RunTerminalCommand)
+            ui.terminal.view_pane(s.terminal_pane, mut v)
+            v.on_input(|move e| .Send(Msg.TerminalEvent { ev: move e }))
         }
     }
 }
@@ -2056,7 +2020,6 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     settings_dialog(mut v, s)
     }
     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Send)
-    v.key(ui.KeyIn.Enter, ui.Mods { ctrl: true }, Msg.RunTerminalCommand)
     v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
     v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, Msg.ToggleSessionSearch)
     v.key(ui.KeyIn.Char { ch: 'n' }, ui.Mods { cmd: true }, Msg.NewSession)
@@ -2161,10 +2124,6 @@ fn run_interactive_terminal(
 ) -> bool needs { pty.PtySys, std.os.Libc } {
     let closed = false
     let stopping = false
-    let pending = ""
-    p.write_all(std.bytes.of_str("stty -echo\n")) catch {
-        std.sys.IoError { .. } => (),
-    }
     while !closed && !stopping && !p.is_eof() {
         let draining = true
         while draining {
@@ -2172,6 +2131,19 @@ fn run_interactive_terminal(
                 .Ok(next_req) => {
                     if next_req.operation == "stop" {
                         stopping = true
+                    } else if next_req.operation == "resize" {
+                        if next_req.rows > 0u64 && next_req.cols > 0u64 {
+                            p.resize(pty.WinSize.new(next_req.rows.to_u16(), next_req.cols.to_u16())) catch {
+                                std.sys.IoError { .. } => (),
+                            }
+                        }
+                    } else if next_req.operation == "write_raw" {
+                        p.write_all(next_req.bytes) catch {
+                            std.sys.IoError { .. } => {
+                                let _ = ui_sink.send(Msg.TerminalLine { text: "Could not write to shell" })
+                                stopping = true
+                            },
+                        }
                     } else if next_req.operation == "write" {
                         let bytes = std.bytes.of_str(next_req.command)
                         bytes.push(10u8)
@@ -2199,19 +2171,14 @@ fn run_interactive_terminal(
             err => .Err(err),
         }
         if read_result is .Err(err) {
-            if err.kind is std.sys.IoKind.TimedOut {
-                drain_terminal_pending(mut pending, ui_sink, true)
-                continue
-            }
+            if err.kind is std.sys.IoKind.TimedOut { continue }
             let _ = ui_sink.send(Msg.TerminalLine { text: "Shell read error: $err".clone() })
             break
         }
         let .Ok(n) = read_result else { break }
         if n > 0u64 {
-            let raw = std.text.from_utf8_lossy(buf.view_of())
-            let clean = strip_terminal_control(raw)
-            pending.push(clean)
-            drain_terminal_pending(mut pending, ui_sink, false)
+            let data = std.bytes.Bytes.into_vec(move buf)
+            let _ = ui_sink.send(Msg.TerminalOutput { data: move data })
         }
     }
     let _status = pty.Pty.kill_and_close(move p)
@@ -2229,13 +2196,13 @@ fn desktop_terminal_worker(
         }
         if req.operation == "start" {
             let env_pairs: Vec<(str, str)> = []
-            env_pairs.push(("TERM", "dumb"))
-            env_pairs.push(("PS1", ""))
+            env_pairs.push(("TERM", "xterm-256color"))
+            env_pairs.push(("PS1", "$ "))
             let spawn_result: std.Result<pty.Pty, std.sys.IoError> = try {
                 .Ok(if std.os.target() is .Windows {
-                    pty.Pty.spawn("powershell.exe", [], pty.SpawnOptions { cwd: req.workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(24u16, 100u16) })?
+                    pty.Pty.spawn("powershell.exe", [], pty.SpawnOptions { cwd: req.workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(6u16, 80u16) })?
                 } else {
-                    pty.Pty.spawn("/bin/bash", ["--noprofile", "--norc", "-i"], pty.SpawnOptions { cwd: req.workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(24u16, 100u16) })?
+                    pty.Pty.spawn("/bin/bash", ["--noprofile", "--norc", "-i"], pty.SpawnOptions { cwd: req.workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(6u16, 80u16) })?
                 })
             } catch {
                 err => .Err(err),
@@ -2245,7 +2212,6 @@ fn desktop_terminal_worker(
                     let _ = ui_sink.send(Msg.TerminalLine { text: "Could not start interactive shell: $err".clone() })
                 },
                 .Ok(p) => {
-                    let _ = ui_sink.send(Msg.TerminalLine { text: "Interactive shell started in ${req.workspace}".clone() })
                     if run_interactive_terminal(move p, req_ch, ui_sink, req.id) { break }
                 },
             }
@@ -2365,6 +2331,141 @@ fn desktop_agent_worker(
             },
         }
     }
+}
+
+fn terminal_key_mods(mods: ui.Mods) -> vt.KeyMods {
+    vt.KeyMods {
+        shift: mods.shift
+        alt: mods.opt
+        ctrl: mods.cmd
+        super_key: mods.ctrl
+    }
+}
+
+fn terminal_vt_key(key: ui.KeyIn) -> Option<vt.Key> {
+    match key {
+        .Tab => .Some(vt.Key.Tab),
+        .Enter => .Some(vt.Key.Enter),
+        .Escape => .Some(vt.Key.Escape),
+        .Backspace => .Some(vt.Key.Backspace),
+        .Space => .Some(vt.Key.Char(32u32)),
+        .Insert => .Some(vt.Key.Insert),
+        .Delete => .Some(vt.Key.Delete),
+        .Home => .Some(vt.Key.Home),
+        .End => .Some(vt.Key.End),
+        .PageUp => .Some(vt.Key.PageUp),
+        .PageDown => .Some(vt.Key.PageDown),
+        .Left => .Some(vt.Key.Left),
+        .Right => .Some(vt.Key.Right),
+        .Up => .Some(vt.Key.Up),
+        .Down => .Some(vt.Key.Down),
+        .F { n } => .Some(vt.Key.F(n)),
+        .Char { ch } => .Some(vt.Key.Char(ch)),
+        .Hotkey { .. } => .None,
+    }
+}
+
+fn terminal_mouse_button(button: ui.Button) -> vt.MouseButton {
+    match button {
+        .Left => vt.MouseButton.Left,
+        .Right => vt.MouseButton.Right,
+        .Middle => vt.MouseButton.Middle,
+    }
+}
+
+fn terminal_click_kind(clicks: u32) -> ui.terminal.ClickKind {
+    if clicks == 2u32 {
+        ui.terminal.ClickKind.Double
+    } else if clicks >= 3u32 {
+        ui.terminal.ClickKind.Triple
+    } else {
+        ui.terminal.ClickKind.Single
+    }
+}
+
+fn terminal_pane_input(move ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> {
+    let metrics = ui.terminal.CellMetrics.default_mono()
+    let size = vt.GridSize.new(6u64, 80u64)
+    let mods = terminal_key_mods(ev.mods)
+    match move ev.kind {
+        .Focus => .Some(ui.terminal.PaneInput.Focus(true)),
+        .Blur => .Some(ui.terminal.PaneInput.Focus(false)),
+        .Text { text } => .Some(ui.terminal.PaneInput.Commit { text: move text, composed: false }),
+        .Composing { text, caret } => .Some(ui.terminal.PaneInput.Preedit { text: move text, cursor: caret }),
+        .Key { key, repeat } => {
+            let has_chord = mods.ctrl || mods.alt || mods.super_key
+            if key is .Char { .. } && !has_chord { return .None }
+            let .Some(vt_key) = terminal_vt_key(key) else { return .None }
+            .Some(ui.terminal.PaneInput.Key(vt.KeyEvent {
+                key: vt_key
+                mods
+                action: if repeat { vt.KeyAction.Repeat } else { vt.KeyAction.Press }
+                text: if key is .Space && !has_chord { " ".clone() } else { "".clone() }
+            }))
+        },
+        .KeyUp { key } => {
+            let has_chord = mods.ctrl || mods.alt || mods.super_key
+            if key is .Char { .. } && !has_chord { return .None }
+            let .Some(vt_key) = terminal_vt_key(key) else { return .None }
+            .Some(ui.terminal.PaneInput.Key(vt.KeyEvent { key: vt_key, mods, action: vt.KeyAction.Release }))
+        },
+        .Move => {
+            let (col, row) = metrics.hit_cell(ev.x, ev.y, size)
+            .Some(ui.terminal.PaneInput.PointerMove { col, row, x_pt: ev.x, y_pt: ev.y, mods })
+        },
+        .Down { button, clicks } => {
+            let (col, row) = metrics.hit_cell(ev.x, ev.y, size)
+            .Some(ui.terminal.PaneInput.PointerDown { button: terminal_mouse_button(button), col, row, x_pt: ev.x, y_pt: ev.y, clicks: terminal_click_kind(clicks), mods })
+        },
+        .Up { button } => {
+            let (col, row) = metrics.hit_cell(ev.x, ev.y, size)
+            .Some(ui.terminal.PaneInput.PointerUp { button: terminal_mouse_button(button), col, row, x_pt: ev.x, y_pt: ev.y, mods })
+        },
+        .Wheel { dy, .. } => {
+            let delta_lines: i64 = if dy > 0.0 { 3i64 } else if dy < 0.0 { -3i64 } else { 0i64 }
+            if delta_lines == 0i64 { return .None }
+            let (col, row) = metrics.hit_cell(ev.x, ev.y, size)
+            .Some(ui.terminal.PaneInput.Scroll { delta_lines, mods, col, row, x_pt: ev.x, y_pt: ev.y })
+        },
+        _ => .None,
+    }
+}
+
+fn handle_terminal_ui_event(mut s: DesktopState, move ev: ui.InputEvent, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    let now = std.sys.Clock.now()
+    if ev.rect.w > 0.0 && ev.rect.h > 0.0 {
+        s.terminal_pane.handle_input(ui.terminal.PaneInput.Resize { width_pt: ev.rect.w, height_pt: ev.rect.h }, now, mut actions)
+    }
+    if terminal_pane_input(move ev) is .Some(input) {
+        s.terminal_pane.handle_input(input, now, mut actions)
+    }
+    drain_terminal_pane_actions(mut actions, terminal_req_sink)
+}
+
+fn drain_terminal_pane_actions(mut actions: Vec<ui.terminal.PaneAction>, terminal_req_sink: std.sync.Sink<TerminalRequest>) {
+    if actions.len() == 0u64 { return }
+    let drained: Vec<ui.terminal.PaneAction> = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
+    for act in move drained {
+        match move act {
+            .SendBytes(bytes) => {
+                let data = std.bytes.Bytes.into_vec(move bytes)
+                let req = TerminalRequest { operation: "write_raw".clone(), bytes: move data }
+                let _ = terminal_req_sink.try_send(move req)
+            },
+            .ResizePty { size, .. } => {
+                let req = TerminalRequest { operation: "resize".clone(), rows: size.rows, cols: size.cols }
+                let _ = terminal_req_sink.try_send(move req)
+            },
+            _ => (),
+        }
+    }
+}
+
+fn feed_terminal_output(mut s: DesktopState, move data: Vec<u8>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    s.terminal_pane.feed(data, std.sys.Clock.now(), mut actions)
+    drain_terminal_pane_actions(mut actions, terminal_req_sink)
 }
 
 fn apply_agent_update(mut s: DesktopState, move msg: Msg) {
@@ -2501,12 +2602,15 @@ fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
     s.stream_open = false
 }
 
-fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>) {
+fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
     loop {
         let next = ui_ch.try_recv()
         if next is .Err(_) { break }
         let .Ok(update) = next else { break }
-        apply_agent_update(mut s, move update)
+        match move update {
+            .TerminalOutput { data } => feed_terminal_output(mut s, move data, terminal_req_sink),
+            other => apply_agent_update(mut s, move other),
+        }
     }
 }
 
@@ -2757,7 +2861,7 @@ fn on(
     perm: PermissionUi,
     cancel_sink: std.sync.Sink<u64>,
     steer_sink: std.sync.Sink<str>,
-) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env } {
+) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     match msg {
         .Composer { change } => { let _ = s.composer.apply_change(change) }
         .SessionSearch { change } => { let _ = s.session_search.apply_change(change) }
@@ -2770,7 +2874,6 @@ fn on(
         .ProviderEditKind { change } => { let _ = s.provider_edit_kind.apply_change(change) }
         .ProviderEditBaseUrl { change } => { let _ = s.provider_edit_base_url.apply_change(change) }
         .ProviderEditApiKey { change } => { let _ = s.provider_edit_api_key.apply_change(change) }
-        .TerminalInput { change } => { let _ = s.terminal_input.apply_change(change) }
         .CatalogSearch { change } => { let _ = s.catalog_search.apply_change(change) }
         .ToggleTerminal => {
             s.terminal_visible = !s.terminal_visible
@@ -2786,19 +2889,11 @@ fn on(
             }
             if s.terminal_visible { cmds.after(std.time.millis(40i64), .Tick) }
         }
-        .RunTerminalCommand => {
-            let command = s.terminal_input.value.trim()
-            if command.is_empty() { return cmds }
-            let req = TerminalRequest { id: s.next_terminal_id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), command: command.clone() }
-            if terminal_req_sink.try_send(move req) is .Ok(_) {
-                push_terminal_line(mut s, "$ $command".clone())
-                s.next_terminal_id += 1u64
-                s.terminal_input.set("")
-                cmds.after(std.time.millis(80i64), .Tick)
-            } else {
-                push_terminal_line(mut s, "terminal queue is unavailable".clone())
-            }
+        .TerminalEvent { ev } => {
+            handle_terminal_ui_event(mut s, ev.clone(), terminal_req_sink)
+            cmds.after(std.time.millis(40i64), .Tick)
         }
+        .TerminalOutput { .. } => ()
         .TerminalLine { text } => {
             push_terminal_line(mut s, text.clone())
         }
@@ -2959,9 +3054,12 @@ fn on(
         }
         .Tick => {
             s.tick += 1u64
-            drain_agent_updates(mut s, ui_ch)
+            drain_agent_updates(mut s, ui_ch, terminal_req_sink)
             drain_catalog_updates(mut s, catalog_ch, perm)
             drain_permission_requests(mut s, perm)
+            let pane_actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+            s.terminal_pane.tick(std.sys.Clock.now(), mut pane_actions)
+            drain_terminal_pane_actions(mut pane_actions, terminal_req_sink)
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 { cmds.after(std.time.millis(80i64), .Tick) }
         }
         .Stream { .. } | .Line { .. } | .Done { .. } | .Failed { .. } | .Diff { .. } => apply_agent_update(mut s, move msg),
@@ -3100,8 +3198,7 @@ fn on(
                             s.active_terminal_id = 0u64
                         }
                         s.terminal_lines.clear()
-                        s.terminal_input.set("")
-                        s.workspace = next_workspace.clone()
+                                    s.workspace = next_workspace.clone()
                         if had_terminal && s.terminal_visible {
                             let start = TerminalRequest { id: s.next_terminal_id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "start" }
                             if terminal_req_sink.try_send(move start) is .Ok(_) {
@@ -3494,6 +3591,7 @@ fn on(
         }
         .ToggleTheme => {
             s.theme = match s.theme { .Dark => .Light, .Light => .Dark }
+            s.terminal_pane.set_theme(if s.theme is .Light { .Light } else { .Dark })
             let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
             updated.theme = if s.theme is .Light { "light".clone() } else { "dark".clone() }
             core.save_config_at(s.config_root, updated) catch { err =>
