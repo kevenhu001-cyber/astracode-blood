@@ -105,9 +105,12 @@ priv fn agent_worker(
             match outcome {
                 .Ok(compaction) => {
                     if compaction.compacted {
+                        let cost_usd = (compaction.usage.input_tokens.to_f64() * req.input_cost_per_million + compaction.usage.output_tokens.to_f64() * req.output_cost_per_million) / 1000000.0
+                        let compact_usage = compaction.usage.clone()
+                        compact_usage.cost_usd = cost_usd
                         let session = core.Session {
                             id: req.session_id.clone(), workspace: req.workspace.clone(), title: if req.session_title.is_empty() { "Compacted session" } else { req.session_title.clone() }, model: req.model_id.clone(),
-                            messages: compaction.messages.clone(), total_usage: accumulated_session_usage(req.config_root, req.workspace, req.session_id, compaction.usage),
+                            messages: compaction.messages.clone(), total_usage: accumulated_session_usage(req.config_root, req.workspace, req.session_id, compact_usage),
                         }
                         let save_result: std.Result<(), core.StoreError> = try {
                             .Ok(core.save_session_at(req.config_root, session)?)

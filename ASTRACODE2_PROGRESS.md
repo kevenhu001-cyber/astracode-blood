@@ -541,3 +541,10 @@
 - Added TUI `/compact`: the command is queued to the existing agent worker as a compaction operation, keeping the terminal UI responsive while the provider generates the summary. The compacted transcript is written back to the persisted session and the UI displays before/after approximate token counts.
 - Fixed session usage accounting in the TUI worker: saving a run now accumulates usage with the already persisted session instead of overwriting prior totals; compaction usage is accumulated the same way.
 - Real tmux E2E validation used the OpenAI-compatible mock provider: `say hi` performed a real `write_file`, `/compact` displayed `context compacted: 96 → 43 tokens`, and the persisted session contained the original objective plus mock summary with accumulated `150` input / `27` output tokens. Evidence: `evidence/tui-compact/`; TUI targeted tests pass 4/4.
+
+## 2026-12-27 — Desktop context compaction
+
+- Added desktop `/compact` to the slash command palette/help and wired it to the same real provider-backed worker compaction path as TUI. While a run is active, `/compact` is rejected instead of being accidentally steered into the model transcript.
+- Desktop session persistence now uses the preserved/custom session title and accumulates usage with the existing stored session for both normal runs and compaction, fixing the prior overwrite-of-total-usage behavior in newly written desktop sessions.
+- Linux GUI validation used the real composer and OpenAI-compatible mock provider: `say hi` wrote `hello.txt`, `/compact` displayed `context compacted: 97 → 43 tokens`, the footer accumulated `150 in · 27 out`, and the persisted session contained the original objective plus compaction summary. Evidence: `evidence/desktop-compact/`; desktop targeted tests pass 13/13.
+- Boundary: manual compaction is asynchronous at the worker level but cancellation still cannot interrupt the single in-flight provider HTTP request.

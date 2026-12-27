@@ -1,0 +1,10 @@
+Validated on the real Linux desktop GUI against the local OpenAI-compatible mock provider:
+
+1. Launched `astracode-desktop` in `/tmp/desktop-compact-repo` with `ASTRACODE_HOME=/tmp/desktop-compact-home` and `always-approve` permissions.
+2. Typed `say hi` into the native composer through real keyboard input. The mock provider requested `write_file`; the agent wrote real `hello.txt`, the Review panel showed the unified diff, and the composer footer showed `30 in · 9 out`.
+3. Typed `/compact` into the composer. The desktop queued a background compaction operation rather than blocking the UI or inserting a fake transcript entry.
+4. The mock provider returned a real non-streaming JSON completion. The transcript showed `context compacted: 97 → 43 tokens`; the composer footer accumulated both requests as `150 in · 27 out`.
+5. The persisted session was rewritten to two messages: the original user objective and the assistant compaction summary. Persisted `total_usage` accumulated initial run + compaction usage (`150` input / `27` output), rather than overwriting prior usage.
+6. Desktop targeted tests pass 13/13; full workspace tests pass 67/67.
+
+Boundary: compaction uses the model's real summary but still reduces the live transcript to the original first user objective plus that summary, matching the existing automatic-compaction representation. Cancellation cannot interrupt the single in-flight provider HTTP request.
