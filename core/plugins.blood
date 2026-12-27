@@ -14,6 +14,7 @@ pub struct PluginDef {
     pub mcp_path: str = "",
     pub inline_mcp_json: str = "",
     pub lsp_path: str = "",
+    pub inline_lsp_json: str = "",
 }
 
 fn valid_plugin_name(name: str) -> bool {
@@ -37,11 +38,12 @@ fn plugin_manifest_locations(root: str) -> Vec<str> {
 
 fn plugin_relative_path(root: str, relative: str) -> Option<str> {
     if relative.is_empty() { return .None }
-    let flavor = std.path.host_flavor()
+    let flavor = flavor_for_path(root)
     if std.path.is_abs_in(flavor, relative) { return .None }
-    let candidate = std.path.normalize_in(flavor, std.path.join_in(flavor, root, relative))
-    if candidate == root || std.path.is_under_in(flavor, candidate, root) {
-        .Some(candidate)
+    let normalized_root = std.path.normalize_in(flavor, root)
+    let candidate = std.path.normalize_in(flavor, std.path.join_in(flavor, normalized_root, relative))
+    if candidate == normalized_root || std.path.is_under_in(flavor, candidate, normalized_root) {
+        .Some(slash_path(candidate))
     } else {
         .None
     }
@@ -127,7 +129,7 @@ fn save_trusted_plugins(config_root: str, plugins: Vec<str>) needs { std.sys.Fs 
 }
 
 pub fn is_plugin_trusted(path: str, config_root: str) -> bool needs { std.sys.Fs } {
-    let resolved = std.path.resolve(path) catch { _ => path.clone() }
+    let resolved = slash_path(std.path.resolve(path) catch { _ => path.clone() })
     for trusted in load_trusted_plugins(config_root) {
         if trusted == resolved { return true }
     }
@@ -135,7 +137,7 @@ pub fn is_plugin_trusted(path: str, config_root: str) -> bool needs { std.sys.Fs
 }
 
 pub fn trust_plugin(path: str, config_root: str) needs { std.sys.Fs } fails { StoreError } {
-    let resolved = std.path.resolve(path) catch { _ => path.clone() }
+    let resolved = slash_path(std.path.resolve(path) catch { _ => path.clone() })
     let plugins = load_trusted_plugins(config_root)
     for existing in plugins {
         if existing == resolved { return }
@@ -145,7 +147,7 @@ pub fn trust_plugin(path: str, config_root: str) needs { std.sys.Fs } fails { St
 }
 
 pub fn untrust_plugin(path: str, config_root: str) -> bool needs { std.sys.Fs } fails { StoreError } {
-    let resolved = std.path.resolve(path) catch { _ => path.clone() }
+    let resolved = slash_path(std.path.resolve(path) catch { _ => path.clone() })
     let kept: Vec<str> = []
     let removed = false
     for trusted in load_trusted_plugins(config_root) {
@@ -156,6 +158,7 @@ pub fn untrust_plugin(path: str, config_root: str) -> bool needs { std.sys.Fs } 
 }
 
 fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) -> PluginDef needs { std.sys.Fs } {
+    let path = slash_path(path)
     let name = fallback_name.clone()
     let version = ""
     let description = ""
@@ -166,6 +169,7 @@ fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) 
     let mcp_path = ""
     let inline_mcp_json = ""
     let lsp_path = ""
+    let inline_lsp_json = ""
     for manifest_path in plugin_manifest_locations(path) {
         if read_text_optional(manifest_path) is .Some(text) {
             let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => continue }
@@ -185,6 +189,9 @@ fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) 
                 inline_mcp_json = jencode(jdone(move wrapper))
             }
             lsp_path = plugin_manifest_file_path(parsed, "lspServers", path, ".lsp.json")
+            if parsed.get_view("lspServers") is .Some(field) && field is std.json.Value.Object { .. } {
+                inline_lsp_json = if field.get_view("lspServers") is .Some(nested) { jencode(nested.to_owned()) } else { jencode(field.to_owned()) }
+            }
             break
         }
     }
@@ -196,10 +203,11 @@ fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) 
     skill_dirs = plugin_existing_dirs(skill_dirs)
     command_dirs = plugin_existing_dirs(command_dirs)
     let trusted = scope == "user" || scope == "cli" || is_plugin_trusted(path, config_root)
-    PluginDef { name, version, description, path: path.clone(), scope: scope.clone(), trusted, has_manifest, skill_dirs, command_dirs, hooks_path, mcp_path, inline_mcp_json, lsp_path }
+    PluginDef { name, version, description, path: path.clone(), scope: scope.clone(), trusted, has_manifest, skill_dirs, command_dirs, hooks_path, mcp_path, inline_mcp_json, lsp_path, inline_lsp_json }
 }
 
 fn scan_plugins_root(mut out: Vec<PluginDef>, root: str, scope: str, config_root: str) needs { std.sys.Fs } {
+    let root = slash_path(root)
     let entries = std.sys.Fs.list(root) catch { _ => return }
     for entry in entries {
         if entry.kind != std.sys.FileKind.Dir { continue }
@@ -219,8 +227,9 @@ fn scan_plugins_root(mut out: Vec<PluginDef>, root: str, scope: str, config_root
 /// MCP and LSP paths are exposed as metadata for later execution integration.
 pub fn discover_plugins(workspace: str, config_root: str) -> Vec<PluginDef> needs { std.sys.Fs } {
     let out: Vec<PluginDef> = []
+    let config_root = slash_path(config_root)
     scan_plugins_root(mut out, std.path.join(config_root, "plugins"), "user", config_root)
-    let chain = workspace_chain(workspace)
+    let chain = workspace_chain(slash_path(workspace))
     let i = chain.len()
     while i > 0u64 {
         i -= 1u64
@@ -352,10 +361,6 @@ pub fn plugins_json(workspace: str, config_root: str) -> str needs { std.sys.Fs 
     jencode(jlist(move items))
 }
 
-
-fn test_fs_root() -> str {
-    if std.os.target_os() == 2u8 { "C:\\testfs" } else { "/testfs" }
-}
 
 
 test "plugin mcp parser accepts http and stdio server maps" {

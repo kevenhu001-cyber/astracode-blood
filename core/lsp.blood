@@ -87,6 +87,23 @@ pub fn load_lsp_server(workspace: str, config_root: str, server_id: str) -> Opti
         let legacy = std.path.join(std.path.join(home, ".astra"), "lsp.json")
         if parse_lsp_file(legacy, server_id) is .Some(server) { return .Some(server) }
     }
+    load_plugin_lsp_server(workspace, config_root, server_id)
+}
+
+/// Loads a language server contributed by trusted plugins. File-based
+/// `.lsp.json` wins over inline `lspServers` inside the same plugin, matching
+/// the MCP precedence. Plugin entries are fallback-only after project/user
+/// configuration so local server definitions keep control.
+pub fn load_plugin_lsp_server(workspace: str, config_root: str, server_id: str) -> Option<LspServerDefinition> needs { std.sys.Fs } {
+    for plugin in discover_plugins(workspace, config_root) {
+        if !plugin.trusted { continue }
+        if !plugin.lsp_path.is_empty() {
+            if parse_lsp_file(plugin.lsp_path, server_id) is .Some(server) { return .Some(server) }
+        }
+        if !plugin.inline_lsp_json.is_empty() {
+            if parse_lsp_server_config(server_id, plugin.inline_lsp_json) is .Some(server) { return .Some(server) }
+        }
+    }
     .None
 }
 
@@ -403,10 +420,34 @@ pub fn lsp_tool(args: view std.json.Value, workspace: str, config_root: str) -> 
     let character = if args.get_view("character") is .Some(v) { v.as_u64() ?? 0u64 } else { 0u64 }
     let server = load_lsp_server(workspace, config_root, server_id)
     if server is .None {
-        fail lsp_tool_error("LSP server '$server_id' is not configured in project or user lsp.json", "lsp")
+        fail lsp_tool_error("LSP server '$server_id' is not configured in project, user, or trusted plugin lsp.json", "lsp")
     }
     let .Some(definition) = server else { fail lsp_tool_error("LSP server missing", "lsp") }
     lsp_document_request(definition, workspace, path, operation, line, character)?
+}
+
+
+test "trusted plugin lsp servers load after trust with file precedence" {
+    provide { std.sys.MemFs } {
+        let fs_root = test_fs_root()
+        let root = std.path.join(fs_root, "homeastra")
+        let workspace = std.path.join(fs_root, "repo")
+        let plugin = std.path.join(std.path.join(std.path.join(workspace, ".astra"), "plugins"), "tools")
+        std.sys.Fs.make_dir_all(plugin)?
+        std.sys.write_text(std.path.join(plugin, "plugin.json"), "{\"name\":\"tools\",\"lspServers\":{\"shared\":{\"command\":\"inline-server\"},\"inline-only\":{\"command\":\"inline-only-server\"}}}")?
+        std.sys.write_text(std.path.join(plugin, ".lsp.json"), "{\"shared\":{\"command\":\"file-server\",\"args\":[\"--stdio\"]}}")?
+        assert load_lsp_server(workspace, root, "shared") is .None
+        trust_plugin(plugin, root)?
+        let shared = load_lsp_server(workspace, root, "shared")
+        assert shared is .Some(_)
+        let .Some(shared_server) = shared else { assert false }
+        assert shared_server.command == "file-server"
+        assert shared_server.args == ["--stdio"]
+        let inline = load_lsp_server(workspace, root, "inline-only")
+        assert inline is .Some(_)
+        let .Some(inline_server) = inline else { assert false }
+        assert inline_server.command == "inline-only-server"
+    }
 }
 
 test "lsp config parses original format" {

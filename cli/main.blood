@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -820,6 +820,37 @@ fn mcp_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pr
 
 
 
+fn lsp_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    if args.len() < 3u64 {
+        std.sys.Stdio.eprintln("astracode: usage: astracode lsp SERVER PATH [--operation hover|definition|references|document_symbols] [--line N] [--character N]")
+        return 2u8
+    }
+    let operation = arg_value(args, "--operation")
+    let line = std.num.parse_u64(arg_value(args, "--line")) catch { _ => 0u64 }
+    let character = std.num.parse_u64(arg_value(args, "--character")) catch { _ => 0u64 }
+    let input = "{\"server\":"
+    input.push(core.json_quote(args[1]))
+    input.push(",\"path\":")
+    input.push(core.json_quote(args[2]))
+    input.push(",\"operation\":")
+    input.push(core.json_quote(if operation.is_empty() { "hover" } else { operation }))
+    input.push(",\"line\":$line,\"character\":$character}")
+    let parsed = std.json.Value.parse(input) catch {
+        _ => {
+            std.sys.Stdio.eprintln("astracode: internal LSP argument encoding failed")
+            return 1u8
+        },
+    }
+    let text = core.lsp_tool(parsed, canonical_workspace("."), core.config_home()) catch {
+        err => {
+            std.sys.Stdio.eprintln("astracode: ${err.message}")
+            return 1u8
+        },
+    }
+    out_ignore("$text\n")
+    0u8
+}
+
 fn trust_command(args: Vec<str>, remove: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let root = core.config_home()
     let path = if args.len() > 1u64 && !args[1].starts_with("--") { args[1] } else { "." }
@@ -1171,6 +1202,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     if command == "mcp" { return mcp_command(args) }
     if command == "memory" { return memory_command(args) }
     if command == "plugin" || command == "plugins" { return plugin_command(args) }
+    if command == "lsp" { return lsp_command(args) }
     if command == "trust" { return trust_command(args, false) }
     if command == "untrust" { return trust_command(args, true) }
     if command == "tasks" { return tasks_command(args) }
