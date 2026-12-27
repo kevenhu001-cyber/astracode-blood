@@ -32,6 +32,8 @@ ICONS = {
     'check': 'Check.tsx',
     'file_code': 'FileCode.tsx',
     'error': 'Error.tsx',
+    'hand_front': 'HandFront.tsx',
+    'shield_lock': 'ShieldLock.tsx',
 }
 
 VARIANTS = {

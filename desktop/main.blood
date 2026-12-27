@@ -35,6 +35,7 @@ struct DesktopState {
     sessions: Vec<str> = []
     selected_model: u64 = 0
     model_open: bool = false
+    permission_open: bool = false
     composer: ui.TextField = ui.TextField {}
     messages: Vec<str> = []
     running: bool = false
@@ -176,6 +177,7 @@ enum Msg {
     CancelRun
     ToggleAgentMode
     ToggleModelMenu
+    TogglePermissionMenu
     PickModel { index: u64 }
     OpenSession { index: u64 }
     SelectWorkspace { index: u64 }
@@ -297,7 +299,9 @@ priv const ICON_CHECK: u64 = 12u64
 priv const ICON_FILE_CODE: u64 = 13u64
 priv const ICON_ERROR: u64 = 14u64
 priv const ICON_MORE: u64 = 15u64
-priv const ICON_COUNT: u64 = 16u64
+priv const ICON_HAND: u64 = 16u64
+priv const ICON_SHIELD: u64 = 17u64
+priv const ICON_COUNT: u64 = 18u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -591,90 +595,91 @@ fn visible_transcript_step(messages: [str], index: u64) -> bool {
 
 fn chrome_theme(theme: ui.tokens.Theme) -> ui.Theme {
     match theme {
-        // Saturated blue workbench tokens: layered surfaces carry structure without hairline borders.
+        // Codex uses quiet neutral surfaces: structure comes from small grayscale steps,
+        // while blue is reserved for external/system affordances rather than the workbench itself.
         .Dark => ui.Theme {
-            bg: ui.Color.from_rgb(0x0f1420u32, 1.0)
-            surface: ui.Color.from_rgb(0x1c2434u32, 1.0)
-            border: ui.Color.srgb(137u8, 167u8, 255u8, 0.055)
-            text: ui.Color.from_rgb(0xf5f7fbu32, 1.0)
-            muted: ui.Color.from_rgb(0xa7b3c8u32, 1.0)
-            subtle: ui.Color.from_rgb(0x748199u32, 1.0)
-            accent: ui.Color.from_rgb(0x5b8cffu32, 1.0)
+            bg: ui.Color.from_rgb(0x131415u32, 1.0)
+            surface: ui.Color.from_rgb(0x1f2022u32, 1.0)
+            border: ui.Color.srgb(255u8, 255u8, 255u8, 0.085)
+            text: ui.Color.from_rgb(0xf5f5f4u32, 1.0)
+            muted: ui.Color.from_rgb(0xb9bbbdu32, 1.0)
+            subtle: ui.Color.from_rgb(0x838688u32, 1.0)
+            accent: ui.Color.from_rgb(0xe5e5e5u32, 1.0)
         },
         .Light => ui.Theme {
-            bg: ui.Color.from_rgb(0xf3f7fcu32, 1.0)
+            bg: ui.Color.from_rgb(0xffffffu32, 1.0)
             surface: ui.Color.from_rgb(0xffffffu32, 1.0)
-            border: ui.Color.srgb(37u8, 99u8, 235u8, 0.065)
-            text: ui.Color.from_rgb(0x111827u32, 1.0)
-            muted: ui.Color.from_rgb(0x4b5b73u32, 1.0)
-            subtle: ui.Color.from_rgb(0x64748bu32, 1.0)
-            accent: ui.Color.from_rgb(0x2563ebu32, 1.0)
+            border: ui.Color.srgb(0u8, 0u8, 0u8, 0.10)
+            text: ui.Color.from_rgb(0x191a1du32, 1.0)
+            muted: ui.Color.from_rgb(0x5f6062u32, 1.0)
+            subtle: ui.Color.from_rgb(0xa3a4a5u32, 1.0)
+            accent: ui.Color.from_rgb(0x3a3b3du32, 1.0)
         },
     }
 }
 
 fn hero_surface_secondary(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x151c2bu32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x1a1b1du32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
 }
 
 fn hero_surface_tertiary(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x0b101bu32, 1.0) } else { ui.Color.from_rgb(0xeaf1f9u32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x0f1011u32, 1.0) } else { ui.Color.from_rgb(0xf6f6f6u32, 1.0) }
 }
 
 fn hero_default_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x245fe0u32, 1.0) } else { ui.Color.from_rgb(0xbfdbfeu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x2e3033u32, 1.0) } else { ui.Color.from_rgb(0xe9e9eau32, 1.0) }
 }
 
 fn hero_segment(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x22324eu32, 1.0) } else { ui.Color.from_rgb(0xe7effcu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x242528u32, 1.0) } else { ui.Color.from_rgb(0xf1f1f1u32, 1.0) }
 }
 
 fn hero_hover_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x202b40u32, 1.0) } else { ui.Color.from_rgb(0xe9f1fdu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x222326u32, 1.0) } else { ui.Color.from_rgb(0xefefefu32, 1.0) }
 }
 
 fn active_hover_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x1d4ed8u32, 1.0) } else { ui.Color.from_rgb(0x93c5fdu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x343538u32, 1.0) } else { ui.Color.from_rgb(0xdfdfe0u32, 1.0) }
 }
 
 fn hero_pressed_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x1e40afu32, 1.0) } else { ui.Color.from_rgb(0x93c5fdu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x3d3e42u32, 1.0) } else { ui.Color.from_rgb(0xd4d4d5u32, 1.0) }
 }
 
 fn hero_separator(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.srgb(137u8, 167u8, 255u8, 0.045) } else { ui.Color.srgb(37u8, 99u8, 235u8, 0.055) }
+    if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.085) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.10) }
 }
 
 fn composer_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x1f2b44u32, 1.0) } else { ui.Color.from_rgb(0xdbeafeu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x242528u32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
 }
 
 fn main_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x111827u32, 1.0) } else { ui.Color.from_rgb(0xfbfdffu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x161718u32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
 }
 
 fn sidebar_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x0b101bu32, 1.0) } else { ui.Color.from_rgb(0xeaf1f9u32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x0f1011u32, 1.0) } else { ui.Color.from_rgb(0xf6f6f6u32, 1.0) }
 }
 
 fn subtle_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x182133u32, 1.0) } else { ui.Color.from_rgb(0xeef4fcu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x1c1d20u32, 1.0) } else { ui.Color.from_rgb(0xf6f6f6u32, 1.0) }
 }
 
 fn hero_primary_solid(theme: ui.tokens.Theme) -> ui.Color {
-    ui.Color.from_rgb(0x2563ebu32, 1.0)
+    if theme is .Dark { ui.Color.from_rgb(0xe5e5e5u32, 1.0) } else { ui.Color.from_rgb(0x8d8d8fu32, 1.0) }
 }
 
 fn hero_primary_solid_hover(theme: ui.tokens.Theme) -> ui.Color {
-    ui.Color.from_rgb(0x1d4ed8u32, 1.0)
+    if theme is .Dark { ui.Color.from_rgb(0xf5f5f5u32, 1.0) } else { ui.Color.from_rgb(0x7f7f81u32, 1.0) }
 }
 
 fn hero_primary_solid_active(theme: ui.tokens.Theme) -> ui.Color {
-    ui.Color.from_rgb(0x1e40afu32, 1.0)
+    if theme is .Dark { ui.Color.from_rgb(0xc9c9c9u32, 1.0) } else { ui.Color.from_rgb(0x707072u32, 1.0) }
 }
 
 fn hero_primary_text(theme: ui.tokens.Theme) -> ui.Color {
-    ui.Color.from_rgb(0xffffffu32, 1.0)
+    if theme is .Dark { ui.Color.from_rgb(0x191a1du32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
 }
 
 fn solid_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, theme: ui.tokens.Theme, move msg: Msg) {
@@ -949,8 +954,8 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
         v.row(key, ui.Box { w: .Fill, justify: .End }) { mut v =>
             let st = v.style(ui.Style {
                 pad: ui.Insets.xy(16.0, 12.0)
-                radii: .Some(ui.CornerRadii { tl: 12.0, tr: 2.0, br: 12.0, bl: 12.0 })
-                bg: .Some(t.accent.with_alpha(if theme is .Dark { 0.22 } else { 0.20 }))
+                radius: 12.0
+                bg: .Some(if theme is .Dark { ui.Color.from_rgb(0x2a2b2eu32, 1.0) } else { ui.Color.from_rgb(0xefeff0u32, 1.0) })
                 border_w: 0.0
                 border: .Some(ui.Color.clear())
                 color: .Some(t.text)
@@ -1063,8 +1068,8 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
         pad: ui.Insets.all(14.0)
         radius: 16.0
         bg: .Some(t.surface)
-        border_w: 0.0
-        border: .Some(t.border)
+        border_w: 1.0
+        border: .Some(hero_separator(theme))
         shadow_blur: 10.0
         shadow_dy: 3.0
         shadow_alpha: if theme is .Dark { 0.22 } else { 0.07 }
@@ -1084,12 +1089,12 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
         let command = core.json_field_or_empty(req.call.arguments_json, "command")
         let detail = if !target.is_empty() { target.clone() } else if !command.is_empty() { command.clone() } else { "" }
         if !detail.is_empty() {
-            v.row("permission-target", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(t.bg.with_alpha(0.58)), radius: 8.0, border_w: 0.0, border: .Some(t.border.with_alpha(0.55)) }) }) { mut v =>
+            v.row("permission-target", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 8.0, border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
                 app_icon(mut v, "permission-target-icon-image", s, ICON_FILE_CODE, 14.0)
                 v.text("permission-target-text", detail, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
             }
         } else {
-            v.col("permission-args-box", ui.Box { pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(t.bg.with_alpha(0.58)), radius: 8.0, border_w: 0.0, border: .Some(t.border.with_alpha(0.55)) }) }) { mut v =>
+            v.col("permission-args-box", ui.Box { pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 8.0, border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
                 v.text("permission-args", req.call.arguments_json, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
             }
         }
@@ -1171,14 +1176,9 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
         v.row("status-slot", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, pad: ui.Insets.zero() }) { mut v =>
-            let dot_color = if running {
-                ui.Color.from_rgb(0x22c55eu32, 1.0)
-            } else if current {
-                t.text.with_alpha(0.72)
-            } else {
-                t.subtle.with_alpha(0.46)
+            if running {
+                v.rect("status-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x22c55eu32, 1.0)), radius: 3.0, pad: ui.Insets.zero() }) })
             }
-            v.rect("status-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(dot_color), radius: 3.0, pad: ui.Insets.zero() }) })
         }
         v.text("title", title, v.style(ui.Style { color: .Some(if current { t.text } else { t.muted }), font: ui.Font.sized(14.0, if current { FONT_MEDIUM } else { FONT_REGULAR }), text_trim: .Cap }))
     }
@@ -1245,11 +1245,11 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
         border: .Some(ui.Color.clear())
         hover_border: .Some(ui.Color.clear())
         pressed_border: .Some(ui.Color.clear())
-        color: .Some(if f.value.is_empty() { t.muted } else { t.text })
-        font: ui.Font.sized(14.0, FONT_REGULAR)
+        color: .Some(if f.value.is_empty() { t.subtle } else { t.text })
+        font: ui.Font.sized(15.0, FONT_REGULAR)
         focus_for: focus_owner
     })
-    v.text_field("prompt", "Ask Astracode", f, .{ style: st }, |move c| composer_changed(move c))
+    v.text_field("prompt", "Ask Astracode anything", f, .{ style: st }, |move c| composer_changed(move c))
     v.on_key(.Enter, ui.Mods {}, Msg.Send)
 }
 
@@ -1260,7 +1260,7 @@ fn themed_icon_id(s: DesktopState, icon: u64) -> ui.ImageId {
 }
 
 fn inverted_icon_id(s: DesktopState, icon: u64) -> ui.ImageId {
-    let variant = ICON_VARIANT_ON_DARK
+    let variant = if s.theme is .Dark { ICON_VARIANT_ON_LIGHT } else { ICON_VARIANT_ON_DARK }
     let ix = variant * ICON_COUNT + icon
     if ix < s.icons.len() { s.icons[ix] } else { ui.ImageId.none() }
 }
@@ -1280,6 +1280,8 @@ fn icon_fallback(icon: u64) -> str {
         ICON_CLOSE => "×",
         ICON_TERMINAL => ">_",
         ICON_CHECK => "✓",
+        ICON_HAND => "✋",
+        ICON_SHIELD => "◆",
         _ => "•",
     }
 }
@@ -1299,7 +1301,7 @@ fn app_icon_inverted(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, 
     if !image.is_none() {
         v.image(key, ui.Size { w: size, h: size }, image)
     } else {
-        let ink = ui.Color.from_rgb(0xffffffu32, 1.0)
+        let ink = if s.theme is .Dark { ui.Color.from_rgb(0x191a1du32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
         v.text(key, icon_fallback(icon), v.style(ui.Style { color: .Some(ink), font: ui.Font.aligned(size, FONT_SEMIBOLD, .Center) }))
     }
 }
@@ -1489,6 +1491,99 @@ fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
         app_icon(mut v, "model-trigger-chevron", s, ICON_CHEVRON_DOWN, 12.0)
     }
     v.on_click(.ToggleModelMenu)
+}
+
+fn permission_mode_label(mode: str) -> str {
+    if mode == "auto" { "Auto-edit" }
+    else if mode == "readonly" { "Read only" }
+    else if mode == "plan" { "Plan mode" }
+    else if mode == "always-approve" { "Full access" }
+    else { "Default permissions" }
+}
+
+fn permission_mode_short_label(mode: str) -> str {
+    if mode == "auto" { "Auto" }
+    else if mode == "readonly" { "Read only" }
+    else if mode == "plan" { "Plan" }
+    else if mode == "always-approve" { "Full" }
+    else { "Default" }
+}
+
+fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    let t = chrome_theme(s.theme)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 5.0)
+        radius: 8.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+    })
+    v.row("permission-trigger", ui.Box { h: .Fixed(28.0), align: .Center, gap: 5.0, style: st }) { mut v =>
+        app_icon(mut v, "permission-trigger-icon", s, ICON_HAND, 14.0)
+        v.text("permission-trigger-label", if width < 640.0 { permission_mode_short_label(s.permission_mode) } else { permission_mode_label(s.permission_mode) }, v.style(ui.Style { color: .Some(if s.permission_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.permission_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        app_icon(mut v, "permission-trigger-chevron", s, ICON_CHEVRON_DOWN, 12.0)
+    }
+    v.on_click(.TogglePermissionMenu)
+}
+
+fn permission_menu_item(mut v: ui.View<Msg>, key: str, label: str, mode: str, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let active = s.permission_mode == mode
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR })
+        pad: ui.Insets.xy(8.0, 4.0)
+        radius: 6.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        color: .Some(t.text)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_HAND, 14.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        v.spacer("${key}-fill", .Fill, .Fill)
+        if active {
+            app_icon(mut v, "${key}-check", s, ICON_CHECK, 15.0)
+        }
+    }
+    v.on_click(.SetPermissionMode { mode: mode.clone() })
+}
+
+fn permission_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    if !s.permission_open { return }
+    let t = chrome_theme(s.theme)
+    v.row("permission-menu-center", ui.Box { w: .Fill }) { mut v =>
+        v.spacer("permission-menu-left", .Fill, .Fill)
+        v.row("permission-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            v.col("permission-menu", ui.Box { w: .Fixed(286.0), style: v.style(ui.Style {
+                pad: ui.Insets.all(4.0)
+                radius: 8.0
+                bg: .Some(t.surface)
+                border_w: 0.0
+                border: .Some(hero_separator(s.theme))
+                shadow_blur: 15.0
+                shadow_dy: 10.0
+                shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                blocks_input: true
+                fade_enter: true
+                enter_dy: -5.0
+                fade_exit: true
+            }), gap: 2.0 }) { mut v =>
+                v.text("permission-menu-heading", "PERMISSIONS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                permission_menu_item(mut v, "permission-default", "Default permissions", "default", s)
+                permission_menu_item(mut v, "permission-auto", "Auto-edit", "auto", s)
+                permission_menu_item(mut v, "permission-readonly", "Read only", "readonly", s)
+                permission_menu_item(mut v, "permission-plan", "Plan mode", "plan", s)
+                permission_menu_item(mut v, "permission-always", "Full access", "always-approve", s)
+            }
+            v.spacer("permission-menu-rest", .Fill, .Fill)
+        }
+        v.spacer("permission-menu-right", .Fill, .Fill)
+    }
 }
 
 fn suggested_prompt_chip(mut v: ui.View<Msg>, key: str, icon: u64, label: str, prompt: str, s: DesktopState) {
@@ -1875,34 +1970,38 @@ fn desktop_plan_prompt() -> str {
 fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let shell_st = v.style(ui.Style {
-        radius: 16.0
+        radius: 20.0
         bg: .Some(composer_surface_fill(s.theme))
-        border_w: 0.0
-        border: .Some(ui.Color.clear())
+        border_w: 1.0
+        border: .Some(hero_separator(s.theme))
         shadow_blur: if s.theme is .Dark { 14.0 } else { 12.0 }
         shadow_dy: 2.0
         shadow_alpha: 0.05
         animate: true
     })
     let shell_id = v.scope_id().child("composer-shell")
-    v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(84.0), pad: ui.Insets.xy(12.0, 12.0), gap: 12.0 }) { mut v =>
+    let empty_draft = s.messages.len() == 0u64
+    let shell_h = if empty_draft { 88.0 } else if width < 640.0 { 70.0 } else { 76.0 }
+    let shell_pad_y = if empty_draft { 13.0 } else { 8.0 }
+    let shell_gap = if empty_draft { 8.0 } else { 4.0 }
+    v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets.xy(16.0, shell_pad_y), gap: shell_gap }) { mut v =>
         v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center }) { mut v =>
             composer_input(mut v, s.composer, s.theme, shell_id)
         }
         v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0 }) { mut v =>
             ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
-            app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 14.0)
-            v.text("composer-workspace", path_basename(s.workspace), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(4.0, 4.0) }))
-            if !s.workspace_branch.is_empty() {
-                v.text("composer-branch", "⎇ ${s.workspace_branch}", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(4.0, 4.0), radius: 6.0, bg: .Some(hero_default_fill(s.theme).with_alpha(0.62)) }))
-            }
+            composer_permission_select(mut v, s, width)
             v.spacer("composer-toolbar-fill", .Fill, .Fill)
-            if s.total_input_tokens + s.total_output_tokens > 0u64 {
-                v.text("composer-usage", desktop_usage_summary(s), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(4.0, 5.0) }))
-            }
-            toolbar_button(mut v, "composer-plan-mode", "Plan", s.permission_mode == "plan", s.theme, .ToggleAgentMode)
             composer_model_select(mut v, s)
             send_button(mut v, s)
+        }
+    }
+    v.spacer("composer-work-strip-space", .Fixed(1.0), .Fixed(4.0))
+    v.row("composer-work-strip", ui.Box { w: .Fixed(width), h: .Fixed(28.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 14.0, border_w: 1.0, border: .Some(if s.theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.045) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.055) }), shadow_blur: 6.0, shadow_dy: 1.0, shadow_alpha: 0.025 }) }) { mut v =>
+        app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 14.0)
+        v.text("composer-workspace", "Work locally · ${path_basename(s.workspace)}", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        if !s.workspace_branch.is_empty() {
+            v.text("composer-branch", "⎇ ${s.workspace_branch}", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(6.0, 2.0), radius: 6.0, bg: .Some(hero_default_fill(s.theme).with_alpha(0.48)) }))
         }
     }
 }
@@ -1919,17 +2018,17 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
 
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, empty_composer_w: f32, active_composer_w: f32) {
     let slash_matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
-    let slash_open = !s.prompt_open && !s.model_open && slash_matches.len() > 0u64
-    if !s.prompt_open && !s.model_open && !slash_open { return }
+    let slash_open = !s.prompt_open && !s.model_open && !s.permission_open && slash_matches.len() > 0u64
+    if !s.prompt_open && !s.model_open && !s.permission_open && !slash_open { return }
     let model_menu_extent = 34.0 + (30.0 * s.models.len().to_f32())
     let capped_model_extent = if model_menu_extent > 274.0 { 274.0 } else { model_menu_extent }
     let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
     let slash_extent = if raw_slash_extent > 286.0 { 286.0 } else { raw_slash_extent }
-    let menu_extent = if s.prompt_open { 113.0 } else if s.model_open { capped_model_extent } else { slash_extent }
+    let menu_extent = if s.prompt_open { 113.0 } else if s.model_open { capped_model_extent } else if s.permission_open { 184.0 } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
-    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - 96.0 }
-    let raw_menu_top = if s.messages.len() == 0u64 { composer_top + 88.0 } else { composer_top - menu_extent - 8.0 }
+    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - 136.0 }
+    let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else if s.messages.len() == 0u64 { composer_top + 88.0 } else { composer_top - menu_extent - 8.0 }
     let menu_top = if raw_menu_top < 8.0 { 8.0 } else { raw_menu_top }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
     v.stack("composer-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
@@ -1944,6 +2043,8 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
                         prompt_menu_above_composer(mut v, s, composer_w)
                     } else if s.model_open {
                         model_menu_above_composer(mut v, s, composer_w)
+                    } else if s.permission_open {
+                        permission_menu_above_composer(mut v, s, composer_w)
                     } else {
                         slash_menu_above_composer(mut v, s, composer_w)
                     }
@@ -1955,10 +2056,8 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
 }
 
 fn composer_zone(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
-    v.row("composer-center", ui.Box { w: .Fill }) { mut v =>
-        v.spacer("composer-left", .Fill, .Fill)
+    v.col("composer-center", ui.Box { w: .Fill, align: .Center }) { mut v =>
         composer_with_menus(mut v, s, width)
-        v.spacer("composer-right", .Fill, .Fill)
     }
 }
 
@@ -3022,7 +3121,7 @@ fn session_display_title(s: DesktopState) -> str {
 }
 
 fn clamp_content_width(width: f32) -> f32 {
-    if width < 360.0 { 360.0 } else if width > 1152.0 { 1152.0 } else { width }
+    if width < 360.0 { 360.0 } else if width > 744.0 { 744.0 } else { width }
 }
 
 fn draw(s: DesktopState, mut v: ui.View<Msg>) {
@@ -3045,8 +3144,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 264.0 } else { 0.0 }, ui.motion.SETTLE)
     let review_w = v.spring("review-panel-width", if s.latest_diff.is_empty() || !s.review_visible { 0.0 } else { 430.0 }, ui.motion.SETTLE)
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 40.0)
-    let empty_composer_w = if content_w < 672.0 { content_w } else { 672.0 }
-    let active_composer_w = content_w
+    let empty_composer_w = if content_w < 720.0 { content_w } else { 720.0 }
+    let active_composer_w = if content_w < 720.0 { content_w } else { 720.0 }
 
     v.stack("root-stack", ui.Box.fill()) { mut v =>
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
@@ -3055,9 +3154,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 v.row("sidebar-window-controls", ui.Box { h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                     v.spacer("sidebar-window-fill", .Fill, .Fill)
                     ghost_icon_button(mut v, "collapse-sidebar", ICON_SIDEBAR, false, s, .ToggleSidebar)
-                    ghost_icon_button(mut v, "session-search-toggle", ICON_SEARCH, s.search_open, s, .ToggleSessionSearch)
                 }
                 nav_item(mut v, "new-chat-nav", ICON_COMPOSE, "New task", false, s, .NewSession)
+                nav_item(mut v, "search-nav", ICON_SEARCH, "Search", s.search_open, s, .ToggleSessionSearch)
                 nav_item(mut v, "open-workspace-nav", ICON_FOLDER, "Open workspace", s.adding_workspace, s, .ToggleAddWorkspace)
                 if s.search_open {
                     v.row("session-search-row", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 0.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
@@ -3124,47 +3223,45 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-                v.row("sidebar-profile", ui.Box { h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                    v.row("profile-avatar", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 12.0, bg: .Some(hero_default_fill(s.theme)) }) }) { mut v =>
-                        v.decorative()
-                        v.text("profile-initial", if s.user_name.is_empty() { "A" } else { s.user_name[0u64..1u64].clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.aligned(12.0, FONT_SEMIBOLD, .Center) }))
+                v.row("sidebar-profile", ui.Box { h: .Fixed(38.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                    v.row("sidebar-settings-hit", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(if s.show_settings { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if s.show_settings { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter) }) }) { mut v =>
+                        app_icon(mut v, "sidebar-settings-icon", s, ICON_SETTINGS, 16.0)
+                        v.text("sidebar-settings-label", "Settings", v.style(ui.Style { color: .Some(if s.show_settings { t.text } else { t.muted }), font: ui.Font.sized(14.0, if s.show_settings { FONT_MEDIUM } else { FONT_REGULAR }) }))
                     }
-                    v.text("profile-name", s.user_name, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_REGULAR) }))
-                    v.spacer("profile-fill", .Fill, .Fill)
+                    v.on_click(.ToggleSettings)
                     ghost_icon_button(mut v, "sidebar-terminal", ICON_TERMINAL, s.terminal_visible, s, .ToggleTerminal)
-                    ghost_icon_button(mut v, "sidebar-settings", ICON_SETTINGS, s.show_settings, s, .ToggleSettings)
                 }
             }
         }
 
-        v.col("main-inset", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: 1.0, right: 4.0, bottom: 4.0 }, style: root_bg }) { mut v =>
-        v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), radius: 12.0, border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("main-inset", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)) }) }) { mut v =>
             v.row("session-topbar", ui.Box { h: .Fixed(44.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center, gap: 8.0, style: top_border }) { mut v =>
-                if !s.show_sidebar {
-                    ghost_icon_button(mut v, "top-sessions", ICON_SIDEBAR, false, s, .ToggleSidebar)
-                    ghost_icon_button(mut v, "top-new", ICON_COMPOSE, false, s, .NewSession)
-                }
-                v.text("top-task-title", session_display_title(s), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_SEMIBOLD), pad: ui.Insets.xy(4.0, 6.0), text_trim: .Cap }))
-                v.row("top-workspace-chip", ui.Box { w: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(hero_default_fill(s.theme).with_alpha(0.55)) }) }) { mut v =>
-                    app_icon(mut v, "top-workspace-icon", s, ICON_FOLDER, 14.0)
-                    v.text("top-workspace", path_basename(s.workspace), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
-                }
-                if !s.workspace_branch.is_empty() {
-                    v.text("top-branch", "⎇ ${s.workspace_branch}", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 4.0), radius: 6.0, bg: .Some(hero_default_fill(s.theme).with_alpha(0.42)) }))
-                }
-                v.spacer("top-fill", .Fill, .Fill)
-                if !s.latest_diff.is_empty() {
-                    toolbar_button(mut v, "toggle-review-panel", "Review", s.review_visible, s.theme, .ToggleReview)
-                }
-                if s.running {
-                    let success = if s.theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
-                    v.row("top-working", ui.Box { w: .Hug, pad: ui.Insets.xy(8.0, 3.0), align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(success.with_alpha(0.16)), radius: 999.0 }) }) { mut v =>
-                        ui.kit.spinner(mut v, "top-working-spinner", 12.0, success)
-                        v.text("top-working-label", "Working", v.style(ui.Style { color: .Some(success), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                if s.messages.len() == 0u64 {
+                    if !s.show_sidebar {
+                        ghost_icon_button(mut v, "top-sessions", ICON_SIDEBAR, false, s, .ToggleSidebar)
+                        ghost_icon_button(mut v, "top-new", ICON_COMPOSE, false, s, .NewSession)
                     }
+                    v.spacer("top-fill", .Fill, .Fill)
+                } else {
+                    if !s.show_sidebar {
+                        ghost_icon_button(mut v, "top-sessions", ICON_SIDEBAR, false, s, .ToggleSidebar)
+                        ghost_icon_button(mut v, "top-new", ICON_COMPOSE, false, s, .NewSession)
+                    }
+                    v.text("top-task-title", session_display_title(s), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_SEMIBOLD), pad: ui.Insets.xy(4.0, 6.0), text_trim: .Cap }))
+                    v.spacer("top-fill", .Fill, .Fill)
+                    if !s.latest_diff.is_empty() {
+                        toolbar_button(mut v, "toggle-review-panel", "Review", s.review_visible, s.theme, .ToggleReview)
+                    }
+                    if s.running {
+                        let success = if s.theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
+                        v.row("top-working", ui.Box { w: .Hug, pad: ui.Insets.xy(8.0, 3.0), align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(success.with_alpha(0.16)), radius: 999.0 }) }) { mut v =>
+                            ui.kit.spinner(mut v, "top-working-spinner", 12.0, success)
+                            v.text("top-working-label", "Working", v.style(ui.Style { color: .Some(success), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                        }
+                    }
+                    ghost_icon_button(mut v, "top-session-menu", ICON_MORE, s.session_menu_open, s, .ToggleSessionMenu)
                 }
-                ghost_icon_button(mut v, "top-session-menu", ICON_MORE, s.session_menu_open, s, .ToggleSessionMenu)
-                ghost_icon_button(mut v, "top-settings", ICON_SETTINGS, s.show_settings, s, .ToggleSettings)
             }
 
             if s.messages.len() == 0u64 {
@@ -3176,15 +3273,11 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         let empty_top_space = (viewport_h - empty_terminal_h) * 0.25 - terminal_extra
                         v.spacer("empty-top-space", .Fixed(1.0), .Fixed(if empty_top_space < 24.0 { 24.0 } else { empty_top_space }))
                         v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
-                            v.text("welcome-title", "Ready when you are.", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, FONT_MEDIUM) }))
+                            v.text("welcome-title", "What should we work on?", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, FONT_MEDIUM) }))
                         }
                         v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(34.0))
                         composer_with_menus(mut v, s, empty_composer_w)
                         v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
-                        let draft_menu_open = s.prompt_open || s.model_open || slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed).len() > 0u64
-                        if !draft_menu_open {
-                            suggested_prompts_row(mut v, s)
-                        }
                         let empty_perm_h = v.spring("empty-permission-height", if s.pending_permissions.len() > 0u64 { 136.0 } else { 0.0 }, ui.motion.SETTLE)
                         if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                             v.spacer("empty-composer-permission-space", .Fixed(1.0), .Fixed(12.0))
@@ -3250,8 +3343,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
 
         if review_w > 1.0 {
-            v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill, pad: ui.Insets { left: 0.0, top: 1.0, right: 4.0, bottom: 4.0 } }) { mut v =>
-            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.xy(14.0, 12.0), gap: 12.0 }) { mut v =>
+            v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
+            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 0.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.xy(14.0, 12.0), gap: 12.0 }) { mut v =>
                 let stats = diff_stats(s.latest_diff)
                 let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
                 let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
@@ -4887,7 +4980,7 @@ fn on(
         }
         .TogglePromptMenu => {
             s.prompt_open = !s.prompt_open
-            if s.prompt_open { s.model_open = false }
+            if s.prompt_open { s.model_open = false; s.permission_open = false }
         }
         .ToggleSessionSearch => {
             s.search_open = !s.search_open
@@ -5053,7 +5146,11 @@ fn on(
         }
         .ToggleModelMenu => {
             s.model_open = !s.model_open
-            if s.model_open { s.prompt_open = false }
+            if s.model_open { s.prompt_open = false; s.permission_open = false }
+        }
+        .TogglePermissionMenu => {
+            s.permission_open = !s.permission_open
+            if s.permission_open { s.prompt_open = false; s.model_open = false }
         }
         .PickModel { index } => {
             s.selected_model = index
@@ -5706,6 +5803,7 @@ fn on(
         }
         .SetPermissionMode { mode } => {
             s.permission_mode = mode.clone()
+            s.permission_open = false
             core.permission_channel_set_mode(perm.ends, mode)
             let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
             updated.permission_mode = s.permission_mode.clone()
@@ -5725,6 +5823,7 @@ fn on(
             s.slash_menu_dismissed = true
             if s.model_open { s.model_open = false }
             if s.prompt_open { s.prompt_open = false }
+            if s.permission_open { s.permission_open = false }
             if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
             if s.search_open { s.search_open = false; s.session_search.set("") }
             if s.show_settings { s.show_settings = false }
@@ -5891,6 +5990,8 @@ fn icon_stem(icon: u64) -> str {
         ICON_FILE_CODE => "file_code",
         ICON_ERROR => "error",
         ICON_MORE => "more",
+        ICON_HAND => "hand_front",
+        ICON_SHIELD => "shield_lock",
         _ => "plus",
     }
 }
@@ -6368,6 +6469,14 @@ test "terminal file links resolve relative to shell cwd" {
     assert resolve_terminal_file_path("src/main.blood", "file://host/tmp/work", "/tmp/workspace") == "/tmp/work/src/main.blood"
     assert resolve_terminal_file_path("/absolute/file.blood", "file://host/tmp/work", "/tmp/workspace") == "/absolute/file.blood"
     assert resolve_terminal_file_path("src/main.blood", "", "/tmp/workspace") == "/tmp/workspace/src/main.blood"
+}
+
+test "permission trigger labels follow Codex wording" {
+    assert permission_mode_label("default") == "Default permissions"
+    assert permission_mode_label("auto") == "Auto-edit"
+    assert permission_mode_label("always-approve") == "Full access"
+    assert permission_mode_short_label("default") == "Default"
+    assert permission_mode_short_label("plan") == "Plan"
 }
 
 test "empty composer overlay anchor follows terminal-aware layout" {

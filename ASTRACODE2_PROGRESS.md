@@ -611,3 +611,12 @@
 - Replaced the legacy ASCII spinner with Blood's GPU-drawn `ui.kit.spinner`, consolidated duplicate running indicators into one compact green Working pill, and removed an unused status-chip helper.
 - Aligned permission primary/send hover and pressed states with the same vivid blue action tokens instead of residual black/white Apps SDK styling; permission buttons now use the shared 8px control radius.
 - Linux GUI validation approved a real `write_file` permission prompt, wrote `hello.txt`, completed the mock-provider run, and opened the real Review diff. Evidence: `evidence/ui-permission-saturated/`; desktop targeted tests pass 21/21.
+
+## 2026-12-28 — Codex-neutral desktop redesign pivot
+
+- Abandoned the prior saturated blue workbench direction after user feedback and rebuilt the desktop token system around Codex's measured neutral grayscale: `#f6f6f6` sidebar, white light workspace, neutral dark counterparts, gray selected rows, restrained hairlines, and gray/neutral primary actions instead of blue brand fills.
+- Reworked the empty and active composer toward Codex: 720px maximum width, upper rounded input shell, separate Work locally strip with real workspace/branch state, no decorative prompt chips, no token usage clutter, responsive compact active height, and responsive permission-label truncation avoidance.
+- Added a real composer permission selector using the actual Astracode permission broker/config: Default permissions, Auto-edit, Read only, Plan mode, and Full access open in a Codex-style anchored menu and persist through `config.json`; added Apps SDK UI HandFront/ShieldLock source assets and regenerated runtime icons.
+- Simplified navigation and sessions toward Codex: text Search row, bottom Settings row, inactive bullet removal, reduced topbar duplication, flush main/review surfaces, and quieter neutral user bubbles.
+- Linux GUI validation captured empty light/dark, permission menu interaction, real permission approval, completion, and Review diff states. Evidence: `evidence/ui-codex-neutral/`; desktop tests pass 22/22.
+- Boundary: Settings still uses the older centered modal layout and is the next major Codex-alignment target; the Linux native server-side titlebar remains outside Blood's client scene.
