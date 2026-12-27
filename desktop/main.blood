@@ -1027,7 +1027,7 @@ fn permission_secondary_button(mut v: ui.View<Msg>, key: str, label: str, danger
     let st = v.style(ui.Style {
         font: ui.Font.sized(14.0, if danger { FONT_MEDIUM } else { FONT_REGULAR })
         pad: ui.Insets.xy(8.0, 4.0)
-        radius: 6.0
+        radius: 8.0
         bg: .Some(if danger { red.with_alpha(0.10) } else { hero_hover_fill(theme) })
         hover_bg: .Some(if danger { red.with_alpha(0.17) } else { hero_default_fill(theme) })
         pressed_bg: .Some(if danger { red.with_alpha(0.23) } else { hero_segment(theme) })
@@ -1041,17 +1041,15 @@ fn permission_secondary_button(mut v: ui.View<Msg>, key: str, label: str, danger
 }
 
 fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: ui.tokens.Theme, move msg: Msg) {
-    let face = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
-    let ink = if theme is .Dark { ui.Color.from_rgb(0x0d0d0du32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         font: ui.Font.sized(14.0, FONT_MEDIUM)
         pad: ui.Insets.xy(8.0, 4.0)
-        radius: 6.0
-        bg: .Some(face)
-        hover_bg: .Some(face.with_alpha(0.90))
-        pressed_bg: .Some(face.with_alpha(0.76))
-        color: .Some(ink)
+        radius: 8.0
+        bg: .Some(hero_primary_solid(theme))
+        hover_bg: .Some(hero_primary_solid_hover(theme))
+        pressed_bg: .Some(hero_primary_solid_active(theme))
+        color: .Some(hero_primary_text(theme))
         transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
     })
@@ -1236,21 +1234,6 @@ fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s:
     v.on_click(.SelectWorkspace { index })
 }
 
-fn top_status_chip(mut v: ui.View<Msg>, running: bool, theme: ui.tokens.Theme) {
-    let t = chrome_theme(theme)
-    let color = if running { ui.Color.from_rgb(0x22c55eu32, 1.0) } else { t.subtle }
-    let label = if running { "● Working" } else { "● Ready" }
-    v.text("status-chip", label, v.style(ui.Style {
-        color: .Some(color)
-        font: ui.Font.aligned(11.0, FONT_SEMIBOLD, .Center)
-        pad: ui.Insets.xy(8.0, 4.0)
-        radius: 999.0
-        bg: .Some(color.with_alpha(0.10))
-        border_w: 0.0
-        border: .Some(ui.Color.clear())
-    }))
-}
-
 fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child("prompt")
@@ -1326,8 +1309,8 @@ fn send_button(mut v: ui.View<Msg>, s: DesktopState) {
     let st = v.style(ui.Style {
         radius: 14.0
         bg: .Some(face)
-        hover_bg: .Some(face.with_alpha(0.90))
-        pressed_bg: .Some(face.with_alpha(0.76))
+        hover_bg: .Some(hero_primary_solid_hover(s.theme))
+        pressed_bg: .Some(hero_primary_solid_active(s.theme))
         transition: .Curve(ui.motion.SNAP.enter)
     })
     v.row("send", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
@@ -1914,11 +1897,6 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 v.text("composer-branch", "⎇ ${s.workspace_branch}", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(4.0, 4.0), radius: 6.0, bg: .Some(hero_default_fill(s.theme).with_alpha(0.62)) }))
             }
             v.spacer("composer-toolbar-fill", .Fill, .Fill)
-            if s.running {
-                let frames = ["|", "/", "-", "\\"]
-                let frame = frames[(s.tick / 2u64) % frames.len()]
-                v.text("composer-spinner", frame, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_SEMIBOLD), pad: ui.Insets.xy(4.0, 5.0) }))
-            }
             if s.total_input_tokens + s.total_output_tokens > 0u64 {
                 v.text("composer-usage", desktop_usage_summary(s), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(4.0, 5.0) }))
             }
@@ -3180,7 +3158,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
                 if s.running {
                     let success = if s.theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
-                    v.row("top-working", ui.Box { w: .Hug, pad: ui.Insets.xy(8.0, 3.0), align: .Center, style: v.style(ui.Style { bg: .Some(success.with_alpha(0.16)), radius: 6.0 }) }) { mut v =>
+                    v.row("top-working", ui.Box { w: .Hug, pad: ui.Insets.xy(8.0, 3.0), align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(success.with_alpha(0.16)), radius: 999.0 }) }) { mut v =>
+                        ui.kit.spinner(mut v, "top-working-spinner", 12.0, success)
                         v.text("top-working-label", "Working", v.style(ui.Style { color: .Some(success), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                     }
                 }

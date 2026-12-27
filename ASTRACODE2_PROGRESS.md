@@ -605,3 +605,9 @@
 - Preserved directionality: empty-state menus open downward into available workspace, while active-session menus open upward from the bottom composer.
 - Hidden suggested-prompt chips whenever a composer menu/autocomplete is open, reducing overlapping visual noise and matching the low-clutter design direction.
 - Linux GUI validation covered model and slash menus with the real bottom terminal open. Evidence: `evidence/ui-menu-anchor/`; desktop targeted tests pass 21/21.
+
+## 2026-12-27 — Permission and running-state visual polish
+
+- Replaced the legacy ASCII spinner with Blood's GPU-drawn `ui.kit.spinner`, consolidated duplicate running indicators into one compact green Working pill, and removed an unused status-chip helper.
+- Aligned permission primary/send hover and pressed states with the same vivid blue action tokens instead of residual black/white Apps SDK styling; permission buttons now use the shared 8px control radius.
+- Linux GUI validation approved a real `write_file` permission prompt, wrote `hello.txt`, completed the mock-provider run, and opened the real Review diff. Evidence: `evidence/ui-permission-saturated/`; desktop targeted tests pass 21/21.
