@@ -548,3 +548,9 @@
 - Desktop session persistence now uses the preserved/custom session title and accumulates usage with the existing stored session for both normal runs and compaction, fixing the prior overwrite-of-total-usage behavior in newly written desktop sessions.
 - Linux GUI validation used the real composer and OpenAI-compatible mock provider: `say hi` wrote `hello.txt`, `/compact` displayed `context compacted: 97 → 43 tokens`, the footer accumulated `150 in · 27 out`, and the persisted session contained the original objective plus compaction summary. Evidence: `evidence/desktop-compact/`; desktop targeted tests pass 13/13.
 - Boundary: manual compaction is asynchronous at the worker level but cancellation still cannot interrupt the single in-flight provider HTTP request.
+
+## 2026-12-27 — Desktop inspection slash commands
+
+- Added real desktop handlers and slash-palette entries for `/memory`, `/remember`, `/tasks`, `/skills`, `/mcps`, `/hooks`, `/session-info`, `/history`, `/doctor`, and `/context`; these read/write the same persistent memory, background-task registry, config, discovered skills/hooks, and session state as the core/TUI rather than displaying static text.
+- Linux GUI validation typed `/remember UI detail quality matters` and `/memory` through the native composer: `memory.jsonl` gained a real `desktop`-tagged entry and the transcript displayed it after rereading disk. Evidence: `evidence/desktop-commands/`; desktop targeted tests pass 14/14.
+- Boundary: these remain concise transcript inspection commands, not full graphical memory/task/MCP management panels; `/hooks` is read-only and does not implicitly trust a workspace.
