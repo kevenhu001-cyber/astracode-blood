@@ -574,3 +574,11 @@
 - Fixed core automatic compaction accounting: provider tokens consumed by threshold-triggered compaction are now included in `AgentRunResult.usage` and `UsageUpdated` events before the next model turn, with cost calculated through the same per-model rates as normal turns. Previously automatic compaction silently made the conversation cheaper-looking while still consuming provider tokens.
 - Regression coverage compacts an oversized conversation and now asserts combined automatic-compaction + final-turn usage (`103` input / `11` output) and exact cost accounting under test rates. Core/workspace tests remain green.
 - Boundary: compaction cost uses the current model's configured rates; provider-specific separate compaction models or rate overrides are not yet configurable.
+
+## 2026-12-27 — ZCode terminal tab overflow details
+
+- Reworked the bottom terminal tab strip toward ZCode's actual implementation: 28pt rounded tabs, maximum-width inactive/active treatments, close control only on the active tab, fixed right-side new-tab/panel-close controls, and a compact platform shell label instead of allowing a long cwd to consume the strip.
+- Long project names now use Unicode-safe middle truncation while preserving tab ordinals (`deskto…repo 7`), so multiple shells remain distinguishable instead of collapsing into identical truncated labels.
+- Added real overflow navigation: hidden-dependent left/right controls, click stepping, horizontal wheel/trackpad stepping, automatic active-tab visibility on activation/creation, clamping after close, and measured strip width after pointer geometry is observed.
+- Linux GUI validation used seven live PTY tabs and confirmed both overflow directions visually. Evidence: `evidence/terminal-tab-overflow/`; desktop targeted tests pass 19/19.
+- Boundary: Blood `ui.Scroll` is vertical-only, so overflow is application-level stepped scrolling rather than pixel-smooth native horizontal scrolling; no horizontal scrollbar is shown.

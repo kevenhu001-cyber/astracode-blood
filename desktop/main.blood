@@ -105,6 +105,8 @@ struct DesktopState {
     active_terminal_id: u64 = 0
     active_terminal_tab: u64 = 0
     terminal_tabs: Vec<DesktopTerminalTab> = []
+    terminal_tab_scroll: u64 = 0
+    terminal_tabs_width_pt: f32 = 0.0
     terminal_width_pt: f32 = 800.0
     next_terminal_id: u64 = 1
     catalog_running: bool = false
@@ -192,6 +194,10 @@ enum Msg {
     NewTerminalTab
     ActivateTerminalTab { id: u64 }
     CloseTerminalTab { id: u64 }
+    TerminalTabsScrollLeft
+    TerminalTabsScrollRight
+    TerminalTabsWheel { delta: f32, width: f32 }
+    TerminalTabsGeometry { width: f32 }
     TerminalDragStart { y: f32 }
     TerminalDragMove { y: f32, width: f32 }
     TerminalDragEnd { width: f32 }
@@ -1662,23 +1668,99 @@ fn terminal_resize_handle(mut v: ui.View<Msg>, s: DesktopState) {
     })
 }
 
-fn terminal_tab_button(mut v: ui.View<Msg>, s: DesktopState, id: u64, label: str, running: bool, selected: bool) {
+priv fn default_shell_label() -> str {
+    if std.os.target_os() == 2u8 { "powershell" } else { "bash" }
+}
+
+priv fn workspace_terminal_tab_count(s: DesktopState) -> u64 {
+    let count = 0u64
+    for i in 0..s.terminal_tabs.len() {
+        if s.terminal_tabs[i].workspace == s.workspace { count += 1u64 }
+    }
+    count
+}
+
+priv fn terminal_tab_ordinal(s: DesktopState, id: u64) -> u64 {
+    let ordinal = 0u64
+    for i in 0..s.terminal_tabs.len() {
+        if s.terminal_tabs[i].workspace == s.workspace {
+            if s.terminal_tabs[i].id == id { return ordinal }
+            ordinal += 1u64
+        }
+    }
+    ordinal
+}
+
+priv fn terminal_tabs_estimated_width(s: DesktopState) -> f32 {
+    let width = if s.terminal_tabs_width_pt > 0.0 { s.terminal_tabs_width_pt } else { s.terminal_width_pt - 260.0 }
+    if width < 148.0 { 148.0 } else { width }
+}
+
+priv fn terminal_tab_capacity(width: f32) -> u64 {
+    let n = ((width + 4.0) / 148.0).to_u64()
+    if n == 0u64 { 1u64 } else { n }
+}
+
+priv fn terminal_tab_scroll_state(s: DesktopState) -> (u64, u64, u64) {
+    let total = workspace_terminal_tab_count(s)
+    let capacity = terminal_tab_capacity(terminal_tabs_estimated_width(s))
+    let max_scroll = if total > capacity { total - capacity } else { 0u64 }
+    let scroll = if s.terminal_tab_scroll > max_scroll { max_scroll } else { s.terminal_tab_scroll }
+    (scroll, capacity, total)
+}
+
+priv fn clamp_terminal_tab_scroll(mut s: DesktopState) {
+    let state = terminal_tab_scroll_state(s)
+    s.terminal_tab_scroll = state.0
+}
+
+priv fn scroll_terminal_tab_into_view(mut s: DesktopState, id: u64) {
+    clamp_terminal_tab_scroll(mut s)
+    let state = terminal_tab_scroll_state(s)
+    let ordinal = terminal_tab_ordinal(s, id)
+    if ordinal < s.terminal_tab_scroll {
+        s.terminal_tab_scroll = ordinal
+    } else if ordinal >= s.terminal_tab_scroll + state.1 {
+        s.terminal_tab_scroll = ordinal + 1u64 - state.1
+    }
+    clamp_terminal_tab_scroll(mut s)
+}
+
+priv fn terminal_scroll_button(mut v: ui.View<Msg>, key: str, label: str, left: bool, s: DesktopState) {
     let t = chrome_theme(s.theme)
-    let bg = if selected { hero_hover_fill(s.theme) } else { ui.Color.clear() }
-    v.row("terminal-tab-$id", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 4.0, style: v.style(ui.Style {
-        pad: ui.Insets.xy(7.0, 2.0)
+    let st = v.style(ui.Style {
         radius: 6.0
-        bg: .Some(bg)
+        bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         transition: .Curve(ui.motion.SNAP.enter)
+    })
+    v.row(key, ui.Box { w: .Fixed(22.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.aligned(15.0, FONT_MEDIUM, .Center) }))
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { .. }, .. } => .Send(if left { Msg.TerminalTabsScrollLeft } else { Msg.TerminalTabsScrollRight }),
+        _ => .Pass,
+    })
+}
+
+priv fn terminal_tab_button(mut v: ui.View<Msg>, s: DesktopState, id: u64, label: str, selected: bool) {
+    let t = chrome_theme(s.theme)
+    let bg = if selected { hero_hover_fill(s.theme) } else { ui.Color.clear() }
+    v.row("terminal-tab-$id", ui.Box { w: .Hug, h: .Fixed(28.0), max_w: 144.0, align: .Center, gap: 4.0, style: v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 3.0)
+        radius: 8.0
+        bg: .Some(bg)
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        clip_children: true
+        transition: .Curve(ui.motion.SNAP.enter)
     }) }) { mut v =>
-        if running {
-            v.rect("terminal-tab-dot-$id", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(t.accent), radius: 3.0 }) })
-        }
-        v.text("terminal-tab-label-$id", label.clone(), v.style(ui.Style { color: .Some(if selected { t.text } else { t.muted }), font: ui.Font.sized(12.0, if selected { FONT_MEDIUM } else { FONT_REGULAR }) }))
-        v.row("terminal-tab-close-$id", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(hero_pressed_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)) }) }) { mut v =>
-            app_icon(mut v, "terminal-tab-close-icon-$id", s, ICON_CLOSE, 9.0)
+        v.text("terminal-tab-label-$id", ui.tokens.fit(label, 13u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(if selected { t.text } else { t.muted }), font: ui.Font.sized(14.0, if selected { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        if selected {
+            v.row("terminal-tab-close-$id", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_pressed_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)) }) }) { mut v =>
+                app_icon(mut v, "terminal-tab-close-icon-$id", s, ICON_CLOSE, 9.0)
+            }
         }
     }
     v.on_input(|move e| match move e {
@@ -1710,23 +1792,45 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
         v.row("terminal-head", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
             app_icon(mut v, "terminal-title-icon", s, ICON_TERMINAL, 14.0)
             v.text("terminal-title", "Terminal", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
-            v.text("terminal-shell-label", if s.terminal_title.is_empty() { terminal_path_display(if s.terminal_cwd.is_empty() { s.workspace.clone() } else { s.terminal_cwd.clone() }) } else { s.terminal_title.clone() }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-            v.row("terminal-tabs", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+            v.text("terminal-shell-label", if s.terminal_title.is_empty() { default_shell_label() } else { s.terminal_title.clone() }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            let scroll_state = terminal_tab_scroll_state(s)
+            let hidden_before = scroll_state.0
+            let shown_max = scroll_state.0 + scroll_state.1
+            let hidden_after = if scroll_state.2 > shown_max { scroll_state.2 - shown_max } else { 0u64 }
+            if hidden_before > 0u64 {
+                terminal_scroll_button(mut v, "terminal-tabs-left", "‹", true, s)
+            }
+            v.row("terminal-tabs", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
                 let tab_ordinal = 0u64
+                let shown = 0u64
                 for i in 0..s.terminal_tabs.len() {
                     if s.terminal_tabs[i].workspace == s.workspace {
+                        let position = tab_ordinal
                         tab_ordinal += 1u64
-                        let tab_label = path_basename(s.workspace)
-                        if tab_ordinal > 1u64 { tab_label.push(" $tab_ordinal") }
-                        terminal_tab_button(mut v, s, s.terminal_tabs[i].id, tab_label, s.terminal_tabs[i].running, s.terminal_tabs[i].id == s.active_terminal_tab)
+                        if position >= scroll_state.0 && shown < scroll_state.1 {
+                            let tab_label = path_basename(s.workspace)
+                            if tab_ordinal > 1u64 { tab_label.push(" $tab_ordinal") }
+                            terminal_tab_button(mut v, s, s.terminal_tabs[i].id, tab_label, s.terminal_tabs[i].id == s.active_terminal_tab)
+                            shown += 1u64
+                        }
                     }
                 }
-                ghost_icon_button(mut v, "new-terminal-tab", ICON_PLUS, false, s, .NewTerminalTab)
             }
-            v.spacer("terminal-fill", .Fill, .Fill)
+            v.on_input(|move e| match move e {
+                ui.InputEvent { kind: .Wheel { dx, dy, .. }, rect, .. } => {
+                    let delta = if std.f32.abs(dx) > std.f32.abs(dy) { dx } else { dy }
+                    .Send(Msg.TerminalTabsWheel { delta, width: rect.w })
+                },
+                ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TerminalTabsGeometry { width: rect.w }),
+                _ => .Pass,
+            })
+            if hidden_after > 0u64 {
+                terminal_scroll_button(mut v, "terminal-tabs-right", "›", false, s)
+            }
             if s.terminal_running {
                 v.text("terminal-running", "Running", v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(10.0, FONT_SEMIBOLD) }))
             }
+            ghost_icon_button(mut v, "new-terminal-tab", ICON_PLUS, false, s, .NewTerminalTab)
             ghost_icon_button(mut v, "close-terminal", ICON_CLOSE, false, s, .ToggleTerminal)
         }
         v.col("terminal-output", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
@@ -3893,7 +3997,7 @@ fn create_terminal_tab(mut s: DesktopState, terminal_req_sink: std.sync.Sink<Ter
     let id = s.next_terminal_id
     let req = TerminalRequest { id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "start" }
     if !(terminal_req_sink.try_send(move req) is .Ok(_)) {
-        push_terminal_line(mut s, "terminal queue is unavailable".clone())
+        push_terminal_line(mut s, "terminal queue is unavailable")
         return false
     }
     s.next_terminal_id += 1u64
@@ -4560,12 +4664,16 @@ fn on(
         .CatalogSearch { change } => { let _ = s.catalog_search.apply_change(change) }
         .ToggleTerminal => {
             s.terminal_visible = !s.terminal_visible
-            if s.terminal_visible { let _ = ensure_workspace_terminal(mut s, terminal_req_sink) }
+            if s.terminal_visible {
+                let _ = ensure_workspace_terminal(mut s, terminal_req_sink)
+                scroll_terminal_tab_into_view(mut s, s.active_terminal_tab)
+            }
             if s.terminal_visible { cmds.after(std.time.millis(40i64), .Tick) }
         }
         .NewTerminalTab => {
             if create_terminal_tab(mut s, terminal_req_sink) {
                 s.terminal_visible = true
+                scroll_terminal_tab_into_view(mut s, s.active_terminal_tab)
                 resize_terminal_pane(mut s, s.terminal_width_pt, s.terminal_height - 48.0, terminal_req_sink)
                 cmds.after(std.time.millis(40i64), .Tick)
             }
@@ -4573,11 +4681,37 @@ fn on(
         .ActivateTerminalTab { id } => {
             s.active_terminal_tab = id
             sync_active_terminal_state(mut s)
+            scroll_terminal_tab_into_view(mut s, id)
             resize_terminal_pane(mut s, s.terminal_width_pt, s.terminal_height - 48.0, terminal_req_sink)
             cmds.after(std.time.millis(40i64), .Tick)
         }
         .CloseTerminalTab { id } => {
             close_terminal_tab(mut s, id, terminal_req_sink, true)
+            clamp_terminal_tab_scroll(mut s)
+        }
+        .TerminalTabsScrollLeft => {
+            if s.terminal_tab_scroll > 0u64 { s.terminal_tab_scroll -= 1u64 }
+        }
+        .TerminalTabsScrollRight => {
+            clamp_terminal_tab_scroll(mut s)
+            let state = terminal_tab_scroll_state(s)
+            if state.2 > state.0 + state.1 { s.terminal_tab_scroll += 1u64 }
+        }
+        .TerminalTabsGeometry { width } => {
+            if std.f32.abs(width - s.terminal_tabs_width_pt) > 0.5 {
+                s.terminal_tabs_width_pt = width
+                clamp_terminal_tab_scroll(mut s)
+            }
+        }
+        .TerminalTabsWheel { delta, width } => {
+            if width > 0.0 { s.terminal_tabs_width_pt = width }
+            if delta > 1.0 {
+                clamp_terminal_tab_scroll(mut s)
+                let state = terminal_tab_scroll_state(s)
+                if state.2 > state.0 + state.1 { s.terminal_tab_scroll += 1u64 }
+            } else if delta < 0.0 - 1.0 && s.terminal_tab_scroll > 0u64 {
+                s.terminal_tab_scroll -= 1u64
+            }
         }
         .TerminalDragStart { y } => {
             s.terminal_dragging = true
@@ -4997,8 +5131,10 @@ fn on(
                             let _ = try { core.save_session_at(s.config_root, snapshot)? } catch { core.StoreError { .. } => () }
                         }
                         s.workspace = next_workspace.clone()
+                        s.terminal_tab_scroll = 0u64
                         if s.terminal_visible {
                             let _ = ensure_workspace_terminal(mut s, terminal_req_sink)
+                            scroll_terminal_tab_into_view(mut s, s.active_terminal_tab)
                         } else {
                             sync_active_terminal_state(mut s)
                         }
@@ -6097,6 +6233,28 @@ test "desktop rewind saves backup before truncating history" {
         }
         assert cached_backup
     }
+}
+
+
+test "terminal tab overflow keeps capacity and scrolls active tab into view" {
+    let state = DesktopState { workspace: "/repo", terminal_width_pt: 700.0, terminal_tab_scroll: 5u64 }
+    for i in 1..7u64 {
+        state.terminal_tabs.push(DesktopTerminalTab { id: i, workspace: "/repo", running: true })
+    }
+    assert terminal_tab_capacity(terminal_tabs_estimated_width(state)) == 3u64
+    clamp_terminal_tab_scroll(mut state)
+    assert state.terminal_tab_scroll == 3u64
+    state.terminal_tab_scroll = 0u64
+    scroll_terminal_tab_into_view(mut state, 5u64)
+    assert state.terminal_tab_scroll == 2u64
+    scroll_terminal_tab_into_view(mut state, 1u64)
+    assert state.terminal_tab_scroll == 0u64
+}
+
+test "terminal tab labels truncate like ZCode tabs" {
+    let fitted = ui.tokens.fit("very-long-workspace-name 10", 16u64, ui.tokens.Cut.Right)
+    assert fitted == "very-long-works…"
+    assert ui.tokens.fit("desktop-copytheme-repo 7", 13u64, ui.tokens.Cut.Middle) == "deskto…repo 7"
 }
 
 test "desktop copy command copies nth response and writes backup" {
