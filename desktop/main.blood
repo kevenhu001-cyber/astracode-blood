@@ -6,6 +6,7 @@ struct DesktopState {
     workspace_branch: str = ""
     model_id: str = ""
     models: Vec<str> = []
+    model_config_ids: Vec<str> = []
     model_backend_ids: Vec<str> = []
     model_input_costs: Vec<f64> = []
     model_output_costs: Vec<f64> = []
@@ -24,7 +25,11 @@ struct DesktopState {
     settings_base_url: ui.TextField = ui.TextField {}
     settings_api_key: ui.TextField = ui.TextField {}
     settings_model: ui.TextField = ui.TextField {}
+    settings_display_name: ui.TextField = ui.TextField {}
+    settings_provider_kind: ui.TextField = ui.TextField {}
     settings_status: str = ""
+    adding_model: bool = false
+    confirm_remove_model: bool = false
     user_name: str = "Local user"
     icons: Vec<ui.ImageId> = []
     stream_open: bool = false
@@ -58,7 +63,11 @@ enum Msg {
     SettingsBaseUrl { change: ui.FieldChange }
     SettingsApiKey { change: ui.FieldChange }
     SettingsModel { change: ui.FieldChange }
+    SettingsDisplayName { change: ui.FieldChange }
+    SettingsProviderKind { change: ui.FieldChange }
     SaveProviderSettings
+    ToggleAddModel
+    RemoveModel
     Send
     CancelRun
     ToggleModelMenu
@@ -150,6 +159,14 @@ fn settings_api_key_changed(move change: ui.FieldChange) -> Msg {
 
 fn settings_model_changed(move change: ui.FieldChange) -> Msg {
     .SettingsModel { change: move change }
+}
+
+fn settings_display_name_changed(move change: ui.FieldChange) -> Msg {
+    .SettingsDisplayName { change: move change }
+}
+
+fn settings_provider_kind_changed(move change: ui.FieldChange) -> Msg {
+    .SettingsProviderKind { change: move change }
 }
 
 fn pick_model(index: u64) -> Msg {
@@ -1151,20 +1168,30 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     section_label(mut v, "settings-model-label", "MODEL", s.theme)
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, FONT_REGULAR) })
                     v.col("settings-model-card", ui.Box { style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 16.0, squircle: true, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 7.0 }) { mut v =>
-                        v.text("settings-model", s.models[s.selected_model], v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
-                        v.text("settings-model-note", if s.context_window > 0u64 { "Context window: ${s.context_window} tokens" } else { "Context window: provider default" }, small_st)
+                        v.text("settings-model", if s.adding_model { "Add model" } else { s.models[s.selected_model] }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                        v.text("settings-model-note", if s.adding_model { "Create a provider and model route" } else if s.context_window > 0u64 { "Context window: ${s.context_window} tokens" } else { "Context window: provider default" }, small_st)
                         let input_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_REGULAR), bg: .Some(hero_surface_tertiary(s.theme)), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(9.0, 6.0) })
                         v.text("settings-backend-label", "Backend model", small_st)
                         v.text_field("settings-backend-model", "Backend model", s.settings_model, .{ style: input_st }, |move c| settings_model_changed(move c))
+                        if s.adding_model {
+                            v.text("settings-display-name-label", "Display name", small_st)
+                            v.text_field("settings-display-name", "GPT-5", s.settings_display_name, .{ style: input_st }, |move c| settings_display_name_changed(move c))
+                            v.text("settings-provider-kind-label", "Provider kind", small_st)
+                            v.text_field("settings-provider-kind", "openai, anthropic, gemini, or openai-compatible", s.settings_provider_kind, .{ style: input_st }, |move c| settings_provider_kind_changed(move c))
+                        }
                         v.text("settings-base-url-label", "API base URL", small_st)
                         v.text_field("settings-base-url", "https://api.openai.com/v1", s.settings_base_url, .{ style: input_st }, |move c| settings_base_url_changed(move c))
-                        v.text("settings-api-key-label", "API key (blank keeps the current key)", small_st)
+                        v.text("settings-api-key-label", if s.adding_model { "API key (optional for local providers)" } else { "API key (blank keeps the current key)" }, small_st)
                         v.text_field("settings-api-key", "Paste a provider API key", s.settings_api_key, .{ style: input_st }, |move c| settings_api_key_changed(move c))
-                        v.row("settings-model-actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                        v.row("settings-model-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                             solid_button(mut v, "save-provider-settings", "Save", 74.0, s.theme, .SaveProviderSettings)
-                            if !s.settings_status.is_empty() {
-                                v.text("settings-save-status", s.settings_status, small_st)
+                            toolbar_button(mut v, "add-model", if s.adding_model { "Cancel add" } else { "Add model" }, s.adding_model, s.theme, .ToggleAddModel)
+                            if !s.adding_model {
+                                toolbar_button(mut v, "remove-model", if s.confirm_remove_model { "Confirm" } else { "Remove" }, s.confirm_remove_model, s.theme, .RemoveModel)
                             }
+                        }
+                        if !s.settings_status.is_empty() {
+                            v.text("settings-save-status", s.settings_status, small_st)
                         }
                     }
                     section_label(mut v, "settings-permission-label", "PERMISSIONS", s.theme)
@@ -1652,13 +1679,105 @@ fn answer_permission(mut s: DesktopState, perm: PermissionUi, move decision: cor
     let _ = perm.response_sink.try_send(move decision)
 }
 
+fn valid_provider_kind(kind: str) -> bool {
+    kind == "openai" || kind == "anthropic" || kind == "gemini" || kind == "openai-compatible"
+}
+
+fn next_provider_id(config: core.AstraConfig) -> str {
+    let n = config.providers.len() + 1u64
+    loop {
+        let candidate = "custom-provider-$n"
+        let exists = false
+        for p in config.providers {
+            if p.id == candidate { exists = true }
+        }
+        if !exists { return candidate }
+        n += 1u64
+    }
+}
+
+fn next_model_config_id(config: core.AstraConfig) -> str {
+    let n = config.models.len() + 1u64
+    loop {
+        let candidate = "custom-model-$n"
+        let exists = false
+        for m in config.models {
+            if m.id == candidate { exists = true }
+        }
+        if !exists { return candidate }
+        n += 1u64
+    }
+}
+
+fn sync_model_choices(mut s: DesktopState, config: core.AstraConfig) {
+    s.models.clear()
+    s.model_config_ids.clear()
+    s.model_backend_ids.clear()
+    s.model_input_costs.clear()
+    s.model_output_costs.clear()
+    s.model_context_windows.clear()
+    for m in config.models {
+        if m.enabled {
+            s.models.push(if m.display_name.is_empty() { m.id.clone() } else { m.display_name.clone() })
+            s.model_config_ids.push(m.id.clone())
+            s.model_backend_ids.push(m.model.clone())
+            s.model_input_costs.push(m.input_cost_per_million)
+            s.model_output_costs.push(m.output_cost_per_million)
+            s.model_context_windows.push(m.context_window)
+        }
+    }
+    if s.models.len() == 0u64 {
+        s.models.push("No model configured".clone())
+        s.model_config_ids.push("".clone())
+        s.model_backend_ids.push("".clone())
+        s.model_input_costs.push(0.0)
+        s.model_output_costs.push(0.0)
+        s.model_context_windows.push(0u64)
+    }
+}
+
+fn select_model_config(mut s: DesktopState, config_id: str) {
+    for i in 0..s.model_config_ids.len() {
+        if s.model_config_ids[i] == config_id {
+            s.selected_model = i
+            s.model_id = s.model_backend_ids[i].clone()
+            s.input_cost_per_million = s.model_input_costs[i]
+            s.output_cost_per_million = s.model_output_costs[i]
+            s.context_window = s.model_context_windows[i]
+            return
+        }
+    }
+    s.selected_model = 0u64
+    s.model_id = s.model_backend_ids[0].clone()
+    s.input_cost_per_million = s.model_input_costs[0]
+    s.output_cost_per_million = s.model_output_costs[0]
+    s.context_window = s.model_context_windows[0]
+}
+
+fn save_and_replace_router(config_root: str, perm: PermissionUi, move updated: core.AstraConfig) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let save_result: std.Result<(), core.StoreError> = try {
+        .Ok(core.save_config_at(config_root, updated.clone())?)
+    } catch {
+        err => .Err(err),
+    }
+    if save_result is .Err(_) { return false }
+    let resolved = core.resolve_config_api_keys(updated.clone())
+    core.router_config_replace(perm.router_config, move resolved)
+    true
+}
+
 fn populate_provider_settings(mut s: DesktopState, config: core.AstraConfig) {
     s.settings_model.set(s.model_id.clone())
     s.settings_api_key.set("")
     s.settings_base_url.set("")
     s.settings_status = ""
+    s.settings_display_name.set("")
+    s.settings_provider_kind.set("")
+    s.adding_model = false
+    s.confirm_remove_model = false
+    let current_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
     for m in config.models {
-        if m.model == s.model_id || m.id == s.model_id {
+        if m.id == current_config_id || (current_config_id.is_empty() && m.model == s.model_id) {
             for p in config.providers {
                 if p.id == m.provider_id {
                     s.settings_base_url.set(core.provider_base_url(p))
@@ -1684,6 +1803,8 @@ fn on(
         .SettingsBaseUrl { change } => { let _ = s.settings_base_url.apply_change(change) }
         .SettingsApiKey { change } => { let _ = s.settings_api_key.apply_change(change) }
         .SettingsModel { change } => { let _ = s.settings_model.apply_change(change) }
+        .SettingsDisplayName { change } => { let _ = s.settings_display_name.apply_change(change) }
+        .SettingsProviderKind { change } => { let _ = s.settings_provider_kind.apply_change(change) }
         .PromptPreset { text } => {
             s.composer.set(text)
             s.prompt_open = false
@@ -1790,11 +1911,46 @@ fn on(
             let backend_model = s.settings_model.value.trim()
             if backend_model.is_empty() {
                 s.settings_status = "Backend model is required".clone()
+            } else if s.adding_model {
+                let kind = s.settings_provider_kind.value.trim()
+                let base_url = s.settings_base_url.value.trim()
+                if !valid_provider_kind(kind) {
+                    s.settings_status = "Provider kind must be openai, anthropic, gemini, or openai-compatible".clone()
+                } else if kind == "openai-compatible" && base_url.is_empty() {
+                    s.settings_status = "OpenAI-compatible providers need a base URL".clone()
+                } else {
+                    let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                    let provider_id = next_provider_id(updated)
+                    let model_config_id = next_model_config_id(updated)
+                    let display_name = s.settings_display_name.value.trim()
+                    let stored_base_url = if base_url == core.default_base_url(kind) { "".clone() } else { base_url.clone() }
+                    updated.providers.push(core.ProviderConfig {
+                        id: provider_id.clone(), kind: kind.clone(), base_url: stored_base_url,
+                        api_key: s.settings_api_key.value.trim(), enabled: true,
+                    })
+                    updated.models.push(core.ModelConfig {
+                        id: model_config_id.clone(), provider_id: provider_id.clone(), model: backend_model.clone(),
+                        display_name: if display_name.is_empty() { backend_model.clone() } else { display_name.clone() }, enabled: true,
+                    })
+                    updated.default_model = model_config_id.clone()
+                    let snapshot = updated.clone()
+                    if save_and_replace_router(s.config_root, perm, move updated) {
+                        sync_model_choices(mut s, snapshot)
+                        select_model_config(mut s, model_config_id)
+                        s.settings_api_key.set("")
+                        s.adding_model = false
+                        s.confirm_remove_model = false
+                        s.settings_status = "Model added; active immediately".clone()
+                    } else {
+                        s.settings_status = "Save failed".clone()
+                    }
+                }
             } else {
                 let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                let current_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
                 let found = false
                 for mi in 0..updated.models.len() {
-                    if !found && (updated.models[mi].model == s.model_id || updated.models[mi].id == s.model_id) {
+                    if !found && (updated.models[mi].id == current_config_id || updated.models[mi].model == s.model_id) {
                         let provider_id = updated.models[mi].provider_id.clone()
                         updated.models[mi].model = backend_model.clone()
                         for pi in 0..updated.providers.len() {
@@ -1817,23 +1973,89 @@ fn on(
                 if !found {
                     s.settings_status = "Current model is not in config".clone()
                 } else {
-                    let save_result: std.Result<(), core.StoreError> = try {
-                        .Ok(core.save_config_at(s.config_root, updated.clone())?)
-                    } catch {
-                        err => .Err(err),
+                    let snapshot = updated.clone()
+                    if save_and_replace_router(s.config_root, perm, move updated) {
+                        sync_model_choices(mut s, snapshot)
+                        select_model_config(mut s, current_config_id)
+                        s.settings_api_key.set("")
+                        s.confirm_remove_model = false
+                        s.settings_status = "Saved; active immediately".clone()
+                    } else {
+                        s.settings_status = "Save failed".clone()
                     }
-                    if save_result is .Err(err) {
-                        s.messages.push("Astracode error: could not save provider settings: ${err.message}".clone())
+                }
+            }
+        }
+        .ToggleAddModel => {
+            s.adding_model = !s.adding_model
+            s.confirm_remove_model = false
+            s.settings_status = ""
+            if s.adding_model {
+                s.settings_display_name.set("")
+                s.settings_model.set("")
+                s.settings_provider_kind.set("openai")
+                s.settings_base_url.set(core.default_base_url("openai"))
+                s.settings_api_key.set("")
+            } else {
+                let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                populate_provider_settings(mut s, current_config)
+            }
+        }
+        .RemoveModel => {
+            if s.adding_model {
+                s.settings_status = "Finish or cancel adding a model first".clone()
+            } else if !(s.selected_model < s.model_config_ids.len()) || s.model_config_ids[s.selected_model].is_empty() {
+                s.settings_status = "No configured model to remove".clone()
+            } else if !s.confirm_remove_model {
+                s.confirm_remove_model = true
+                s.settings_status = "Click Confirm to remove this model".clone()
+            } else {
+                let current_config_id = s.model_config_ids[s.selected_model].clone()
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                let provider_id = ""
+                let model_exists = false
+                for m in updated.models {
+                    if m.id == current_config_id {
+                        provider_id = m.provider_id.clone()
+                        model_exists = true
                     }
-                    if save_result is .Ok(_) {
-                        let resolved = core.resolve_config_api_keys(updated.clone())
-                        core.router_config_replace(perm.router_config, move resolved)
-                        s.model_id = backend_model.clone()
-                        if s.selected_model < s.model_backend_ids.len() {
-                            s.model_backend_ids[s.selected_model] = backend_model.clone()
+                }
+                if !model_exists {
+                    s.settings_status = "Current model is not in config".clone()
+                    s.confirm_remove_model = false
+                } else {
+                    updated = core.remove_model(move updated, current_config_id)
+                    let provider_used = false
+                    for m in updated.models {
+                        if m.provider_id == provider_id { provider_used = true }
+                    }
+                    if !provider_used && !provider_id.is_empty() {
+                        let kept: Vec<core.ProviderConfig> = []
+                        for p in updated.providers {
+                            if p.id != provider_id { kept.push(p.clone()) }
+                        }
+                        updated.providers = move kept
+                    }
+                    if updated.default_model.is_empty() {
+                        for m in updated.models {
+                            if m.enabled && updated.default_model.is_empty() {
+                                updated.default_model = m.id.clone()
+                            }
+                        }
+                    }
+                    let snapshot = updated.clone()
+                    if save_and_replace_router(s.config_root, perm, move updated) {
+                        sync_model_choices(mut s, snapshot)
+                        let first_id = s.model_config_ids[0].clone()
+                        if first_id.is_empty() {
+                            s.selected_model = 0u64
+                            s.model_id = ""
+                        } else {
+                            select_model_config(mut s, first_id)
                         }
                         s.settings_api_key.set("")
-                        s.settings_status = "Saved; active immediately".clone()
+                        s.confirm_remove_model = false
+                        s.settings_status = "Model removed; active immediately".clone()
                     } else {
                         s.settings_status = "Save failed".clone()
                     }
@@ -1895,6 +2117,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
     let root = core.config_home()
     let config = core.load_config_at(root) catch { _ => core.default_config() }
     let models: Vec<str> = []
+    let model_config_ids: Vec<str> = []
     let model_backend_ids: Vec<str> = []
     let model_input_costs: Vec<f64> = []
     let model_output_costs: Vec<f64> = []
@@ -1902,6 +2125,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
     for m in config.models {
         if m.enabled {
             models.push(if m.display_name.is_empty() { m.id.clone() } else { m.display_name.clone() })
+            model_config_ids.push(m.id.clone())
             model_backend_ids.push(m.model.clone())
             model_input_costs.push(m.input_cost_per_million)
             model_output_costs.push(m.output_cost_per_million)
@@ -1925,6 +2149,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
     }
     if models.len() == 0u64 {
         models.push("No model configured".clone())
+        model_config_ids.push("".clone())
         model_backend_ids.push("".clone())
         model_input_costs.push(0.0)
         model_output_costs.push(0.0)
@@ -1932,7 +2157,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
     }
     let now = std.sys.Clock.now()
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
-    DesktopState { workspace, workspace_branch: workspace_git_branch(workspace), models: move models, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), session_cache: move session_cache, user_name }
+    DesktopState { workspace, workspace_branch: workspace_git_branch(workspace), models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), session_cache: move session_cache, user_name }
 }
 
 fn executable_dir() -> str needs { std.sys.Env, std.sys.Fs } {

@@ -267,3 +267,10 @@
 - Fixed the Windows MSI regression from the prior Apps SDK asset commit: multi-file font/icon WiX components now use stable explicit component GUIDs instead of invalid auto-generated GUIDs.
 - Regression: core 47/47 passing (27 executed + 20 cached), TUI 3/3, CLI/TUI/desktop `blood check` pass, Linux desktop release build passes.
 - Honest remaining gaps: pasted API keys are still stored in the local JSON config rather than an OS credential backend; provider add/delete and model add/delete UI remain missing; API-key input is not masked because upstream single-line fields do not yet expose a password mode; Windows/macOS runtime visual behavior remains unverified.
+
+## 2026-12-27 — Desktop model add/remove management
+
+- Added real desktop model management: Settings can create a provider+model route (display name, backend model, provider kind, base URL, optional key), edit it, and remove a model after a two-click confirmation. Removing a model also removes an orphaned custom provider and reassigns the default model to the first remaining enabled model.
+- Desktop model state now tracks stable config ids beside backend model ids, so editing duplicate backend names does not mutate the wrong route. All add/edit/remove paths update both `config.json` and the live dynamic router registry without restart.
+- Real Linux GUI validation: created `Added Mock` / `added-mock` through the running settings dialog with the mock OpenAI-compatible base URL and key, verified the new provider/model/default route in `config.json`, then used Remove → Confirm and verified both the custom provider and model were removed. Evidence: `evidence/ui/appsdk-settings-add-model.png`, `appsdk-settings-model-added.png`, and `appsdk-settings-model-removed.png`.
+- Regression before commit: core 47/47, TUI 3/3, CLI/TUI/desktop `blood check`, and Linux desktop release build pass. Honest gaps: provider parameters cannot yet be edited independently of a model route, API keys still use local JSON rather than OS credential storage, and the settings form is not yet a full models.dev browser.
