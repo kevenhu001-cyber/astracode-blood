@@ -15,7 +15,7 @@
 - [x] partial 子 Agent 编排（`spawn_agent` 以有界深度真实运行子 Agent、独立消息/usage/turns 并返回最终文本；并行子 Agent 与嵌套递归编排待实现）
 - [x] partial 长时间后台任务（detached OS 进程、输出/退出状态持久化、CLI `tasks list/start/status/output/cancel`、agent background_* 工具、POSIX 进程组取消已实测；Windows taskkill 路径已实现但尚未 Runner 实测；无富交互任务 UI）
 - [x] partial 计划模式（CLI `--plan`、Desktop composer Plan 模式与 TUI `/plan` 已实测：强制只读权限并注入计划系统提示；完整计划审阅工作流待实现）
-- [x] partial 上下文压缩、Token 统计、费用估算（近似 token 统计、阈值压缩、压缩事件与费率成本已实现并单测；精确 tokenizer 与模型-specific 策略待实现）
+- [x] partial 上下文压缩、Token 统计、费用估算（近似 token 统计、阈值压缩、压缩事件与费率成本已实现并单测；Desktop composer 显示跨 run 累计 input/output/cost 并持久化 session total_usage；精确 tokenizer 与模型-specific 策略待实现）
 - [x] done 会话 JSON 持久化保存/读取/列表
 - [x] partial 会话恢复（Desktop 可点击恢复、按修改时间排序、重命名、导出 Markdown、fork、删除；CLI `--resume` 可继续持久化会话；rewind/share 待实现）
 

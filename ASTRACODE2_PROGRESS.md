@@ -454,3 +454,9 @@
 - The session menu now has an inline rename editor with a focused bordered input, Save/Cancel actions, immediate sidebar/topbar update, and persistent JSON storage.
 - Fixed a deeper desktop title bug: completing another run no longer overwrites an explicit custom session title with the first prompt; the save path now preserves stored titles and is covered by a unit regression test.
 - Linux GUI validation renamed the real `write hello` session to `renamed write flow` and verified the exact persisted JSON title (`evidence/ui/session-menu/`).
+
+## 2026-12-27 — Desktop cumulative usage surface
+
+- Desktop sessions now accumulate input/output tokens and cost across multiple agent runs, persist cumulative `total_usage`, restore it when reopening sessions, preserve it when forking, and reset it for new/deleted/workspace-switched sessions.
+- The composer shows a restrained ZCode-style usage summary (`30 in · 9 out · $0.05` format) instead of appending noisy token system messages to the transcript; compact token/cost formatting is unit-tested.
+- Linux GUI validation with the local OpenAI-compatible mock produced the expected `30 in · 9 out` summary and persisted exact cumulative totals in the session JSON (`evidence/ui/usage/`).
