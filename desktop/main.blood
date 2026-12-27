@@ -3554,16 +3554,34 @@ fn clamp_content_width(width: f32) -> f32 {
 }
 
 
+
+fn review_text_action(mut v: ui.View<Msg>, key: str, label: str, danger: bool, s: DesktopState, move msg: Msg) {
+    let t = chrome_theme(s.theme)
+    let red = ui.Color.from_rgb(0xef4444u32, 1.0)
+    let st = v.style(ui.Style {
+        radius: 999.0
+        pad: ui.Insets.xy(8.0, 5.0)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if danger { red } else { t.text }), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+    }
+    v.on_click(move msg)
+}
+
 fn review_actions_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.col("review-actions-position", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(0.0, 10.0), style: overlay_st }) { mut v =>
+    v.col("review-actions-position", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(0.0, 16.0), style: overlay_st }) { mut v =>
         v.row("review-actions-center", ui.Box { w: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.row("review-actions-pill", ui.Box { h: .Fixed(34.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0, 3.0), style: v.style(ui.Style { bg: .Some(composer_surface_fill(s.theme)), radius: 999.0, border_w: 0.0, border: .Some(ui.Color.clear()), shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 } }) }) { mut v =>
-                danger_button(mut v, "revert-all-review", if s.confirm_revert_all { "Confirm revert" } else { "Revert all" }, s.confirm_revert_all, s.theme, .RevertAllReview)
+            v.row("review-actions-pill", ui.Box { w: .Hug, h: .Fixed(34.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(4.0, 4.0), style: v.style(ui.Style { bg: .Some(composer_surface_fill(s.theme)), radius: 999.0, border_w: 0.0, border: .Some(ui.Color.clear()), shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.30 } else { 0.20 } }) }) { mut v =>
+                review_text_action(mut v, "revert-all-review", if s.confirm_revert_all { "Confirm revert" } else { "Revert all" }, true, s, .RevertAllReview)
                 if s.review_group == "staged" {
-                    secondary_button(mut v, "unstage-all-review", "Unstage all", false, s.theme, .UnstageAllReview)
+                    review_text_action(mut v, "unstage-all-review", "Unstage all", false, s, .UnstageAllReview)
                 } else {
-                    secondary_button(mut v, "stage-all-review", "Stage all", false, s.theme, .StageAllReview)
+                    review_text_action(mut v, "stage-all-review", "Stage all", false, s, .StageAllReview)
                 }
             }
         }
