@@ -519,6 +519,9 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
                     "{}".clone()
                 }
                 .Ok(mcp_call_tool(config, server, name, arguments)?)
+            } else if call.name == "lsp" {
+                let args = parse_tool_args(call)?
+                .Ok(lsp_tool(args, workspace, config_root)?)
             } else if call.name == "parallel_tools" {
                 let args = parse_tool_args(call)?
                 .Ok(parallel_tools_tool(args, workspace, config_root)?)
@@ -571,6 +574,7 @@ pub fn host_tool_specs() -> Vec<ToolSpec> {
         tool_spec("web_fetch", "Fetch a bounded UTF-8 web page or text resource by URL.", "{\"type\":\"object\",\"properties\":{\"url\":{\"type\":\"string\"},\"max_chars\":{\"type\":\"integer\"}},\"required\":[\"url\"]}"),
         tool_spec("mcp_list_servers", "List configured MCP servers and their transport status.", "{\"type\":\"object\",\"properties\":{}}"),
         tool_spec("mcp_list_tools", "List tools exposed by a configured streamable HTTP MCP server.", "{\"type\":\"object\",\"properties\":{\"server\":{\"type\":\"string\"}},\"required\":[\"server\"]}"),
+        tool_spec("lsp", "Query a configured language server using LSP. Operations: hover, definition, references, document_symbols.", "{\"type\":\"object\",\"properties\":{\"server\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"},\"operation\":{\"type\":\"string\"},\"line\":{\"type\":\"integer\"},\"character\":{\"type\":\"integer\"}},\"required\":[\"server\",\"path\"]}"),
         tool_spec("mcp_call_tool", "Call a tool on a configured streamable HTTP MCP server with a JSON arguments object.", "{\"type\":\"object\",\"properties\":{\"server\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"arguments\":{\"type\":\"object\"}},\"required\":[\"server\",\"name\"]}"),
         tool_spec("parallel_tools", "Run up to 8 independent read-only workspace queries concurrently. Calls contain name and arguments; use for parallel file reads/searches/listing.", "{\"type\":\"object\",\"properties\":{\"calls\":{\"type\":\"array\",\"items\":{\"type\":\"object\"}}},\"required\":[\"calls\"]}"),
         tool_spec("spawn_agent", "Run a bounded subagent with its own prompt and tool access, then receive its final result. Use for separable research or implementation subtasks.", "{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\"},\"model\":{\"type\":\"string\"},\"max_turns\":{\"type\":\"integer\"}},\"required\":[\"prompt\"]}"),

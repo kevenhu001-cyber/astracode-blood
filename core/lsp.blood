@@ -1,0 +1,427 @@
+namespace core
+
+pub struct LspServerDefinition {
+    pub id: str = "",
+    pub command: str = "",
+    pub args: Vec<str> = [],
+    pub extensions: Vec<str> = [],
+    pub languages: Vec<str> = [],
+    pub startup_timeout_ms: u64 = 12000,
+}
+
+fn lsp_tool_error(message: str, tool: str) -> ToolError {
+    tool_error(message, tool, false, true)
+}
+
+fn string_list_at(value: view std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if value.get_view(key) is .Some(list) {
+        if list is std.json.Value.List { .. } {
+            for i in 0..list.len() {
+                if list.at_view(i) is .Some(item) {
+                    if item.as_str() is .Some(text) { out.push(text.clone()) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Parses the original Astracode `lsp.json` object format for one named server.
+/// The subset implemented here is command/args/extensionToLanguage/startupTimeout;
+/// socket transport, env, workspaceOpen and restart supervision remain migration work.
+pub fn parse_lsp_server_config(server_id: str, text: str) -> Option<LspServerDefinition> {
+    let root: Option<std.json.Value> = try {
+        .Some(std.json.Value.parse(text)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    if root is .None { return .None }
+    let .Some(root_value) = root else { return .None }
+    if root_value.get_view(server_id) is .None { return .None }
+    let .Some(server) = root_value.get_view(server_id) else { return .None }
+    let command = value_str_at(server, "command") ?? ""
+    if command.is_empty() { return .None }
+    let out = LspServerDefinition {
+        id: server_id.clone(),
+        command,
+        args: string_list_at(server, "args"),
+    }
+    if server.get_view("extensionToLanguage") is .Some(mapping) {
+        for i in 0..object_len(mapping) {
+            let ext = object_key_at(mapping, i)
+            if object_value_at(mapping, i) is .Some(language) {
+                if language.as_str() is .Some(language_id) {
+                    out.extensions.push(ext)
+                    out.languages.push(language_id.clone())
+                }
+            }
+        }
+    }
+    if server.get_view("startupTimeout") is .Some(timeout) {
+        out.startup_timeout_ms = timeout.as_u64() ?? 12000u64
+    }
+    .Some(out)
+}
+
+fn parse_lsp_file(path: str, server_id: str) -> Option<LspServerDefinition> needs { std.sys.Fs } {
+    let text: Option<str> = try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        _ => .None,
+    }
+    if text is .None { return .None }
+    let .Some(content) = text else { return .None }
+    parse_lsp_server_config(server_id, content)
+}
+
+/// Loads an LSP server with the original precedence: project `.astra/lsp.json`
+/// first, then Astracode user config, then legacy-compatible `~/.astra/lsp.json`.
+pub fn load_lsp_server(workspace: str, config_root: str, server_id: str) -> Option<LspServerDefinition> needs { std.sys.Fs } {
+    let project = std.path.join(std.path.join(workspace, ".astra"), "lsp.json")
+    if parse_lsp_file(project, server_id) is .Some(server) { return .Some(server) }
+    let user = std.path.join(config_root, "lsp.json")
+    if parse_lsp_file(user, server_id) is .Some(server) { return .Some(server) }
+    let home = std.path.parent(config_root) ?? ""
+    if !home.is_empty() {
+        let legacy = std.path.join(std.path.join(home, ".astra"), "lsp.json")
+        if parse_lsp_file(legacy, server_id) is .Some(server) { return .Some(server) }
+    }
+    .None
+}
+
+fn lsp_language_for_path(server: LspServerDefinition, path: str) -> str {
+    for i in 0..server.extensions.len() {
+        if path.ends_with(server.extensions[i]) { return server.languages[i].clone() }
+    }
+    if path.ends_with(".rs") { "rust" }
+    else if path.ends_with(".py") { "python" }
+    else if path.ends_with(".ts") { "typescript" }
+    else if path.ends_with(".tsx") { "typescriptreact" }
+    else if path.ends_with(".js") { "javascript" }
+    else if path.ends_with(".go") { "go" }
+    else if path.ends_with(".c") { "c" }
+    else if path.ends_with(".cpp") || path.ends_with(".cc") { "cpp" }
+    else if path.ends_with(".blood") { "blood" }
+    else { "plaintext" }
+}
+
+fn lsp_uri_unreserved(byte: u8) -> bool {
+    (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') || byte == '/' || byte == '-' || byte == '_' || byte == '.' || byte == '~'
+}
+
+fn lsp_hex_digit(nibble: u8) -> u8 {
+    if nibble < 10u8 { '0' + nibble } else { 'A' + (nibble - 10u8) }
+}
+
+/// Percent-encodes a local absolute path as an LSP file URI.
+pub fn lsp_file_uri(path: str) -> str {
+    let bytes = std.bytes.of_str(path)
+    let out = std.bytes.Bytes.with_capacity(path.len() + 16u64)
+    out.push_str("file://")
+    for byte in bytes {
+        if lsp_uri_unreserved(byte) {
+            out.push_byte(byte)
+        } else {
+            out.push_byte('%')
+            out.push_byte(lsp_hex_digit(byte / 16u8))
+            out.push_byte(lsp_hex_digit(byte % 16u8))
+        }
+    }
+    out.to_str() ?? "file://"
+}
+
+pub fn lsp_frame_json(body: str) -> str {
+    let out = "Content-Length: ${body.len()}\r\n\r\n"
+    out.push(body)
+    out
+}
+
+/// Returns `(body_start, frame_end)` for the first complete LSP frame, or
+/// `(0, 0)` when the buffered bytes are incomplete or malformed.
+fn lsp_ascii_trim(text: str) -> str {
+    let start: u64 = 0u64
+    let end: u64 = text.len()
+    while start < end && (text.byte(start) == ' ' || text.byte(start) == '\t' || text.byte(start) == '\r' || text.byte(start) == '\n') {
+        start += 1u64
+    }
+    while end > start && (text.byte(end - 1u64) == ' ' || text.byte(end - 1u64) == '\t' || text.byte(end - 1u64) == '\r' || text.byte(end - 1u64) == '\n') {
+        end -= 1u64
+    }
+    text[start..end].clone()
+}
+
+pub fn lsp_frame_bounds(data: [u8]) -> (u64, u64) {
+    let header_end = std.bytes.find(data, 0u64, data.len, b"\r\n\r\n")
+    if header_end >= data.len { return (0u64, 0u64) }
+    let header_text = std.text.from_utf8_slice(data[0u64..header_end]) catch {
+        std.Malformed { .. } => return (0u64, 0u64),
+    }
+    let content_length: u64 = 0u64
+    for line in header_text.lines() {
+        if line.starts_with("Content-Length:") {
+            let raw = lsp_ascii_trim(line[15u64..line.len()])
+            content_length = std.num.parse_u64(raw) catch {
+                std.Malformed { .. } => 0u64,
+                std.Overflow { .. } => 0u64,
+            }
+        }
+    }
+    if content_length == 0u64 { return (0u64, 0u64) }
+    let body_start = header_end + 4u64
+    let frame_end = body_start + content_length
+    if frame_end > data.len { return (0u64, 0u64) }
+    (body_start, frame_end)
+}
+
+fn lsp_write_frame(mut child: std.sys.IoChild, body: str, tool: str) needs { std.sys.Process } fails { ToolError } {
+    child.write_all(lsp_frame_json(body)) catch {
+        e => fail lsp_tool_error("LSP write failed: $e", tool),
+    }
+}
+
+fn lsp_response_id(text: str) -> Option<u64> {
+    let parsed: Option<std.json.Value> = try {
+        .Some(std.json.Value.parse(text)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    if parsed is .None { return .None }
+    let .Some(value) = parsed else { return .None }
+    if value.get_view("id") is .Some(id) {
+        if id.as_u64() is .Some(n) {
+            if value.get_view("result") is .Some(_) || value.get_view("error") is .Some(_) {
+                return .Some(n)
+            }
+        }
+    }
+    .None
+}
+
+fn lsp_null_array(count: u64) -> str {
+    let out = "["
+    for i in 0..count {
+        if i > 0u64 { out.push(",") }
+        out.push("null")
+    }
+    out.push("]")
+    out
+}
+
+/// Answers server-to-client requests that otherwise leave real language
+/// servers waiting forever (notably rust-analyzer's configuration requests).
+fn lsp_answer_server_request(mut child: std.sys.IoChild, body: str, tool: str) -> bool needs { std.sys.Process } fails { ToolError } {
+    let parsed: Option<std.json.Value> = try {
+        .Some(std.json.Value.parse(body)?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    if parsed is .None { return false }
+    let .Some(value) = parsed else { return false }
+    if value.get_view("method") is .None || value.get_view("id") is .None { return false }
+    let .Some(method_value) = value.get_view("method") else { return false }
+    let .Some(id_value) = value.get_view("id") else { return false }
+    let method = method_value.as_str() ?? ""
+    let result = if method == "workspace/configuration" {
+        let count = if value.get_view("params") is .Some(params) {
+            if params.get_view("items") is .Some(items) && items is std.json.Value.List { .. } { items.len() } else { 1u64 }
+        } else { 1u64 }
+        lsp_null_array(count)
+    } else {
+        "null"
+    }
+    let response = "{\"jsonrpc\":\"2.0\",\"id\":${jencode(id_value.to_owned())},\"result\":$result}"
+    child.write_all(lsp_frame_json(response)) catch {
+        e => fail lsp_tool_error("LSP server-request write failed: $e", tool),
+    }
+    true
+}
+
+fn lsp_read_response(mut child: std.sys.IoChild, id: u64, tool: str) -> str needs { std.sys.Process } fails { ToolError } {
+    let data = std.bytes.Bytes.with_capacity(65536u64)
+    for _ in 0..240u64 {
+        loop {
+            let bounds = lsp_frame_bounds(data.view_of())
+            if bounds.1 == 0u64 { break }
+            let body_bytes = data.view_of()[bounds.0..bounds.1]
+            let body = std.text.from_utf8_slice(body_bytes) catch {
+                std.Malformed { .. } => {
+                    data.consume(bounds.1)
+                    continue
+                },
+            }
+            data.consume(bounds.1)
+            if lsp_answer_server_request(mut child, body, tool)? {
+                continue
+            }
+            if lsp_response_id(body) is .Some(got) && got == id {
+                return body
+            }
+        }
+        if data.len() > 12000000u64 {
+            fail lsp_tool_error("LSP response exceeded 12 MiB", tool)
+        }
+        let _ = child.read_stdout_within(mut data, 50u64 * 1000000u64) catch {
+            std.sys.IoError { kind: std.sys.IoKind.TimedOut, .. } => 0u64,
+            std.sys.IoError { kind, path } => fail lsp_tool_error("LSP read failed ($kind): $path", tool),
+        }
+    }
+    fail lsp_tool_error("LSP server did not answer request id $id within 12 seconds", tool)
+}
+
+fn lsp_notification(method: str, params_json: str) -> str {
+    let out = "{\"jsonrpc\":\"2.0\",\"method\":"
+    out.push(json_quote(method))
+    out.push(",\"params\":")
+    out.push(params_json)
+    out.push("}")
+    out
+}
+
+fn lsp_check_response(text: str, tool: str) -> std.json.Value fails { ToolError } {
+    let value = std.json.Value.parse(text) catch {
+        _ => fail lsp_tool_error("LSP response was not valid JSON", tool),
+    }
+    if value.get_view("error") is .Some(err) {
+        let message = value_str_at(err, "message") ?? "unknown LSP error"
+        fail lsp_tool_error("LSP error: $message", tool)
+    }
+    if value.get_view("result") is .Some(result) {
+        result.to_owned()
+    } else {
+        jnull()
+    }
+}
+
+fn lsp_position_params(uri: str, method: str, line: u64, character: u64) -> str {
+    let position = "{\"line\":$line,\"character\":$character}"
+    let document = "{\"uri\":${json_quote(uri)}}"
+    let out = "{\"textDocument\":$document"
+    if method != "textDocument/documentSymbol" {
+        out.push(",\"position\":$position")
+    }
+    if method == "textDocument/references" {
+        out.push(",\"context\":{\"includeDeclaration\":true}")
+    }
+    out.push("}")
+    out
+}
+
+/// Starts a configured stdio language server, initializes it, opens one document,
+/// performs one position/document request, shuts it down, and returns the raw
+/// LSP result encoded as JSON. This is deliberately short-lived: persistent
+/// server reuse and diagnostics are later migration work, not hidden state here.
+pub fn lsp_document_request(server: LspServerDefinition, workspace: str, path: str, operation: str, line: u64, character: u64) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { ToolError }
+{
+    let tool = "lsp"
+    let method = if operation == "hover" { "textDocument/hover" }
+        else if operation == "definition" { "textDocument/definition" }
+        else if operation == "references" { "textDocument/references" }
+        else if operation == "document_symbols" || operation == "symbols" { "textDocument/documentSymbol" }
+        else { fail lsp_tool_error("unsupported LSP operation: $operation", tool) }
+    if server.command.is_empty() { fail lsp_tool_error("LSP server '${server.id}' has no command", tool) }
+    let absolute = workspace_path(workspace, path, tool)?
+    let text = std.sys.Fs.read_text(absolute) catch {
+        std.sys.IoError { kind, path: io_path } => fail tool_error("could not read LSP document '$path' ($kind): $io_path", tool),
+        std.Malformed { .. } => fail tool_error("LSP document '$path' was not valid UTF-8", tool),
+    }
+    let root_path = std.path.resolve(workspace) catch { _ => workspace.clone() }
+    let root_uri = lsp_file_uri(root_path)
+    let uri = lsp_file_uri(absolute)
+    let command = std.sys.command(server.command)
+    for arg in server.args {
+        std.sys.arg(mut command, arg)
+    }
+    std.sys.timeout(mut command, 15000u64 * 1000000u64)
+    let child: std.sys.IoChild = try {
+        std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+    } catch {
+        e => fail lsp_tool_error("could not start LSP server '${server.id}' (${server.command}): $e", tool),
+    }
+    let outcome: std.Result<std.json.Value, ToolError> = try {
+        let initialize_params = "{\"processId\":null,\"rootUri\":${json_quote(root_uri)},\"capabilities\":{\"textDocument\":{\"hover\":{},\"definition\":{},\"references\":{},\"documentSymbol\":{}}},\"workspaceFolders\":[{\"uri\":${json_quote(root_uri)},\"name\":\"workspace\"}]}"
+        lsp_write_frame(mut child, jsonrpc_request(1u64, "initialize", initialize_params), tool)?
+        let init_response = lsp_read_response(mut child, 1u64, tool)?
+        let _ = lsp_check_response(init_response, tool)?
+        lsp_write_frame(mut child, lsp_notification("initialized", "{}"), tool)?
+        let language = lsp_language_for_path(server, absolute)
+        let did_open_params = "{\"textDocument\":{\"uri\":${json_quote(uri)},\"languageId\":${json_quote(language)},\"version\":1,\"text\":${json_quote(text)}}}"
+        lsp_write_frame(mut child, lsp_notification("textDocument/didOpen", did_open_params), tool)?
+        let params = lsp_position_params(uri, method, line, character)
+        let result = jnull()
+        let attempt: u64 = 0u64
+        loop {
+            let request_id = 2u64 + attempt
+            lsp_write_frame(mut child, jsonrpc_request(request_id, method, params), tool)?
+            let response = lsp_read_response(mut child, request_id, tool)?
+            result = lsp_check_response(response, tool)?
+            // Language servers index asynchronously after didOpen. A null can
+            // mean either "no symbol here" or "not indexed yet", so perform a
+            // small bounded retry sequence before accepting it.
+            if !(result is std.json.Value.Null) || attempt >= 8u64 { break }
+            attempt += 1u64
+            std.sys.Clock.sleep(std.time.millis(150))
+        }
+        lsp_write_frame(mut child, jsonrpc_request(20u64, "shutdown", "null"), tool)?
+        let shutdown_response = lsp_read_response(mut child, 20u64, tool)?
+        let _ = lsp_check_response(shutdown_response, tool)?
+        lsp_write_frame(mut child, lsp_notification("exit", "{}"), tool)?
+        .Ok(result)
+    } catch {
+        err => .Err(err),
+    }
+    child.close_stdin()
+    let _ = try {
+        std.sys.IoChild.close_exit(move child)?
+        true
+    } catch {
+        _ => false,
+    }
+    match outcome {
+        .Ok(result) => {
+            let o = jobject()
+            jput_str(mut o, "server", server.id)
+            jput_str(mut o, "operation", operation)
+            jput_str(mut o, "path", path)
+            jput_value(mut o, "result", result)
+            jencode(jdone(move o))
+        },
+        .Err(err) => fail err,
+    }
+}
+
+/// Loads server configuration and executes an LSP operation from tool arguments.
+pub fn lsp_tool(args: view std.json.Value, workspace: str, config_root: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { ToolError }
+{
+    let server_id = required_arg(args, "server", "lsp")?
+    let path = required_arg(args, "path", "lsp")?
+    let operation = if value_str_at(args, "operation") is .Some(text) && !text.is_empty() { text.clone() } else { "hover" }
+    let line = if args.get_view("line") is .Some(v) { v.as_u64() ?? 0u64 } else { 0u64 }
+    let character = if args.get_view("character") is .Some(v) { v.as_u64() ?? 0u64 } else { 0u64 }
+    let server = load_lsp_server(workspace, config_root, server_id)
+    if server is .None {
+        fail lsp_tool_error("LSP server '$server_id' is not configured in project or user lsp.json", "lsp")
+    }
+    let .Some(definition) = server else { fail lsp_tool_error("LSP server missing", "lsp") }
+    lsp_document_request(definition, workspace, path, operation, line, character)?
+}
+
+test "lsp config parses original format" {
+    let parsed = parse_lsp_server_config("typescript", "{\"typescript\":{\"command\":\"typescript-language-server\",\"args\":[\"--stdio\"],\"extensionToLanguage\":{\".ts\":\"typescript\",\".tsx\":\"typescriptreact\"},\"startupTimeout\":30000}}")
+    assert parsed is .Some(_)
+    let .Some(server) = parsed else { assert false }
+    assert server.command == "typescript-language-server"
+    assert server.args == ["--stdio"]
+    assert lsp_language_for_path(server, "/repo/a.ts") == "typescript"
+    assert lsp_language_for_path(server, "/repo/a.tsx") == "typescriptreact"
+    assert server.startup_timeout_ms == 30000u64
+}
+
+test "lsp framing and file uri" {
+    assert lsp_file_uri("/tmp/a file/x.rs") == "file:///tmp/a%20file/x.rs"
+    let frame = lsp_frame_json("{\"jsonrpc\":\"2.0\"}")
+    assert frame.starts_with("Content-Length: 17\r\n\r\n")
+    assert lsp_frame_bounds(frame) == (22u64, 39u64)
+}

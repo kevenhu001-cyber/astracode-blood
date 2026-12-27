@@ -16,13 +16,14 @@ This repository is under active reconstruction and is not yet a finished replace
 - BYOK provider/model configuration and models.dev catalog import
 - autonomous agent loop, retries, cancellation, mid-run steering, context compaction and cost estimates
 - workspace file, patch/diff, shell, Git, skill, parallel read-only and bounded subagent tools
-- streamable HTTP MCP initialize/tools/list/tools/call
+- streamable HTTP and stdio MCP initialize/tools/list/tools/call
+- basic stdio LSP hover/document symbols/definition/references using original `.astra/lsp.json` format
 - global command hooks, permission approval, privacy-preserving audit metadata
 - persistent sessions, resume, fork, rewind, export and usage reporting
 - Linux desktop motion/permission UI and Linux DEB packaging
 - cross-platform CI for Linux, macOS and Windows, including a Windows MSI build path
 
-Known gaps are tracked honestly in `docs/MIGRATION.md` and `ASTRACODE2_PROGRESS.md`; in particular LSP, interactive terminal embedding, stdio MCP, plugins, memory, secure credential storage, full hook semantics and final macOS/Windows desktop validation are still incomplete.
+Known gaps are tracked honestly in `docs/MIGRATION.md` and `ASTRACODE2_PROGRESS.md`; in particular persistent LSP sessions/diagnostics, interactive terminal embedding, plugins, memory, secure credential storage, full hook semantics and final macOS/Windows desktop validation are still incomplete.
 
 ## Build from source
 

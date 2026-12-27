@@ -39,7 +39,7 @@
 - [x] done shell（超时、stdout、stderr、exit code）
 - [x] done git 参数执行
 - [x] partial 通用 patch/diff（write/replace/apply_patch 真实实现并有 unified diff；Desktop/TUI 彩色审查面板；逐 hunk 审批待实现）
-- [ ] todo LSP 集成
+- [x] partial LSP 集成（兼容 `.astra/lsp.json` 的 command/args/extensionToLanguage/startupTimeout 子集；真实 rust-analyzer hover 与 document_symbols 已验证；definition 当前返回空结果待调查；持久会话、诊断、socket transport、workspaceOpen、重启监管待实现）
 - [ ] todo 集成终端/PTY
 - [ ] todo 文件监听
 - [ ] todo 工作区/多项目管理

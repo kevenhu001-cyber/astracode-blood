@@ -181,3 +181,6 @@
 - CLI 兼容性小步补齐：`astracode completions bash|zsh|fish` 现在输出真实静态补全脚本，覆盖原版主要命令名；尚未做动态子命令/flag 级补全。
 
 - MCP stdio 第一阶段完成：改用 `std.sys.spawn_io` 真实管道实现短生命周期 newline-delimited JSON-RPC initialize/initialized/tools/list/tools/call，支持 `mcp add-stdio ID COMMAND [ARGS...]`。已用 Python stdio mock 验证 list 返回 echo schema、call 返回 `stdio echo:hello mcp`，证据在 `evidence/mcp-stdio/`；core 33/33。持久 stdio 会话复用、自动命名空间和独立权限仍未完成。
+
+- LSP 第一阶段完成：实现 Content-Length framed stdio LSP 客户端、`.astra/lsp.json` 项目/用户配置子集、server-to-client request 应答、异步索引重试、hover/definition/references/document_symbols。真实 rust-analyzer 验证：hover 返回 `fn add` 文档，document_symbols 返回 `add`/`main`；definition 协议联通但返回空数组，已如实记录待查。证据在 `evidence/lsp/`，core 35/35。
+- 跨平台安装包 CI 首次全绿：Windows MSI、Linux DEB、macOS DMG 均完成构建并在对应 runner 上执行安装/解包验证；校验文件路径和 LF 格式已修复。

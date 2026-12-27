@@ -39,7 +39,8 @@ fn mcp_read_response(mut child: std.sys.IoChild, id: u64, tool: str) -> str need
     let data = std.bytes.Bytes.with_capacity(16384u64)
     for _ in 0..240u64 {
         let n = child.read_stdout_within(mut data, 50u64 * 1000000u64) catch {
-            e => fail stdio_tool_error("MCP stdio read failed: $e", tool),
+            std.sys.IoError { kind: std.sys.IoKind.TimedOut, .. } => 0u64,
+            std.sys.IoError { kind, path } => fail stdio_tool_error("MCP stdio read failed ($kind): $path", tool),
         }
         if data.len() > 3500000u64 {
             fail stdio_tool_error("MCP stdio response exceeded 3.5 MiB", tool)
