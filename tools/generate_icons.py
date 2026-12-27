@@ -34,6 +34,7 @@ ICONS = {
     'error': 'Error.tsx',
     'hand_front': 'HandFront.tsx',
     'shield_lock': 'ShieldLock.tsx',
+    'back_to_app': 'BackToApp.tsx',
 }
 
 VARIANTS = {

@@ -620,3 +620,11 @@
 - Simplified navigation and sessions toward Codex: text Search row, bottom Settings row, inactive bullet removal, reduced topbar duplication, flush main/review surfaces, and quieter neutral user bubbles.
 - Linux GUI validation captured empty light/dark, permission menu interaction, real permission approval, completion, and Review diff states. Evidence: `evidence/ui-codex-neutral/`; desktop tests pass 22/22.
 - Boundary: Settings still uses the older centered modal layout and is the next major Codex-alignment target; the Linux native server-side titlebar remains outside Blood's client scene.
+
+## 2026-12-28 — Codex full-page settings and action-state details
+
+- Replaced the centered dimmed settings modal with a Codex-style full-page settings workspace: persistent left rail, Back to app row using the official Apps SDK UI BackToApp icon, 264px neutral section sidebar, large content titles, full-height white/dark content surface, subtle bordered cards, and centered measure-preserving horizontal padding.
+- Updated settings controls to match the neutral system: quiet gray input wells, title-case section pages, larger nav rows, neutralized file-preview/code surfaces, and black/white strong primary actions instead of the temporary mid-gray action color.
+- Made the composer send button state-dependent in the measured Codex style: gray while the draft is empty, strong black/white once text is present or a run is active. Permission primary actions use the same strong-action treatment.
+- Fixed active-composer bottom clipping by reserving real bottom inset space; validated active session + Review + bottom terminal in the dark theme and full-page settings in both themes. Evidence: `evidence/ui-codex-settings/`; desktop tests pass 22/22.
+- Boundary: settings content remains Astracode-specific because provider/model management requires forms absent from Codex's simpler account settings; this is structural/style alignment, not a control-for-control clone.

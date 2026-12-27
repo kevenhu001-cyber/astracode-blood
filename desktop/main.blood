@@ -301,7 +301,8 @@ priv const ICON_ERROR: u64 = 14u64
 priv const ICON_MORE: u64 = 15u64
 priv const ICON_HAND: u64 = 16u64
 priv const ICON_SHIELD: u64 = 17u64
-priv const ICON_COUNT: u64 = 18u64
+priv const ICON_BACK: u64 = 18u64
+priv const ICON_COUNT: u64 = 19u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -682,6 +683,18 @@ fn hero_primary_text(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x191a1du32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
 }
 
+fn strong_action_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xf5f5f4u32, 1.0) } else { ui.Color.from_rgb(0x191a1du32, 1.0) }
+}
+
+fn strong_action_hover(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x2b2c2fu32, 1.0) }
+}
+
+fn strong_action_active(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xd9d9d8u32, 1.0) } else { ui.Color.from_rgb(0x3f4043u32, 1.0) }
+}
+
 fn solid_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, theme: ui.tokens.Theme, move msg: Msg) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child(key)
@@ -689,9 +702,9 @@ fn solid_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, theme: ui
         font: ui.Font.aligned(14.0, FONT_MEDIUM, .Center)
         pad: ui.Insets.xy(8.0, 5.0)
         radius: 6.0
-        bg: .Some(hero_primary_solid(theme))
-        hover_bg: .Some(hero_primary_solid_hover(theme))
-        pressed_bg: .Some(hero_primary_solid_active(theme))
+        bg: .Some(strong_action_fill(theme))
+        hover_bg: .Some(strong_action_hover(theme))
+        pressed_bg: .Some(strong_action_active(theme))
         color: .Some(hero_primary_text(theme))
         focus_for: id
     })
@@ -1051,9 +1064,9 @@ fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: u
         font: ui.Font.sized(14.0, FONT_MEDIUM)
         pad: ui.Insets.xy(8.0, 4.0)
         radius: 8.0
-        bg: .Some(hero_primary_solid(theme))
-        hover_bg: .Some(hero_primary_solid_hover(theme))
-        pressed_bg: .Some(hero_primary_solid_active(theme))
+        bg: .Some(strong_action_fill(theme))
+        hover_bg: .Some(strong_action_hover(theme))
+        pressed_bg: .Some(strong_action_active(theme))
         color: .Some(hero_primary_text(theme))
         transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
@@ -1157,7 +1170,7 @@ fn theme_switch(mut v: ui.View<Msg>, key: str, on: bool, theme: ui.tokens.Theme,
 
 fn section_label(mut v: ui.View<Msg>, key: str, label: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
-    v.text(key, label, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD) }))
+    v.text(key, label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, FONT_SEMIBOLD), pad: ui.Insets.xy(0.0, 4.0) }))
 }
 
 fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, running: bool, theme: ui.tokens.Theme) {
@@ -1282,6 +1295,7 @@ fn icon_fallback(icon: u64) -> str {
         ICON_CHECK => "✓",
         ICON_HAND => "✋",
         ICON_SHIELD => "◆",
+        ICON_BACK => "←",
         _ => "•",
     }
 }
@@ -1307,12 +1321,13 @@ fn app_icon_inverted(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, 
 }
 
 fn send_button(mut v: ui.View<Msg>, s: DesktopState) {
-    let face = hero_primary_solid(s.theme)
+    let ready = s.running || !s.composer.value.trim().is_empty()
+    let face = if ready { strong_action_fill(s.theme) } else { hero_primary_solid(s.theme) }
     let st = v.style(ui.Style {
         radius: 14.0
         bg: .Some(face)
-        hover_bg: .Some(hero_primary_solid_hover(s.theme))
-        pressed_bg: .Some(hero_primary_solid_active(s.theme))
+        hover_bg: .Some(if ready { strong_action_hover(s.theme) } else { hero_primary_solid_hover(s.theme) })
+        pressed_bg: .Some(if ready { strong_action_active(s.theme) } else { hero_primary_solid_active(s.theme) })
         transition: .Curve(ui.motion.SNAP.enter)
     })
     v.row("send", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
@@ -1432,7 +1447,7 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             let model_menu_h = 34.0 + (30.0 * s.models.len().to_f32())
             let capped_model_menu_h = if model_menu_h > 274.0 { 274.0 } else { model_menu_h }
             v.scroll("model-menu", ui.Box { style: menu_st, w: .Fixed(300.0), h: .Fixed(capped_model_menu_h), gap: 2.0 }) { mut v =>
-                v.text("model-menu-label", "MODEL", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                v.text("model-menu-label", "Model", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
                 for i in 0..s.models.len() {
                     let active = i == s.selected_model
                     let id = v.scope_id().child("model-item-$i")
@@ -1573,7 +1588,7 @@ fn permission_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f
                 enter_dy: -5.0
                 fade_exit: true
             }), gap: 2.0 }) { mut v =>
-                v.text("permission-menu-heading", "PERMISSIONS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                v.text("permission-menu-heading", "Permissions", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
                 permission_menu_item(mut v, "permission-default", "Default permissions", "default", s)
                 permission_menu_item(mut v, "permission-auto", "Auto-edit", "auto", s)
                 permission_menu_item(mut v, "permission-readonly", "Read only", "readonly", s)
@@ -2004,6 +2019,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             v.text("composer-branch", "⎇ ${s.workspace_branch}", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(6.0, 2.0), radius: 6.0, bg: .Some(hero_default_fill(s.theme).with_alpha(0.48)) }))
         }
     }
+    v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(8.0))
 }
 fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     composer_card(mut v, s, width)
@@ -2134,7 +2150,7 @@ fn managed_provider_row(mut v: ui.View<Msg>, index: u64, label: str, active: boo
 
 fn settings_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool) -> ui.StyleId {
     let t = chrome_theme(theme)
-    v.style(ui.Style { color: .Some(if empty { t.muted } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR), bg: .Some(t.surface), radius: 8.0, border_w: 0.0, border: .Some(t.border), pad: ui.Insets.xy(8.0, 6.0) })
+    v.style(ui.Style { color: .Some(if empty { t.muted } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR), bg: .Some(subtle_surface_fill(theme)), radius: 8.0, border_w: 0.0, border: .Some(ui.Color.clear()), pad: ui.Insets.xy(8.0, 6.0) })
 }
 
 fn catalog_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.CatalogModelInfo, selected: bool, theme: ui.tokens.Theme) {
@@ -2167,6 +2183,27 @@ fn catalog_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.CatalogModelIn
     }
 }
 
+fn settings_back_button(mut v: ui.View<Msg>, key: str, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 6.0)
+        radius: 8.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        color: .Some(t.text)
+        font: ui.Font.sized(14.0, FONT_MEDIUM)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_BACK, 16.0)
+        v.text("${key}-label", "Back to app", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+    }
+    v.on_click(.ToggleSettings)
+}
+
 fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s: DesktopState) {
     let active = s.settings_section == section
     let t = chrome_theme(s.theme)
@@ -2178,11 +2215,11 @@ fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s:
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         color: .Some(if active { t.text } else { t.muted })
-        font: ui.Font.sized(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR })
+        font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR })
         transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
     })
-    v.button_box(key, label, .Fill, .Fixed { pt: 30.0 }, st, .PickSettingsSection { section: section.clone() })
+    v.button_box(key, label, .Fill, .Fixed { pt: 32.0 }, st, .PickSettingsSection { section: section.clone() })
 }
 
 fn file_line_number_label(n: u64) -> str {
@@ -2233,7 +2270,7 @@ fn file_preview_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                         v.text("file-preview-error-text", s.file_preview_error, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
                     }
                 } else {
-                    v.col("file-preview-code-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(if s.theme is .Dark { ui.Color.from_rgb(0x0d1320u32, 1.0) } else { ui.Color.from_rgb(0xf8fafcu32, 1.0) }), radius: 12.0, border_w: 0.0, border: .Some(t.border) }), pad: ui.Insets.xy(4.0, 6.0) }) { mut v =>
+                    v.col("file-preview-code-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(if s.theme is .Dark { ui.Color.from_rgb(0x0f1011u32, 1.0) } else { ui.Color.from_rgb(0xf6f6f6u32, 1.0) }), radius: 12.0, border_w: 0.0, border: .Some(t.border) }), pad: ui.Insets.xy(4.0, 6.0) }) { mut v =>
                         v.scroll("file-preview-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
                             let lines = std.text.split(s.file_preview_text, "\n")
                             let raw_total = lines.len()
@@ -2270,57 +2307,35 @@ fn file_preview_dialog(mut v: ui.View<Msg>, s: DesktopState) {
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
-    let scrim_alpha = 0.60
-    let scrim = ui.Color.from_rgb(0x000000u32, scrim_alpha)
-    v.stack("settings-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) }), w: .Fill, h: .Fill }) { mut v =>
-        v.rect("settings-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
-        v.on_click(.ToggleSettings)
-        v.decorative()
-        v.col("settings-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                let desired_panel_h = if s.settings_section == "model" {
-                    if s.adding_model || s.catalog_browser_open { 620.0 } else { 532.0 }
-                } else if s.settings_section == "providers" {
-                    if s.adding_provider { 648.0 } else { 552.0 }
-                } else {
-                    228.0
-                }
-                let available_panel_h = if v.height() > 96.0 { v.height() - 48.0 } else { v.height() }
-                let target_panel_h = if desired_panel_h > available_panel_h { available_panel_h } else { desired_panel_h }
-                let panel_h = ui.Sizing.Fixed { pt: v.spring("settings-panel-height", target_panel_h, ui.motion.SETTLE) }
+    v.stack("settings-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(main_surface_fill(s.theme)) }), w: .Fill, h: .Fill }) { mut v =>
+        v.col("settings-center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("settings-panel", ui.Box { style: v.style(ui.Style {
                     overlay: true
                     blocks_input: true
-                    bg: .Some(t.surface)
+                    bg: .Some(main_surface_fill(s.theme))
                     border_w: 0.0
-                    border: .Some(t.border)
-                    radius: 16.0
-                    pad: ui.Insets.all(16.0)
-                    shadow_blur: 16.0
-                    shadow_dy: 5.0
-                    shadow_alpha: if s.theme is .Dark { 0.38 } else { 0.14 }
+                    border: .Some(ui.Color.clear())
+                    pad: ui.Insets.zero()
                     fade_enter: true
-                    enter_dy: 10.0
+                    enter_dy: 4.0
                     fade_exit: true
-                }), w: .Fixed(680.0), h: panel_h, gap: 16.0 }) { mut v =>
+                }), w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
                     v.describe_dialog()
                     v.key(.Escape, ui.Mods {}, .ToggleSettings)
-                    v.row("settings-head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                        v.text("settings-title", "Settings", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(16.0, FONT_MEDIUM) }))
-                        v.spacer("settings-head-fill", .Fill, .Fill)
-                        ghost_icon_button(mut v, "settings-close", ICON_CLOSE, false, s, .ToggleSettings)
-                    }
-                    v.row("settings-main", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
-                        v.col("settings-nav", ui.Box { w: .Fixed(126.0), h: .Fill, gap: 2.0, pad: ui.Insets.xy(4.0, 3.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme).with_alpha(0.55)), radius: 12.0, border_w: 0.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
+                    v.row("settings-main", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                        v.col("settings-nav", ui.Box { w: .Fixed(264.0), h: .Fill, gap: 3.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)) }) }) { mut v =>
+                            settings_back_button(mut v, "settings-back", s)
+                            v.spacer("settings-back-gap", .Fixed(1.0), .Fixed(12.0))
                             settings_nav_item(mut v, "settings-nav-model", "Model", "model", s)
                             settings_nav_item(mut v, "settings-nav-providers", "Providers", "providers", s)
                             settings_nav_item(mut v, "settings-nav-permissions", "Permissions", "permissions", s)
                             settings_nav_item(mut v, "settings-nav-appearance", "Appearance", "appearance", s)
                         }
-                    v.scroll("settings-body", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+                    v.scroll("settings-body", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets.xy(72.0, 28.0), style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
                     if s.settings_section == "model" {
-                    section_label(mut v, "settings-model-label", "MODEL", s.theme)
-                    v.col("settings-model-card", ui.Box { style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 0.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 8.0 }) { mut v =>
+                    section_label(mut v, "settings-model-label", "Model", s.theme)
+                    v.col("settings-model-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(16.0), gap: 10.0 }) { mut v =>
                         v.text("settings-model", if s.adding_model { "Add model" } else { s.models[s.selected_model] }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
                         v.text("settings-model-note", if s.adding_model { "Choose a provider or create a new one" } else if s.context_window > 0u64 { "Context window: ${s.context_window} tokens" } else { "Context window: provider default" }, small_st)
                         v.text("settings-backend-label", "Backend model", small_st)
@@ -2415,8 +2430,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     }
                     if s.settings_section == "providers" {
-                    section_label(mut v, "settings-provider-manager-label", "PROVIDERS", s.theme)
-                    v.col("settings-provider-manager-card", ui.Box { style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 0.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 8.0 }) { mut v =>
+                    section_label(mut v, "settings-provider-manager-label", "Providers", s.theme)
+                    v.col("settings-provider-manager-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(16.0), gap: 10.0 }) { mut v =>
                         v.text("provider-manager-note", "Edit providers; blank keys use standard environment variables when available", small_st)
                         if s.provider_manage_ids.len() == 0u64 {
                             v.text("provider-manager-empty", "No providers configured", small_st)
@@ -2447,8 +2462,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     }
                     if s.settings_section == "permissions" {
-                    section_label(mut v, "settings-permission-label", "PERMISSIONS", s.theme)
-                    v.col("settings-permission-card", ui.Box { style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 0.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 8.0 }) { mut v =>
+                    section_label(mut v, "settings-permission-label", "Permissions", s.theme)
+                    v.col("settings-permission-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(16.0), gap: 10.0 }) { mut v =>
                         v.row("settings-permission-controls", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                             secondary_button(mut v, "perm-default", "Ask", s.permission_mode == "default", s.theme, .SetPermissionMode { mode: "default" })
                             secondary_button(mut v, "perm-auto", "Auto edit", s.permission_mode == "auto", s.theme, .SetPermissionMode { mode: "auto" })
@@ -2460,11 +2475,11 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     }
                     if s.settings_section == "appearance" {
-                    section_label(mut v, "settings-theme-label", "APPEARANCE", s.theme)
-                    v.row("settings-theme-row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 0.0, border: .Some(t.border) }) }) { mut v =>
+                    section_label(mut v, "settings-theme-label", "Appearance", s.theme)
+                    v.row("settings-theme-row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
                         v.col("settings-theme-copy", ui.Box { gap: 2.0 }) { mut v =>
                             v.text("settings-theme-title", "Dark mode", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
-                            v.text("settings-theme-note", if s.theme is .Dark { "Layered blue dark surfaces" } else { "Soft blue light surfaces" }, small_st)
+                            v.text("settings-theme-note", if s.theme is .Dark { "Neutral dark surfaces" } else { "Neutral light surfaces" }, small_st)
                         }
                         v.spacer("settings-theme-fill", .Fill, .Fill)
                         theme_switch(mut v, "theme-switch", s.theme is .Dark, s.theme, .ToggleTheme)
@@ -5992,6 +6007,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_MORE => "more",
         ICON_HAND => "hand_front",
         ICON_SHIELD => "shield_lock",
+        ICON_BACK => "back_to_app",
         _ => "plus",
     }
 }
