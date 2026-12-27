@@ -1,0 +1,28 @@
+Reasoning effort validation (2026-12-27)
+
+Implementation:
+- `core.AstraConfig.reasoning_effort` is a persisted optional preference, backward-compatible with existing config JSON that omits the field.
+- Desktop `/effort low|medium|high|xhigh|default` and TUI `/effort ...` update the live state and persist the preference.
+- CLI accepts `--effort <level>` as a one-run override; otherwise it uses the persisted config preference.
+- OpenAI-compatible requests serialize non-empty effort as the real `reasoning_effort` JSON field. Anthropic/Gemini protocol adapters currently ignore the field because their wire protocols use different thinking controls.
+
+Real local E2E:
+1. Started `scripts/mock_openai.py` with `MOCK_OPENAI_LOG=/tmp/effort-openai.jsonl` on `127.0.0.1:18231`.
+2. Built `target/bin/astracode` and configured an OpenAI-compatible mock provider/model in an isolated `ASTRACODE_HOME`.
+3. Ran `astracode --cwd /tmp/effort-repo --always-approve --effort high -p 'write hello'`.
+   Observed provider request log entries:
+   - `{"model":"mock-model","stream":true,"reasoning_effort":"high","saw_tool":false}`
+   - `{"model":"mock-model","stream":true,"reasoning_effort":"high","saw_tool":true}`
+   The agent really wrote `hello.txt` containing `hello from integration` and printed `hello done`.
+4. Removed `--effort`, wrote `"reasoning_effort":"medium"` into config.json, and reran the same prompt.
+   Observed both provider requests carry `"reasoning_effort":"medium"`, proving persisted preference pickup.
+
+Automated coverage:
+- OpenAI request serialization regression asserts `reasoning_effort` is present in request JSON.
+- Desktop unit validation covers `/effort` state, persistence, status output, reset to provider default, and invalid input.
+- TUI unit validation covers `/effort` state, persistence-backed command handling, status output, and reset.
+- Legacy config JSON without the new field decodes with provider-default empty effort.
+
+Boundary:
+- This is currently a global persisted preference, not a per-model effort memory. Unsupported providers/models may ignore or reject the value depending on their API behavior.
+- `xhigh` is accepted for original-command compatibility, but acceptance depends on the selected provider/model.

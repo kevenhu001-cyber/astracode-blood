@@ -582,3 +582,10 @@
 - Added real overflow navigation: hidden-dependent left/right controls, click stepping, horizontal wheel/trackpad stepping, automatic active-tab visibility on activation/creation, clamping after close, and measured strip width after pointer geometry is observed.
 - Linux GUI validation used seven live PTY tabs and confirmed both overflow directions visually. Evidence: `evidence/terminal-tab-overflow/`; desktop targeted tests pass 19/19.
 - Boundary: Blood `ui.Scroll` is vertical-only, so overflow is application-level stepped scrolling rather than pixel-smooth native horizontal scrolling; no horizontal scrollbar is shown.
+
+## 2026-12-27 — Reasoning effort control
+
+- Added a backward-compatible persisted `reasoning_effort` preference and wired it through the shared agent request path into OpenAI-compatible provider JSON as real `reasoning_effort` rather than a UI-only setting.
+- Desktop `/effort low|medium|high|xhigh|default`, TUI `/effort ...`, and CLI `--effort` now share the same validation and persisted default behavior; CLI flags are one-run overrides, while desktop/TUI update the stored preference.
+- Real CLI/provider E2E used the instrumented OpenAI-compatible mock: an override run emitted `"reasoning_effort":"high"` on both agent turns, and a persisted-config run emitted `"reasoning_effort":"medium"`; both runs really wrote `hello.txt` and completed. Evidence: `evidence/reasoning-effort/`; targeted core/CLI/TUI/Desktop checks pass.
+- Boundary: this is currently a global preference rather than per-model memory; Anthropic/Gemini ignore the OpenAI-style field because their protocols use different thinking controls, and provider support for `xhigh` varies.

@@ -40,7 +40,7 @@ fn positional_prompt(args: Vec<str>) -> str {
             continue
         }
         let a = args[i]
-        if a == "-p" || a == "--print" || a == "-m" || a == "--model" || a == "--cwd" || a == "--resume" {
+        if a == "-p" || a == "--print" || a == "-m" || a == "--model" || a == "--cwd" || a == "--resume" || a == "--effort" {
             skip = true
             continue
         }
@@ -157,7 +157,7 @@ pub layer InteractivePermissions(policy: core.PermissionPolicy): core.Permission
     }
 }
 
-fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
+fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, reasoning_effort: str, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
     needs { std.sys.Stdio, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
 {
     let ch = std.sync.Channel.unbounded<core.AgentEvent>()
@@ -173,7 +173,7 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
         }
         let result: std.Result<core.AgentRunResult, core.AgentError> = try {
             prior_messages.push(core.ChatMessage.user(prompt))
-            .Ok(core.run_agent(workspace, model_id, move prior_messages, core.AgentRunOptions { tools: core.host_tool_specs(), max_turns: 24, system_prompt: system_prompt.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_token_limit: (context_window * 8u64) / 10u64 }, sink)?)
+            .Ok(core.run_agent(workspace, model_id, move prior_messages, core.AgentRunOptions { tools: core.host_tool_specs(), max_turns: 24, system_prompt: system_prompt.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_token_limit: (context_window * 8u64) / 10u64, reasoning_effort: reasoning_effort.clone() }, sink)?)
         } catch {
             err => .Err(err),
         }
@@ -186,11 +186,16 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
     outcome
 }
 
-fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: bool, readonly: bool, plan_mode: bool, resume_id: str) -> u8
+fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: bool, readonly: bool, plan_mode: bool, resume_id: str, effort_override: str) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, http.Client }
 {
     let root = core.config_home()
     let config = core.load_config_at(root) catch { _ => core.default_config() }
+    let reasoning_effort = if effort_override.is_empty() { config.reasoning_effort.clone() } else { effort_override.clone() }
+    if !reasoning_effort.is_empty() && !core.valid_reasoning_effort(reasoning_effort) {
+        std.sys.Stdio.eprintln("astracode: reasoning effort must be low, medium, high, or xhigh")
+        return 2u8
+    }
     let selected: std.Result<(core.ProviderConfig, core.ModelConfig), core.ProviderError> = try {
         .Ok(configured_or_env_model(config)?)
     } catch {
@@ -244,7 +249,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
     }
     let outcome: std.Result<core.AgentRunResult, core.AgentError> =
         provide { core.ConfiguredHostTools(root, 0u64), InteractivePermissions(policy), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(resolved_config)) } {
-            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, move prior_messages, prior_usage)
+            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), move prior_messages, prior_usage)
         }
     match outcome {
         .Ok(result) => {
@@ -1008,6 +1013,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
         has_flag(args, "--readonly") || has_flag(args, "--no-write"),
         has_flag(args, "--plan"),
         arg_value(args, "--resume"),
+        arg_value(args, "--effort"),
     )
 }
 

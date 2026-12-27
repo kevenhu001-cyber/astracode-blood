@@ -1,4 +1,5 @@
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 def sse(obj):
@@ -9,6 +10,15 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n=int(self.headers.get('content-length','0'))
         body=json.loads(self.rfile.read(n))
+        log_path=os.environ.get('MOCK_OPENAI_LOG')
+        if log_path:
+            with open(log_path,'a',encoding='utf-8') as log:
+                log.write(json.dumps({
+                    'model':body.get('model'),
+                    'stream':body.get('stream'),
+                    'reasoning_effort':body.get('reasoning_effort'),
+                    'saw_tool':any(m.get('role')=='tool' for m in body.get('messages',[])),
+                },separators=(',',':'))+'\n')
         saw_tool=any(m.get('role')=='tool' for m in body.get('messages',[]))
         is_compact=any(m.get('role')=='system' and 'compact coding-agent' in m.get('content','') for m in body.get('messages',[]))
         if is_compact and not body.get('stream'):
