@@ -598,3 +598,10 @@
 - Improved accessibility while increasing saturation: primary action text uses a darker blue with 5.17:1 white contrast, light-theme subtle text was darkened, workspace-chip text uses primary foreground weight/color, and measured contrast ratios are recorded in `evidence/ui-saturation/validation.txt`.
 - Linux GUI validation captured real empty, active-session/Review, and Settings states in both dark and light themes. Evidence: `evidence/ui-saturation/`; desktop targeted tests pass 20/20 and the full workspace suite passed 74/74 immediately before the final style-only alpha/color adjustments, with `blood check desktop` green afterward.
 - Boundary: this is a first systematic saturated commercial-style pass, not final product acceptance; terminal/menus/permission cards still need further interactive visual iteration, and the Linux server-side native titlebar remains outside Blood's client scene.
+
+## 2026-12-27 — Composer menu anchoring detail
+
+- Fixed empty-state composer menu anchoring: model/prompt/slash menus now compute the same terminal-aware composer position as the layout instead of using a stale viewport-only approximation. Previously the model menu detached from the composer and appeared near the bottom workspace whenever the terminal was open.
+- Preserved directionality: empty-state menus open downward into available workspace, while active-session menus open upward from the bottom composer.
+- Hidden suggested-prompt chips whenever a composer menu/autocomplete is open, reducing overlapping visual noise and matching the low-clutter design direction.
+- Linux GUI validation covered model and slash menus with the real bottom terminal open. Evidence: `evidence/ui-menu-anchor/`; desktop targeted tests pass 21/21.

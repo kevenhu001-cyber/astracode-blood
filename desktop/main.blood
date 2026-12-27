@@ -1932,6 +1932,13 @@ fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     composer_card(mut v, s, width)
 }
 
+fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
+    let terminal_extra = if terminal_h > 220.0 { terminal_h - 220.0 } else { 0.0 }
+    let raw_top_space = (viewport_h - terminal_h) * 0.25 - terminal_extra
+    let top_space = if raw_top_space < 24.0 { 24.0 } else { raw_top_space }
+    44.0 + top_space + 40.0 + 34.0
+}
+
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, empty_composer_w: f32, active_composer_w: f32) {
     let slash_matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
     let slash_open = !s.prompt_open && !s.model_open && slash_matches.len() > 0u64
@@ -1942,7 +1949,8 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
     let slash_extent = if raw_slash_extent > 286.0 { 286.0 } else { raw_slash_extent }
     let menu_extent = if s.prompt_open { 113.0 } else if s.model_open { capped_model_extent } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
-    let composer_top = if s.messages.len() == 0u64 { viewport_h * 0.25 + 213.0 } else { viewport_h - 96.0 }
+    let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
+    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - 96.0 }
     let raw_menu_top = if s.messages.len() == 0u64 { composer_top + 88.0 } else { composer_top - menu_extent - 8.0 }
     let menu_top = if raw_menu_top < 8.0 { 8.0 } else { raw_menu_top }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -3194,7 +3202,10 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(34.0))
                         composer_with_menus(mut v, s, empty_composer_w)
                         v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
-                        suggested_prompts_row(mut v, s)
+                        let draft_menu_open = s.prompt_open || s.model_open || slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed).len() > 0u64
+                        if !draft_menu_open {
+                            suggested_prompts_row(mut v, s)
+                        }
                         let empty_perm_h = v.spring("empty-permission-height", if s.pending_permissions.len() > 0u64 { 136.0 } else { 0.0 }, ui.motion.SETTLE)
                         if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                             v.spacer("empty-composer-permission-space", .Fixed(1.0), .Fixed(12.0))
@@ -6378,4 +6389,10 @@ test "terminal file links resolve relative to shell cwd" {
     assert resolve_terminal_file_path("src/main.blood", "file://host/tmp/work", "/tmp/workspace") == "/tmp/work/src/main.blood"
     assert resolve_terminal_file_path("/absolute/file.blood", "file://host/tmp/work", "/tmp/workspace") == "/absolute/file.blood"
     assert resolve_terminal_file_path("src/main.blood", "", "/tmp/workspace") == "/tmp/workspace/src/main.blood"
+}
+
+test "empty composer overlay anchor follows terminal-aware layout" {
+    assert empty_composer_top(800.0, 0.0) == 318.0
+    assert empty_composer_top(800.0, 220.0) == 263.0
+    assert empty_composer_top(500.0, 300.0) == 142.0
 }
