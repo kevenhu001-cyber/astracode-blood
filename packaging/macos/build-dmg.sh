@@ -36,6 +36,19 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 cp -R "$APP" "$DMGROOT/Astracode.app"
 ln -s /Applications "$DMGROOT/Applications"
-hdiutil create -volname Astracode -srcfolder "$DMGROOT" -ov -format UDZO "$OUT" >/dev/null
+dmg_built=0
+for attempt in 1 2 3 4 5; do
+  rm -f "$OUT"
+  if hdiutil create -volname Astracode -srcfolder "$DMGROOT" -ov -format UDZO "$OUT" >/dev/null; then
+    dmg_built=1
+    break
+  fi
+  echo "hdiutil create failed (attempt $attempt); retrying" >&2
+  sleep $((attempt * 2))
+done
+if [ "$dmg_built" != 1 ]; then
+  echo "hdiutil create failed after 5 attempts" >&2
+  exit 1
+fi
 (cd "$(dirname "$OUT")" && shasum -a 256 "$(basename "$OUT")" > "$(basename "$OUT").sha256")
 echo "$OUT"
