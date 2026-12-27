@@ -1,0 +1,119 @@
+namespace core
+
+fn stdio_tool_error(message: str, tool: str) -> ToolError {
+    tool_error(message, tool, false, true)
+}
+
+fn mcp_write_line(mut child: std.sys.IoChild, text: str, tool: str) needs { std.sys.Process } fails { ToolError } {
+    let line = text.clone()
+    line.push("\n")
+    child.write_all(line) catch {
+        e => fail stdio_tool_error("MCP stdio write failed: $e", tool),
+    }
+}
+
+/// Finds a complete JSON-RPC response line for `id`. Server log lines and
+/// echoed input are ignored because JSON-RPC requests carry `method` while
+/// responses carry `result` or `error`.
+pub fn mcp_stdio_response_line(text: str, id: u64) -> Option<str> {
+    for line in text.lines() {
+        let clean = if line.ends_with("\r") { line[0u64..line.len() - 1u64].clone() } else { line.clone() }
+        if !clean.contains("\"id\"") || (!clean.contains("\"result\"") && !clean.contains("\"error\"")) { continue }
+        let parsed: Option<std.json.Value> = try {
+            .Some(std.json.Value.parse(clean)?)
+        } catch {
+            _ => .None,
+        }
+        if parsed is .Some(value) {
+            if value.get_view("id") is .Some(id_value) {
+                if (id_value.as_u64() ?? 0u64) == id {
+                    return .Some(clean)
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn mcp_read_response(mut child: std.sys.IoChild, id: u64, tool: str) -> str needs { std.sys.Process } fails { ToolError } {
+    let data = std.bytes.Bytes.with_capacity(16384u64)
+    for _ in 0..240u64 {
+        let n = child.read_stdout_within(mut data, 50u64 * 1000000u64) catch {
+            e => fail stdio_tool_error("MCP stdio read failed: $e", tool),
+        }
+        if data.len() > 3500000u64 {
+            fail stdio_tool_error("MCP stdio response exceeded 3.5 MiB", tool)
+        }
+        if n > 0u64 {
+            let text = std.text.from_utf8_lossy(data.view_of())
+            if mcp_stdio_response_line(text, id) is .Some(line) {
+                return line
+            }
+        }
+    }
+    fail stdio_tool_error("MCP stdio server did not answer request id $id within 12 seconds", tool)
+}
+
+/// Performs a short-lived newline-delimited JSON-RPC MCP stdio exchange with
+/// real pipes. Each operation starts, initializes, uses, EOFs, and reaps one
+/// child process; persistent stdio session reuse is a later optimization,
+/// not a semantic requirement.
+pub fn mcp_stdio_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process } fails { ToolError } {
+    if server.command.is_empty() {
+        fail stdio_tool_error("MCP stdio server '${server.id}' has no command", tool)
+    }
+    let command = std.sys.command(server.command)
+    for arg in server.args {
+        std.sys.arg(mut command, arg)
+    }
+    std.sys.timeout(mut command, 15000u64 * 1000000u64)
+    let child: std.sys.IoChild = try {
+        std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+    } catch {
+        e => fail stdio_tool_error("MCP stdio spawn failed for '${server.id}': $e", tool),
+    }
+    let outcome: std.Result<std.json.Value, ToolError> = try {
+        mcp_write_line(mut child, jsonrpc_request(1u64, "initialize", mcp_initialize_json()), tool)?
+        let init_line = mcp_read_response(mut child, 1u64, tool)?
+        let _ = mcp_check_response(init_line, tool)?
+        mcp_write_line(mut child, jsonrpc_notification("notifications/initialized", "{}"), tool)?
+        mcp_write_line(mut child, jsonrpc_request(2u64, method, params_json), tool)?
+        let response_line = mcp_read_response(mut child, 2u64, tool)?
+        .Ok(mcp_check_response(response_line, tool)?)
+    } catch {
+        err => .Err(err),
+    }
+    child.close_stdin()
+    let _ = try {
+        std.sys.IoChild.close_exit(move child)?
+        true
+    } catch {
+        _ => false,
+    }
+    match outcome {
+        .Ok(result) => jencode(move result),
+        .Err(err) => fail err,
+    }
+}
+
+/// Dispatches a configured MCP server to its implemented transport.
+pub fn mcp_transport_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process, http.Client } fails { ToolError } {
+    if server.kind == "stdio" {
+        mcp_stdio_rpc(server, method, params_json, tool)?
+    } else if server.kind == "http" || server.kind == "streamable-http" {
+        mcp_http_rpc(server, method, params_json, tool)?
+    } else {
+        fail stdio_tool_error("MCP server '${server.id}' uses unsupported transport '${server.kind}'", tool)
+    }
+}
+
+test "mcp stdio parser ignores echo and accepts responses" {
+    let request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"
+    let response = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}"
+    let text = "$request\r\nnot json\n$response\r\n"
+    match mcp_stdio_response_line(text, 1u64) {
+        .Some(line) => assert line == response,
+        .None => assert false,
+    }
+    assert mcp_stdio_response_line("$request\r\n", 1u64) is .None
+}

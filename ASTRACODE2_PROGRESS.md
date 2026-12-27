@@ -179,3 +179,5 @@
 - Blueprint 已被用户接受并保存到 Devin settings（Blood/wgpu/Linux native build environment）。
 
 - CLI 兼容性小步补齐：`astracode completions bash|zsh|fish` 现在输出真实静态补全脚本，覆盖原版主要命令名；尚未做动态子命令/flag 级补全。
+
+- MCP stdio 第一阶段完成：改用 `std.sys.spawn_io` 真实管道实现短生命周期 newline-delimited JSON-RPC initialize/initialized/tools/list/tools/call，支持 `mcp add-stdio ID COMMAND [ARGS...]`。已用 Python stdio mock 验证 list 返回 echo schema、call 返回 `stdio echo:hello mcp`，证据在 `evidence/mcp-stdio/`；core 33/33。持久 stdio 会话复用、自动命名空间和独立权限仍未完成。
