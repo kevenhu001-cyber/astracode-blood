@@ -130,6 +130,7 @@ struct DesktopState {
     mention_open: bool = false
     mention_query: str = ""
     mention_items: Vec<str> = []
+    mention_index: u64 = 0
     clipboard_write_request: str = ""
     clipboard_paste_requested: bool = false
     terminal_link_request: str = ""
@@ -153,6 +154,9 @@ enum Msg {
     InsertSlashCommand { command: str, insert_argument: bool }
     InsertMentionToken
     PickMentionFile { path: str }
+    MentionMove { forward: bool }
+    PickMentionSelection
+    DismissMentionMenu
     TogglePromptMenu
     ToggleSessionSearch
     ToggleSessionMenu
@@ -1115,6 +1119,16 @@ fn update_mention_state(mut s: DesktopState) {
         }
     }
     s.mention_open = s.mention_items.len() > 0u64
+    if s.mention_index >= s.mention_items.len() { s.mention_index = 0u64 }
+}
+
+fn moved_mention_index(current: u64, len: u64, forward: bool) -> u64 {
+    if len == 0u64 { return 0u64 }
+    if forward {
+        if current + 1u64 >= len { 0u64 } else { current + 1u64 }
+    } else {
+        if current == 0u64 { len - 1u64 } else { current - 1u64 }
+    }
 }
 
 fn replace_trailing_mention(text: str, path: str) -> str {
@@ -1619,7 +1633,7 @@ fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s:
     v.on_click(.SelectWorkspace { index })
 }
 
-fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str) {
+fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child("prompt")
     let st = v.style(ui.Style {
@@ -1635,7 +1649,13 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
         focus_for: focus_owner
     })
     v.text_field("prompt", placeholder, f, .{ style: st }, |move c| composer_changed(move c))
-    v.on_key(.Enter, ui.Mods {}, Msg.Send)
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if mention_open { .Send(Msg.PickMentionSelection) } else { .Send(Msg.Send) },
+        ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else { .Pass },
+        _ => .Pass,
+    })
 }
 
 fn themed_icon_id(s: DesktopState, icon: u64) -> ui.ImageId {
@@ -2498,7 +2518,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let shell_total_h = shell_h + 30.0
     v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_total_h), pad: ui.Insets { left: 0.0, top: shell_pad_y, right: 0.0, bottom: 0.0 }, gap: shell_gap }) { mut v =>
         v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything" } else { "Ask for follow-up changes" })
+            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything" } else { "Ask for follow-up changes" }, s.mention_open)
         }
         v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
@@ -3188,14 +3208,14 @@ fn slash_menu_matches(value: str, dismissed: bool) -> Vec<SlashCommandSpec> {
     matches
 }
 
-fn mention_menu_item(mut v: ui.View<Msg>, index: u64, path: str, s: DesktopState) {
+fn mention_menu_item(mut v: ui.View<Msg>, index: u64, path: str, active: bool, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let key = "mention-file-$index"
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         radius: 6.0
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(hero_hover_fill(s.theme))
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         pad: ui.Insets.xy(8.0, 4.0)
         transition: .Curve(ui.motion.SNAP.enter)
@@ -3232,7 +3252,7 @@ fn mention_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32)
             }) }) { mut v =>
                 v.text("mention-menu-heading", "FILES", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
                 for i in 0..s.mention_items.len() {
-                    mention_menu_item(mut v, i, s.mention_items[i], s)
+                    mention_menu_item(mut v, i, s.mention_items[i], i == s.mention_index, s)
                 }
             }
             v.spacer("mention-menu-rest", .Fill, .Fill)
@@ -5887,6 +5907,18 @@ fn on(
             update_mention_state(mut s)
             cmds.focus(composer_prompt_id(s.messages.len() == 0u64))
         }
+        .MentionMove { forward } => {
+            s.mention_index = moved_mention_index(s.mention_index, s.mention_items.len(), forward)
+        }
+        .PickMentionSelection => {
+            if s.mention_index < s.mention_items.len() {
+                let path = s.mention_items[s.mention_index].clone()
+                cmds.send(.PickMentionFile { path })
+            }
+        }
+        .DismissMentionMenu => {
+            s.mention_open = false
+        }
         .PromptPreset { text } => {
             s.composer.set(text)
             s.prompt_open = false
@@ -7648,4 +7680,13 @@ test "session titles omit expanded mention attachment bodies" {
     assert session_title_text(expanded) == "explain @src/lib.txt"
     let state = DesktopState { config_root: "/homeastra", session_id: "s1" }
     assert session_title_for_save(state, [core.ChatMessage.user(expanded)]) == "explain @src/lib.txt"
+}
+
+
+test "mention keyboard selection wraps within filtered files" {
+    assert moved_mention_index(0u64, 3u64, true) == 1u64
+    assert moved_mention_index(2u64, 3u64, true) == 0u64
+    assert moved_mention_index(0u64, 3u64, false) == 2u64
+    assert moved_mention_index(1u64, 3u64, false) == 0u64
+    assert moved_mention_index(0u64, 0u64, true) == 0u64
 }
