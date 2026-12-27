@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Rasterize the OpenAI Apps SDK UI SVG icons used by Astracode.
+
+The generated `.rgba` files are raw RGBA8 at 48x48 so the Blood app can upload
+runtime assets without depending on an image decoder. Source SVGs remain in the
+upstream `openai/apps-sdk-ui` repository (MIT licensed).
+"""
+import io
+import re
+from pathlib import Path
+
+import cairosvg
+from PIL import Image
+
+OUT = Path(__file__).resolve().parents[1] / 'assets' / 'icons'
+SRC = OUT / 'source'
+SIZE = 48
+
+ICONS = {
+    'plus': 'Plus.tsx',
+    'search': 'Search.tsx',
+    'sidebar': 'Sidebar.tsx',
+    'compose': 'ChatCompose.tsx',
+    'folder': 'Folder.tsx',
+    'chevron_down': 'ChevronDown.tsx',
+    'settings': 'Settings.tsx',
+    'send': 'ArrowUp.tsx',
+    'mic': 'Mic.tsx',
+    'stop': 'Stop.tsx',
+    'close': 'X.tsx',
+    'terminal': 'Terminal.tsx',
+    'check': 'Check.tsx',
+    'file_code': 'FileCode.tsx',
+}
+
+VARIANTS = {
+    # Apps SDK UI dark primary text is effectively white; light primary is near-black.
+    'dark': '#ededed',
+    'light': '#181818',
+    # Glyph colors for the inverted circular send/stop button.
+    'on_light': '#0d0d0d',
+    'on_dark': '#ffffff',
+}
+
+
+def svg_from_tsx(path: Path, color: str) -> str:
+    text = path.read_text()
+    match = re.search(r'<svg[\s\S]*?</svg>', text)
+    if not match:
+        raise ValueError(f'no svg in {path}')
+    svg = match.group(0)
+    replacements = {
+        '{...props}': '',
+        'fillRule': 'fill-rule',
+        'clipRule': 'clip-rule',
+        'strokeWidth': 'stroke-width',
+        'strokeLinecap': 'stroke-linecap',
+        'strokeLinejoin': 'stroke-linejoin',
+        'strokeDasharray': 'stroke-dasharray',
+        'strokeDashoffset': 'stroke-dashoffset',
+        'stopColor': 'stop-color',
+        'stopOpacity': 'stop-opacity',
+    }
+    for old, new in replacements.items():
+        svg = svg.replace(old, new)
+    svg = svg.replace('fill="currentColor"', f'fill="{color}"')
+    svg = re.sub(r'width="1em"', f'width="{SIZE}"', svg, count=1)
+    svg = re.sub(r'height="1em"', f'height="{SIZE}"', svg, count=1)
+    return svg
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    for stem, filename in ICONS.items():
+        source = SRC / filename
+        for variant, color in VARIANTS.items():
+            svg = svg_from_tsx(source, color)
+            png = cairosvg.svg2png(bytestring=svg.encode(), output_width=SIZE, output_height=SIZE)
+            image = Image.open(io.BytesIO(png)).convert('RGBA')
+            if image.size != (SIZE, SIZE):
+                raise ValueError((stem, variant, image.size))
+            (OUT / f'{stem}-{variant}.rgba').write_bytes(image.tobytes())
+    print(f'wrote {len(ICONS) * len(VARIANTS)} icons to {OUT}')
+
+if __name__ == '__main__':
+    main()

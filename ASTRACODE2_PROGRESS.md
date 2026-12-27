@@ -240,3 +240,21 @@
 
 - Fixed a real cross-platform test defect: the POSIX background-runner assertions now run only off Windows, while the Windows runner-shape assertion remains Windows-only. Windows CI failure was reproduced from job log and is not being dismissed as flaky.
 - Regression after fix: core 46/46 on Linux.
+
+## 2026-12-27 — ChatGPT/Linear/Apple visual redesign pass
+
+- Replaced the prior HeroUI-like visual pass with a ChatGPT/Linear/Apple-inspired native desktop system: dark `#212121` canvas, layered rounded surfaces, squircle cards, large composer radius, right-aligned user bubble, document-like assistant transcript, accent brand mark, 20px radius Review panel, floating settings dialog, responsive content width, and bundled Inter Regular/Medium/SemiBold/Bold fonts with license.
+- Added real UI behavior validated in the running Linux app: clickable empty-state prompt cards, model menu above the composer, circular send/stop control, animated sidebar and Review widths, markdown block rendering (headings, bullets, numbered items, quote bars and fenced code), restored persisted diffs in Review, merged completed tool cards without duplicate running entries, dark/light theme switching, and a dimmed modal backdrop.
+- Real GUI evidence: `evidence/ui/apple-empty-dark.png`, `apple-markdown-review-dark.png`, `apple-settings-light.png`, `apple-model-menu-light.png` are screenshots of the actual Blood-native application, not mockups.
+- Packaging scripts now bundle the Inter fonts into Linux DEB, macOS DMG resources, and the Windows MSI layout so installed desktop builds can use the intended typography.
+- Regression before commit: `blood check desktop` and the release desktop build pass. Honest remaining gaps: settings still does not edit providers/models; permission controls are not yet editable in desktop settings; inline bold/code markup is simplified rather than full rich inline Markdown; the integrated terminal, multiline composer, native client-side window titlebar, AppImage, real commercial-provider E2E, and Windows/macOS runtime visual validation remain incomplete.
+
+## 2026-12-27 — OpenAI Apps SDK UI alignment pass
+
+- Reworked the desktop shell against the user-supplied ChatGPT desktop screenshot and the open-source OpenAI Apps SDK UI tokens: 200px sidebar, `#171717`/`#191919` shell surfaces, `#303030` elevated surfaces, exact muted text ramps, 12px menu radius/6px menu gutter/32px menu rows, hairline composer border, and compact 440px empty-state composer positioning.
+- Replaced unicode control glyphs with rasterized OpenAI Apps SDK UI SVG icons (MIT-licensed source vendored under `assets/icons/source`) for sidebar, search, compose, folder, chevrons, settings, send/stop, close, terminal, check, and file-code affordances. Icons are uploaded as real RGBA images through Blood `Window.upload_image`; light/dark/inverted variants are bundled.
+- Added dynamic desktop permission mode controls (Ask/Auto edit/Read only/Always) wired into the live core permission broker rather than only editing persisted config.
+- Fixed real GUI defects found by screenshot interaction testing: prompt/model menus previously displaced the composer; they now render as floating overlays below the centered empty-state composer and above the bottom active composer. Model menus align to the composer trigger edge, menu text no longer truncates, sidebar separator alpha no longer renders as a bright white line, light-theme composer is visible, settings close uses the real X icon, and Review/file rows use real file-code icons.
+- Real Linux GUI evidence: `evidence/ui/appsdk-empty-dark.png`, `appsdk-empty-light.png`, `appsdk-prompt-menu-light.png`, `appsdk-active-review-dark.png`, and `appsdk-active-model-menu-dark.png` are running-application captures, not mockups.
+- Regression before commit: core 46/46 passing (26 executed + 20 cached), CLI/TUI/desktop `blood check` pass, Linux desktop release build passes.
+- Honest remaining gaps: native Linux server-side window titlebar cannot yet be hidden by upstream Blood standard windows; settings still cannot edit providers/models/API keys; inline Markdown is still simplified; integrated terminal and multiline composer remain missing; Windows/macOS visual runtime behavior and installer asset inclusion for this exact revision remain CI-pending.

@@ -7,10 +7,16 @@ DESKTOP=${4:-target/bin/astracode-desktop}
 OUT=${5:-target/astracode_${VERSION}_amd64.deb}
 ROOT=$(mktemp -d)
 trap 'rm -rf "$ROOT"' EXIT
-mkdir -p "$ROOT/pkg/DEBIAN" "$ROOT/pkg/usr/bin" "$ROOT/pkg/opt/astracode/lib" "$ROOT/pkg/usr/share/applications"
+mkdir -p "$ROOT/pkg/DEBIAN" "$ROOT/pkg/usr/bin" "$ROOT/pkg/opt/astracode/lib" "$ROOT/pkg/opt/astracode/fonts" "$ROOT/pkg/opt/astracode/icons" "$ROOT/pkg/usr/share/applications"
 cp "$CLI" "$ROOT/pkg/usr/bin/astracode"
 cp "$TUI" "$ROOT/pkg/usr/bin/astracode-tui"
 cp "$DESKTOP" "$ROOT/pkg/opt/astracode/astracode-desktop-bin"
+if [ -d assets/fonts ]; then
+  cp assets/fonts/*.otf assets/fonts/INTER-LICENSE.txt "$ROOT/pkg/opt/astracode/fonts/"
+fi
+if [ -d assets/icons ]; then
+  cp assets/icons/*.rgba assets/icons/APPS-SDK-UI-LICENSE.txt "$ROOT/pkg/opt/astracode/icons/"
+fi
 if [ -f /usr/local/lib/libwgpu_native.so ]; then
   cp /usr/local/lib/libwgpu_native.so "$ROOT/pkg/opt/astracode/lib/libwgpu_native.so"
 fi

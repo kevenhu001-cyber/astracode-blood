@@ -115,13 +115,21 @@ pub linear struct PermissionChannelEnds {
     priv request_sink: std.sync.Sink<PermissionRequest>,
     priv responses: std.sync.Channel<PermissionDecision>,
     priv session_allowed: Vec<str> = [],
+    priv policy: PermissionPolicy,
 }
 
 pub fn PermissionChannelEnds.new(
     move request_sink: std.sync.Sink<PermissionRequest>,
     move responses: std.sync.Channel<PermissionDecision>,
+    move policy: PermissionPolicy,
 ) -> PermissionChannelEnds {
-    PermissionChannelEnds { request_sink: move request_sink, responses: move responses, session_allowed: [] }
+    PermissionChannelEnds { request_sink: move request_sink, responses: move responses, session_allowed: [], policy: move policy }
+}
+
+pub fn permission_channel_set_mode(ends: std.sync.Shared<std.sync.Mutex<PermissionChannelEnds>>, mode: str) {
+    std.sync.Shared.with_mutex<PermissionChannelEnds, ()>(ends, |mut inner: PermissionChannelEnds| -> () {
+        inner.policy.mode = mode.clone()
+    })
 }
 
 fn drop_permission_channel_ends(move ends: PermissionChannelEnds) {
@@ -131,7 +139,7 @@ fn drop_permission_channel_ends(move ends: PermissionChannelEnds) {
     let _ = std.sync.Channel.into_vec(move responses)
 }
 
-fn release_permission_shared_ends(move ends: std.sync.Shared<std.sync.Mutex<PermissionChannelEnds>>) {
+pub fn release_permission_shared_ends(move ends: std.sync.Shared<std.sync.Mutex<PermissionChannelEnds>>) {
     std.sync.Shared.release_mutex_with<PermissionChannelEnds>(move ends, |move inner: PermissionChannelEnds| {
         drop_permission_channel_ends(move inner)
     })
@@ -142,15 +150,14 @@ fn release_permission_shared_ends(move ends: std.sync.Shared<std.sync.Mutex<Perm
 /// back a decision. Because the shared engine currently executes tool calls in
 /// sequence, one response channel is sufficient.
 pub layer ChannelPermissions(
-    policy: PermissionPolicy,
     move ends: std.sync.Shared<std.sync.Mutex<PermissionChannelEnds>>,
 ): PermissionBroker {
     defer release_permission_shared_ends(move ends)
 
     fn authorize(call: ToolCall, workspace: str) -> PermissionDecision {
-        let base = policy.decision(call)
-        if base != PermissionDecision.Ask { return base }
         std.sync.Shared.with_mutex<PermissionChannelEnds, PermissionDecision>(ends, |mut inner: PermissionChannelEnds| -> PermissionDecision {
+            let base = inner.policy.decision(call)
+            if base != PermissionDecision.Ask { return base }
             for approved in inner.session_allowed {
                 if approved == call.name { return PermissionDecision.Allow }
             }
@@ -173,7 +180,7 @@ pub layer ChannelPermissions(
 test "channel permissions roundtrip" {
     let requests = std.sync.Channel.unbounded<PermissionRequest>()
     let responses = std.sync.Channel.unbounded<PermissionDecision>()
-    let decision = provide { ChannelPermissions(PermissionPolicy { mode: "readonly" }, std.sync.Shared.new_mutex<PermissionChannelEnds>(PermissionChannelEnds.new(requests.sink(), move responses))) } {
+    let decision = provide { ChannelPermissions(std.sync.Shared.new_mutex<PermissionChannelEnds>(PermissionChannelEnds.new(requests.sink(), move responses, PermissionPolicy { mode: "readonly" }))) } {
         std.sync.Sink.release(move requests.sink())
         PermissionBroker.authorize(ToolCall { id: "c1", name: "write_file", arguments_json: "{}" }, "/repo")
     }

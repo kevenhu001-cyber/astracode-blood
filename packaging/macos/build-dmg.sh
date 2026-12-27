@@ -6,10 +6,16 @@ OUT=${3:-dist/astracode_${VERSION}_macos_arm64.dmg}
 APP="$BINDIR/Astracode.app"
 DMGROOT="$BINDIR/dmgroot"
 rm -rf "$APP" "$DMGROOT"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$DMGROOT"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/fonts" "$APP/Contents/Resources/icons" "$DMGROOT"
 cp "$BINDIR/astracode-desktop" "$APP/Contents/MacOS/astracode-desktop"
 cp "$BINDIR/astracode" "$APP/Contents/MacOS/astracode"
 cp "$BINDIR/astracode-tui" "$APP/Contents/MacOS/astracode-tui"
+if [ -d assets/fonts ]; then
+  cp assets/fonts/*.otf assets/fonts/INTER-LICENSE.txt "$APP/Contents/Resources/fonts/"
+fi
+if [ -d assets/icons ]; then
+  cp assets/icons/*.rgba assets/icons/APPS-SDK-UI-LICENSE.txt "$APP/Contents/Resources/icons/"
+fi
 chmod 755 "$APP/Contents/MacOS/astracode-desktop" "$APP/Contents/MacOS/astracode" "$APP/Contents/MacOS/astracode-tui"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
