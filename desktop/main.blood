@@ -34,6 +34,9 @@ struct DesktopState {
     show_sidebar: bool = true
     prompt_open: bool = false
     search_open: bool = false
+    session_menu_open: bool = false
+    session_menu_status: str = ""
+    confirm_delete_session: bool = false
     session_search: ui.TextField = ui.TextField {}
     settings_base_url: ui.TextField = ui.TextField {}
     settings_api_key: ui.TextField = ui.TextField {}
@@ -105,6 +108,10 @@ enum Msg {
     PromptPreset { text: str }
     TogglePromptMenu
     ToggleSessionSearch
+    ToggleSessionMenu
+    ExportSession
+    ForkSession
+    DeleteSession
     SessionSearch { change: ui.FieldChange }
     SettingsBaseUrl { change: ui.FieldChange }
     SettingsApiKey { change: ui.FieldChange }
@@ -235,7 +242,8 @@ priv const ICON_TERMINAL: u64 = 11u64
 priv const ICON_CHECK: u64 = 12u64
 priv const ICON_FILE_CODE: u64 = 13u64
 priv const ICON_ERROR: u64 = 14u64
-priv const ICON_COUNT: u64 = 15u64
+priv const ICON_MORE: u64 = 15u64
+priv const ICON_COUNT: u64 = 16u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1394,6 +1402,67 @@ fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
 }
 
 
+fn session_menu_item(mut v: ui.View<Msg>, key: str, label: str, danger: bool, theme: ui.tokens.Theme, move msg: Msg) {
+    let t = chrome_theme(theme)
+    let id = v.scope_id().child(key)
+    let danger_color = if theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, FONT_REGULAR)
+        color: .Some(if danger { danger_color } else { t.text })
+        pad: ui.Insets.xy(9.0, 5.0)
+        radius: 6.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(theme))
+        pressed_bg: .Some(hero_pressed_fill(theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: 30.0 }, st, move msg)
+}
+
+fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_w: f32) {
+    if !s.session_menu_open { return }
+    let t = chrome_theme(s.theme)
+    let menu_w = 224.0
+    let right_space = review_w + 44.0
+    let desired_x = viewport_w - right_space - menu_w
+    let min_x = sidebar_w + 8.0
+    let menu_x = if desired_x < min_x { min_x } else { desired_x }
+    let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("session-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
+        v.rect("session-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseOverlays)
+        v.col("session-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("session-menu-top", .Fixed(1.0), .Fixed(42.0))
+            v.row("session-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("session-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("session-menu", ui.Box { w: .Fixed(menu_w), style: v.style(ui.Style {
+                    pad: ui.Insets.all(4.0)
+                    radius: 8.0
+                    bg: .Some(t.surface)
+                    border_w: 1.0
+                    border: .Some(hero_separator(s.theme))
+                    shadow_blur: 15.0
+                    shadow_dy: 8.0
+                    shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                    fade_enter: true
+                    enter_dy: -4.0
+                    fade_exit: true
+                }), gap: 2.0 }) { mut v =>
+                    v.text("session-menu-heading", "SESSION", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_SEMIBOLD), pad: ui.Insets.xy(10.0, 5.0) }))
+                    session_menu_item(mut v, "session-export", "Export Markdown", false, s.theme, .ExportSession)
+                    session_menu_item(mut v, "session-fork", "Fork session", false, s.theme, .ForkSession)
+                    session_menu_item(mut v, "session-delete", if s.confirm_delete_session { "Confirm delete" } else { "Delete session" }, true, s.theme, .DeleteSession)
+                    if !s.session_menu_status.is_empty() {
+                        v.text("session-menu-status", s.session_menu_status, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(10.0, 5.0) }))
+                    }
+                }
+                v.spacer("session-menu-right", .Fill, .Fixed(1.0))
+            }
+        }
+    }
+}
+
 fn terminal_resize_handle(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let st = v.style(ui.Style {
@@ -1451,7 +1520,27 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn write_session_export(root: str, workspace: str, session_id: str, history: Vec<core.ChatMessage>) -> (bool, str) needs { std.sys.Fs } {
+    let dir = std.path.join(root, "exports")
+    std.sys.Fs.make_dir_all(dir) catch { _ => return (false, "could not create exports directory".clone()) }
+    let path = std.path.join(dir, "$session_id.md")
+    let text = "# Astracode session $session_id
+
+workspace: $workspace
+"
+    for message in history {
+        text.push("
+## ${message.role}
+
+${message.content}
+")
+    }
+    std.sys.write_text(path, text) catch { _ => return (false, "could not write session export".clone()) }
+    (true, path)
+}
+
 fn desktop_plan_prompt() -> str {
+
     "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks.".clone()
 }
 
@@ -2011,6 +2100,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.text("top-working-label", "Working", v.style(ui.Style { color: .Some(success), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                     }
                 }
+                ghost_icon_button(mut v, "top-session-menu", ICON_MORE, s.session_menu_open, s, .ToggleSessionMenu)
                 ghost_icon_button(mut v, "top-settings", ICON_SETTINGS, s.show_settings, s, .ToggleSettings)
             }
 
@@ -2161,6 +2251,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 
     }
     composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, empty_composer_w, active_composer_w)
+    session_menu_overlay(mut v, s, sidebar_w, review_w, viewport_w)
     settings_dialog(mut v, s)
     }
     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Send)
@@ -3809,6 +3900,71 @@ fn on(
             }
         }
         .PickSettingsSection { section } => { s.settings_section = section.clone() }
+        .ToggleSessionMenu => {
+            s.session_menu_open = !s.session_menu_open
+            s.session_menu_status = ""
+            s.confirm_delete_session = false
+        }
+        .ExportSession => {
+            let exported = write_session_export(s.config_root, s.workspace, s.session_id, s.history.clone())
+            if exported.0 {
+                s.session_menu_status = "Export saved in exports/".clone()
+            } else {
+                s.session_menu_status = exported.1.clone()
+            }
+            s.confirm_delete_session = false
+        }
+        .ForkSession => {
+            let now = std.sys.Clock.now()
+            let fork_id = "${s.session_id}-fork-$now"
+            let forked = core.Session {
+                id: fork_id.clone(), workspace: s.workspace.clone(), title: "Fork: ${session_display_title(s)}",
+                model: s.model_id.clone(), messages: s.history.clone(),
+            }
+            let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_session_at(s.config_root, forked)?) } catch { err => .Err(err) }
+            if saved is .Ok(_) {
+                let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
+                s.sessions = move next_sessions
+                s.session_cache = move next_cache
+                s.session_menu_status = "Fork saved".clone()
+            } else {
+                s.session_menu_status = "Could not fork session".clone()
+            }
+            s.confirm_delete_session = false
+        }
+        .DeleteSession => {
+            if !s.confirm_delete_session {
+                s.confirm_delete_session = true
+                s.session_menu_status = "Click again to permanently delete".clone()
+            } else {
+                let path = core.session_path_at(s.config_root, s.workspace, s.session_id)
+                let exists = std.sys.Fs.exists(path) catch { _ => false }
+                let removed = true
+                if exists {
+                    let remove_result: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(path)?) } catch { err => .Err(err) }
+                    if remove_result is .Err(_) { removed = false }
+                }
+                if removed {
+                    let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
+                    s.sessions = move next_sessions
+                    s.session_cache = move next_cache
+                    s.messages.clear()
+                    s.history.clear()
+                    s.composer.set("")
+                    s.latest_diff = ""
+                    s.review_visible = false
+                    s.stream_open = false
+                    s.session_seq += 1u64
+                    s.session_id = "session-${s.session_seq}".clone()
+                    s.session_menu_open = false
+                    s.session_menu_status = ""
+                    s.confirm_delete_session = false
+                } else {
+                    s.session_menu_status = "Could not delete session".clone()
+                    s.confirm_delete_session = false
+                }
+            }
+        }
         .ToggleSettings => {
             s.show_settings = !s.show_settings
             if s.show_settings {
@@ -3832,6 +3988,7 @@ fn on(
         .CloseOverlays => {
             if s.model_open { s.model_open = false }
             if s.prompt_open { s.prompt_open = false }
+            if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = "" }
             if s.search_open { s.search_open = false; s.session_search.set("") }
             if s.show_settings { s.show_settings = false }
         }
@@ -3859,11 +4016,27 @@ fn on(
     move cmds
 }
 
+struct SessionFileMeta {
+    id: str = ""
+    modified_ns: i64 = 0i64
+}
+
 fn load_workspace_sessions(root: str, workspace: str) -> (Vec<str>, Vec<core.Session>) needs { std.sys.Fs } {
     let session_ids = core.list_session_ids_at(root, workspace) catch { _ => [] }
+    let metas: Vec<SessionFileMeta> = []
+    for id in session_ids {
+        let path = core.session_path_at(root, workspace, id)
+        let stat_result: std.Result<std.sys.Stat, std.sys.IoError> = try { .Ok(std.sys.Fs.stat(path)?) } catch { err => .Err(err) }
+        let modified_ns = if stat_result is .Ok(st) { st.modified.ns } else { 0i64 }
+        metas.push(SessionFileMeta { id: id.clone(), modified_ns })
+    }
+    metas.sort_by(|a: SessionFileMeta, b: SessionFileMeta| -> std.Ordering {
+        if a.modified_ns > b.modified_ns { .Less } else if a.modified_ns < b.modified_ns { .Greater } else { a.id.cmp(b.id) }
+    })
     let sessions: Vec<str> = []
     let session_cache: Vec<core.Session> = []
-    for id in session_ids {
+    for meta in metas {
+        let id = meta.id.clone()
         let loaded: std.Result<core.Session, core.StoreError> = try {
             .Ok(core.load_session_at(root, workspace, id)?)
         } catch {
@@ -3976,6 +4149,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_CHECK => "check",
         ICON_FILE_CODE => "file_code",
         ICON_ERROR => "error",
+        ICON_MORE => "more",
         _ => "plus",
     }
 }
@@ -4220,4 +4394,33 @@ test "provider kinds infer secure environment variable fallbacks" {
     assert default_api_key_env_for_kind("gemini") == "GEMINI_API_KEY"
     assert default_api_key_env_for_kind("openai-compatible") == "OPENAI_COMPATIBLE_API_KEY"
     assert default_api_key_env_for_kind("other") == ""
+}
+
+test "desktop session export writes real markdown transcript" {
+    provide { std.sys.MemFs } {
+        let history: Vec<core.ChatMessage> = []
+        history.push(core.ChatMessage.user("inspect the repository"))
+        history.push(core.ChatMessage.assistant("found the main module", []))
+        let result = write_session_export("/homeastra", "/repo", "s-export", history)
+        assert result.0
+        assert result.1 == "/homeastra/exports/s-export.md"
+        let exported = std.sys.Fs.read_text(result.1)?
+        assert exported.contains("inspect the repository")
+        assert exported.contains("found the main module")
+    }
+}
+
+test "workspace sessions sort newest file changes first" {
+    provide { std.sys.MemFs } {
+        let first = core.Session { id: "first", workspace: "/repo", title: "first", model: "m", messages: [] }
+        let second = core.Session { id: "second", workspace: "/repo", title: "second", model: "m", messages: [] }
+        core.save_session_at("/homeastra", first)?
+        core.save_session_at("/homeastra", second)?
+        std.sys.Fs.set_times(core.session_path_at("/homeastra", "/repo", "first"), .Omit, .At { value: std.time.Timestamp { ns: 1000i64 } })?
+        std.sys.Fs.set_times(core.session_path_at("/homeastra", "/repo", "second"), .Omit, .At { value: std.time.Timestamp { ns: 2000i64 } })?
+        let loaded = load_workspace_sessions("/homeastra", "/repo")
+        assert loaded.0.len() == 2u64
+        assert loaded.0[0u64] == "second"
+        assert loaded.0[1u64] == "first"
+    }
 }

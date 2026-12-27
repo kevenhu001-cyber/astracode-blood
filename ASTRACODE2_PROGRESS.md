@@ -436,3 +436,10 @@
 
 - Implemented the original `disk-usage`/`du` command against the real Astracode home directory: recursive file/directory counts, exact byte total, and binary human-readable size; symlink entries are not followed, avoiding cycles.
 - Built `target/bin/astracode` and validated with a fixture home containing two files: output reported `8 B`, `files: 2`, `directories: 3` (`evidence/cli/disk-usage.txt`).
+
+## 2026-12-27 — Desktop session operations menu
+
+- Added an Apps SDK-aligned horizontal-dots icon (real raster assets in all four theme variants, including Windows MSI packaging entries) and a ZCode-style topbar session menu.
+- Desktop sessions can now be exported as real Markdown transcripts, forked into the persistent session store, and deleted after an inline confirmation; destructive feedback stays out of the transcript.
+- Workspace session lists now sort by file modification time (newest first) instead of filesystem enumeration order; covered by a MemFs regression test.
+- Linux GUI validation created a real export file, created and displayed a fork, then deleted it from disk; evidence is in `evidence/ui/session-menu/`.
