@@ -30,6 +30,7 @@ struct DesktopState {
     messages: Vec<str> = []
     running: bool = false
     show_settings: bool = false
+    settings_section: str = "model"
     show_sidebar: bool = true
     prompt_open: bool = false
     search_open: bool = false
@@ -134,6 +135,7 @@ enum Msg {
     AddWorkspace
     ToggleTheme
     ToggleSettings
+    PickSettingsSection { section: str }
     SetPermissionMode { mode: str }
     ToggleSidebar
     ToggleSteps
@@ -521,6 +523,44 @@ fn solid_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, theme: ui
         focus_for: id
     })
     v.button_box(key, label, .Fixed { pt: width }, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+fn secondary_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, theme: ui.tokens.Theme, move msg: Msg) {
+    let t = chrome_theme(theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR }, .Center)
+        pad: ui.Insets.xy(9.0, 4.0)
+        radius: 6.0
+        bg: .Some(if active { hero_default_fill(theme) } else { subtle_surface_fill(theme).with_alpha(0.72) })
+        hover_bg: .Some(hero_hover_fill(theme))
+        pressed_bg: .Some(hero_pressed_fill(theme))
+        border_w: 1.0
+        border: .Some(hero_separator(theme).with_alpha(0.65))
+        color: .Some(t.text)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+fn danger_button(mut v: ui.View<Msg>, key: str, label: str, confirm: bool, theme: ui.tokens.Theme, move msg: Msg) {
+    let danger = ui.Color.from_rgb(0xef4444u32, 1.0)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(12.0, if confirm { FONT_MEDIUM } else { FONT_REGULAR }, .Center)
+        pad: ui.Insets.xy(9.0, 4.0)
+        radius: 6.0
+        bg: .Some(danger.with_alpha(if confirm { 0.22 } else { 0.10 }))
+        hover_bg: .Some(danger.with_alpha(0.18))
+        pressed_bg: .Some(danger.with_alpha(0.26))
+        border_w: 1.0
+        border: .Some(danger.with_alpha(0.28))
+        color: .Some(danger)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
 }
 
 fn strip_prefix(text: str, prefix: str) -> str {
@@ -1575,6 +1615,24 @@ fn catalog_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.CatalogModelIn
     }
 }
 
+fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s: DesktopState) {
+    let active = s.settings_section == section
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(9.0, 6.0)
+        radius: 8.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        color: .Some(if active { t.text } else { t.muted })
+        font: ui.Font.sized(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR })
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: 30.0 }, st, .PickSettingsSection { section: section.clone() })
+}
+
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
@@ -1585,8 +1643,16 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
         v.on_click(.ToggleSettings)
         v.decorative()
         v.col("settings-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                let max_panel_h = if v.height() > 732.0 { 684.0 } else if v.height() > 96.0 { v.height() - 48.0 } else { v.height() }
-                let panel_h = ui.Sizing.Fixed { pt: max_panel_h }
+                let desired_panel_h = if s.settings_section == "model" {
+                    if s.adding_model || s.catalog_browser_open { 620.0 } else { 532.0 }
+                } else if s.settings_section == "providers" {
+                    if s.adding_provider { 590.0 } else { 500.0 }
+                } else {
+                    228.0
+                }
+                let available_panel_h = if v.height() > 96.0 { v.height() - 48.0 } else { v.height() }
+                let target_panel_h = if desired_panel_h > available_panel_h { available_panel_h } else { desired_panel_h }
+                let panel_h = ui.Sizing.Fixed { pt: v.spring("settings-panel-height", target_panel_h, ui.motion.SETTLE) }
                 v.col("settings-panel", ui.Box { style: v.style(ui.Style {
                     overlay: true
                     blocks_input: true
@@ -1601,17 +1667,25 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     fade_enter: true
                     enter_dy: 10.0
                     fade_exit: true
-                }), w: .Fixed(560.0), h: panel_h, gap: 16.0 }) { mut v =>
+                }), w: .Fixed(680.0), h: panel_h, gap: 16.0 }) { mut v =>
                     v.describe_dialog()
                     v.key(.Escape, ui.Mods {}, .ToggleSettings)
                     v.row("settings-head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                        v.text("settings-title", "Settings", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+                        v.text("settings-title", "Settings", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(16.0, FONT_MEDIUM) }))
                         v.spacer("settings-head-fill", .Fill, .Fill)
                         ghost_icon_button(mut v, "settings-close", ICON_CLOSE, false, s, .ToggleSettings)
                     }
+                    v.row("settings-main", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+                        v.col("settings-nav", ui.Box { w: .Fixed(126.0), h: .Fill, gap: 2.0, pad: ui.Insets.xy(3.0, 3.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme).with_alpha(0.55)), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
+                            settings_nav_item(mut v, "settings-nav-model", "Model", "model", s)
+                            settings_nav_item(mut v, "settings-nav-providers", "Providers", "providers", s)
+                            settings_nav_item(mut v, "settings-nav-permissions", "Permissions", "permissions", s)
+                            settings_nav_item(mut v, "settings-nav-appearance", "Appearance", "appearance", s)
+                        }
                     v.scroll("settings-body", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
-                    section_label(mut v, "settings-model-label", "MODEL", s.theme)
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
+                    if s.settings_section == "model" {
+                    section_label(mut v, "settings-model-label", "MODEL", s.theme)
                     v.col("settings-model-card", ui.Box { style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 7.0 }) { mut v =>
                         v.text("settings-model", if s.adding_model { "Add model" } else { s.models[s.selected_model] }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
                         v.text("settings-model-note", if s.adding_model { "Choose a provider or create a new one" } else if s.context_window > 0u64 { "Context window: ${s.context_window} tokens" } else { "Context window: provider default" }, small_st)
@@ -1646,9 +1720,9 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                         }
                         v.row("settings-model-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                             solid_button(mut v, "save-provider-settings", "Save", 74.0, s.theme, .SaveProviderSettings)
-                            toolbar_button(mut v, "add-model", if s.adding_model { "Cancel add" } else { "Add model" }, s.adding_model, s.theme, .ToggleAddModel)
+                            secondary_button(mut v, "add-model", if s.adding_model { "Cancel add" } else { "Add model" }, s.adding_model, s.theme, .ToggleAddModel)
                             if !s.adding_model {
-                                toolbar_button(mut v, "remove-model", if s.confirm_remove_model { "Confirm" } else { "Remove" }, s.confirm_remove_model, s.theme, .RemoveModel)
+                                danger_button(mut v, "remove-model", if s.confirm_remove_model { "Confirm" } else { "Remove" }, s.confirm_remove_model, s.theme, .RemoveModel)
                             }
                         }
                         if !s.settings_status.is_empty() {
@@ -1659,15 +1733,16 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             v.text("settings-catalog-title", "models.dev catalog", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
                             v.text("settings-catalog-note", "Import tool-capable models without replacing existing routes", small_st)
                             v.row("settings-catalog-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                                toolbar_button(mut v, "sync-openai-catalog", if s.catalog_running { "Syncing…" } else { "OpenAI" }, false, s.theme, .SyncModelsDev { provider_key: "openai" })
-                                toolbar_button(mut v, "sync-anthropic-catalog", "Anthropic", false, s.theme, .SyncModelsDev { provider_key: "anthropic" })
-                                toolbar_button(mut v, "sync-google-catalog", "Gemini", false, s.theme, .SyncModelsDev { provider_key: "google" })
+                                v.text("catalog-sync-label", "Sync", small_st)
+                                secondary_button(mut v, "sync-openai-catalog", if s.catalog_running { "Syncing…" } else { "OpenAI" }, false, s.theme, .SyncModelsDev { provider_key: "openai" })
+                                secondary_button(mut v, "sync-anthropic-catalog", "Anthropic", false, s.theme, .SyncModelsDev { provider_key: "anthropic" })
+                                secondary_button(mut v, "sync-google-catalog", "Gemini", false, s.theme, .SyncModelsDev { provider_key: "google" })
                             }
                             v.row("settings-catalog-browse-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                                 v.text("catalog-browse-label", "Browse cached", small_st)
-                                toolbar_button(mut v, "browse-openai-catalog", "OpenAI", s.catalog_browser_open && s.catalog_provider_key == "openai", s.theme, .BrowseCatalog { provider_key: "openai" })
-                                toolbar_button(mut v, "browse-anthropic-catalog", "Anthropic", s.catalog_browser_open && s.catalog_provider_key == "anthropic", s.theme, .BrowseCatalog { provider_key: "anthropic" })
-                                toolbar_button(mut v, "browse-google-catalog", "Gemini", s.catalog_browser_open && s.catalog_provider_key == "google", s.theme, .BrowseCatalog { provider_key: "google" })
+                                secondary_button(mut v, "browse-openai-catalog", "OpenAI", s.catalog_browser_open && s.catalog_provider_key == "openai", s.theme, .BrowseCatalog { provider_key: "openai" })
+                                secondary_button(mut v, "browse-anthropic-catalog", "Anthropic", s.catalog_browser_open && s.catalog_provider_key == "anthropic", s.theme, .BrowseCatalog { provider_key: "anthropic" })
+                                secondary_button(mut v, "browse-google-catalog", "Gemini", s.catalog_browser_open && s.catalog_provider_key == "google", s.theme, .BrowseCatalog { provider_key: "google" })
                             }
                             if s.catalog_browser_open {
                                 v.col("catalog-browser", ui.Box { w: .Fill, gap: 5.0, pad: ui.Insets.all(7.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
@@ -1690,7 +1765,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                             }
                                         }
                                         v.row("catalog-import-row", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                                            toolbar_button(mut v, "catalog-import-selected", "Import selected", false, s.theme, .ImportCatalogModel { index: s.catalog_selected })
+                                            secondary_button(mut v, "catalog-import-selected", "Import selected", false, s.theme, .ImportCatalogModel { index: s.catalog_selected })
                                             if s.catalog_selected < s.catalog_entries.len() {
                                                 let chosen = s.catalog_entries[s.catalog_selected]
                                                 v.text("catalog-selected-id", chosen.id, small_st)
@@ -1704,6 +1779,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             }
                         }
                     }
+                    }
+                    if s.settings_section == "providers" {
                     section_label(mut v, "settings-provider-manager-label", "PROVIDERS", s.theme)
                     v.col("settings-provider-manager-card", ui.Box { style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 7.0 }) { mut v =>
                         v.text("provider-manager-note", "Edit, disable, or delete provider accounts independently", small_st)
@@ -1723,26 +1800,30 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             v.text_field("provider-edit-api-key", "Paste a provider API key", s.provider_edit_api_key, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key.value.is_empty()) }, |move c| provider_edit_api_key_changed(move c))
                             v.row("provider-manager-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                                 solid_button(mut v, "save-managed-provider", "Save", 74.0, s.theme, .SaveManagedProvider)
-                                toolbar_button(mut v, "add-managed-provider", if s.adding_provider { "Cancel add" } else { "Add provider" }, s.adding_provider, s.theme, .ToggleAddProvider)
-                                toolbar_button(mut v, "toggle-managed-provider", if s.provider_edit_enabled { "Disable" } else { "Enable" }, false, s.theme, .ToggleManagedProviderEnabled)
-                                toolbar_button(mut v, "remove-managed-provider", if s.confirm_remove_provider { "Confirm" } else { "Remove" }, s.confirm_remove_provider, s.theme, .RemoveManagedProvider)
+                                secondary_button(mut v, "add-managed-provider", if s.adding_provider { "Cancel add" } else { "Add provider" }, s.adding_provider, s.theme, .ToggleAddProvider)
+                                secondary_button(mut v, "toggle-managed-provider", if s.provider_edit_enabled { "Disable" } else { "Enable" }, false, s.theme, .ToggleManagedProviderEnabled)
+                                danger_button(mut v, "remove-managed-provider", if s.confirm_remove_provider { "Confirm" } else { "Remove" }, s.confirm_remove_provider, s.theme, .RemoveManagedProvider)
                             }
                         }
                         if !s.provider_status.is_empty() {
                             v.text("provider-manager-status", s.provider_status, small_st)
                         }
                     }
+                    }
+                    if s.settings_section == "permissions" {
                     section_label(mut v, "settings-permission-label", "PERMISSIONS", s.theme)
                     v.col("settings-permission-card", ui.Box { style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 8.0 }) { mut v =>
                         v.row("settings-permission-controls", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                            toolbar_button(mut v, "perm-default", "Ask", s.permission_mode == "default", s.theme, .SetPermissionMode { mode: "default" })
-                            toolbar_button(mut v, "perm-auto", "Auto edit", s.permission_mode == "auto", s.theme, .SetPermissionMode { mode: "auto" })
-                            toolbar_button(mut v, "perm-readonly", "Read only", s.permission_mode == "readonly", s.theme, .SetPermissionMode { mode: "readonly" })
-                            toolbar_button(mut v, "perm-plan", "Plan", s.permission_mode == "plan", s.theme, .SetPermissionMode { mode: "plan" })
-                            toolbar_button(mut v, "perm-always", "Always", s.permission_mode == "always-approve", s.theme, .SetPermissionMode { mode: "always-approve" })
+                            secondary_button(mut v, "perm-default", "Ask", s.permission_mode == "default", s.theme, .SetPermissionMode { mode: "default" })
+                            secondary_button(mut v, "perm-auto", "Auto edit", s.permission_mode == "auto", s.theme, .SetPermissionMode { mode: "auto" })
+                            secondary_button(mut v, "perm-readonly", "Read only", s.permission_mode == "readonly", s.theme, .SetPermissionMode { mode: "readonly" })
+                            secondary_button(mut v, "perm-plan", "Plan", s.permission_mode == "plan", s.theme, .SetPermissionMode { mode: "plan" })
+                            secondary_button(mut v, "perm-always", "Always", s.permission_mode == "always-approve", s.theme, .SetPermissionMode { mode: "always-approve" })
                         }
                         v.text("settings-permission-note", if s.permission_mode == "default" { "Write and shell actions ask before running" } else if s.permission_mode == "auto" { "File and Git edits run automatically; shell still asks" } else if s.permission_mode == "readonly" { "Only read-only tools are allowed" } else if s.permission_mode == "plan" { "Read-only inspection, then a concrete implementation plan" } else { "All tool actions run without asking" }, small_st)
                     }
+                    }
+                    if s.settings_section == "appearance" {
                     section_label(mut v, "settings-theme-label", "APPEARANCE", s.theme)
                     v.row("settings-theme-row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(11.0, 10.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
                         v.col("settings-theme-copy", ui.Box { gap: 2.0 }) { mut v =>
@@ -1752,11 +1833,15 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                         v.spacer("settings-theme-fill", .Fill, .Fill)
                         theme_switch(mut v, "theme-switch", s.theme is .Dark, s.theme, .ToggleTheme)
                     }
-                    v.text("settings-version", "Astracode 2.0 • Blood native", small_st)
+                    }
+                    if s.settings_section == "appearance" {
+                        v.text("settings-version", "Astracode 2.0 • Blood native", small_st)
+                    }
                 }
                 }
         }
     }
+}
 }
 
 
@@ -3657,6 +3742,7 @@ fn on(
                 s.messages.push("Astracode error: could not save theme: ${err.message}".clone())
             }
         }
+        .PickSettingsSection { section } => { s.settings_section = section.clone() }
         .ToggleSettings => {
             s.show_settings = !s.show_settings
             if s.show_settings {

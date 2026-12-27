@@ -400,3 +400,9 @@
 - Added a real 4px drag separator above the embedded terminal frame. Dragging vertically resizes the frame between 140px and 460px with the existing motion system; empty-state layout now compensates by reducing the welcome top spacing instead of pushing the terminal and composer off-screen.
 - Resize drags now feed `PaneInput.Resize` into `ui.terminal` and forward the resulting `ResizePty` action to the persistent PTY worker, so shell applications receive real terminal dimensions while the frame is being resized.
 - Linux GUI validation: `stty size` changed from `8 110` to `13 110` after dragging the separator upward, and the resized empty-state layout stayed inside the window. Evidence: `evidence/ui/terminal-emulator/resizable-panel-pty.png`; workspace tests 54/54 passed.
+
+## 2026-12-27 — Sectioned settings surface detail pass
+
+- Reworked the settings dialog from one long scrolling form into a ZCode-style sectioned preference surface: left navigation for Model, Providers, Permissions and Appearance; only the selected section is shown; panel height animates to fit the section instead of leaving a large empty modal.
+- Standardized settings actions into real visual button hierarchy: primary save, secondary neutral actions, and destructive red remove actions. Catalog actions now have explicit Sync/Browse labels and consistent bordered controls.
+- Linux GUI evidence: `evidence/ui/settings-sections/` (model, providers, permissions). Workspace tests remained 54/54 before the final button-style-only refinement.
