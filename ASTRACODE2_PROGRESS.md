@@ -655,3 +655,10 @@
 - Corrected active-session composer menu anchoring for the restructured full-width bottom terminal and relaxed terminal tab width/truncation so long project names use available horizontal space more effectively.
 - Linux GUI validation captured the final settings controls, model effort menu, and effort-bearing model trigger. Evidence: `evidence/ui-codex-settings-controls/`; desktop tests pass 25/25.
 - Boundary: mid-transition settings captures can briefly show the outgoing section because of the toolkit crossfade; settled captures are clean. Per-model effort memory and Anthropic/Gemini-specific thinking controls remain unimplemented.
+
+## 2026-12-28 — Live multi-file workspace Review
+
+- Replaced the Review pane's dependency on recorded tool diffs with a real git worktree snapshot loaded at startup, after agent completion/failure, and across workspace/session transitions. The snapshot covers tracked unstaged/staged modifications and synthesizes unified diffs for untracked files.
+- Reworked Review rendering into independent multi-file sections with per-file add/delete counts, middle-truncated paths, collapse/expand interaction, hidden git metadata, and preserved line-number gutters/highlighting.
+- Linux GUI validation used one tracked modification plus one untracked file and confirmed correct startup rendering and per-file collapse. Evidence: `evidence/review-live-worktree/`; desktop tests pass 26/26.
+- Boundary: updates are event/startup-driven rather than filesystem-watch live; staged and unstaged diffs are still combined under the current `Unstaged` label, untracked expansion is capped at 12 files, and no Stage/Revert actions are implemented yet.

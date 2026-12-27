@@ -120,6 +120,7 @@ struct DesktopState {
     catalog_selected: u64 = 0
     catalog_loading: bool = false
     review_collapsed: bool = false
+    collapsed_review_files: Vec<str> = []
     review_visible: bool = true
     slash_menu_dismissed: bool = false
     clipboard_write_request: str = ""
@@ -194,6 +195,7 @@ enum Msg {
     ToggleSidebar
     ToggleSteps
     ToggleReviewCollapse
+    ToggleReviewFile { path: str }
     ToggleReview
     ToggleTerminal
     NewTerminalTab
@@ -398,6 +400,155 @@ fn workspace_git_branch(workspace: str) -> str needs { std.sys.Fs } {
         clean[0u64..12u64].clone()
     } else {
         "".clone()
+    }
+}
+
+fn run_workspace_git(workspace: str, git_args: Vec<str>) -> (i64, str, str) needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, workspace)
+    for word in git_args {
+        std.sys.arg(mut cmd, word)
+    }
+    cmd.timeout_ns = 5u64 * 1000000000u64
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return (-1i64, "", "failed to start git".clone()),
+    }
+    let code = match out.status {
+        .Code(code) => code.to_i64(),
+        .Signal { number } => -(number.to_i64()),
+        .Unknown => -1i64,
+    }
+    (code, out.stdout, out.stderr)
+}
+
+fn truncate_diff_lines(text: str, max_lines: u64) -> str {
+    let lines = std.text.split(text, "
+")
+    if lines.len() <= max_lines { return text.clone() }
+    let out = ""
+    for i in 0..max_lines {
+        out.push(lines[i])
+        out.push("
+")
+    }
+    out.push("… diff truncated …")
+    out
+}
+
+fn append_git_diff_piece(mut text: str, piece: str) {
+    if piece.trim().is_empty() { return }
+    if !text.is_empty() && !text.ends_with("
+") { text.push("
+") }
+    text.push(piece)
+}
+
+fn workspace_git_snapshot(workspace: str) -> (bool, bool, str) needs { std.sys.Process } {
+    let probe_args: Vec<str> = ["rev-parse", "--is-inside-work-tree"]
+    let probe = run_workspace_git(workspace, probe_args)
+    if probe.0 != 0i64 || probe.1.trim() != "true" { return (false, false, "") }
+
+    let status_args: Vec<str> = ["status", "--porcelain"]
+    let status = run_workspace_git(workspace, status_args)
+    let dirty = status.0 == 0i64 && !status.1.trim().is_empty()
+
+    let combined = ""
+    let unstaged_args: Vec<str> = ["diff", "--no-ext-diff", "--unified=3", "--"]
+    let unstaged = run_workspace_git(workspace, unstaged_args)
+    if unstaged.0 == 0i64 { append_git_diff_piece(mut combined, unstaged.1) }
+
+    let staged_args: Vec<str> = ["diff", "--cached", "--no-ext-diff", "--unified=3", "--"]
+    let staged = run_workspace_git(workspace, staged_args)
+    if staged.0 == 0i64 { append_git_diff_piece(mut combined, staged.1) }
+
+    let untracked_args: Vec<str> = ["ls-files", "--others", "--exclude-standard"]
+    let untracked = run_workspace_git(workspace, untracked_args)
+    if untracked.0 == 0i64 {
+        let paths = std.text.split(untracked.1, "
+")
+        let added = 0u64
+        for path in paths {
+            let clean = path.trim()
+            if !clean.is_empty() && added < 12u64 {
+                let file_args: Vec<str> = ["diff", "--no-index", "--unified=3", "--", "/dev/null", clean]
+                let file_diff = run_workspace_git(workspace, file_args)
+                if file_diff.0 == 0i64 || file_diff.0 == 1i64 {
+                    append_git_diff_piece(mut combined, file_diff.1)
+                }
+                added += 1u64
+            }
+        }
+    }
+
+    (true, dirty, truncate_diff_lines(combined, 600u64))
+}
+
+fn refresh_workspace_review(mut s: DesktopState) needs { std.sys.Fs, std.sys.Process } {
+    s.workspace_branch = workspace_git_branch(s.workspace)
+    let snapshot = workspace_git_snapshot(s.workspace)
+    if snapshot.0 {
+        if !snapshot.1 {
+            s.latest_diff = ""
+            s.review_visible = false
+        } else if !snapshot.2.is_empty() {
+            s.latest_diff = snapshot.2.clone()
+            s.review_visible = true
+        }
+    }
+}
+
+fn split_diff_file_chunks(diff: str) -> Vec<str> {
+    let chunks: Vec<str> = []
+    let current = ""
+    let current_has_plus = false
+    for line in std.text.split(diff, "
+") {
+        if line.is_empty() { continue }
+        if line.starts_with("diff --git ") && !current.is_empty() {
+            chunks.push(current.clone())
+            current = ""
+            current_has_plus = false
+        }
+        if line.starts_with("--- ") && current_has_plus {
+            chunks.push(current.clone())
+            current = ""
+            current_has_plus = false
+        }
+        current.push(line)
+        current.push("
+")
+        if line.starts_with("+++ ") { current_has_plus = true }
+    }
+    if !current.trim().is_empty() { chunks.push(current.clone()) }
+    chunks
+}
+
+fn diff_metadata_line(line: str) -> bool {
+    line.starts_with("diff --git ") || line.starts_with("index ") || line.starts_with("new file mode ") || line.starts_with("deleted file mode ") || line.starts_with("old mode ") || line.starts_with("new mode ") || line.starts_with("similarity index ") || line.starts_with("rename from ") || line.starts_with("rename to ")
+}
+
+fn collapsed_review_file(s: DesktopState, path: str) -> bool {
+    let found = false
+    for existing in s.collapsed_review_files {
+        if existing == path { found = true }
+    }
+    found
+}
+
+fn toggle_review_file_collapse(mut s: DesktopState, path: str) {
+    let found = false
+    let found_ix = 0u64
+    for i in 0..s.collapsed_review_files.len() {
+        if s.collapsed_review_files[i] == path {
+            found = true
+            found_ix = i
+        }
+    }
+    if found {
+        let _ = s.collapsed_review_files.remove(found_ix) catch { std.NotFound {} => "" }
+    } else {
+        s.collapsed_review_files.push(path.clone())
     }
 }
 
@@ -3338,6 +3489,76 @@ fn clamp_content_width(width: f32) -> f32 {
     if width < 360.0 { 360.0 } else if width > 744.0 { 744.0 } else { width }
 }
 
+fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_index: u64) {
+    let t = chrome_theme(s.theme)
+    let path = diff_file_path(chunk)
+    let stats = diff_stats(chunk)
+    let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
+    let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+    let collapsed = collapsed_review_file(s, path)
+    v.row("review-file-row-$file_index", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)) }) }) { mut v =>
+        app_icon(mut v, "review-file-icon-image-$file_index", s, ICON_FILE_CODE, 14.0)
+        v.text("review-file-path-$file_index", ui.tokens.fit(path, 30u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        v.spacer("review-file-fill-$file_index", .Fill, .Fill)
+        let file_stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
+        v.text("review-file-stats-add-$file_index", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: file_stat_st }))
+        v.text("review-file-stats-del-$file_index", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: file_stat_st }))
+        app_icon(mut v, "review-file-chevron-$file_index", s, ICON_CHEVRON_DOWN, 14.0)
+    }
+    v.on_click(.ToggleReviewFile { path: path.clone() })
+    if collapsed { return }
+
+    let diff_lines = std.text.split(chunk, "\n")
+    let added = add_color
+    let removed = del_color
+    let range = if s.theme is .Dark { ui.Color.from_rgb(0x93e9f6u32, 1.0) } else { ui.Color.from_rgb(0x0092a8u32, 1.0) }
+    let old_line = 0u64
+    let new_line = 0u64
+    let in_hunk = false
+    for i in 0..diff_lines.len() {
+        let line = diff_lines[i]
+        if line.is_empty() && i + 1u64 == diff_lines.len() { continue }
+        if line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("\\") || diff_metadata_line(line) { continue }
+        let color = if line.starts_with("+") && !line.starts_with("+++") { added } else if line.starts_with("-") && !line.starts_with("---") { removed } else if line.starts_with("@@") { range } else { t.text }
+        let is_add = line.starts_with("+") && !line.starts_with("+++")
+        let is_del = line.starts_with("-") && !line.starts_with("---")
+        let is_hunk = line.starts_with("@@")
+        if is_hunk {
+            let starts = parse_hunk_starts(line)
+            old_line = starts.0
+            new_line = starts.1
+            in_hunk = true
+        }
+        let metadata = line.starts_with("---") || line.starts_with("+++") || line.starts_with("\\") || diff_metadata_line(line)
+        let line_no = ""
+        if is_add && in_hunk {
+            line_no = "${new_line}"
+            new_line += 1u64
+        } else if is_del && in_hunk {
+            line_no = "${old_line}"
+            old_line += 1u64
+        } else if in_hunk && !is_hunk && !metadata {
+            line_no = "${new_line}"
+            old_line += 1u64
+            new_line += 1u64
+        }
+        let display_line = if (is_add || is_del || line.starts_with(" ")) && line.len() > 0u64 { line[1u64..line.len()].clone() } else { line.clone() }
+        let line_bg = if is_add {
+            if s.theme is .Dark { ui.Color.from_rgb(0x22c55eu32, 0.13) } else { ui.Color.from_rgb(0x22c55eu32, 0.12) }
+        } else if is_del {
+            if s.theme is .Dark { ui.Color.from_rgb(0xef4444u32, 0.13) } else { ui.Color.from_rgb(0xef4444u32, 0.10) }
+        } else {
+            ui.Color.clear()
+        }
+        v.row("dlrow-$file_index-$i", ui.Box { w: .Fill, h: .Hug, align: .Start, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.xy(0.0, 1.0), radius: 0.0 }) }) { mut v =>
+            v.col("dlgutter-$file_index-$i", ui.Box { w: .Fixed(38.0), h: .Hug, align: .End, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                v.text("dlno-$file_index-$i", line_no, v.style(ui.Style { color: .Some(if line_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+            }
+            v.text("dl-$file_index-$i", display_line, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+        }
+    }
+}
+
 fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let t = chrome_theme(s.theme)
     let root_bg = v.style(ui.Style { bg: .Some(t.bg) })
@@ -3565,10 +3786,11 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
             v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                 let stats = diff_stats(s.latest_diff)
+                let file_chunks = split_diff_file_chunks(s.latest_diff)
                 let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
                 let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
                 v.row("review-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-                    v.text("review-title", "Session changes", title_st)
+                    v.text("review-title", "Unstaged ${file_chunks.len()}", title_st)
                     v.spacer("review-fill", .Fill, .Fill)
                     let stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
                     v.text("review-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: stat_st }))
@@ -3576,70 +3798,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     ghost_icon_button(mut v, "close-review", ICON_CLOSE, false, s, .ToggleReview)
                 }
                 v.col("review-change-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
-                    let changed_file = diff_file_path(s.latest_diff)
-                    if !changed_file.is_empty() {
-                        v.row("review-file-row", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0 }) }) { mut v =>
-                            app_icon(mut v, "review-file-icon-image", s, ICON_FILE_CODE, 14.0)
-                            v.text("review-file-path", changed_file, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-                            v.spacer("review-file-fill", .Fill, .Fill)
-                            let file_stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
-                            v.text("review-file-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: file_stat_st }))
-                            v.text("review-file-stats-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: file_stat_st }))
-                            app_icon(mut v, "review-file-chevron", s, ICON_CHEVRON_DOWN, 14.0)
-                        }
-                        v.on_click(.ToggleReviewCollapse)
-                    }
-                    if !s.review_collapsed {
-                        v.scroll("diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-                            let diff_lines = std.text.split(s.latest_diff, "\n")
-                            let added = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
-                            let removed = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
-                            let range = if s.theme is .Dark { ui.Color.from_rgb(0x93e9f6u32, 1.0) } else { ui.Color.from_rgb(0x0092a8u32, 1.0) }
-                            let old_line = 0u64
-                            let new_line = 0u64
-                            let in_hunk = false
-                            for i in 0..diff_lines.len() {
-                                let line = diff_lines[i]
-                                if line.is_empty() && i + 1u64 == diff_lines.len() { continue }
-                                if line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("\\") { continue }
-                                let color = if line.starts_with("+") && !line.starts_with("+++") { added } else if line.starts_with("-") && !line.starts_with("---") { removed } else if line.starts_with("@@") { range } else { t.text }
-                                let is_add = line.starts_with("+") && !line.starts_with("+++")
-                                let is_del = line.starts_with("-") && !line.starts_with("---")
-                                let is_hunk = line.starts_with("@@")
-                                if is_hunk {
-                                    let starts = parse_hunk_starts(line)
-                                    old_line = starts.0
-                                    new_line = starts.1
-                                    in_hunk = true
-                                }
-                                let metadata = line.starts_with("---") || line.starts_with("+++") || line.starts_with("\\")
-                                let line_no = ""
-                                if is_add && in_hunk {
-                                    line_no = "${new_line}"
-                                    new_line += 1u64
-                                } else if is_del && in_hunk {
-                                    line_no = "${old_line}"
-                                    old_line += 1u64
-                                } else if in_hunk && !is_hunk && !metadata {
-                                    line_no = "${new_line}"
-                                    old_line += 1u64
-                                    new_line += 1u64
-                                }
-                                let display_line = if (is_add || is_del || line.starts_with(" ")) && line.len() > 0u64 { line[1u64..line.len()].clone() } else { line.clone() }
-                                let line_bg = if is_add {
-                                    if s.theme is .Dark { ui.Color.from_rgb(0x22c55eu32, 0.13) } else { ui.Color.from_rgb(0x22c55eu32, 0.12) }
-                                } else if is_del {
-                                    if s.theme is .Dark { ui.Color.from_rgb(0xef4444u32, 0.13) } else { ui.Color.from_rgb(0xef4444u32, 0.10) }
-                                } else {
-                                    ui.Color.clear()
-                                }
-                                v.row("dlrow$i", ui.Box { w: .Fill, h: .Hug, align: .Start, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.xy(0.0, 1.0), radius: 0.0 }) }) { mut v =>
-                                    v.col("dlgutter$i", ui.Box { w: .Fixed(38.0), h: .Hug, align: .End, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                                        v.text("dlno$i", line_no, v.style(ui.Style { color: .Some(if line_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
-                                    }
-                                    v.text("dl$i", display_line, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
-                                }
-                            }
+                    v.scroll("diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                        for file_index in 0..file_chunks.len() {
+                            review_file_section(mut v, s, file_chunks[file_index], file_index)
                         }
                     }
                 }
@@ -4571,7 +4732,7 @@ fn feed_terminal_output(mut s: DesktopState, tab_id: u64, move data: Vec<u8>, te
     drain_terminal_pane_actions(mut s, tab_id, mut actions, terminal_req_sink)
 }
 
-fn apply_agent_update(mut s: DesktopState, move msg: Msg) {
+fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
     match msg {
         .Stream { text } => {
             if s.stream_open && s.messages.len() > 0u64 {
@@ -4640,6 +4801,7 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) {
             s.last_duration_ms = duration_ms
             s.running = false
             s.stream_open = false
+            refresh_workspace_review(mut s)
         },
         .Compacted { messages, before_tokens, after_tokens, input_tokens, output_tokens, cost_usd, duration_ms } => {
             s.history = messages.clone()
@@ -4675,6 +4837,7 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) {
             s.messages.push("Astracode error: $text")
             s.running = false
             s.stream_open = false
+            refresh_workspace_review(mut s)
         },
         .Diff { text } => {
             s.latest_diff = text.clone()
@@ -4728,7 +4891,7 @@ fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
     s.stream_open = false
 }
 
-fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
+fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     loop {
         let next = ui_ch.try_recv()
         if next is .Err(_) { break }
@@ -5537,6 +5700,7 @@ fn on(
                         s.latest_diff = ""
                         s.review_visible = false
                         s.review_collapsed = false
+                        refresh_workspace_review(mut s)
                         s.show_steps = false
                         s.prompt_open = false
                         s.last_duration_ms = 0u64
@@ -6080,6 +6244,7 @@ fn on(
         .ToggleSidebar => { s.show_sidebar = !s.show_sidebar }
         .ToggleSteps => { s.show_steps = !s.show_steps }
         .ToggleReviewCollapse => { s.review_collapsed = !s.review_collapsed }
+        .ToggleReviewFile { path } => { toggle_review_file_collapse(mut s, path.clone()) }
         .ToggleReview => { s.review_visible = !s.review_visible }
         .OpenChangedFile { path } => {
             s.terminal_file_request = resolve_terminal_file_path(path, "", s.workspace)
@@ -6115,6 +6280,7 @@ fn on(
             s.last_duration_ms = 0u64
             s.session_seq += 1u64
             s.session_id = "${s.session_id}-${s.session_seq}".clone()
+            refresh_workspace_review(mut s)
         }
         .Quit => {
             if s.running { let _ = cancel_sink.try_send(s.current_run_id) }
@@ -6161,7 +6327,7 @@ fn load_workspace_sessions(root: str, workspace: str) -> (Vec<str>, Vec<core.Ses
     (sessions, session_cache)
 }
 
-fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let root = core.config_home()
     let config = core.load_config_at(root) catch { _ => core.default_config() }
     let models: Vec<str> = []
@@ -6199,7 +6365,9 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
     }
     let now = std.sys.Clock.now()
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
-    DesktopState { theme: if config.theme == "light" { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, user_name }
+    let state = DesktopState { theme: if config.theme == "light" { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, user_name }
+    refresh_workspace_review(mut state)
+    state
 }
 
 fn current_executable_path() -> str needs { ExePathSys } {
@@ -6781,6 +6949,21 @@ test "diff file summaries track per-file statistics" {
     assert summaries.2[0u64] == 1u64
     assert summaries.1[1u64] == 2u64
     assert summaries.2[1u64] == 0u64
+}
+
+test "diff chunks split git and plain multi-file diffs" {
+    let git_diff = "diff --git a/a.txt b/a.txt\nindex 1..2 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0..3 100644\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+one\n"
+    let chunks = split_diff_file_chunks(git_diff)
+    assert chunks.len() == 2u64
+    assert diff_file_path(chunks[0u64]) == "a.txt"
+    assert diff_file_path(chunks[1u64]) == "b.txt"
+    assert diff_stats(chunks[0u64]).0 == 1u64
+    assert diff_stats(chunks[1u64]).0 == 1u64
+    let plain_diff = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n--- a/b.txt\n+++ b/b.txt\n@@ -0,0 +1 @@\n+one\n"
+    assert split_diff_file_chunks(plain_diff).len() == 2u64
+    assert diff_metadata_line("diff --git a/a.txt b/a.txt")
+    assert diff_metadata_line("new file mode 100644")
+    assert !diff_metadata_line("+new")
 }
 
 test "empty composer overlay anchor follows terminal-aware layout" {
