@@ -499,3 +499,9 @@
 - Drained `PaneAction.TitleChanged` and `PaneAction.CwdChanged` into desktop state. OSC title sequences now replace the terminal header title, and OSC 7 file URIs are rendered as concise local paths instead of the workspace fallback.
 - Linux GUI validation emitted real OSC 0/7 sequences from the embedded shell and confirmed the header changed to `Build shell` + `/tmp/astra-visual-test2` (`evidence/ui/terminal-state/`).
 - Shell startup integration for automatic OSC 7 emission remains platform/shell-specific and is not yet imposed on user shells; programs or shell configurations that already emit these sequences are now surfaced correctly.
+
+## 2026-12-27 — Automatic bash cwd integration
+
+- The controlled Linux bash terminal now exports a minimal `PROMPT_COMMAND` that emits OSC 7 (`file://$PWD`) before each prompt. This is safe because Astracode already starts bash with `--noprofile --norc` and a controlled prompt rather than replacing the user's shell.
+- Linux GUI validation confirmed the terminal header shows the workspace path immediately on startup and updates to `/tmp/astra-visual-test2/subdir` after `cd subdir` (`evidence/ui/terminal-state/automatic-cwd-*.png`).
+- Windows PowerShell automatic cwd integration is not yet implemented; external programs/shell configurations that emit OSC sequences are still surfaced cross-platform when present.
