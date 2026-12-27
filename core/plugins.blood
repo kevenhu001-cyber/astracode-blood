@@ -323,15 +323,48 @@ pub fn plugin_mcp_servers(workspace: str, config_root: str) -> Vec<McpServerConf
     out
 }
 
+/// Loads project `.mcp.json` files from repository root down to the workspace
+/// when the folder is explicitly trusted. Deeper project files override the
+/// same server id from shallower files. Untrusted workspaces contribute no
+/// project MCP servers because those servers are executable code/configuration.
+pub fn project_mcp_servers(workspace: str, config_root: str) -> Vec<McpServerConfig> needs { std.sys.Fs } {
+    let out: Vec<McpServerConfig> = []
+    if !is_folder_trusted(workspace, config_root) { return out }
+    for dir in workspace_chain(workspace) {
+        let path = std.path.join(dir, ".mcp.json")
+        if read_text_optional(path) is .Some(text) {
+            for server in parse_plugin_mcp_servers(text) {
+                let replaced = false
+                for i in 0..out.len() {
+                    if out[i].id == server.id {
+                        out[i] = server.clone()
+                        replaced = true
+                    }
+                }
+                if !replaced { out.push(server.clone()) }
+            }
+        }
+    }
+    out
+}
+
+fn append_missing_mcp_servers(mut out: Vec<McpServerConfig>, servers: Vec<McpServerConfig>) {
+    for server in servers {
+        if !mcp_server_exists(out, server.id) {
+            out.push(server.clone())
+        }
+    }
+}
+
 /// Returns a copy of the user config with trusted plugin MCP servers appended.
 /// Explicitly configured servers keep priority even when disabled, so a plugin
 /// cannot silently re-enable a server id the user turned off.
 pub fn config_with_plugin_mcp_servers(move config: AstraConfig, workspace: str, config_root: str) -> AstraConfig needs { std.sys.Fs } {
-    for server in plugin_mcp_servers(workspace, config_root) {
-        if !mcp_server_exists(config.mcp_servers, server.id) {
-            config.mcp_servers.push(server.clone())
-        }
-    }
+    let merged: Vec<McpServerConfig> = []
+    append_missing_mcp_servers(mut merged, project_mcp_servers(workspace, config_root))
+    append_missing_mcp_servers(mut merged, config.mcp_servers)
+    append_missing_mcp_servers(mut merged, plugin_mcp_servers(workspace, config_root))
+    config.mcp_servers = move merged
     config
 }
 
@@ -362,6 +395,30 @@ pub fn plugins_json(workspace: str, config_root: str) -> str needs { std.sys.Fs 
 }
 
 
+
+
+test "trusted project mcp json overrides user and plugin servers" {
+    provide { std.sys.MemFs } {
+        let root = "/testfs/homeastra"
+        let workspace = "/testfs/repo/sub"
+        std.sys.Fs.make_dir_all(workspace)?
+        std.sys.write_text("/testfs/repo/.mcp.json", "{\"mcpServers\":{\"shared\":{\"type\":\"http\",\"url\":\"http://project/root\"},\"root-only\":{\"type\":\"http\",\"url\":\"http://project/root-only\"}}}")?
+        std.sys.write_text("/testfs/repo/sub/.mcp.json", "{\"mcpServers\":{\"shared\":{\"type\":\"http\",\"url\":\"http://project/deep\"}}}")?
+        assert project_mcp_servers(workspace, root).len() == 0u64
+        trust_folder(workspace, root)?
+        let project = project_mcp_servers(workspace, root)
+        assert project.len() == 2u64
+        assert project[0].id == "shared"
+        assert project[0].url == "http://project/deep"
+        assert project[1].id == "root-only"
+        let config = AstraConfig { mcp_servers: [McpServerConfig { id: "shared", kind: "http", url: "http://user/shared" }, McpServerConfig { id: "user-only", kind: "http", url: "http://user/only" }] }
+        let effective = config_with_plugin_mcp_servers(move config, workspace, root)
+        assert effective.mcp_servers.len() == 3u64
+        assert effective.mcp_servers[0].url == "http://project/deep"
+        assert effective.mcp_servers[1].id == "root-only"
+        assert effective.mcp_servers[2].id == "user-only"
+    }
+}
 
 test "plugin mcp parser accepts http and stdio server maps" {
     let servers = parse_plugin_mcp_servers("{\"mcpServers\":{\"remote\":{\"type\":\"http\",\"url\":\"http://127.0.0.1/mcp\",\"tokenEnv\":\"MCP_TOKEN\"},\"local\":{\"command\":\"python3\",\"args\":[\"server.py\",\"--fast\"]}}}")

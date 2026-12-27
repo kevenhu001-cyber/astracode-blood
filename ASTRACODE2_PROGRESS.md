@@ -1,12 +1,18 @@
 # Astracode 2.0 持续开发进度
 
+
+## 2026-12-28 — Trusted project MCP config
+
+- Project `.mcp.json` files are now discovered from repository root down to the current workspace only after explicit folder trust. Deeper files override shallower duplicate server ids; effective precedence is project > explicit user config > trusted plugins.
+- Real validation used the mock stdio MCP server: untrusted list stayed empty, trusted list exposed `local`, and `tools/call` returned `stdio echo:project-mcp`.
+
 ## 2026-12-28 — Trusted plugin foundation
 
 - Implemented real plugin discovery for user plugins plus project `.astra/plugins` / `.claude/plugins`, including forward-compatible `plugin.json` metadata, fallback convention directories, path containment for manifest component paths, and hook/MCP/LSP metadata detection.
 - Added per-plugin-root trust storage with CLI `plugin list/trust/untrust`. Untrusted project plugins remain metadata-visible but their skills/commands are not activated, matching the original security model’s passive-first behavior.
 - Trusted plugin `skills/` and `commands/` now participate in the existing skill discovery/`use_skill` path; Desktop `/plugins` and TUI `/plugins` show real trust/scope/component state.
 - Real filesystem CLI integration covered untrusted→trusted→untrusted transitions. Evidence: `evidence/plugin-foundation/`; regression core 64/64, TUI 4/4, desktop 29/29.
-- Boundary: plugin agents, marketplace/install/update, inline hooks, LSP env/socket/persistent diagnostics, MCP env/OAuth/headers/variable substitution/persistent sessions, Windows plugin-hook environment injection, project-root `.mcp.json` discovery, and compatibility with the original plaintext trust-store filename remain unimplemented.
+- Boundary: plugin agents, marketplace/install/update, inline hooks, LSP env/socket/persistent diagnostics, MCP env/OAuth/headers/variable substitution/persistent sessions, Windows plugin-hook environment injection, project `.mcp.json` env/OAuth/headers/variable substitution/persistent sessions, and compatibility with the original plaintext trust-store filename remain unimplemented.
 
 ## 2026-12-28 — Persistent multi-project workspaces
 
