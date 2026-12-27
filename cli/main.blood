@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -614,6 +614,82 @@ fn sessions_command(workspace: str, args: Vec<str>) -> u8 needs { std.sys.Env, s
 
 
 
+
+fn plugin_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let root = core.config_home()
+    let workspace = canonical_workspace(".")
+    let action = if args.len() > 1u64 { args[1] } else { "list" }
+    if action == "list" {
+        let plugins = core.discover_plugins(workspace, root)
+        if plugins.len() == 0u64 {
+            out_ignore("No plugins discovered.
+")
+            return 0u8
+        }
+        for plugin in plugins {
+            let trust = if plugin.trusted { "trusted" } else { "untrusted" }
+            let components: Vec<str> = []
+            if plugin.skill_dirs.len() > 0u64 { components.push("skills") }
+            if plugin.command_dirs.len() > 0u64 { components.push("commands") }
+            if !plugin.hooks_path.is_empty() { components.push("hooks") }
+            if !plugin.mcp_path.is_empty() { components.push("mcp") }
+            if !plugin.lsp_path.is_empty() { components.push("lsp") }
+            let component_text = ""
+            for i in 0..components.len() {
+                if i > 0u64 { component_text.push(",") }
+                component_text.push(components[i])
+            }
+            if component_text.is_empty() { component_text = "metadata" }
+            let version = if plugin.version.is_empty() { "" } else { " ${plugin.version}" }
+            out_ignore("${plugin.name}$version  [$trust, ${plugin.scope}, $component_text]
+  ${plugin.path}
+")
+        }
+        return 0u8
+    }
+    if action == "trust" || action == "untrust" {
+        if args.len() <= 2u64 {
+            std.sys.Stdio.eprintln("astracode: usage: astracode plugin $action PLUGIN_NAME_OR_PATH")
+            return 2u8
+        }
+        let target = args[2]
+        let plugins = core.discover_plugins(workspace, root)
+        let found = ""
+        for plugin in plugins {
+            if plugin.name == target || plugin.path == target || plugin.path == canonical_workspace(target) {
+                found = plugin.path.clone()
+            }
+        }
+        if found.is_empty() {
+            std.sys.Stdio.eprintln("astracode: plugin not discovered from this workspace: $target")
+            return 2u8
+        }
+        if action == "trust" {
+            core.trust_plugin(found.clone(), root) catch {
+                err => {
+                    std.sys.Stdio.eprintln("astracode: could not trust plugin: ${err.message}")
+                    return 1u8
+                },
+            }
+            out_ignore("trusted plugin: $found
+")
+        } else {
+            let removed = core.untrust_plugin(found.clone(), root) catch {
+                err => {
+                    std.sys.Stdio.eprintln("astracode: could not untrust plugin: ${err.message}")
+                    return 1u8
+                },
+            }
+            if removed { out_ignore("untrusted plugin: $found
+") } else { out_ignore("plugin was not trusted: $found
+") }
+        }
+        return 0u8
+    }
+    std.sys.Stdio.eprintln("astracode: usage: plugin list | plugin trust PLUGIN | plugin untrust PLUGIN")
+    2u8
+}
+
 fn memory_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let root = core.config_home()
     if args.len() == 1u64 || args[1] == "list" {
@@ -1068,6 +1144,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     if command == "providers" { return providers_command(args) }
     if command == "mcp" { return mcp_command(args) }
     if command == "memory" { return memory_command(args) }
+    if command == "plugin" || command == "plugins" { return plugin_command(args) }
     if command == "trust" { return trust_command(args, false) }
     if command == "untrust" { return trust_command(args, true) }
     if command == "tasks" { return tasks_command(args) }

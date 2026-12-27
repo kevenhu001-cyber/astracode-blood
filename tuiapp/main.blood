@@ -388,6 +388,20 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
         }
         return true
     }
+    if prompt == "/plugins" {
+        let plugins = core.discover_plugins(s.workspace, root)
+        if plugins.len() == 0u64 {
+            s.messages.push("plugins: none discovered".clone())
+        } else {
+            s.messages.push("plugins:".clone())
+            let shown = if plugins.len() < 10u64 { plugins.len() } else { 10u64 }
+            for i in 0..shown {
+                let trust = if plugins[i].trusted { "trusted" } else { "untrusted" }
+                s.messages.push("${plugins[i].name} [$trust, ${plugins[i].scope}] ${plugins[i].description}".clone())
+            }
+        }
+        return true
+    }
     if prompt == "/mcps" {
         let config = core.load_config_at(root) catch { _ => core.default_config() }
         if config.mcp_servers.len() == 0u64 {
@@ -1053,6 +1067,18 @@ test "tui slash invocation loads real skill instructions" {
         let state = TuiState { workspace: "/repo" }
         assert handle_slash_command(mut state, "/skills")
         assert state.messages[state.messages.len() - 1u64].contains("/review")
+        std.sys.Fs.make_dir_all("/repo/.astra/plugins/tools/skills/plugin-review")?
+        std.sys.write_text("/repo/.astra/plugins/tools/plugin.json", "{\"name\":\"tools\",\"description\":\"plugin tools\"}")?
+        std.sys.write_text("/repo/.astra/plugins/tools/skills/plugin-review/SKILL.md", "---\nname: plugin-review\ndescription: plugin review\n---\nPlugin review body.")?
+        assert handle_slash_command(mut state, "/plugins")
+        assert state.messages[state.messages.len() - 1u64].contains("tools [untrusted, project]")
+        core.trust_plugin("/repo/.astra/plugins/tools", "/homeastra")?
+        assert handle_slash_command(mut state, "/skills")
+        let saw_plugin_skill = false
+        for message in state.messages {
+            if message.contains("/plugin-review") { saw_plugin_skill = true }
+        }
+        assert saw_plugin_skill
     }
 }
 

@@ -1,0 +1,276 @@
+namespace core
+
+pub struct PluginDef {
+    pub name: str = "",
+    pub version: str = "",
+    pub description: str = "",
+    pub path: str = "",
+    pub scope: str = "",
+    pub trusted: bool = false,
+    pub has_manifest: bool = false,
+    pub skill_dirs: Vec<str> = [],
+    pub command_dirs: Vec<str> = [],
+    pub hooks_path: str = "",
+    pub mcp_path: str = "",
+    pub lsp_path: str = "",
+}
+
+fn valid_plugin_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64u64 { return false }
+    if name.starts_with("-") || name.ends_with("-") { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+fn plugin_manifest_locations(root: str) -> Vec<str> {
+    [
+        std.path.join(root, "plugin.json"),
+        std.path.join(root, ".astra-plugin/plugin.json"),
+        std.path.join(root, ".claude-plugin/plugin.json"),
+    ]
+}
+
+fn plugin_relative_path(root: str, relative: str) -> Option<str> {
+    if relative.is_empty() { return .None }
+    let flavor = std.path.host_flavor()
+    if std.path.is_abs_in(flavor, relative) { return .None }
+    let candidate = std.path.normalize_in(flavor, std.path.join_in(flavor, root, relative))
+    if candidate == root || std.path.is_under_in(flavor, candidate, root) {
+        .Some(candidate)
+    } else {
+        .None
+    }
+}
+
+fn plugin_manifest_dir_paths(value: view std.json.Value, key: str, root: str, default_dir: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if value.get_view(key) is .None {
+        out.push(std.path.join(root, default_dir))
+        return out
+    }
+    let .Some(field) = value.get_view(key) else {
+        out.push(std.path.join(root, default_dir))
+        return out
+    }
+    if field.as_str() is .Some(path) {
+        if plugin_relative_path(root, path) is .Some(resolved) { out.push(resolved) }
+    } else if field is std.json.Value.List { .. } {
+        for i in 0..field.len() {
+            if field.at_view(i) is .Some(item) {
+                if item.as_str() is .Some(path) {
+                    if plugin_relative_path(root, path) is .Some(resolved) { out.push(resolved) }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn plugin_manifest_file_path(value: view std.json.Value, key: str, root: str, default_file: str) -> str needs { std.sys.Fs } {
+    let candidate = if value.get_view(key) is .Some(field) {
+        if field.as_str() is .Some(path) {
+            plugin_relative_path(root, path) ?? ""
+        } else {
+            "".clone()
+        }
+    } else {
+        std.path.join(root, default_file)
+    }
+    if candidate.is_empty() { return "" }
+    if std.sys.Fs.exists(candidate) catch { _ => false } { candidate } else { "" }
+}
+
+
+fn plugin_existing_dirs(dirs: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for dir in dirs {
+        let st_result: std.Result<std.sys.Stat, std.sys.IoError> = try { .Ok(std.sys.Fs.stat(dir)?) } catch { err => .Err(err) }
+        if st_result is .Ok(st) && st.kind is std.sys.FileKind.Dir {
+            out.push(dir.clone())
+        }
+    }
+    out
+}
+
+fn plugin_trust_store_path(config_root: str) -> str {
+    std.path.join(config_root, "trusted-plugins.json")
+}
+
+pub fn load_trusted_plugins(config_root: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(plugin_trust_store_path(config_root)) catch { _ => return [] }
+    let value = std.json.Value.parse(text) catch { _ => return [] }
+    let out: Vec<str> = []
+    if value is std.json.Value.List { .. } {
+        for i in 0..value.len() {
+            if value.at_view(i) is .Some(item) {
+                if item.as_str() is .Some(path) && !path.is_empty() { out.push(path.clone()) }
+            }
+        }
+    }
+    out
+}
+
+fn save_trusted_plugins(config_root: str, plugins: Vec<str>) needs { std.sys.Fs } fails { StoreError } {
+    std.sys.Fs.make_dir_all(config_root) catch { e => fail StoreError.io(config_root, e) }
+    let items = std.buf.new<std.json.Value>()
+    for path in plugins {
+        std.buf.push(mut items, jstr(path))
+    }
+    std.sys.write_text(plugin_trust_store_path(config_root), jencode(jlist(move items))) catch {
+        e => fail StoreError.io(plugin_trust_store_path(config_root), e),
+    }
+}
+
+pub fn is_plugin_trusted(path: str, config_root: str) -> bool needs { std.sys.Fs } {
+    let resolved = std.path.resolve(path) catch { _ => path.clone() }
+    for trusted in load_trusted_plugins(config_root) {
+        if trusted == resolved { return true }
+    }
+    false
+}
+
+pub fn trust_plugin(path: str, config_root: str) needs { std.sys.Fs } fails { StoreError } {
+    let resolved = std.path.resolve(path) catch { _ => path.clone() }
+    let plugins = load_trusted_plugins(config_root)
+    for existing in plugins {
+        if existing == resolved { return }
+    }
+    plugins.push(resolved)
+    save_trusted_plugins(config_root, plugins)?
+}
+
+pub fn untrust_plugin(path: str, config_root: str) -> bool needs { std.sys.Fs } fails { StoreError } {
+    let resolved = std.path.resolve(path) catch { _ => path.clone() }
+    let kept: Vec<str> = []
+    let removed = false
+    for trusted in load_trusted_plugins(config_root) {
+        if trusted == resolved { removed = true } else { kept.push(trusted.clone()) }
+    }
+    if removed { save_trusted_plugins(config_root, kept)? }
+    removed
+}
+
+fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) -> PluginDef needs { std.sys.Fs } {
+    let name = fallback_name.clone()
+    let version = ""
+    let description = ""
+    let has_manifest = false
+    let skill_dirs: Vec<str> = []
+    let command_dirs: Vec<str> = []
+    let hooks_path = ""
+    let mcp_path = ""
+    let lsp_path = ""
+    for manifest_path in plugin_manifest_locations(path) {
+        if read_text_optional(manifest_path) is .Some(text) {
+            let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => continue }
+            let manifest_name = value_str_at(parsed, "name") ?? fallback_name.clone()
+            if valid_plugin_name(manifest_name) { name = manifest_name }
+            version = value_str_at(parsed, "version") ?? ""
+            description = value_str_at(parsed, "description") ?? ""
+            has_manifest = true
+            skill_dirs = plugin_manifest_dir_paths(parsed, "skills", path, "skills")
+            command_dirs = plugin_manifest_dir_paths(parsed, "commands", path, "commands")
+            hooks_path = plugin_manifest_file_path(parsed, "hooks", path, "hooks/hooks.json")
+            mcp_path = plugin_manifest_file_path(parsed, "mcpServers", path, ".mcp.json")
+            lsp_path = plugin_manifest_file_path(parsed, "lspServers", path, ".lsp.json")
+            break
+        }
+    }
+    if skill_dirs.len() == 0u64 { skill_dirs.push(std.path.join(path, "skills")) }
+    if command_dirs.len() == 0u64 { command_dirs.push(std.path.join(path, "commands")) }
+    skill_dirs = plugin_existing_dirs(skill_dirs)
+    command_dirs = plugin_existing_dirs(command_dirs)
+    let trusted = scope == "user" || scope == "cli" || is_plugin_trusted(path, config_root)
+    PluginDef { name, version, description, path: path.clone(), scope: scope.clone(), trusted, has_manifest, skill_dirs, command_dirs, hooks_path, mcp_path, lsp_path }
+}
+
+fn scan_plugins_root(mut out: Vec<PluginDef>, root: str, scope: str, config_root: str) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(root) catch { _ => return }
+    for entry in entries {
+        if entry.kind != std.sys.FileKind.Dir { continue }
+        let path = std.path.join(root, entry.name)
+        let duplicate = false
+        for existing in out {
+            if existing.path == path { duplicate = true }
+        }
+        if !duplicate {
+            out.push(load_plugin_dir(path, entry.name, scope, config_root))
+        }
+    }
+}
+
+/// Discovers user and project plugins. Project plugins are metadata-visible
+/// before trust, but only trusted plugin skills/commands are activated; hook,
+/// MCP and LSP paths are exposed as metadata for later execution integration.
+pub fn discover_plugins(workspace: str, config_root: str) -> Vec<PluginDef> needs { std.sys.Fs } {
+    let out: Vec<PluginDef> = []
+    scan_plugins_root(mut out, std.path.join(config_root, "plugins"), "user", config_root)
+    let chain = workspace_chain(workspace)
+    let i = chain.len()
+    while i > 0u64 {
+        i -= 1u64
+        scan_plugins_root(mut out, std.path.join(chain[i], ".astra/plugins"), "project", config_root)
+        scan_plugins_root(mut out, std.path.join(chain[i], ".claude/plugins"), "project-claude", config_root)
+    }
+    out
+}
+
+pub fn plugins_json(workspace: str, config_root: str) -> str needs { std.sys.Fs } {
+    let items = std.buf.new<std.json.Value>()
+    for plugin in discover_plugins(workspace, config_root) {
+        let o = jobject()
+        jput_str(mut o, "name", plugin.name)
+        jput_str(mut o, "version", plugin.version)
+        jput_str(mut o, "description", plugin.description)
+        jput_str(mut o, "path", plugin.path)
+        jput_str(mut o, "scope", plugin.scope)
+        jput_bool(mut o, "trusted", plugin.trusted)
+        jput_bool(mut o, "has_manifest", plugin.has_manifest)
+        jput_u64(mut o, "skill_dirs", plugin.skill_dirs.len())
+        jput_u64(mut o, "command_dirs", plugin.command_dirs.len())
+        jput_bool(mut o, "has_hooks", !plugin.hooks_path.is_empty())
+        jput_bool(mut o, "has_mcp", !plugin.mcp_path.is_empty())
+        jput_bool(mut o, "has_lsp", !plugin.lsp_path.is_empty())
+        std.buf.push(mut items, jdone(move o))
+    }
+    jencode(jlist(move items))
+}
+
+test "plugin manifest discovers trusted user skills metadata" {
+    provide { std.sys.MemFs } {
+        let root = "/homeastra"
+        std.sys.Fs.make_dir_all("$root/plugins/review/skills/reviewer")?
+        std.sys.write_text("$root/plugins/review/plugin.json", "{\"name\":\"review\",\"version\":\"1.0\",\"description\":\"review plugin\",\"skills\":[\"skills\"]}")?
+        std.sys.write_text("$root/plugins/review/skills/reviewer/SKILL.md", "---\nname: reviewer\ndescription: review carefully\n---\nReview body")?
+        let plugins = discover_plugins("/repo", root)
+        assert plugins.len() == 1u64
+        assert plugins[0].name == "review"
+        assert plugins[0].trusted
+        assert plugins[0].skill_dirs == ["$root/plugins/review/skills"]
+        let json = plugins_json("/repo", root)
+        assert json.contains("\"name\":\"review\"")
+        assert json.contains("\"trusted\":true")
+    }
+}
+
+test "project plugin paths are contained and trust can be granted" {
+    provide { std.sys.MemFs } {
+        let root = "/homeastra"
+        let plugin = "/repo/.astra/plugins/tools"
+        std.sys.Fs.make_dir_all("$plugin/skills")?
+        std.sys.write_text("$plugin/plugin.json", "{\"name\":\"tools\",\"skills\":[\"../outside\",\"skills\"]}")?
+        let plugins = discover_plugins("/repo", root)
+        assert plugins.len() == 1u64
+        assert !plugins[0].trusted
+        assert plugins[0].skill_dirs == ["$plugin/skills"]
+        assert !is_plugin_trusted(plugin, root)
+        trust_plugin(plugin, root)?
+        assert is_plugin_trusted(plugin, root)
+        assert untrust_plugin(plugin, root)?
+        assert !is_plugin_trusted(plugin, root)
+    }
+}

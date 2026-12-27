@@ -144,6 +144,15 @@ pub fn discover_skills(workspace: str, config_root: str) -> Vec<SkillDef> needs 
     }
     scan_skills_root(mut out, std.path.join(config_root, "skills"), "user")
     scan_skills_root(mut out, std.path.join(config_root, "commands"), "user")
+    for plugin in discover_plugins(workspace, config_root) {
+        if !plugin.trusted { continue }
+        for dir in plugin.skill_dirs {
+            scan_skills_root(mut out, dir, "plugin:${plugin.name}")
+        }
+        for dir in plugin.command_dirs {
+            scan_skills_root(mut out, dir, "plugin:${plugin.name}")
+        }
+    }
     out
 }
 
@@ -195,6 +204,24 @@ test "skills are discovered with project precedence and loaded by name" {
         assert skills.len() == 1u64
         assert skills[0].description == "project commit skill"
         assert load_skill(ws, home, "commit")?.contains("Use project commit steps.")
+    }
+}
+
+
+test "trusted plugin skills are discoverable and loadable" {
+    provide { std.sys.MemFs } {
+        let root = "/homeastra"
+        std.sys.Fs.make_dir_all("$root/plugins/review/skills/reviewer")?
+        std.sys.write_text("$root/plugins/review/plugin.json", "{\"name\":\"review\",\"skills\":[\"skills\"]}")?
+        std.sys.write_text("$root/plugins/review/skills/reviewer/SKILL.md", "---
+name: reviewer
+description: plugin reviewer
+---
+Use plugin review steps.")?
+        let skills = discover_skills("/repo", root)
+        assert skills.len() == 1u64
+        assert skills[0].scope == "plugin:review"
+        assert load_skill("/repo", root, "reviewer")?.contains("Use plugin review steps.")
     }
 }
 

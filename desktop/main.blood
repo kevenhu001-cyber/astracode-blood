@@ -2997,6 +2997,7 @@ fn slash_command_specs() -> Vec<SlashCommandSpec> {
     specs.push(SlashCommandSpec { command: "/tasks", description: "List background tasks" })
     specs.push(SlashCommandSpec { command: "/skills", description: "List discovered skills" })
     specs.push(SlashCommandSpec { command: "/mcps", description: "List configured MCP servers" })
+    specs.push(SlashCommandSpec { command: "/plugins", description: "List discovered plugins" })
     specs.push(SlashCommandSpec { command: "/hooks", description: "List discovered hooks" })
     specs.push(SlashCommandSpec { command: "/session-info", description: "Show current session details" })
     specs.push(SlashCommandSpec { command: "/history", description: "Show recent message history" })
@@ -3260,6 +3261,32 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
         }
         return true
     }
+    if command == "/plugins" {
+        let plugins = core.discover_plugins(s.workspace, root)
+        if plugins.len() == 0u64 {
+            s.messages.push("plugins: none discovered")
+        } else {
+            s.messages.push("plugins:")
+            let shown = if plugins.len() < 8u64 { plugins.len() } else { 8u64 }
+            for i in 0..shown {
+                let trust = if plugins[i].trusted { "trusted" } else { "untrusted" }
+                let components: Vec<str> = []
+                if plugins[i].skill_dirs.len() > 0u64 { components.push("skills") }
+                if plugins[i].command_dirs.len() > 0u64 { components.push("commands") }
+                if !plugins[i].hooks_path.is_empty() { components.push("hooks") }
+                if !plugins[i].mcp_path.is_empty() { components.push("mcp") }
+                if !plugins[i].lsp_path.is_empty() { components.push("lsp") }
+                let component_text = ""
+                for ci in 0..components.len() {
+                    if ci > 0u64 { component_text.push(",") }
+                    component_text.push(components[ci])
+                }
+                if component_text.is_empty() { component_text = "metadata" }
+                s.messages.push("${plugins[i].name} [$trust, ${plugins[i].scope}, $component_text]".clone())
+            }
+        }
+        return true
+    }
     if command == "/mcps" {
         let config = core.load_config_at(root) catch { core.StoreError { .. } => core.default_config() }
         if config.mcp_servers.len() == 0u64 {
@@ -3481,7 +3508,7 @@ fn desktop_command_parts(text: str) -> (str, str) {
 }
 
 fn is_desktop_command(command: str) -> bool {
-    command == "/help" || command == "/effort" || command == "/new" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/copy" || command == "/theme" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
+    command == "/help" || command == "/effort" || command == "/new" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/plugins" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/copy" || command == "/theme" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
 }
 
 fn desktop_help_text() -> str {
@@ -7153,6 +7180,18 @@ test "terminal tab labels truncate like ZCode tabs" {
     assert ui.tokens.fit("desktop-copytheme-repo 7", 18u64, ui.tokens.Cut.Middle) == "desktop-c…e-repo 7"
 }
 
+
+test "desktop plugins command shows real trust state" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/repo/.astra/plugins/tools/skills/reviewer")?
+        std.sys.write_text("/repo/.astra/plugins/tools/plugin.json", "{\"name\":\"tools\",\"description\":\"plugin tools\"}")?
+        std.sys.write_text("/repo/.astra/plugins/tools/skills/reviewer/SKILL.md", "---\nname: reviewer\ndescription: review plugin\n---\nReview body")?
+        let state = DesktopState { config_root: "/homeastra", workspace: "/repo" }
+        assert desktop_lookup_command(mut state, "/plugins", "")
+        assert state.messages[state.messages.len() - 1u64].contains("tools [untrusted, project, skills]")
+    }
+}
+
 test "desktop copy command copies nth response and writes backup" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
         let state = DesktopState {
@@ -7195,7 +7234,7 @@ test "desktop theme command persists selected theme" {
 }
 
 test "desktop slash autocomplete filters command prefixes" {
-    assert slash_menu_matches("/", false).len() == 28u64
+    assert slash_menu_matches("/", false).len() == 29u64
     assert slash_menu_matches("/mod", false).len() == 1u64
     assert slash_menu_matches("/mod", false)[0u64].command == "/model"
     assert slash_menu_matches("/rename title", false).len() == 0u64
