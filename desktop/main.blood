@@ -2006,7 +2006,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 nav_item(mut v, "new-chat-nav", ICON_COMPOSE, "New task", false, s, .NewSession)
                 nav_item(mut v, "open-workspace-nav", ICON_FOLDER, "Open workspace", s.adding_workspace, s, .ToggleAddWorkspace)
                 if s.search_open {
-                    v.row("session-search-row", ui.Box { h: .Fixed(32.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 8.0 }) }) { mut v =>
+                    v.row("session-search-row", ui.Box { h: .Fixed(32.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
                         app_icon(mut v, "session-search-icon", s, ICON_SEARCH, 14.0)
                         let search_st = v.style(ui.Style {
                             pad: ui.Insets.xy(2.0, 3.0)
@@ -2042,6 +2042,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             if s.sessions.len() == 0u64 {
                                 v.text("empty-chats", "No chats yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(27.0, 8.0) }))
                             } else {
+                                let any_session_matches = false
                                 for i in 0..s.sessions.len() {
                                     let session_title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
                                     let current = s.session_cache.len() > i && s.session_cache[i].id == s.session_id
@@ -2050,6 +2051,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                     let query_pos = haystack.find(query) ?? haystack.len + 1u64
                                     let matches = query.is_empty() || query_pos <= haystack.len
                                     if matches {
+                                    any_session_matches = true
                                     v.row("session-indent$i", ui.Box { w: .Fill }) { mut v =>
                                         v.spacer("session-indent-space$i", .Fixed(28.0), .Fixed(1.0))
                                         v.col("session-row-wrap$i", ui.Box { w: .Fill }) { mut v =>
@@ -2057,6 +2059,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                         }
                                     }
                                     }
+                                }
+                                if !any_session_matches && !s.session_search.value.trim().is_empty() {
+                                    v.text("no-matching-chats", "No matching chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(27.0, 8.0) }))
                                 }
                             }
                         }

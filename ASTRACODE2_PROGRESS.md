@@ -443,3 +443,8 @@
 - Desktop sessions can now be exported as real Markdown transcripts, forked into the persistent session store, and deleted after an inline confirmation; destructive feedback stays out of the transcript.
 - Workspace session lists now sort by file modification time (newest first) instead of filesystem enumeration order; covered by a MemFs regression test.
 - Linux GUI validation created a real export file, created and displayed a fork, then deleted it from disk; evidence is in `evidence/ui/session-menu/`.
+
+## 2026-12-27 — Sidebar search detail pass
+
+- The session search field now uses the ZCode input surface with a visible subtle border instead of a borderless floating strip.
+- Empty search results render a real `No matching chats` state instead of silently collapsing the task list; validated in the Linux GUI with an unmatched query (`evidence/ui/search/no-matching-chats.png`).
