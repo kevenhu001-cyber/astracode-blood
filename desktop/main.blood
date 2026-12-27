@@ -1140,6 +1140,11 @@ fn composer_zone(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     }
 }
 
+fn settings_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool) -> ui.StyleId {
+    let t = chrome_theme(theme)
+    v.style(ui.Style { color: .Some(if empty { t.muted } else { t.text }), font: ui.Font.sized(12.0, FONT_REGULAR), bg: .Some(hero_surface_tertiary(theme)), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(9.0, 6.0) })
+}
+
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
@@ -1178,19 +1183,18 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     v.col("settings-model-card", ui.Box { style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 16.0, squircle: true, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 7.0 }) { mut v =>
                         v.text("settings-model", if s.adding_model { "Add model" } else { s.models[s.selected_model] }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
                         v.text("settings-model-note", if s.adding_model { "Create a provider and model route" } else if s.context_window > 0u64 { "Context window: ${s.context_window} tokens" } else { "Context window: provider default" }, small_st)
-                        let input_st = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_REGULAR), bg: .Some(hero_surface_tertiary(s.theme)), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(9.0, 6.0) })
                         v.text("settings-backend-label", "Backend model", small_st)
-                        v.text_field("settings-backend-model", "Backend model", s.settings_model, .{ style: input_st }, |move c| settings_model_changed(move c))
+                        v.text_field("settings-backend-model", "Backend model", s.settings_model, .{ style: settings_input_style(mut v, s.theme, s.settings_model.value.is_empty()) }, |move c| settings_model_changed(move c))
                         if s.adding_model {
                             v.text("settings-display-name-label", "Display name", small_st)
-                            v.text_field("settings-display-name", "GPT-5", s.settings_display_name, .{ style: input_st }, |move c| settings_display_name_changed(move c))
+                            v.text_field("settings-display-name", "GPT-5", s.settings_display_name, .{ style: settings_input_style(mut v, s.theme, s.settings_display_name.value.is_empty()) }, |move c| settings_display_name_changed(move c))
                             v.text("settings-provider-kind-label", "Provider kind", small_st)
-                            v.text_field("settings-provider-kind", "openai, anthropic, gemini, or openai-compatible", s.settings_provider_kind, .{ style: input_st }, |move c| settings_provider_kind_changed(move c))
+                            v.text_field("settings-provider-kind", "openai, anthropic, gemini, or openai-compatible", s.settings_provider_kind, .{ style: settings_input_style(mut v, s.theme, s.settings_provider_kind.value.is_empty()) }, |move c| settings_provider_kind_changed(move c))
                         }
                         v.text("settings-base-url-label", "API base URL", small_st)
-                        v.text_field("settings-base-url", "https://api.openai.com/v1", s.settings_base_url, .{ style: input_st }, |move c| settings_base_url_changed(move c))
+                        v.text_field("settings-base-url", "https://api.openai.com/v1", s.settings_base_url, .{ style: settings_input_style(mut v, s.theme, s.settings_base_url.value.is_empty()) }, |move c| settings_base_url_changed(move c))
                         v.text("settings-api-key-label", if s.adding_model { "API key (optional for local providers)" } else { "API key (blank keeps the current key)" }, small_st)
-                        v.text_field("settings-api-key", "Paste a provider API key", s.settings_api_key, .{ style: input_st }, |move c| settings_api_key_changed(move c))
+                        v.text_field("settings-api-key", "Paste a provider API key", s.settings_api_key, .{ style: settings_input_style(mut v, s.theme, s.settings_api_key.value.is_empty()) }, |move c| settings_api_key_changed(move c))
                         v.row("settings-model-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                             solid_button(mut v, "save-provider-settings", "Save", 74.0, s.theme, .SaveProviderSettings)
                             toolbar_button(mut v, "add-model", if s.adding_model { "Cancel add" } else { "Add model" }, s.adding_model, s.theme, .ToggleAddModel)

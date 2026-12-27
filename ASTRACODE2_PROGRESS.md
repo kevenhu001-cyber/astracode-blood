@@ -291,3 +291,8 @@
 
 - Replaced the Linux-only `/proc/self/exe` desktop asset lookup with a narrow native adapter shared by the packaged app: procfs on Linux, `_NSGetExecutablePath` + `realpath` on macOS, and `GetModuleFileNameW` + UTF-8 conversion on Windows. This keeps fonts and Apps SDK icons resolvable when end users launch installed app bundles rather than running from the source tree.
 - Linux validation: `blood check desktop` and the release desktop build pass, and a real window launched outside the repository still renders the bundled Apps SDK icons/Inter typography correctly. Windows/macOS compilation is delegated to cross-platform CI for this commit; runtime behavior there remains honestly unverified until a platform runner smoke test exercises the desktop binary.
+
+## 2026-12-27 — Resilient default-model recovery and truthful settings placeholders
+
+- Fixed a real migration defect exposed by the visual fixture: if `default_model` is empty or points at a deleted/disabled route, provider selection now falls back to the first enabled configured model before considering the OpenAI environment fallback. Added core unit tests for missing-default recovery and valid-default precedence; core is 49/49.
+- Settings placeholders now render in the muted foreground while real values render in the primary foreground, within the limits of the upstream single-color text-field API. Verified in a real Linux window that a previously broken empty-default config now opens with `mock-model` populated and the correct provider base URL. Evidence: `evidence/ui/appsdk-settings-fallback-fixed.png`.

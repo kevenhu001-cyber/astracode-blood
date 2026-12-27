@@ -83,18 +83,33 @@ test "permission policy modes" {
     assert PermissionPolicy { mode: "always-approve", deny: ["shell"] }.decision(shell_call) is PermissionDecision.Deny { .. }
 }
 
-pub fn configured_or_env_model(config: AstraConfig) -> (ProviderConfig, ModelConfig) needs { std.sys.Env } fails { ProviderError } {
+fn select_enabled_configured_model(config: AstraConfig) -> Option<(ProviderConfig, ModelConfig)> {
     if !config.default_model.is_empty() {
         for m in config.models {
             if m.id == config.default_model && m.enabled {
                 for p in config.providers {
                     if p.id == m.provider_id && p.enabled {
-                        return (p.clone(), m.clone())
+                        return .Some((p.clone(), m.clone()))
                     }
                 }
             }
         }
-        fail provider_error("default model is not enabled or its provider is missing: ${config.default_model}")
+    }
+    for m in config.models {
+        if m.enabled {
+            for p in config.providers {
+                if p.id == m.provider_id && p.enabled {
+                    return .Some((p.clone(), m.clone()))
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub fn configured_or_env_model(config: AstraConfig) -> (ProviderConfig, ModelConfig) needs { std.sys.Env } fails { ProviderError } {
+    if select_enabled_configured_model(config) is .Some(pair) {
+        return pair
     }
     if std.sys.Env.var("OPENAI_API_KEY") is .Some(_) {
         let p = ProviderConfig { id: "openai", kind: "openai", base_url: default_base_url("openai"), api_key_env: "OPENAI_API_KEY" }
@@ -187,4 +202,35 @@ test "channel permissions roundtrip" {
     assert decision == PermissionDecision.Deny { reason: "read-only mode".clone() }
     std.sync.Channel.close(requests)
     let _ = std.sync.Channel.into_vec(move requests)
+}
+
+
+test "configured model selection falls back when default route is missing" {
+    let config = AstraConfig {
+        providers: [
+            ProviderConfig { id: "one", kind: "openai", base_url: "http://one" },
+            ProviderConfig { id: "two", kind: "anthropic", base_url: "http://two" },
+        ],
+        models: [
+            ModelConfig { id: "first", provider_id: "one", model: "first-backend" },
+            ModelConfig { id: "second", provider_id: "two", model: "second-backend" },
+        ],
+        default_model: "deleted",
+    }
+    let .Some((provider, model)) = select_enabled_configured_model(config) else { assert false; return }
+    assert provider.id == "one"
+    assert model.id == "first"
+}
+
+test "configured model selection prefers valid default route" {
+    let config = AstraConfig {
+        providers: [ProviderConfig { id: "one", kind: "openai", base_url: "http://one" }],
+        models: [
+            ModelConfig { id: "first", provider_id: "one", model: "first-backend" },
+            ModelConfig { id: "second", provider_id: "one", model: "second-backend" },
+        ],
+        default_model: "second",
+    }
+    let .Some((_, model)) = select_enabled_configured_model(config) else { assert false; return }
+    assert model.id == "second"
 }
