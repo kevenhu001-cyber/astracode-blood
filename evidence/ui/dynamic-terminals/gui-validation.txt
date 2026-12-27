@@ -11,4 +11,4 @@ Validated on Linux GUI against the real running desktop application:
 Implementation notes:
 - Each dynamic worker owns its request channel and registers its sink under a copyable worker key in a mutex-protected registry. This avoids moving non-copy channels/strings into Blood fork jobs and avoids borrowing elements of growable linear vectors across structured-concurrency lifetimes.
 - Closing a tab sends `stop`, releases/removes that worker sink, joins the worker task, and removes the routing entry.
-- Natural shell exit still leaves a completed worker routing entry until the user closes the tab; the process itself is gone and task completion is harmless, but proactive metadata cleanup is not implemented.
+- Natural shell exit validation: typed `exit` in a real terminal tab; the direct bash child count dropped from 1 to 0 while the application stayed alive, the exited tab lost its running dot, and a newly created tab successfully executed `echo post-exit-ok`. The worker completion path now sends a `finished` cleanup request back to the manager, which removes registry/routing metadata and joins the completed task.

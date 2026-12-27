@@ -3120,9 +3120,11 @@ fn desktop_terminal_worker(
             }
             if !found { continue }
             let worker_key = terminal_keys[found_ix]
-            if req.operation == "close" {
-                let stop = TerminalRequest { id: req.id, operation: "stop" }
-                let _ = terminal_registry_send(registry, worker_key, move stop)
+            if req.operation == "close" || req.operation == "finished" {
+                if req.operation == "close" {
+                    let stop = TerminalRequest { id: req.id, operation: "stop" }
+                    let _ = terminal_registry_send(registry, worker_key, move stop)
+                }
                 let _ = terminal_registry_remove(registry, worker_key)
                 let _ = terminal_ids.remove(found_ix) catch { std.NotFound {} => 0u64 }
                 let _ = terminal_keys.remove(found_ix) catch { std.NotFound {} => 0u64 }
@@ -3785,6 +3787,11 @@ fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, termin
         let .Ok(update) = next else { break }
         match move update {
             .TerminalOutput { id, data } => feed_terminal_output(mut s, id, move data, terminal_req_sink),
+            .TerminalDone { id, text } => {
+                apply_agent_update(mut s, Msg.TerminalDone { id, text })
+                let cleanup = TerminalRequest { id, operation: "finished" }
+                let _ = terminal_req_sink.try_send(move cleanup)
+            },
             other => apply_agent_update(mut s, move other),
         }
     }
