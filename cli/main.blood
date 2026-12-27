@@ -826,6 +826,98 @@ fn run_git_capture(workspace: str, git_args: Vec<str>) -> (i64, str, str) needs 
     (code, out.stdout, out.stderr)
 }
 
+
+fn workspace_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let root = core.config_home()
+    let action = if args.len() > 1u64 { args[1] } else { "list" }
+    if action == "current" {
+        out_ignore("${canonical_workspace(".")}
+")
+        return 0u8
+    }
+    if action == "list" {
+        let config = core.load_config_at(root) catch { _ => core.default_config() }
+        let known = core.list_known_workspaces_at(root)
+        if known.len() == 0u64 {
+            out_ignore("No workspaces remembered yet.
+")
+            return 0u8
+        }
+        for workspace in known {
+            let configured = false
+            for existing in config.workspaces {
+                if existing == workspace { configured = true }
+            }
+            let sessions = core.list_session_ids_at(root, workspace) catch { _ => [] }
+            let source = if configured { "configured" } else { "sessions-only" }
+            out_ignore("$workspace  [$source, sessions=${sessions.len()}]
+")
+        }
+        return 0u8
+    }
+    if action == "add" {
+        if args.len() <= 2u64 {
+            std.sys.Stdio.eprintln("astracode: usage: astracode workspace add DIR")
+            return 2u8
+        }
+        let workspace = canonical_workspace(args[2])
+        let st_result: std.Result<std.sys.Stat, std.sys.IoError> = try { .Ok(std.sys.Fs.stat(workspace)?) } catch { err => .Err(err) }
+        let is_dir = match st_result {
+            .Ok(st) => st.kind is std.sys.FileKind.Dir,
+            .Err(_) => false,
+        }
+        if !is_dir {
+            std.sys.Stdio.eprintln("astracode: workspace folder does not exist: $workspace")
+            return 1u8
+        }
+        let config = core.load_config_at(root) catch { _ => core.default_config() }
+        let existed = false
+        for existing in config.workspaces {
+            if existing == workspace { existed = true }
+        }
+        let updated = core.remember_workspace_in_config(move config, workspace)
+        core.save_config_at(root, updated) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: could not save config: ${err.message}")
+                return 1u8
+            },
+        }
+        if existed { out_ignore("workspace already remembered: $workspace
+") } else { out_ignore("workspace remembered: $workspace
+") }
+        return 0u8
+    }
+    if action == "remove" {
+        if args.len() <= 2u64 {
+            std.sys.Stdio.eprintln("astracode: usage: astracode workspace remove DIR")
+            return 2u8
+        }
+        let workspace = canonical_workspace(args[2])
+        let config = core.load_config_at(root) catch { _ => core.default_config() }
+        let existed = false
+        for existing in config.workspaces {
+            if existing == workspace { existed = true }
+        }
+        if !existed {
+            std.sys.Stdio.eprintln("astracode: workspace is not in the remembered list: $workspace")
+            return 2u8
+        }
+        let updated = core.remove_workspace_in_config(move config, workspace)
+        core.save_config_at(root, updated) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: could not save config: ${err.message}")
+                return 1u8
+            },
+        }
+        out_ignore("workspace removed: $workspace
+sessions are retained on disk
+")
+        return 0u8
+    }
+    std.sys.Stdio.eprintln("astracode: usage: workspace list | workspace add DIR | workspace remove DIR | workspace current")
+    2u8
+}
+
 fn worktree_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let cwd = arg_value(args, "--cwd")
     let workspace = canonical_workspace(if cwd.is_empty() { "." } else { cwd })
@@ -980,6 +1072,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     if command == "untrust" { return trust_command(args, true) }
     if command == "tasks" { return tasks_command(args) }
     if command == "worktree" { return worktree_command(args) }
+    if command == "workspace" { return workspace_command(args) }
     if command == "sync-models" {
         let provider = if args.len() > 1u64 && !args[1].starts_with("--") { args[1] } else { "" }
         return sync_models_command(provider)

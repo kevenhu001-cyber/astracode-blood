@@ -44,7 +44,7 @@
 - [x] partial Web fetch（http/https 正文提取与 JSON 输出已实现；HTML 清洗/robots/重定向策略待完善）
 - [ ] partial 集成终端/PTY（桌面端已接入 Blood `ui.terminal` + `pkg/pty` 的真实终端仿真：直接键盘输入、ANSI 颜色、清屏/全屏程序、shell history 方向键、动态 PTY resize 与可拖拽终端面板已 Linux GUI 实测；终端剪贴板复制/粘贴已 Linux GUI 实测；http(s) 链接 Ctrl/Cmd 点击打开、文件链接原生预览、OSC title/cwd 状态、多 tab（含溢出导航）、按 workspace 隐藏 shell 保活已 Linux GUI 实测；bell/更丰富 OSC 待实现）
 - [x] partial 文件监听（Desktop 使用 Blood `pkg/watch` 递归监听 workspace；外部删除/编辑会在无需交互的情况下实时刷新 Review；错误提示、overflow rescan 与项目切换重挂已接入，尚未覆盖 LSP/MCP 配置/记忆等所有次级 watcher 语义）
-- [x] partial 工作区/多项目管理（Desktop 可发现历史工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
+- [x] partial 工作区/多项目管理（Desktop 可发现历史/显式记住的工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；项目列表现在持久化在 config.json，CLI `workspace list/add/remove/current` 已实测；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
 - [x] partial worktree 管理（CLI `worktree list/add/remove/prune` 已通过真实 Git 仓库创建/删除分支工作树验证；Desktop 图形化 worktree 管理待实现）
 - [x] partial MCP 客户端/服务器管理（streamable HTTP 与 stdio MCP initialize/initialized/tools/list/tools/call 均已用真实本地服务联通；CLI 可 `mcp list/add/add-stdio/remove`；持久会话、自动工具命名空间/权限隔离待实现）
 - [x] partial Skills、项目指令（项目/用户规则加载并注入 system prompt；`.astra`/`.agents`/Claude/Cursor skill 发现与 `list_skills`/`use_skill` 工具已实现；plugins/hooks 待实现）
@@ -75,7 +75,7 @@
 
 来源：`xai-grok-pager/src/app/cli.rs` 与用户指南。目标是逐项映射或明确替代。
 
-- [ ] partial `agent`, `inspect`, `doctor`, `leader`, `configure`, `mcp`, `plugin`, `memory`, `models`, `sessions`, `usage`, `setup`, `share`, `wrap`, `export`, `trace`, `update`, `version`, `completions`, `worktree`, `disk-usage`, `workspace`, `dashboard`（已迁移 inspect/doctor/configure/models/sessions/usage/export/version/disk-usage(du) 的核心形态；其余待实现；`mcp` 已有 list/add/add-stdio/remove；`memory` 已有 list/add/search/remove 与 agent 工具；`--plan` 已实现为强制只读+计划系统提示）
+- [ ] partial `agent`, `inspect`, `doctor`, `leader`, `configure`, `mcp`, `plugin`, `memory`, `models`, `sessions`, `usage`, `setup`, `share`, `wrap`, `export`, `trace`, `update`, `version`, `completions`, `worktree`, `disk-usage`, `workspace`, `dashboard`（已迁移 inspect/doctor/configure/models/sessions/usage/export/version/disk-usage(du) 的核心形态；其余待实现；`mcp` 已有 list/add/add-stdio/remove；`workspace` 已有持久化 list/add/remove/current；`memory` 已有 list/add/search/remove 与 agent 工具；`--plan` 已实现为强制只读+计划系统提示）
 - [x] partial memory 系统（持久 JSONL 用户记忆、CLI list/add/search/remove、agent memory_write/search/list/delete 已验证；向量检索、自动注入、`/remember`/`/dream`/`/flush` 与内存整理工作流待实现）
 - [ ] todo slash commands：`/new` `/resume` `/dashboard` `/compact` `/session-info` `/edit-prompt` `/copy` `/export` `/quit` `/home` `/delete` `/rename` `/always-approve` `/auto` `/multiline` `/history` `/compact-mode` `/vim-mode` `/minimal` `/fullscreen` `/plan` `/view-plan` `/flush` `/dream` `/hooks` `/plugins` `/marketplace` `/skills` `/imagine` `/imagine-video` `/loop` `/goal` `/deep-research` `/workflow` `/workflows` `/theme` `/feedback` `/btw` `/release-notes` `/docs` `/tutorial` `/import-claude`（TUI 已实装 `/new` `/model` `/memory` `/remember` `/mcps` `/doctor` `/context` `/export` `/fork` `/rewind` `/compact` `/plan` `/auto` `/always-approve` `/ask` `/session-info` `/usage` `/history` `/rename` `/delete` `/quit`；Desktop 已实装其中 memory/tasks/skills/MCP/hooks/session/context/rewind/compact/effort 等检查与会话命令；`/resume` `/dashboard` `/edit-prompt` `/feedback` `/docs` 等其余命令待实现；Desktop `/copy`、`/theme` 与 `/effort` 已实装，TUI `/effort` 已实装，CLI 支持 `--effort`）
 

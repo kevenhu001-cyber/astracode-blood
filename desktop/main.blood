@@ -5868,6 +5868,11 @@ fn on(
                         existing_index
                     } else {
                         s.workspaces.push(resolved.clone())
+                        let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                        let updated = core.remember_workspace_in_config(move updated, resolved.clone())
+                        core.save_config_at(s.config_root, updated) catch { _ =>
+                            s.messages.push("Astracode error: could not remember project".clone())
+                        }
                         s.workspaces.len() - 1u64
                     }
                     s.adding_workspace = false
@@ -6631,7 +6636,11 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     }
     let workspace = std.path.resolve(".") catch { _ => "." }
     let (sessions, session_cache) = load_workspace_sessions(root, workspace)
-    let known_workspaces = core.list_workspaces_at(root)
+    let startup_config = core.remember_workspace_in_config(config.clone(), workspace.clone())
+    if startup_config.workspaces.len() != config.workspaces.len() {
+        core.save_config_at(root, startup_config) catch { _ => () }
+    }
+    let known_workspaces = core.list_known_workspaces_at(root)
     let workspaces: Vec<str> = [workspace.clone()]
     for known in known_workspaces {
         if known != workspace {

@@ -1,5 +1,12 @@
 # Astracode 2.0 持续开发进度
 
+## 2026-12-28 — Persistent multi-project workspaces
+
+- Added a real top-level `workspaces` list to the persisted config and merge helpers that union explicit projects with session-derived historical projects without duplicates.
+- Desktop startup now remembers the opened project even before its first session; adding a project in the GUI also writes it to config. Previously added projects survived only if they already had session files.
+- Implemented real CLI `workspace list/add/remove/current` management. Removal only removes the remembered project entry and explicitly retains session files on disk.
+- Validated with fresh-home CLI integration and a real desktop startup; evidence: `evidence/workspace-persistence/`. Core tests pass 60/60 and desktop tests 28/28.
+
 ## 2026-12-28 — Linux AppImage packaging and desktop detail polish
 
 - Added `packaging/linux/build-appimage.sh`: a real type-2 AppImage containing CLI, TUI, desktop, Inter fonts, Apps SDK UI icons, wgpu-native, and the non-glibc shared-library closure reported by `ldd`. Both appimagetool and the type-2 runtime are SHA256-verified before use.

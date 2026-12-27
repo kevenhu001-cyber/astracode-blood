@@ -142,6 +142,51 @@ pub fn list_workspaces_at(root: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
+
+pub fn remember_workspace_in_config(move config: AstraConfig, workspace: str) -> AstraConfig {
+    if workspace.is_empty() { return config }
+    for existing in config.workspaces {
+        if existing == workspace { return config }
+    }
+    config.workspaces.push(workspace.clone())
+    config
+}
+
+pub fn remove_workspace_in_config(move config: AstraConfig, workspace: str) -> AstraConfig {
+    let kept: Vec<str> = []
+    for existing in config.workspaces {
+        if existing != workspace {
+            kept.push(existing.clone())
+        }
+    }
+    config.workspaces = move kept
+    config
+}
+
+/// Lists explicitly remembered workspaces first, then workspaces that only have
+/// persisted sessions. Session files are never required for a project to remain
+/// in the multi-project list.
+pub fn list_known_workspaces_at(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let config = load_config_at(root) catch { _ => default_config() }
+    let out: Vec<str> = []
+    for workspace in config.workspaces {
+        if workspace.is_empty() { continue }
+        let exists = false
+        for existing in out {
+            if existing == workspace { exists = true }
+        }
+        if !exists { out.push(workspace.clone()) }
+    }
+    for workspace in list_workspaces_at(root) {
+        let exists = false
+        for existing in out {
+            if existing == workspace { exists = true }
+        }
+        if !exists { out.push(workspace.clone()) }
+    }
+    out
+}
+
 pub fn upsert_provider(move config: AstraConfig, provider: ProviderConfig) -> AstraConfig {
     for i in 0..config.providers.len() {
         if config.providers[i].id == provider.id {
@@ -199,6 +244,20 @@ pub fn remove_mcp_server(move config: AstraConfig, id: str) -> AstraConfig {
     }
     config.mcp_servers = move kept
     config
+}
+
+
+test "remembered workspaces merge with session-derived workspaces" {
+    provide { std.sys.MemFs } {
+        let root = "/homeastra"
+        let config = remember_workspace_in_config(AstraConfig {}, "/configured")
+        save_config_at(root, config)?
+        save_session_at(root, Session { id: "s1", workspace: "/session" })?
+        let known = list_known_workspaces_at(root)
+        assert known == ["/configured", "/session"]
+        let removed = remove_workspace_in_config(load_config_at(root)?, "/configured")
+        assert removed.workspaces.len() == 0u64
+    }
 }
 
 test "workspace keys are stable and hex shaped" {
