@@ -636,3 +636,13 @@
 - Fixed Providers settings density: the provider list height now follows the actual row count up to its scroll cap instead of leaving a large blank fixed-height area for a single provider.
 - Linux GUI validation confirmed real sidebar search filtering, expanded tool-step rendering, block markdown rendering, prompt/session menus, and the fixed Providers form. Evidence: `evidence/ui-codex-detail/`; desktop tests pass 23/23.
 - Boundary: inline markdown emphasis/code remains flattened because Blood's public rich-text kernel still lacks a host render adapter; block markdown structure is real and validated.
+
+## 2026-12-28 — Codex split workspace, Review pane, and full-width terminal
+
+- Restructured the desktop shell toward Codex's real three-region layout: sidebar, a constrained conversation column, and a separate right workspace/Review pane. Empty workspace state now shows a real “Nothing here yet” pane instead of leaving the conversation stretched across the entire window.
+- Moved the integrated terminal out of the conversation column so it spans the full workspace width beneath both chat and Review, matching Codex's bottom-terminal structure; terminal visibility, sizing, tabs, and PTY behavior remain shared with the prior implementation.
+- Added a real session-changes summary card inside the transcript with per-file add/delete counts and a working Review action. Clicking a changed file opens the existing native file preview with real disk contents and line numbers.
+- Reworked Review toward Codex's flat diff presentation: responsive pane width, simplified Session changes header, clickable file collapse row, line-number gutters, full-width addition/deletion highlights, and removal of noisy unified-diff file metadata lines.
+- Replaced the filled work-location pill with Codex's quieter Work locally/branch row, made empty-state vertical rhythm closer to the reference, and switched the active composer placeholder to “Ask for follow-up changes”.
+- Linux GUI validation passed in light and dark themes, including empty split layout, full-width terminal, Review, and file preview. Evidence: `evidence/ui-codex-workspace-layout/`; desktop tests pass 25/25.
+- Boundary: Review still uses the recorded unified diff rather than a live whole-worktree git diff grouped per file; hunk separators and inline-rich-markdown limitations remain documented.

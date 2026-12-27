@@ -215,6 +215,7 @@ enum Msg {
     ImportCatalogModel { index: u64 }
     CatalogDone { provider_key: str, text: str, is_error: bool }
     CatalogLoaded { provider_key: str, entries: Vec<core.CatalogModelInfo>, error: str }
+    OpenChangedFile { path: str }
     CloseFilePreview
     CloseOverlays
     NewSession
@@ -1260,7 +1261,7 @@ fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s:
     v.on_click(.SelectWorkspace { index })
 }
 
-fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id) {
+fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child("prompt")
     let st = v.style(ui.Style {
@@ -1275,7 +1276,7 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
         font: ui.Font.sized(15.0, FONT_REGULAR)
         focus_for: focus_owner
     })
-    v.text_field("prompt", "Ask Astracode anything", f, .{ style: st }, |move c| composer_changed(move c))
+    v.text_field("prompt", placeholder, f, .{ style: st }, |move c| composer_changed(move c))
     v.on_key(.Enter, ui.Mods {}, Msg.Send)
 }
 
@@ -1407,6 +1408,70 @@ fn diff_file_path(diff: str) -> str {
         }
     }
     ""
+}
+
+fn diff_file_summaries(diff: str) -> (Vec<str>, Vec<u64>, Vec<u64>) {
+    let paths: Vec<str> = []
+    let added: Vec<u64> = []
+    let removed: Vec<u64> = []
+    let in_file = false
+    for line in std.text.split(diff, "\n") {
+        if line.starts_with("--- ") {
+            in_file = false
+        } else if line.starts_with("+++ ") {
+            let path = if line.starts_with("+++ b/") { line[6u64..line.len()].clone() } else { line[4u64..line.len()].clone() }
+            if !path.starts_with("/dev/null") {
+                paths.push(path)
+                added.push(0u64)
+                removed.push(0u64)
+                in_file = true
+            }
+        } else if in_file && paths.len() > 0u64 {
+            let ix = paths.len() - 1u64
+            if line.starts_with("+") {
+                added[ix] += 1u64
+            } else if line.starts_with("-") {
+                removed[ix] += 1u64
+            }
+        }
+    }
+    (paths, added, removed)
+}
+
+fn parse_hunk_starts(line: str) -> (u64, u64) {
+    let old_start = 0u64
+    let new_start = 0u64
+    let seen_old = false
+    let seen_new = false
+    let mode = 0u8
+    let value = 0u64
+    let reading = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == 45u8 {
+            mode = 1u8
+            value = 0u64
+            reading = true
+        } else if b == 43u8 {
+            mode = 2u8
+            value = 0u64
+            reading = true
+        } else if b >= 48u8 && b <= 57u8 && mode != 0u8 {
+            value = value * 10u64 + (b - 48u8).to_u64()
+        } else if reading && (b == 44u8 || b == 32u8) {
+            if mode == 1u8 && !seen_old {
+                old_start = value
+                seen_old = true
+            } else if mode == 2u8 && !seen_new {
+                new_start = value
+                seen_new = true
+            }
+            mode = 0u8
+            reading = false
+            if seen_old && seen_new { return (old_start, new_start) }
+        }
+    }
+    (old_start, new_start)
 }
 
 fn json_object_tail(text: str) -> str {
@@ -1553,7 +1618,7 @@ fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
     })
     v.row("permission-trigger", ui.Box { h: .Fixed(28.0), align: .Center, gap: 5.0, style: st }) { mut v =>
         app_icon(mut v, "permission-trigger-icon", s, ICON_HAND, 14.0)
-        v.text("permission-trigger-label", if width < 640.0 { permission_mode_short_label(s.permission_mode) } else { permission_mode_label(s.permission_mode) }, v.style(ui.Style { color: .Some(if s.permission_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.permission_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        v.text("permission-trigger-label", if width < 560.0 { permission_mode_short_label(s.permission_mode) } else { permission_mode_label(s.permission_mode) }, v.style(ui.Style { color: .Some(if s.permission_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.permission_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
         app_icon(mut v, "permission-trigger-chevron", s, ICON_CHEVRON_DOWN, 12.0)
     }
     v.on_click(.TogglePermissionMenu)
@@ -1973,6 +2038,45 @@ fn desktop_plan_prompt() -> str {
     "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks.".clone()
 }
 
+fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
+    if s.latest_diff.is_empty() { return }
+    let t = chrome_theme(s.theme)
+    let stats = diff_stats(s.latest_diff)
+    let summaries = diff_file_summaries(s.latest_diff)
+    let paths = summaries.0
+    let added = summaries.1
+    let removed = summaries.2
+    let count = paths.len()
+    let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
+    let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+    v.col("session-changes-summary", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(10.0, 9.0), style: v.style(ui.Style { bg: .Some(composer_surface_fill(s.theme)), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)), shadow_blur: 8.0, shadow_dy: 1.0, shadow_alpha: 0.03 }) }) { mut v =>
+        v.row("session-changes-summary-head", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
+            v.text("session-changes-count", if count == 1u64 { "1 file changed" } else { "${count} files changed" }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("session-changes-adds", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(13.0, FONT_MEDIUM) }))
+            v.text("session-changes-dels", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(13.0, FONT_MEDIUM) }))
+            v.spacer("session-changes-head-fill", .Fill, .Fill)
+            secondary_button(mut v, "session-changes-review", "Review", s.review_visible, s.theme, .ToggleReview)
+        }
+        let shown = if count < 5u64 { count } else { 5u64 }
+        for i in 0..shown {
+            let path = paths[i].clone()
+            let row_id = v.scope_id().child("session-change-row-$i")
+            let row_st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id })
+            v.row("session-change-row-$i", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(6.0, 0.0), style: row_st }) { mut v =>
+                app_icon(mut v, "session-change-icon-$i", s, ICON_FILE_CODE, 15.0)
+                v.text("session-change-path-$i", ui.tokens.fit(path, 44u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_REGULAR) }))
+                v.spacer("session-change-fill-$i", .Fill, .Fill)
+                v.text("session-change-add-$i", "+${added[i]}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                v.text("session-change-del-$i", "−${removed[i]}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+            }
+            v.on_click(.OpenChangedFile { path: path.clone() })
+        }
+        if count > shown {
+            v.text("session-changes-more", "+${count - shown} more", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(6.0, 2.0) }))
+        }
+    }
+}
+
 fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let shell_st = v.style(ui.Style {
@@ -1992,7 +2096,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let shell_gap = if empty_draft { 8.0 } else { 4.0 }
     v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets.xy(16.0, shell_pad_y), gap: shell_gap }) { mut v =>
         v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center }) { mut v =>
-            composer_input(mut v, s.composer, s.theme, shell_id)
+            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything" } else { "Ask for follow-up changes" })
         }
         v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0 }) { mut v =>
             ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
@@ -2003,11 +2107,16 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         }
     }
     v.spacer("composer-work-strip-space", .Fixed(1.0), .Fixed(4.0))
-    v.row("composer-work-strip", ui.Box { w: .Fixed(width), h: .Fixed(28.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 14.0, border_w: 1.0, border: .Some(if s.theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.045) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.055) }), shadow_blur: 6.0, shadow_dy: 1.0, shadow_alpha: 0.025 }) }) { mut v =>
-        app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 14.0)
-        v.text("composer-workspace", "Work locally · ${path_basename(s.workspace)}", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+    v.row("composer-work-strip", ui.Box { w: .Fixed(width), h: .Fixed(24.0), align: .Center, gap: 22.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 14.0)
+            v.text("composer-workspace", "Work locally", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
+        }
         if !s.workspace_branch.is_empty() {
-            v.text("composer-branch", "⎇ ${s.workspace_branch}", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(6.0, 2.0), radius: 6.0, bg: .Some(hero_default_fill(s.theme).with_alpha(0.48)) }))
+            v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 14.0)
+                v.text("composer-branch", s.workspace_branch, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
+            }
         }
     }
     v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(8.0))
@@ -2018,9 +2127,9 @@ fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
 
 fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
     let terminal_extra = if terminal_h > 220.0 { terminal_h - 220.0 } else { 0.0 }
-    let raw_top_space = (viewport_h - terminal_h) * 0.25 - terminal_extra
+    let raw_top_space = (viewport_h - terminal_h) * 0.27 - terminal_extra
     let top_space = if raw_top_space < 24.0 { 24.0 } else { raw_top_space }
-    44.0 + top_space + 40.0 + 34.0
+    44.0 + top_space + 40.0 + 58.0
 }
 
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, empty_composer_w: f32, active_composer_w: f32) {
@@ -3150,10 +3259,18 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let viewport_w = v.width()
     let viewport_h = v.height()
     let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 264.0 } else { 0.0 }, ui.motion.SETTLE)
-    let review_w = v.spring("review-panel-width", if s.latest_diff.is_empty() || !s.review_visible { 0.0 } else { 430.0 }, ui.motion.SETTLE)
+    let show_review = !s.latest_diff.is_empty() && s.review_visible
+    let upper_w = viewport_w - sidebar_w
+    let review_auto_w = upper_w * 0.36
+    let review_panel_w = if review_auto_w < 320.0 { 320.0 } else if review_auto_w > 460.0 { 460.0 } else { review_auto_w }
+    let workspace_auto_w = upper_w - 784.0
+    let workspace_panel_w = if workspace_auto_w < 340.0 { 340.0 } else if workspace_auto_w > 520.0 { 520.0 } else { workspace_auto_w }
+    let right_panel_target = if show_review { review_panel_w } else if upper_w >= 920.0 { workspace_panel_w } else { 0.0 }
+    let review_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 40.0)
     let empty_composer_w = if content_w < 720.0 { content_w } else { 720.0 }
     let active_composer_w = if content_w < 720.0 { content_w } else { 720.0 }
+    let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, ui.motion.SETTLE)
 
     v.stack("root-stack", ui.Box.fill()) { mut v =>
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
@@ -3242,6 +3359,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             }
         }
 
+        v.col("workspace-area", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
+            v.row("workspace-upper", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("main-inset", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
         v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)) }) }) { mut v =>
             v.row("session-topbar", ui.Box { h: .Fixed(44.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center, gap: 8.0, style: top_border }) { mut v =>
@@ -3273,17 +3392,17 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             }
 
             if s.messages.len() == 0u64 {
-                let empty_terminal_h = v.spring("empty-terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, ui.motion.SETTLE)
+                let empty_terminal_h = terminal_h
                 v.row("empty-center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.spacer("empty-left", .Fill, .Fill)
                     v.col("empty-content", ui.Box { w: .Fixed(content_w), h: .Fill, align: .Center, gap: 0.0 }) { mut v =>
                         let terminal_extra = if empty_terminal_h > 220.0 { empty_terminal_h - 220.0 } else { 0.0 }
-                        let empty_top_space = (viewport_h - empty_terminal_h) * 0.25 - terminal_extra
+                        let empty_top_space = (viewport_h - empty_terminal_h) * 0.27 - terminal_extra
                         v.spacer("empty-top-space", .Fixed(1.0), .Fixed(if empty_top_space < 24.0 { 24.0 } else { empty_top_space }))
                         v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
                             v.text("welcome-title", "What should we work on?", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, FONT_MEDIUM) }))
                         }
-                        v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(34.0))
+                        v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(58.0))
                         composer_with_menus(mut v, s, empty_composer_w)
                         v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
                         let empty_perm_h = v.spring("empty-permission-height", if s.pending_permissions.len() > 0u64 { 136.0 } else { 0.0 }, ui.motion.SETTLE)
@@ -3295,12 +3414,6 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         }
                     }
                     v.spacer("empty-right", .Fill, .Fill)
-                }
-                if empty_terminal_h > 1.0 {
-                    v.col("empty-terminal-shell", ui.Box { w: .Fill, h: .Fixed(empty_terminal_h), pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                        terminal_resize_handle(mut v, s)
-                        terminal_panel(mut v, s)
-                    }
                 }
             } else {
                 v.scroll("conversation", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -3322,15 +3435,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 if !s.show_steps && is_transcript_step(kind) { continue }
                                 message_card(mut v, "m$i", s.messages[i], s.theme, s)
                             }
+                            session_changes_card(mut v, s)
                         }
                         v.spacer("conversation-right", .Fill, .Fill)
-                    }
-                }
-                let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, ui.motion.SETTLE)
-                if terminal_h > 1.0 {
-                    v.col("terminal-shell", ui.Box { w: .Fill, h: .Fixed(terminal_h), pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                        terminal_resize_handle(mut v, s)
-                        terminal_panel(mut v, s)
                     }
                 }
                 let perm_h = v.spring("permission-height", if s.pending_permissions.len() > 0u64 { 136.0 } else { 0.0 }, ui.motion.SETTLE)
@@ -3351,48 +3458,77 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
 
         if review_w > 1.0 {
+            if s.latest_diff.is_empty() {
+                v.col("workspace-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
+                    v.col("workspace-empty-panel", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
+                        v.text("workspace-empty-label", "Nothing here yet", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+                    }
+                }
+            } else {
             v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
-            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 0.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.xy(14.0, 12.0), gap: 12.0 }) { mut v =>
+            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                 let stats = diff_stats(s.latest_diff)
                 let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
                 let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
-                v.row("review-head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                    v.text("review-title", "Review", title_st)
+                v.row("review-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                    v.text("review-title", "Session changes", title_st)
                     v.spacer("review-fill", .Fill, .Fill)
                     let stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
                     v.text("review-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: stat_st }))
                     v.text("review-stats-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: stat_st }))
                     ghost_icon_button(mut v, "close-review", ICON_CLOSE, false, s, .ToggleReview)
                 }
-                v.text("review-caption", "Changes proposed in this session", small_st)
-                v.col("review-change-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 0.0, border: .Some(t.border) }), pad: ui.Insets.xy(8.0, 8.0), gap: 8.0 }) { mut v =>
+                v.col("review-change-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                     let changed_file = diff_file_path(s.latest_diff)
-                    v.row("session-changes-head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                        v.text("session-changes-label", "Session changes", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
-                        v.spacer("session-changes-fill", .Fill, .Fill)
-                        secondary_button(mut v, "collapse-review", if s.review_collapsed { "Expand all" } else { "Collapse all" }, false, s.theme, .ToggleReviewCollapse)
-                    }
                     if !changed_file.is_empty() {
-                        v.row("review-file-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 8.0 }) }) { mut v =>
+                        v.row("review-file-row", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0 }) }) { mut v =>
                             app_icon(mut v, "review-file-icon-image", s, ICON_FILE_CODE, 14.0)
                             v.text("review-file-path", changed_file, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_REGULAR) }))
                             v.spacer("review-file-fill", .Fill, .Fill)
                             let file_stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
                             v.text("review-file-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: file_stat_st }))
                             v.text("review-file-stats-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: file_stat_st }))
+                            app_icon(mut v, "review-file-chevron", s, ICON_CHEVRON_DOWN, 14.0)
                         }
+                        v.on_click(.ToggleReviewCollapse)
                     }
                     if !s.review_collapsed {
-                        v.scroll("diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+                        v.scroll("diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
                             let diff_lines = std.text.split(s.latest_diff, "\n")
                             let added = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
                             let removed = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
                             let range = if s.theme is .Dark { ui.Color.from_rgb(0x93e9f6u32, 1.0) } else { ui.Color.from_rgb(0x0092a8u32, 1.0) }
+                            let old_line = 0u64
+                            let new_line = 0u64
+                            let in_hunk = false
                             for i in 0..diff_lines.len() {
                                 let line = diff_lines[i]
+                                if line.is_empty() && i + 1u64 == diff_lines.len() { continue }
+                                if line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("\\") { continue }
                                 let color = if line.starts_with("+") && !line.starts_with("+++") { added } else if line.starts_with("-") && !line.starts_with("---") { removed } else if line.starts_with("@@") { range } else { t.text }
                                 let is_add = line.starts_with("+") && !line.starts_with("+++")
                                 let is_del = line.starts_with("-") && !line.starts_with("---")
+                                let is_hunk = line.starts_with("@@")
+                                if is_hunk {
+                                    let starts = parse_hunk_starts(line)
+                                    old_line = starts.0
+                                    new_line = starts.1
+                                    in_hunk = true
+                                }
+                                let metadata = line.starts_with("---") || line.starts_with("+++") || line.starts_with("\\")
+                                let line_no = ""
+                                if is_add && in_hunk {
+                                    line_no = "${new_line}"
+                                    new_line += 1u64
+                                } else if is_del && in_hunk {
+                                    line_no = "${old_line}"
+                                    old_line += 1u64
+                                } else if in_hunk && !is_hunk && !metadata {
+                                    line_no = "${new_line}"
+                                    old_line += 1u64
+                                    new_line += 1u64
+                                }
+                                let display_line = if (is_add || is_del || line.starts_with(" ")) && line.len() > 0u64 { line[1u64..line.len()].clone() } else { line.clone() }
                                 let line_bg = if is_add {
                                     if s.theme is .Dark { ui.Color.from_rgb(0x22c55eu32, 0.13) } else { ui.Color.from_rgb(0x22c55eu32, 0.12) }
                                 } else if is_del {
@@ -3400,14 +3536,27 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 } else {
                                     ui.Color.clear()
                                 }
-                                v.row("dlrow$i", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.xy(8.0, 2.0), radius: 4.0 }) }) { mut v =>
-                                    v.text("dl$i", line, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+                                v.row("dlrow$i", ui.Box { w: .Fill, h: .Hug, align: .Start, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.xy(0.0, 1.0), radius: 0.0 }) }) { mut v =>
+                                    v.col("dlgutter$i", ui.Box { w: .Fixed(38.0), h: .Hug, align: .End, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                                        v.text("dlno$i", line_no, v.style(ui.Style { color: .Some(if line_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+                                    }
+                                    v.text("dl$i", display_line, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
                                 }
                             }
                         }
                     }
                 }
             }
+            }
+            }
+        }
+            }
+
+            if terminal_h > 1.0 {
+                v.col("terminal-shell", ui.Box { w: .Fill, h: .Fixed(terminal_h), pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                    terminal_resize_handle(mut v, s)
+                    terminal_panel(mut v, s)
+                }
             }
         }
 
@@ -5823,6 +5972,11 @@ fn on(
         .ToggleSteps => { s.show_steps = !s.show_steps }
         .ToggleReviewCollapse => { s.review_collapsed = !s.review_collapsed }
         .ToggleReview => { s.review_visible = !s.review_visible }
+        .OpenChangedFile { path } => {
+            s.terminal_file_request = resolve_terminal_file_path(path, "", s.workspace)
+            s.terminal_file_line = 0u64
+            s.terminal_file_col = 0u64
+        }
         .CloseFilePreview => {
             s.file_preview_open = false
             s.file_preview_error = ""
@@ -6499,8 +6653,25 @@ test "permission trigger labels follow Codex wording" {
     assert permission_mode_short_label("plan") == "Plan"
 }
 
+test "hunk parser reads old and new starts" {
+    assert parse_hunk_starts("@@ -12,4 +13,5 @@") == (12u64, 13u64)
+    assert parse_hunk_starts("@@ -0,0 +1 @@") == (0u64, 1u64)
+}
+
+test "diff file summaries track per-file statistics" {
+    let diff = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n context\n--- a/b.txt\n+++ b/b.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n"
+    let summaries = diff_file_summaries(diff)
+    assert summaries.0.len() == 2u64
+    assert summaries.0[0u64] == "a.txt"
+    assert summaries.0[1u64] == "b.txt"
+    assert summaries.1[0u64] == 1u64
+    assert summaries.2[0u64] == 1u64
+    assert summaries.1[1u64] == 2u64
+    assert summaries.2[1u64] == 0u64
+}
+
 test "empty composer overlay anchor follows terminal-aware layout" {
-    assert empty_composer_top(800.0, 0.0) == 318.0
-    assert empty_composer_top(800.0, 220.0) == 263.0
-    assert empty_composer_top(500.0, 300.0) == 142.0
+    assert empty_composer_top(800.0, 0.0) == 358.0
+    assert empty_composer_top(800.0, 220.0) == 298.600006
+    assert empty_composer_top(500.0, 300.0) == 166.0
 }
