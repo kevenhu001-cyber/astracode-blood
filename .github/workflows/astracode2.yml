@@ -87,7 +87,14 @@ jobs:
         working-directory: .
         run: |
           ./packaging/linux/build-deb.sh 0.1.0 dist/linux-x86_64/astracode dist/linux-x86_64/astracode-tui dist/linux-x86_64/astracode-desktop dist/astracode_0.1.0_amd64.deb
-          sha256sum dist/astracode_0.1.0_amd64.deb > dist/astracode_0.1.0_amd64.deb.sha256
+          (cd dist && sha256sum astracode_0.1.0_amd64.deb > astracode_0.1.0_amd64.deb.sha256)
+      - name: Verify Linux DEB installer
+        working-directory: .
+        run: |
+          sudo dpkg -i dist/astracode_0.1.0_amd64.deb
+          astracode version | grep 'astracode 0.1.0'
+          test -x /opt/astracode/astracode-desktop-bin
+          test -f /opt/astracode/lib/libwgpu_native.so
       - uses: actions/upload-artifact@v4
         with:
           name: astracode-linux-x86_64
@@ -130,6 +137,15 @@ jobs:
       - name: Build macOS DMG installer
         working-directory: .
         run: ./packaging/macos/build-dmg.sh 0.1.0 dist/macos-arm64 dist/astracode_0.1.0_macos_arm64.dmg
+      - name: Verify macOS DMG installer
+        working-directory: .
+        run: |
+          mkdir -p dist/dmgmount
+          hdiutil attach dist/astracode_0.1.0_macos_arm64.dmg -mountpoint dist/dmgmount -nobrowse -quiet
+          test -x dist/dmgmount/Astracode.app/Contents/MacOS/astracode
+          dist/dmgmount/Astracode.app/Contents/MacOS/astracode version | grep 'astracode 0.1.0'
+          test -x dist/dmgmount/Astracode.app/Contents/MacOS/astracode-desktop
+          hdiutil detach dist/dmgmount -quiet
       - uses: actions/upload-artifact@v4
         with:
           name: astracode-macos-arm64
@@ -202,7 +218,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "candle.exe failed with exit code $LASTEXITCODE" }
           & (Join-Path $bin "light.exe") -nologo -ext WixUIExtension -out $msi $obj
           if ($LASTEXITCODE -ne 0) { throw "light.exe failed with exit code $LASTEXITCODE" }
-          Get-FileHash $msi -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $msi -Leaf)" } | Set-Content "$msi.sha256"
+          $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$msi.sha256", "$hash  $(Split-Path $msi -Leaf)`n")
+      - name: Verify Windows MSI installer
+        working-directory: .
+        shell: pwsh
+        run: |
+          $msi = Join-Path (Get-Location) "dist\astracode-0.1.0-windows-x86_64.msi"
+          $log = Join-Path (Get-Location) "dist\msiexec-install.log"
+          $proc = Start-Process msiexec.exe -ArgumentList @("/qn", "/i", "`"$msi`"", "/l*v", "`"$log`"") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { Get-Content $log -Tail 80; throw "msiexec failed with exit code $($proc.ExitCode)" }
+          $exe = Join-Path $env:ProgramFiles "Astracode\bin\astracode.exe"
+          $desktop = Join-Path $env:ProgramFiles "Astracode\bin\astracode-desktop.exe"
+          if (-not (Test-Path $exe)) { throw "installed CLI not found: $exe" }
+          if (-not (Test-Path $desktop)) { throw "installed desktop not found: $desktop" }
+          $version = & $exe version 2>&1 | Out-String
+          if ($version -notmatch "astracode 0\.1\.0") { throw "unexpected installed version output: $version" }
       - uses: actions/upload-artifact@v4
         with:
           name: astracode-windows-x86_64

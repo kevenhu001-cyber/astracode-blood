@@ -31,5 +31,5 @@ PLIST
 cp -R "$APP" "$DMGROOT/Astracode.app"
 ln -s /Applications "$DMGROOT/Applications"
 hdiutil create -volname Astracode -srcfolder "$DMGROOT" -ov -format UDZO "$OUT" >/dev/null
-shasum -a 256 "$OUT" > "$OUT.sha256"
+(cd "$(dirname "$OUT")" && shasum -a 256 "$(basename "$OUT")" > "$(basename "$OUT").sha256")
 echo "$OUT"
