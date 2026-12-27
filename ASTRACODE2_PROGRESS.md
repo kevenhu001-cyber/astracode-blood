@@ -314,3 +314,10 @@
 - Added `core.list_workspaces_at` plus memory-fs coverage. Primary solid buttons now use the exact Apps SDK neutral solid color scale instead of the incorrect blue accent (dark `#f3f3f3`/`#ededed`/`#dcdcdc`, light `#131313`/`#181818`/`#1c1c1c`).
 - Real Linux validation: two preexisting projects were listed and switched; opening `Other project setup` showed `/tmp/astra-other-project` in the top bar; a mock-agent write in that project created `/tmp/astra-other-project/hello.txt`; adding `/tmp/astra-added-project` through the GUI switched to the new empty project. Evidence: `evidence/ui/appsdk-workspace-add.png`, `evidence/ui/appsdk-workspace-added.png`, `evidence/ui/appsdk-multiproject-review.png`.
 - Regression: core 49/49; CLI/TUI/Desktop `blood check` all pass.
+
+## 2026-12-27 — Provider-aware model creation and settings scrolling
+
+- Desktop Add model no longer always creates a coupled provider. It now lists configured enabled providers, lets the user attach a new backend model to an existing provider, or explicitly choose `New provider`; duplicate backend routes on the selected provider are rejected. Adding `mock-existing-route` to the existing `mock · openai` provider was validated in the real GUI and the next prompt reached the mock OpenAI server through that existing route.
+- Fixed startup model selection synchronization: the desktop now marks the configured default model as selected instead of showing the first menu row while secretly using another backend model. Settings repopulates after save, so the existing provider's real base URL is shown immediately.
+- Settings is now scrollable when the tall new-provider form would overflow the window, instead of clipping the modal off-screen. The dark-mode switch now uses the Apps SDK dimensions (32×19 track, 13 px thumb) and correct dark/light checked track colors.
+- Evidence: `evidence/ui/appsdk-provider-choice.png`, `evidence/ui/appsdk-settings-selected-model.png`, `evidence/ui/appsdk-settings-scroll.png`. Regression: core 49/49; CLI/TUI/Desktop checks pass.

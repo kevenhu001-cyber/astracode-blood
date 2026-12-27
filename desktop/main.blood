@@ -31,6 +31,10 @@ struct DesktopState {
     settings_model: ui.TextField = ui.TextField {}
     settings_display_name: ui.TextField = ui.TextField {}
     settings_provider_kind: ui.TextField = ui.TextField {}
+    provider_choice_ids: Vec<str> = []
+    provider_choice_labels: Vec<str> = []
+    settings_provider_index: u64 = 0
+    settings_use_existing_provider: bool = false
     settings_status: str = ""
     adding_model: bool = false
     confirm_remove_model: bool = false
@@ -71,6 +75,8 @@ enum Msg {
     SettingsProviderKind { change: ui.FieldChange }
     SaveProviderSettings
     ToggleAddModel
+    PickSettingsProvider { index: u64 }
+    PickNewProvider
     RemoveModel
     Send
     CancelRun
@@ -719,29 +725,30 @@ fn nav_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, theme: ui
 fn theme_switch(mut v: ui.View<Msg>, key: str, on: bool, theme: ui.tokens.Theme, move msg: Msg) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child(key)
-    let on_face = t.accent
-    let on_knob = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let on_face = if theme is .Dark { ui.Color.from_rgb(0x0285ffu32, 1.0) } else { ui.Color.from_rgb(0x181818u32, 1.0) }
+    let off_face = if theme is .Dark { ui.Color.from_rgb(0x414141u32, 1.0) } else { ui.Color.from_rgb(0xdfdfdfu32, 1.0) }
+    let off_hover = if theme is .Dark { ui.Color.from_rgb(0x4f4f4fu32, 1.0) } else { ui.Color.from_rgb(0xcdcdcdu32, 1.0) }
     let track_st = v.style(ui.Style {
-        radius: 13.0
-        bg: .Some(if on { on_face } else { hero_default_fill(theme) })
-        hover_bg: .Some(if on { on_face.with_alpha(0.88) } else { hero_surface_tertiary(theme) })
-        pressed_bg: .Some(if on { on_face.with_alpha(0.76) } else { hero_segment(theme) })
+        radius: 999.0
+        bg: .Some(if on { on_face } else { off_face })
+        hover_bg: .Some(if on { on_face } else { off_hover })
+        pressed_bg: .Some(if on { on_face } else { off_hover })
         color: .Some(t.text)
         transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
     })
     let knob_st = v.style(ui.Style {
-        radius: 10.0
-        bg: .Some(if on { on_knob } else { ui.Color.from_rgb(0xffffffu32, 1.0) })
+        radius: 999.0
+        bg: .Some(ui.Color.from_rgb(0xffffffu32, 1.0))
         transition: .Curve(ui.motion.SNAP.enter)
     })
-    v.stack(key, ui.Box { w: .Fixed(44.0), h: .Fixed(26.0) }) { mut v =>
+    v.stack(key, ui.Box { w: .Fixed(32.0), h: .Fixed(19.0) }) { mut v =>
         v.button_box("switch-action", "", .Fill, .Fill, track_st, move msg)
         v.describe(ui.SELECTABLE | if on { ui.SELECTED } else { 0u8 }, if on { "Dark mode on" } else { "Dark mode off" })
         v.row("switch-visual", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(3.0), align: .Center }) { mut v =>
             v.decorative()
-            v.spacer("switch-space", .Fixed(if on { 18.0 } else { 0.0 }), .Fill)
-            v.rect("switch-knob", ui.Box { style: knob_st, w: .Fixed(20.0), h: .Fixed(20.0) })
+            v.spacer("switch-space", .Fixed(if on { 13.0 } else { 0.0 }), .Fill)
+            v.rect("switch-knob", ui.Box { style: knob_st, w: .Fixed(13.0), h: .Fixed(13.0) })
         }
     }
 }
@@ -1199,6 +1206,53 @@ fn composer_zone(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     }
 }
 
+fn settings_provider_choice(mut v: ui.View<Msg>, index: u64, label: str, active: bool, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let key = "provider-choice-$index"
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: 9.0
+        pad: ui.Insets.xy(8.0, 6.0)
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 7.0, style: st }) { mut v =>
+        if active {
+            app_icon(mut v, "provider-check-$index", s, ICON_CHECK, 13.0)
+        } else {
+            v.spacer("provider-check-space-$index", .Fixed(13.0), .Fixed(1.0))
+        }
+        v.text("provider-label-$index", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+    }
+    v.on_click(.PickSettingsProvider { index })
+}
+
+fn settings_new_provider_choice(mut v: ui.View<Msg>, active: bool, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child("provider-choice-new")
+    let st = v.style(ui.Style {
+        radius: 9.0
+        pad: ui.Insets.xy(8.0, 6.0)
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row("provider-choice-new", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 7.0, style: st }) { mut v =>
+        if active {
+            app_icon(mut v, "provider-check-new", s, ICON_CHECK, 13.0)
+        } else {
+            v.spacer("provider-check-new-space", .Fixed(13.0), .Fixed(1.0))
+        }
+        v.text("provider-new-label", "New provider", v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+    }
+    v.on_click(.PickNewProvider)
+}
+
 fn settings_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool) -> ui.StyleId {
     let t = chrome_theme(theme)
     v.style(ui.Style { color: .Some(if empty { t.muted } else { t.text }), font: ui.Font.sized(12.0, FONT_REGULAR), bg: .Some(hero_surface_tertiary(theme)), radius: 10.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(9.0, 6.0) })
@@ -1214,7 +1268,10 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
         v.on_click(.ToggleSettings)
         v.decorative()
         v.col("settings-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                v.col("settings-panel", ui.Box { style: v.style(ui.Style {
+                let tall_provider_form = s.adding_model && (!s.settings_use_existing_provider || s.provider_choice_ids.len() == 0u64)
+                let max_panel_h = if v.height() > 732.0 { 684.0 } else if v.height() > 96.0 { v.height() - 48.0 } else { v.height() }
+                let panel_h = if tall_provider_form { ui.Sizing.Fixed { pt: max_panel_h } } else { ui.Sizing.Hug }
+                v.scroll("settings-panel", ui.Box { style: v.style(ui.Style {
                     overlay: true
                     blocks_input: true
                     bg: .Some(t.surface)
@@ -1229,7 +1286,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     fade_enter: true
                     enter_dy: 10.0
                     fade_exit: true
-                }), w: .Fixed(560.0), h: .Hug, gap: 14.0 }) { mut v =>
+                }), w: .Fixed(560.0), h: panel_h, gap: 14.0 }) { mut v =>
                     v.describe_dialog()
                     v.key(.Escape, ui.Mods {}, .ToggleSettings)
                     v.row("settings-head", ui.Box { w: .Fill, align: .Center }) { mut v =>
@@ -1241,19 +1298,36 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, FONT_REGULAR) })
                     v.col("settings-model-card", ui.Box { style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 16.0, squircle: true, border_w: 1.0, border: .Some(t.border) }), pad: ui.Insets.all(11.0), gap: 7.0 }) { mut v =>
                         v.text("settings-model", if s.adding_model { "Add model" } else { s.models[s.selected_model] }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
-                        v.text("settings-model-note", if s.adding_model { "Create a provider and model route" } else if s.context_window > 0u64 { "Context window: ${s.context_window} tokens" } else { "Context window: provider default" }, small_st)
+                        v.text("settings-model-note", if s.adding_model { "Choose a provider or create a new one" } else if s.context_window > 0u64 { "Context window: ${s.context_window} tokens" } else { "Context window: provider default" }, small_st)
                         v.text("settings-backend-label", "Backend model", small_st)
                         v.text_field("settings-backend-model", "Backend model", s.settings_model, .{ style: settings_input_style(mut v, s.theme, s.settings_model.value.is_empty()) }, |move c| settings_model_changed(move c))
                         if s.adding_model {
                             v.text("settings-display-name-label", "Display name", small_st)
                             v.text_field("settings-display-name", "GPT-5", s.settings_display_name, .{ style: settings_input_style(mut v, s.theme, s.settings_display_name.value.is_empty()) }, |move c| settings_display_name_changed(move c))
-                            v.text("settings-provider-kind-label", "Provider kind", small_st)
-                            v.text_field("settings-provider-kind", "openai, anthropic, gemini, or openai-compatible", s.settings_provider_kind, .{ style: settings_input_style(mut v, s.theme, s.settings_provider_kind.value.is_empty()) }, |move c| settings_provider_kind_changed(move c))
+                            if s.provider_choice_ids.len() > 0u64 {
+                                v.text("settings-provider-label", "Provider", small_st)
+                                v.col("settings-provider-list", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                    for pi in 0..s.provider_choice_labels.len() {
+                                        settings_provider_choice(mut v, pi, s.provider_choice_labels[pi], s.settings_use_existing_provider && s.settings_provider_index == pi, s)
+                                    }
+                                    settings_new_provider_choice(mut v, !s.settings_use_existing_provider, s)
+                                }
+                            }
+                            let creating_new_provider = !s.settings_use_existing_provider || s.provider_choice_ids.len() == 0u64
+                            if creating_new_provider {
+                                v.text("settings-provider-kind-label", "Provider kind", small_st)
+                                v.text_field("settings-provider-kind", "openai, anthropic, gemini, or openai-compatible", s.settings_provider_kind, .{ style: settings_input_style(mut v, s.theme, s.settings_provider_kind.value.is_empty()) }, |move c| settings_provider_kind_changed(move c))
+                                v.text("settings-base-url-label", "API base URL", small_st)
+                                v.text_field("settings-base-url", "https://api.openai.com/v1", s.settings_base_url, .{ style: settings_input_style(mut v, s.theme, s.settings_base_url.value.is_empty()) }, |move c| settings_base_url_changed(move c))
+                                v.text("settings-api-key-label", "API key (optional for local providers)", small_st)
+                                v.text_field("settings-api-key", "Paste a provider API key", s.settings_api_key, .{ style: settings_input_style(mut v, s.theme, s.settings_api_key.value.is_empty()) }, |move c| settings_api_key_changed(move c))
+                            }
+                        } else {
+                            v.text("settings-base-url-label", "API base URL", small_st)
+                            v.text_field("settings-base-url", "https://api.openai.com/v1", s.settings_base_url, .{ style: settings_input_style(mut v, s.theme, s.settings_base_url.value.is_empty()) }, |move c| settings_base_url_changed(move c))
+                            v.text("settings-api-key-label", "API key (blank keeps the current key)", small_st)
+                            v.text_field("settings-api-key", "Paste a provider API key", s.settings_api_key, .{ style: settings_input_style(mut v, s.theme, s.settings_api_key.value.is_empty()) }, |move c| settings_api_key_changed(move c))
                         }
-                        v.text("settings-base-url-label", "API base URL", small_st)
-                        v.text_field("settings-base-url", "https://api.openai.com/v1", s.settings_base_url, .{ style: settings_input_style(mut v, s.theme, s.settings_base_url.value.is_empty()) }, |move c| settings_base_url_changed(move c))
-                        v.text("settings-api-key-label", if s.adding_model { "API key (optional for local providers)" } else { "API key (blank keeps the current key)" }, small_st)
-                        v.text_field("settings-api-key", "Paste a provider API key", s.settings_api_key, .{ style: settings_input_style(mut v, s.theme, s.settings_api_key.value.is_empty()) }, |move c| settings_api_key_changed(move c))
                         v.row("settings-model-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                             solid_button(mut v, "save-provider-settings", "Save", 74.0, s.theme, .SaveProviderSettings)
                             toolbar_button(mut v, "add-model", if s.adding_model { "Cancel add" } else { "Add model" }, s.adding_model, s.theme, .ToggleAddModel)
@@ -1800,6 +1874,23 @@ fn next_model_config_id(config: core.AstraConfig) -> str {
     }
 }
 
+fn sync_provider_choices(mut s: DesktopState, config: core.AstraConfig) {
+    s.provider_choice_ids.clear()
+    s.provider_choice_labels.clear()
+    for p in config.providers {
+        if p.enabled {
+            s.provider_choice_ids.push(p.id.clone())
+            s.provider_choice_labels.push("${p.id} · ${p.kind}".clone())
+        }
+    }
+    if s.provider_choice_ids.len() == 0u64 {
+        s.settings_use_existing_provider = false
+        s.settings_provider_index = 0u64
+    } else if s.settings_provider_index >= s.provider_choice_ids.len() {
+        s.settings_provider_index = 0u64
+    }
+}
+
 fn sync_model_choices(mut s: DesktopState, config: core.AstraConfig) {
     s.models.clear()
     s.model_config_ids.clear()
@@ -1825,6 +1916,7 @@ fn sync_model_choices(mut s: DesktopState, config: core.AstraConfig) {
         s.model_output_costs.push(0.0)
         s.model_context_windows.push(0u64)
     }
+    sync_provider_choices(mut s, config)
 }
 
 fn select_model_config(mut s: DesktopState, config_id: str) {
@@ -1866,6 +1958,9 @@ fn populate_provider_settings(mut s: DesktopState, config: core.AstraConfig) {
     s.settings_provider_kind.set("")
     s.adding_model = false
     s.confirm_remove_model = false
+    sync_provider_choices(mut s, config)
+    s.settings_use_existing_provider = s.provider_choice_ids.len() > 0u64
+    s.settings_provider_index = 0u64
     let current_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
     for m in config.models {
         if m.id == current_config_id || (current_config_id.is_empty() && m.model == s.model_id) {
@@ -1897,6 +1992,17 @@ fn on(
         .SettingsModel { change } => { let _ = s.settings_model.apply_change(change) }
         .SettingsDisplayName { change } => { let _ = s.settings_display_name.apply_change(change) }
         .SettingsProviderKind { change } => { let _ = s.settings_provider_kind.apply_change(change) }
+        .PickSettingsProvider { index } => {
+            if index < s.provider_choice_ids.len() {
+                s.settings_provider_index = index
+                s.settings_use_existing_provider = true
+                s.settings_status = ""
+            }
+        }
+        .PickNewProvider => {
+            s.settings_use_existing_provider = false
+            s.settings_status = ""
+        }
         .PromptPreset { text } => {
             s.composer.set(text)
             s.prompt_open = false
@@ -2100,39 +2206,61 @@ fn on(
             if backend_model.is_empty() {
                 s.settings_status = "Backend model is required".clone()
             } else if s.adding_model {
+                let use_existing_provider = s.settings_use_existing_provider && s.settings_provider_index < s.provider_choice_ids.len()
                 let kind = s.settings_provider_kind.value.trim()
                 let base_url = s.settings_base_url.value.trim()
-                if !valid_provider_kind(kind) {
+                if !use_existing_provider && !valid_provider_kind(kind) {
                     s.settings_status = "Provider kind must be openai, anthropic, gemini, or openai-compatible".clone()
-                } else if kind == "openai-compatible" && base_url.is_empty() {
+                } else if !use_existing_provider && kind == "openai-compatible" && base_url.is_empty() {
                     s.settings_status = "OpenAI-compatible providers need a base URL".clone()
                 } else {
                     let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
-                    let provider_id = next_provider_id(updated)
-                    let model_config_id = next_model_config_id(updated)
-                    let display_name = s.settings_display_name.value.trim()
-                    let stored_base_url = if base_url == core.default_base_url(kind) { "".clone() } else { base_url.clone() }
-                    updated.providers.push(core.ProviderConfig {
-                        id: provider_id.clone(), kind: kind.clone(), base_url: stored_base_url,
-                        api_key: s.settings_api_key.value.trim(), enabled: true,
-                    })
-                    updated.models.push(core.ModelConfig {
-                        id: model_config_id.clone(), provider_id: provider_id.clone(), model: backend_model.clone(),
-                        display_name: if display_name.is_empty() { backend_model.clone() } else { display_name.clone() }, enabled: true,
-                    })
-                    updated.default_model = model_config_id.clone()
-                    let snapshot = updated.clone()
-                    if save_and_replace_router(s.config_root, perm, move updated) {
-                        sync_model_choices(mut s, snapshot)
-                        select_model_config(mut s, model_config_id)
-                        s.settings_api_key.set("")
-                        s.adding_model = false
-                        s.confirm_remove_model = false
-                        s.settings_status = "Model added; active immediately".clone()
+                    let provider_id = if use_existing_provider { s.provider_choice_ids[s.settings_provider_index].clone() } else { next_provider_id(updated) }
+                    let provider_exists = !use_existing_provider
+                    if use_existing_provider {
+                        for p in updated.providers {
+                            if p.id == provider_id && p.enabled { provider_exists = true }
+                        }
+                    }
+                    if !provider_exists {
+                        s.settings_status = "Selected provider is not in config".clone()
                     } else {
-                        s.settings_status = "Save failed".clone()
+                        let duplicate = false
+                        if use_existing_provider {
+                            for m in updated.models {
+                                if m.provider_id == provider_id && m.model == backend_model { duplicate = true }
+                            }
+                        }
+                        if duplicate {
+                            s.settings_status = "This provider already has that backend model".clone()
+                        } else {
+                            let model_config_id = next_model_config_id(updated)
+                            let display_name = s.settings_display_name.value.trim()
+                            if !use_existing_provider {
+                                let stored_base_url = if base_url == core.default_base_url(kind) { "".clone() } else { base_url.clone() }
+                                updated.providers.push(core.ProviderConfig {
+                                    id: provider_id.clone(), kind: kind.clone(), base_url: stored_base_url,
+                                    api_key: s.settings_api_key.value.trim(), enabled: true,
+                                })
+                            }
+                            updated.models.push(core.ModelConfig {
+                                id: model_config_id.clone(), provider_id: provider_id.clone(), model: backend_model.clone(),
+                                display_name: if display_name.is_empty() { backend_model.clone() } else { display_name.clone() }, enabled: true,
+                            })
+                            updated.default_model = model_config_id.clone()
+                            let snapshot = updated.clone()
+                            if save_and_replace_router(s.config_root, perm, move updated) {
+                                sync_model_choices(mut s, snapshot)
+                                select_model_config(mut s, model_config_id)
+                                populate_provider_settings(mut s, snapshot)
+                                s.settings_status = "Model added; active immediately".clone()
+                            } else {
+                                s.settings_status = "Save failed".clone()
+                            }
+                        }
                     }
                 }
+
             } else {
                 let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
                 let current_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
@@ -2165,8 +2293,7 @@ fn on(
                     if save_and_replace_router(s.config_root, perm, move updated) {
                         sync_model_choices(mut s, snapshot)
                         select_model_config(mut s, current_config_id)
-                        s.settings_api_key.set("")
-                        s.confirm_remove_model = false
+                        populate_provider_settings(mut s, snapshot)
                         s.settings_status = "Saved; active immediately".clone()
                     } else {
                         s.settings_status = "Save failed".clone()
@@ -2181,6 +2308,8 @@ fn on(
             if s.adding_model {
                 s.settings_display_name.set("")
                 s.settings_model.set("")
+                s.settings_use_existing_provider = s.provider_choice_ids.len() > 0u64
+                s.settings_provider_index = 0u64
                 s.settings_provider_kind.set("openai")
                 s.settings_base_url.set(core.default_base_url("openai"))
                 s.settings_api_key.set("")
@@ -2605,6 +2734,11 @@ pub fn main() -> u8 {
         }
         let .Ok(api_key) = key_result else { return 2u8 }
         state.model_id = model0.model.clone()
+        for mi in 0..state.model_config_ids.len() {
+            if state.model_config_ids[mi] == model0.id {
+                state.selected_model = mi
+            }
+        }
         state.input_cost_per_million = model0.input_cost_per_million
         state.output_cost_per_million = model0.output_cost_per_million
         state.context_window = model0.context_window
