@@ -75,6 +75,12 @@ struct DesktopState {
     next_terminal_id: u64 = 1
     catalog_running: bool = false
     catalog_status: str = ""
+    catalog_browser_open: bool = false
+    catalog_provider_key: str = ""
+    catalog_search: ui.TextField = ui.TextField {}
+    catalog_entries: Vec<core.CatalogModelInfo> = []
+    catalog_selected: u64 = 0
+    catalog_loading: bool = false
     review_collapsed: bool = false
     review_visible: bool = true
 }
@@ -126,7 +132,12 @@ enum Msg {
     TerminalLine { text: str }
     TerminalDone { id: u64, text: str }
     SyncModelsDev { provider_key: str }
+    BrowseCatalog { provider_key: str }
+    CatalogSearch { change: ui.FieldChange }
+    PickCatalogModel { index: u64 }
+    ImportCatalogModel { index: u64 }
     CatalogDone { provider_key: str, text: str, is_error: bool }
+    CatalogLoaded { provider_key: str, entries: Vec<core.CatalogModelInfo>, error: str }
     CloseOverlays
     NewSession
     Quit
@@ -165,6 +176,7 @@ struct TerminalRequest {
 struct CatalogRequest {
     provider_key: str = ""
     config_root: str = ""
+    operation: str = "sync"
 }
 
 priv extern service ExePathSys {
@@ -212,6 +224,10 @@ fn composer_changed(move change: ui.FieldChange) -> Msg {
 
 fn terminal_changed(move change: ui.FieldChange) -> Msg {
     .TerminalInput { change: move change }
+}
+
+fn catalog_search_changed(move change: ui.FieldChange) -> Msg {
+    .CatalogSearch { change: move change }
 }
 
 fn session_search_changed(move change: ui.FieldChange) -> Msg {
@@ -1485,6 +1501,31 @@ fn settings_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool
     v.style(ui.Style { color: .Some(if empty { t.muted } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR), bg: .Some(t.surface), radius: 8.0, border_w: 1.0, border: .Some(t.border), pad: ui.Insets.xy(9.0, 6.0) })
 }
 
+fn catalog_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.CatalogModelInfo, selected: bool, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    let st = v.style(ui.Style {
+        radius: 6.0
+        bg: .Some(if selected { hero_default_fill(theme) } else { ui.Color.clear() })
+        hover_bg: .Some(hero_hover_fill(theme))
+        pressed_bg: .Some(hero_pressed_fill(theme))
+        pad: ui.Insets.xy(8.0, 5.0)
+        transition: .Curve(ui.motion.SNAP.enter)
+    })
+    v.row("catalog-entry-$index", ui.Box { w: .Fill, align: .Center, gap: 7.0, style: st }) { mut v =>
+        v.on_click(.PickCatalogModel { index })
+        v.col("catalog-entry-main", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            v.text("catalog-entry-name", if entry.display_name.is_empty() { entry.backend_id.clone() } else { entry.display_name.clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+            v.text("catalog-entry-meta", "${entry.backend_id} · ${entry.context_window} ctx", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_REGULAR) }))
+        }
+        if entry.reasoning {
+            v.text("catalog-entry-reasoning", "reasoning", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(10.0, FONT_REGULAR), pad: ui.Insets.xy(4.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(theme).with_alpha(0.48)) }))
+        }
+        if entry.added {
+            v.text("catalog-entry-added", "Added", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x22c55eu32, 1.0)), font: ui.Font.sized(10.0, FONT_MEDIUM) }))
+        }
+    }
+}
+
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
@@ -1572,6 +1613,42 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                 toolbar_button(mut v, "sync-openai-catalog", if s.catalog_running { "Syncing…" } else { "OpenAI" }, false, s.theme, .SyncModelsDev { provider_key: "openai" })
                                 toolbar_button(mut v, "sync-anthropic-catalog", "Anthropic", false, s.theme, .SyncModelsDev { provider_key: "anthropic" })
                                 toolbar_button(mut v, "sync-google-catalog", "Gemini", false, s.theme, .SyncModelsDev { provider_key: "google" })
+                            }
+                            v.row("settings-catalog-browse-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                                v.text("catalog-browse-label", "Browse cached", small_st)
+                                toolbar_button(mut v, "browse-openai-catalog", "OpenAI", s.catalog_browser_open && s.catalog_provider_key == "openai", s.theme, .BrowseCatalog { provider_key: "openai" })
+                                toolbar_button(mut v, "browse-anthropic-catalog", "Anthropic", s.catalog_browser_open && s.catalog_provider_key == "anthropic", s.theme, .BrowseCatalog { provider_key: "anthropic" })
+                                toolbar_button(mut v, "browse-google-catalog", "Gemini", s.catalog_browser_open && s.catalog_provider_key == "google", s.theme, .BrowseCatalog { provider_key: "google" })
+                            }
+                            if s.catalog_browser_open {
+                                v.col("catalog-browser", ui.Box { w: .Fill, gap: 5.0, pad: ui.Insets.all(7.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
+                                    v.row("catalog-search-row", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 6.0 }) }) { mut v =>
+                                        v.text_field("catalog-search", "Filter catalog models", s.catalog_search, .{ style: settings_input_style(mut v, s.theme, s.catalog_search.value.is_empty()) }, |move c| catalog_search_changed(move c))
+                                    }
+                                    if s.catalog_loading {
+                                        v.text("catalog-loading", "Loading cached catalog…", small_st)
+                                    } else if s.catalog_entries.len() == 0u64 {
+                                        v.text("catalog-empty", "No cached entries. Sync this provider first.", small_st)
+                                    } else {
+                                        let query = ascii_lower(s.catalog_search.value.trim())
+                                        v.scroll("catalog-entry-list", ui.Box { w: .Fill, h: .Fixed(142.0), gap: 1.0 }) { mut v =>
+                                            for ci in 0..s.catalog_entries.len() {
+                                                let entry = s.catalog_entries[ci]
+                                                let haystack = ascii_lower("${entry.display_name} ${entry.backend_id}")
+                                                if query.is_empty() || haystack.contains(query) {
+                                                    catalog_entry_row(mut v, ci, entry, s.catalog_selected == ci, s.theme)
+                                                }
+                                            }
+                                        }
+                                        v.row("catalog-import-row", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                                            toolbar_button(mut v, "catalog-import-selected", "Import selected", false, s.theme, .ImportCatalogModel { index: s.catalog_selected })
+                                            if s.catalog_selected < s.catalog_entries.len() {
+                                                let chosen = s.catalog_entries[s.catalog_selected]
+                                                v.text("catalog-selected-id", chosen.id, small_st)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if !s.catalog_status.is_empty() {
                                 v.text("settings-catalog-status", s.catalog_status, small_st)
@@ -1934,10 +2011,27 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 fn desktop_catalog_worker(
     req_ch: std.sync.Channel<CatalogRequest>,
     ui_sink: std.sync.Sink<Msg>,
-) needs { core.CatalogSyncer } {
+) needs { core.CatalogSyncer, std.sys.Fs } {
     loop {
         let req = req_ch.recv() catch {
             std.sync.ChannelClosed { .. } => break,
+        }
+        if req.operation == "browse" {
+            let result: std.Result<Vec<core.CatalogModelInfo>, core.StoreError> = try {
+                .Ok(core.list_modelsdev_catalog_at(req.config_root, req.provider_key)?)
+            } catch {
+                err => .Err(err),
+            }
+            match result {
+                .Ok(entries) => {
+                    let _ = ui_sink.send(Msg.CatalogLoaded { provider_key: req.provider_key.clone(), entries, error: "" })
+                },
+                .Err(err) => {
+                    let empty: Vec<core.CatalogModelInfo> = []
+                    let _ = ui_sink.send(Msg.CatalogLoaded { provider_key: req.provider_key.clone(), entries: empty, error: err.message.clone() })
+                },
+            }
+            continue
         }
         let result: std.Result<core.CatalogImportResult, core.StoreError> = try {
             .Ok(core.CatalogSyncer.sync(req.config_root, req.provider_key)?)
@@ -2255,6 +2349,19 @@ fn apply_catalog_done(mut s: DesktopState, perm: PermissionUi, text: str, is_err
     }
 }
 
+fn apply_catalog_loaded(mut s: DesktopState, provider_key: str, move entries: Vec<core.CatalogModelInfo>, error: str) {
+    if provider_key != s.catalog_provider_key { return }
+    s.catalog_loading = false
+    if error.is_empty() {
+        s.catalog_entries = entries
+        s.catalog_selected = 0u64
+        s.catalog_status = "Loaded ${s.catalog_entries.len()} cached ${provider_key} models".clone()
+    } else {
+        s.catalog_entries.clear()
+        s.catalog_status = error.clone()
+    }
+}
+
 fn drain_catalog_updates(mut s: DesktopState, catalog_ch: std.sync.Channel<Msg>, perm: PermissionUi) needs { std.sys.Fs, std.sys.Env } {
     loop {
         let next = catalog_ch.try_recv()
@@ -2262,6 +2369,8 @@ fn drain_catalog_updates(mut s: DesktopState, catalog_ch: std.sync.Channel<Msg>,
         let .Ok(update) = next else { break }
         if update is Msg.CatalogDone { text, is_error, .. } {
             apply_catalog_done(mut s, perm, text, is_error)
+        } else if update is Msg.CatalogLoaded { provider_key, entries, error, .. } {
+            apply_catalog_loaded(mut s, provider_key, move entries, error)
         }
     }
 }
@@ -2481,6 +2590,7 @@ fn on(
         .ProviderEditBaseUrl { change } => { let _ = s.provider_edit_base_url.apply_change(change) }
         .ProviderEditApiKey { change } => { let _ = s.provider_edit_api_key.apply_change(change) }
         .TerminalInput { change } => { let _ = s.terminal_input.apply_change(change) }
+        .CatalogSearch { change } => { let _ = s.catalog_search.apply_change(change) }
         .ToggleTerminal => {
             s.terminal_visible = !s.terminal_visible
             if s.terminal_visible { cmds.after(std.time.millis(40i64), .Tick) }
@@ -2504,6 +2614,76 @@ fn on(
         .TerminalDone { id, text } => {
             s.terminal_lines.push(text.clone())
             s.terminal_running = false
+        }
+        .BrowseCatalog { provider_key } => {
+            if s.catalog_browser_open && s.catalog_provider_key == provider_key {
+                s.catalog_browser_open = false
+                return cmds
+            }
+            if !(provider_key == "openai" || provider_key == "anthropic" || provider_key == "google") {
+                s.catalog_status = "Unsupported models.dev provider".clone()
+                return cmds
+            }
+            s.catalog_browser_open = true
+            s.catalog_provider_key = provider_key.clone()
+            s.catalog_entries.clear()
+            s.catalog_selected = 0u64
+            let req = CatalogRequest { provider_key: provider_key.clone(), config_root: s.config_root.clone(), operation: "browse" }
+            if catalog_req_sink.try_send(move req) is .Ok(_) {
+                s.catalog_loading = true
+                s.catalog_status = "Loading cached models.dev $provider_key…".clone()
+                cmds.after(std.time.millis(120i64), .Tick)
+            } else {
+                s.catalog_loading = false
+                s.catalog_status = "Catalog queue is unavailable".clone()
+            }
+        }
+        .PickCatalogModel { index } => {
+            if index < s.catalog_entries.len() {
+                s.catalog_selected = index
+            }
+        }
+        .ImportCatalogModel { index } => {
+            if !(index < s.catalog_entries.len()) { return cmds }
+            let chosen = s.catalog_entries[index].clone()
+            if chosen.added {
+                s.catalog_status = "${chosen.id} is already configured".clone()
+                return cmds
+            }
+            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            let exists = false
+            for m in updated.models {
+                if m.id == chosen.id { exists = true }
+            }
+            if exists {
+                s.catalog_entries[index].added = true
+                s.catalog_status = "${chosen.id} is already configured".clone()
+                return cmds
+            }
+            let spec = core.catalog_provider_spec(s.catalog_provider_key)
+            let provider_exists = false
+            for p in updated.providers {
+                if p.id == spec.0 { provider_exists = true }
+            }
+            if !provider_exists {
+                updated.providers.push(core.ProviderConfig { id: spec.0.clone(), kind: spec.1.clone(), base_url: core.default_base_url(spec.1), api_key_env: spec.2.clone() })
+            }
+            updated.models.push(core.ModelConfig {
+                id: chosen.id.clone(), provider_id: spec.0.clone(), model: chosen.backend_id.clone(), display_name: chosen.display_name.clone(),
+                context_window: chosen.context_window, input_cost_per_million: chosen.input_cost_per_million, output_cost_per_million: chosen.output_cost_per_million,
+                reasoning: chosen.reasoning, enabled: true,
+            })
+            if save_and_replace_router(s.config_root, perm, updated.clone()) {
+                sync_model_choices(mut s, updated)
+                select_model_config(mut s, chosen.id)
+                populate_provider_settings(mut s, updated)
+                s.catalog_entries[index].added = true
+                s.catalog_status = "Imported and selected ${chosen.id}".clone()
+            } else {
+                s.catalog_status = "Could not save imported model".clone()
+            }
+        }
+        .CatalogLoaded { .. } => {
         }
         .SyncModelsDev { provider_key } => {
             if s.catalog_running { return cmds }
@@ -2588,7 +2768,7 @@ fn on(
             drain_agent_updates(mut s, ui_ch)
             drain_catalog_updates(mut s, catalog_ch, perm)
             drain_permission_requests(mut s, perm)
-            if s.running || s.terminal_running || s.catalog_running || s.pending_permissions.len() > 0u64 { cmds.after(std.time.millis(80i64), .Tick) }
+            if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 { cmds.after(std.time.millis(80i64), .Tick) }
         }
         .Stream { .. } | .Line { .. } | .Done { .. } | .Failed { .. } | .Diff { .. } => apply_agent_update(mut s, move msg),
         .PermissionAllowOnce => {

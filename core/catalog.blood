@@ -12,7 +12,18 @@ pub struct CatalogImportResult {
     pub skipped_unsupported: u64 = 0,
 }
 
-fn catalog_provider_spec(catalog_key: str) -> (str, str, str) {
+pub struct CatalogModelInfo {
+    pub id: str = "",
+    pub backend_id: str = "",
+    pub display_name: str = "",
+    pub context_window: u64 = 0,
+    pub input_cost_per_million: f64 = 0.0,
+    pub output_cost_per_million: f64 = 0.0,
+    pub reasoning: bool = false,
+    pub added: bool = false,
+}
+
+pub fn catalog_provider_spec(catalog_key: str) -> (str, str, str) {
     if catalog_key == "openai" {
         ("openai", "openai", "OPENAI_API_KEY")
     } else if catalog_key == "anthropic" {
@@ -144,6 +155,63 @@ pub fn import_modelsdev_catalog(mut config: AstraConfig, catalog_key: str, text:
     result
 }
 
+pub fn parse_modelsdev_model_list(catalog_key: str, text: str, config: AstraConfig) -> Vec<CatalogModelInfo> fails { ToolError } {
+    let root = std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => fail tool_error("models.dev response was not valid JSON", "sync-models"),
+    }
+    let provider_node = object_field(root, catalog_key)
+    if provider_node is .None {
+        fail tool_error("models.dev catalog does not contain provider: $catalog_key", "sync-models")
+    }
+    let .Some(provider_value) = provider_node else { fail tool_error("provider missing", "sync-models") }
+    let models_node = object_field(provider_value, "models")
+    if models_node is .None {
+        fail tool_error("models.dev provider has no models object: $catalog_key", "sync-models")
+    }
+    let .Some(models) = models_node else { fail tool_error("models missing", "sync-models") }
+    let spec = catalog_provider_spec(catalog_key)
+    let provider_id = spec.0
+    let out: Vec<CatalogModelInfo> = []
+    for i in 0..object_len(models) {
+        if object_value_at(models, i) is .Some(model_value) {
+            let backend_id = str_field(model_value, "id")
+            if backend_id.is_empty() { continue }
+            let tool_capable = bool_field(model_value, "tool_call", false)
+            let deprecated = str_field(model_value, "status") == "deprecated"
+            if !tool_capable || deprecated { continue }
+            let limit = object_field(model_value, "limit")
+            let cost = object_field(model_value, "cost")
+            let id = "$provider_id/$backend_id"
+            out.push(CatalogModelInfo {
+                id: id.clone(),
+                backend_id,
+                display_name: str_field(model_value, "name"),
+                context_window: if limit is .Some(x) { number_field(x, "context").to_u64() } else { 0u64 },
+                input_cost_per_million: if cost is .Some(x) { number_field(x, "input") } else { 0.0 },
+                output_cost_per_million: if cost is .Some(x) { number_field(x, "output") } else { 0.0 },
+                reasoning: bool_field(model_value, "reasoning", false),
+                added: model_exists(config, id),
+            })
+        }
+    }
+    out
+}
+
+/// Lists the cached models.dev entries for selective graphical browsing and
+/// import. This function performs no network access; use sync first to refresh
+/// the cache.
+pub fn list_modelsdev_catalog_at(root: str, catalog_key: str) -> Vec<CatalogModelInfo> needs { std.sys.Fs } fails { StoreError } {
+    let cache = catalog_cache_path_at(root)
+    let text = std.sys.Fs.read_text(cache) catch {
+        std.sys.IoError { .. } => fail StoreError { message: "could not read cached models.dev catalog", path: cache.clone() },
+        std.Malformed { .. } => fail StoreError { message: "cached models.dev catalog is not valid UTF-8", path: cache.clone() },
+    }
+    let config = load_config_at(root) catch { _ => default_config() }
+    parse_modelsdev_model_list(catalog_key, text, config) catch {
+        ToolError { message, .. } => fail StoreError { message: message.clone(), path: cache.clone() },
+    }
+}
+
 pub fn catalog_cache_path_at(root: str) -> str {
     std.path.join(root, "modelsdev-api.json")
 }
@@ -166,7 +234,7 @@ pub fn sync_modelsdev_catalog_at(root: str, catalog_key: str) -> CatalogImportRe
     std.sys.write_text(cache, text) catch { e => fail StoreError.io(cache, e) }
     let config = load_config_at(root) catch { _ => default_config() }
     let imported = import_modelsdev_catalog(mut config, catalog_key, text) catch {
-        e => fail StoreError { message: e.message.clone(), path: cache.clone() },
+        ToolError { message, .. } => fail StoreError { message: message.clone(), path: cache.clone() },
     }
     save_config_at(root, config)?
     imported
@@ -194,4 +262,9 @@ test "modelsdev catalog imports tool-capable models without overwriting" {
     assert again.imported == 0u64
     assert again.skipped_existing == 1u64
     assert config.models.len() == 1u64
+    let listed = parse_modelsdev_model_list("openai", json, config)?
+    assert listed.len() == 1u64
+    assert listed[0].backend_id == "gpt-test"
+    assert listed[0].added
+    assert listed[0].context_window == 128000u64
 }
