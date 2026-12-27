@@ -646,3 +646,12 @@
 - Replaced the filled work-location pill with Codex's quieter Work locally/branch row, made empty-state vertical rhythm closer to the reference, and switched the active composer placeholder to “Ask for follow-up changes”.
 - Linux GUI validation passed in light and dark themes, including empty split layout, full-width terminal, Review, and file preview. Evidence: `evidence/ui-codex-workspace-layout/`; desktop tests pass 25/25.
 - Boundary: Review still uses the recorded unified diff rather than a live whole-worktree git diff grouped per file; hunk separators and inline-rich-markdown limitations remain documented.
+
+## 2026-12-28 — Codex settings controls and composer reasoning effort
+
+- Fixed the newly introduced Brain/ApiKey/Sun/Moon asset pipeline end to end: official Apps SDK UI source icons are now mapped in `icon_stem`, regenerated in all theme variants, and render as real raster icons in settings instead of fallback plus signs.
+- Reworked Permissions settings into vertical radio rows with explanatory descriptions and persistent mode selection; Appearance now uses a segmented Light/Dark control with real icons and direct theme persistence.
+- Added a real reasoning-effort section to the composer model menu. The selected effort persists through config, and the closed model trigger now follows Codex's model-plus-effort pattern (for example `mock-model High`).
+- Corrected active-session composer menu anchoring for the restructured full-width bottom terminal and relaxed terminal tab width/truncation so long project names use available horizontal space more effectively.
+- Linux GUI validation captured the final settings controls, model effort menu, and effort-bearing model trigger. Evidence: `evidence/ui-codex-settings-controls/`; desktop tests pass 25/25.
+- Boundary: mid-transition settings captures can briefly show the outgoing section because of the toolkit crossfade; settled captures are clean. Per-model effort memory and Anthropic/Gemini-specific thinking controls remain unimplemented.

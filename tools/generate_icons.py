@@ -39,6 +39,10 @@ ICONS = {
     'download': 'Download.tsx',
     'branch': 'Branch.tsx',
     'trash': 'Trash.tsx',
+    'brain': 'Brain.tsx',
+    'api_key': 'ApiKey.tsx',
+    'sun': 'Sun.tsx',
+    'moon': 'Moon.tsx',
 }
 
 VARIANTS = {

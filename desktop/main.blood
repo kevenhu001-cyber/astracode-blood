@@ -186,9 +186,11 @@ enum Msg {
     WorkspacePath { change: ui.FieldChange }
     AddWorkspace
     ToggleTheme
+    SetTheme { theme: str }
     ToggleSettings
     PickSettingsSection { section: str }
     SetPermissionMode { mode: str }
+    SetReasoningEffort { effort: str }
     ToggleSidebar
     ToggleSteps
     ToggleReviewCollapse
@@ -307,7 +309,11 @@ priv const ICON_PENCIL: u64 = 19u64
 priv const ICON_DOWNLOAD: u64 = 20u64
 priv const ICON_BRANCH: u64 = 21u64
 priv const ICON_TRASH: u64 = 22u64
-priv const ICON_COUNT: u64 = 23u64
+priv const ICON_BRAIN: u64 = 23u64
+priv const ICON_API_KEY: u64 = 24u64
+priv const ICON_SUN: u64 = 25u64
+priv const ICON_MOON: u64 = 26u64
+priv const ICON_COUNT: u64 = 27u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1314,6 +1320,10 @@ fn icon_fallback(icon: u64) -> str {
         ICON_DOWNLOAD => "↓",
         ICON_BRANCH => "⎇",
         ICON_TRASH => "×",
+        ICON_BRAIN => "◉",
+        ICON_API_KEY => "⚿",
+        ICON_SUN => "☼",
+        ICON_MOON => "☾",
         _ => "•",
     }
 }
@@ -1501,9 +1511,33 @@ fn completion_tool_name(text: str) -> str {
     ""
 }
 
-fn compact_model_select(mut v: ui.View<Msg>, s: DesktopState) {
-    let selected_label = if s.models.len() > s.selected_model { s.models[s.selected_model].clone() } else { "Select model" }
-    toolbar_button(mut v, "model-trigger", "${selected_label}  ⌄", s.model_open, s.theme, .ToggleModelMenu)
+fn reasoning_effort_label(effort: str) -> str {
+    if effort == "low" { "Low" }
+    else if effort == "medium" { "Medium" }
+    else if effort == "high" { "High" }
+    else if effort == "xhigh" { "Extra high" }
+    else { "Provider default" }
+}
+
+fn effort_menu_item(mut v: ui.View<Msg>, key: str, effort: str, label: str, s: DesktopState) {
+    let active = s.reasoning_effort == effort || (effort.is_empty() && s.reasoning_effort.is_empty())
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 4.0)
+        radius: 6.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        v.spacer("${key}-fill", .Fill, .Fill)
+        if active { app_icon(mut v, "${key}-check", s, ICON_CHECK, 15.0) }
+    }
+    v.on_click(.SetReasoningEffort { effort: effort.clone() })
 }
 
 fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
@@ -1526,8 +1560,8 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 enter_dy: 6.0
                 fade_exit: true
             })
-            let model_menu_h = 34.0 + (30.0 * s.models.len().to_f32())
-            let capped_model_menu_h = if model_menu_h > 274.0 { 274.0 } else { model_menu_h }
+            let model_menu_h = 70.0 + (30.0 * s.models.len().to_f32()) + 150.0
+            let capped_model_menu_h = if model_menu_h > 360.0 { 360.0 } else { model_menu_h }
             v.scroll("model-menu", ui.Box { style: menu_st, w: .Fixed(300.0), h: .Fixed(capped_model_menu_h), gap: 2.0 }) { mut v =>
                 v.text("model-menu-label", "MODEL", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
                 for i in 0..s.models.len() {
@@ -1552,6 +1586,12 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                     }
                     v.on_click(.PickModel { index: i })
                 }
+                v.text("effort-menu-label", "REASONING", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                effort_menu_item(mut v, "effort-default", "", "Provider default", s)
+                effort_menu_item(mut v, "effort-low", "low", "Low", s)
+                effort_menu_item(mut v, "effort-medium", "medium", "Medium", s)
+                effort_menu_item(mut v, "effort-high", "high", "High", s)
+                effort_menu_item(mut v, "effort-xhigh", "xhigh", "Extra high", s)
             }
         }
         v.spacer("model-menu-right", .Fill, .Fill)
@@ -1574,7 +1614,9 @@ fn ghost_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: 
 
 fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
-    let selected_label = if s.models.len() > s.selected_model { s.models[s.selected_model].clone() } else { "Select model" }
+    let base_label = if s.models.len() > s.selected_model { s.models[s.selected_model].clone() } else { "Select model" }
+    let effort_label = reasoning_effort_label(s.reasoning_effort)
+    let selected_label = if s.reasoning_effort.is_empty() { base_label } else { "${base_label} ${effort_label}" }
     let st = v.style(ui.Style {
         pad: ui.Insets.xy(8.0, 5.0)
         radius: 8.0
@@ -1862,7 +1904,7 @@ priv fn terminal_tabs_estimated_width(s: DesktopState) -> f32 {
 }
 
 priv fn terminal_tab_capacity(width: f32) -> u64 {
-    let n = ((width + 4.0) / 148.0).to_u64()
+    let n = ((width + 4.0) / 180.0).to_u64()
     if n == 0u64 { 1u64 } else { n }
 }
 
@@ -1912,7 +1954,7 @@ priv fn terminal_scroll_button(mut v: ui.View<Msg>, key: str, label: str, left: 
 priv fn terminal_tab_button(mut v: ui.View<Msg>, s: DesktopState, id: u64, label: str, selected: bool) {
     let t = chrome_theme(s.theme)
     let bg = if selected { hero_hover_fill(s.theme) } else { ui.Color.clear() }
-    v.row("terminal-tab-$id", ui.Box { w: .Hug, h: .Fixed(28.0), max_w: 144.0, align: .Center, gap: 4.0, style: v.style(ui.Style {
+    v.row("terminal-tab-$id", ui.Box { w: .Hug, h: .Fixed(28.0), max_w: 176.0, align: .Center, gap: 4.0, style: v.style(ui.Style {
         pad: ui.Insets.xy(8.0, 3.0)
         radius: 8.0
         bg: .Some(bg)
@@ -1921,7 +1963,7 @@ priv fn terminal_tab_button(mut v: ui.View<Msg>, s: DesktopState, id: u64, label
         clip_children: true
         transition: .Curve(ui.motion.SNAP.enter)
     }) }) { mut v =>
-        v.text("terminal-tab-label-$id", ui.tokens.fit(label, 13u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(if selected { t.text } else { t.muted }), font: ui.Font.sized(14.0, if selected { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        v.text("terminal-tab-label-$id", ui.tokens.fit(label, 18u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(if selected { t.text } else { t.muted }), font: ui.Font.sized(14.0, if selected { FONT_MEDIUM } else { FONT_REGULAR }) }))
         if selected {
             v.row("terminal-tab-close-$id", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_pressed_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)) }) }) { mut v =>
                 app_icon(mut v, "terminal-tab-close-icon-$id", s, ICON_CLOSE, 12.0)
@@ -2132,18 +2174,18 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
     44.0 + top_space + 40.0 + 58.0
 }
 
-fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, empty_composer_w: f32, active_composer_w: f32) {
+fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, terminal_h: f32, empty_composer_w: f32, active_composer_w: f32) {
     let slash_matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
     let slash_open = !s.prompt_open && !s.model_open && !s.permission_open && slash_matches.len() > 0u64
     if !s.prompt_open && !s.model_open && !s.permission_open && !slash_open { return }
-    let model_menu_extent = 34.0 + (30.0 * s.models.len().to_f32())
-    let capped_model_extent = if model_menu_extent > 274.0 { 274.0 } else { model_menu_extent }
+    let model_menu_extent = 70.0 + (30.0 * s.models.len().to_f32()) + 150.0
+    let capped_model_extent = if model_menu_extent > 360.0 { 360.0 } else { model_menu_extent }
     let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
     let slash_extent = if raw_slash_extent > 286.0 { 286.0 } else { raw_slash_extent }
     let menu_extent = if s.prompt_open { 113.0 } else if s.model_open { capped_model_extent } else if s.permission_open { 184.0 } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
-    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - 136.0 }
+    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - 136.0 }
     let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else if s.messages.len() == 0u64 { composer_top + 88.0 } else { composer_top - menu_extent - 8.0 }
     let menu_top = if raw_menu_top < 8.0 { 8.0 } else { raw_menu_top }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -2304,7 +2346,7 @@ fn settings_back_button(mut v: ui.View<Msg>, key: str, s: DesktopState) {
     v.on_click(.ToggleSettings)
 }
 
-fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s: DesktopState) {
+fn settings_nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, section: str, s: DesktopState) {
     let active = s.settings_section == section
     let t = chrome_theme(s.theme)
     let id = v.scope_id().child(key)
@@ -2319,7 +2361,60 @@ fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s:
         transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
     })
-    v.button_box(key, label, .Fill, .Fixed { pt: 32.0 }, st, .PickSettingsSection { section: section.clone() })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 9.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+    }
+    v.on_click(.PickSettingsSection { section: section.clone() })
+}
+
+fn settings_theme_choice(mut v: ui.View<Msg>, key: str, icon: u64, label: str, theme_name: str, active: bool, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: 8.0
+        bg: .Some(if active { composer_surface_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { composer_surface_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        shadow_blur: if active { 5.0 } else { 0.0 }
+        shadow_dy: 1.0
+        shadow_alpha: if active { 0.04 } else { 0.0 }
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, justify: .Center, gap: 7.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 15.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(13.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+    }
+    v.on_click(.SetTheme { theme: theme_name.clone() })
+}
+
+fn settings_permission_row(mut v: ui.View<Msg>, key: str, mode: str, title: str, description: str, s: DesktopState) {
+    let active = s.permission_mode == mode
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: 8.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(62.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 6.0), style: st }) { mut v =>
+        v.col("${key}-copy", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            v.text("${key}-title", title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("${key}-description", description, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
+        if active {
+            v.row("${key}-radio-active", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(strong_action_fill(s.theme)), radius: 999.0 }) }) { mut v =>
+                app_icon_inverted(mut v, "${key}-radio-check", s, ICON_CHECK, 11.0)
+            }
+        } else {
+            v.rect("${key}-radio-empty", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 999.0, border_w: 1.0, border: .Some(t.subtle) }) })
+        }
+    }
+    v.on_click(.SetPermissionMode { mode: mode.clone() })
 }
 
 fn file_line_number_label(n: u64) -> str {
@@ -2426,10 +2521,10 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                         v.col("settings-nav", ui.Box { w: .Fixed(264.0), h: .Fill, gap: 3.0, pad: ui.Insets.xy(10.0, 8.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)) }) }) { mut v =>
                             settings_back_button(mut v, "settings-back", s)
                             v.spacer("settings-back-gap", .Fixed(1.0), .Fixed(12.0))
-                            settings_nav_item(mut v, "settings-nav-model", "Model", "model", s)
-                            settings_nav_item(mut v, "settings-nav-providers", "Providers", "providers", s)
-                            settings_nav_item(mut v, "settings-nav-permissions", "Permissions", "permissions", s)
-                            settings_nav_item(mut v, "settings-nav-appearance", "Appearance", "appearance", s)
+                            settings_nav_item(mut v, "settings-nav-model", ICON_BRAIN, "Model", "model", s)
+                            settings_nav_item(mut v, "settings-nav-providers", ICON_API_KEY, "Providers", "providers", s)
+                            settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
+                            settings_nav_item(mut v, "settings-nav-appearance", ICON_SUN, "Appearance", "appearance", s)
                         }
                     v.scroll("settings-body", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets.xy(72.0, 28.0), style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
@@ -2566,25 +2661,27 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     if s.settings_section == "permissions" {
                     section_label(mut v, "settings-permission-label", "Permissions", s.theme)
                     v.col("settings-permission-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(16.0), gap: 10.0 }) { mut v =>
-                        v.row("settings-permission-controls", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                            secondary_button(mut v, "perm-default", "Ask", s.permission_mode == "default", s.theme, .SetPermissionMode { mode: "default" })
-                            secondary_button(mut v, "perm-auto", "Auto edit", s.permission_mode == "auto", s.theme, .SetPermissionMode { mode: "auto" })
-                            secondary_button(mut v, "perm-readonly", "Read only", s.permission_mode == "readonly", s.theme, .SetPermissionMode { mode: "readonly" })
-                            secondary_button(mut v, "perm-plan", "Plan", s.permission_mode == "plan", s.theme, .SetPermissionMode { mode: "plan" })
-                            secondary_button(mut v, "perm-always", "Always", s.permission_mode == "always-approve", s.theme, .SetPermissionMode { mode: "always-approve" })
+                        v.col("settings-permission-controls", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                            settings_permission_row(mut v, "perm-default", "default", "Default permissions", "Ask before writing files or running shell commands", s)
+                            settings_permission_row(mut v, "perm-auto", "auto", "Auto-edit", "File and Git edits run automatically; shell still asks", s)
+                            settings_permission_row(mut v, "perm-readonly", "readonly", "Read only", "Only inspection and read-only tools are allowed", s)
+                            settings_permission_row(mut v, "perm-plan", "plan", "Plan mode", "Inspect first, then produce a concrete implementation plan", s)
+                            settings_permission_row(mut v, "perm-always", "always-approve", "Full access", "Run all tool actions without asking; use only in trusted workspaces", s)
                         }
-                        v.text("settings-permission-note", if s.permission_mode == "default" { "Write and shell actions ask before running" } else if s.permission_mode == "auto" { "File and Git edits run automatically; shell still asks" } else if s.permission_mode == "readonly" { "Only read-only tools are allowed" } else if s.permission_mode == "plan" { "Read-only inspection, then a concrete implementation plan" } else { "All tool actions run without asking" }, small_st)
                     }
                     }
                     if s.settings_section == "appearance" {
                     section_label(mut v, "settings-theme-label", "Appearance", s.theme)
                     v.row("settings-theme-row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
                         v.col("settings-theme-copy", ui.Box { gap: 2.0 }) { mut v =>
-                            v.text("settings-theme-title", "Dark mode", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                            v.text("settings-theme-title", "Theme", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
                             v.text("settings-theme-note", if s.theme is .Dark { "Neutral dark surfaces" } else { "Neutral light surfaces" }, small_st)
                         }
                         v.spacer("settings-theme-fill", .Fill, .Fill)
-                        theme_switch(mut v, "theme-switch", s.theme is .Dark, s.theme, .ToggleTheme)
+                        v.row("theme-segmented", ui.Box { w: .Fixed(188.0), h: .Fixed(36.0), align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 10.0 }) }) { mut v =>
+                            settings_theme_choice(mut v, "theme-choice-light", ICON_SUN, "Light", "light", s.theme is .Light, s)
+                            settings_theme_choice(mut v, "theme-choice-dark", ICON_MOON, "Dark", "dark", s.theme is .Dark, s)
+                        }
                     }
                     }
                     if s.settings_section == "appearance" {
@@ -3561,7 +3658,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
 
     }
-    composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, empty_composer_w, active_composer_w)
+    composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, terminal_h, empty_composer_w, active_composer_w)
     session_menu_overlay(mut v, s, sidebar_w, review_w, viewport_w)
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
@@ -5834,6 +5931,9 @@ fn on(
         .ToggleTheme => {
             apply_desktop_theme(mut s, match s.theme { .Dark => .Light, .Light => .Dark })
         }
+        .SetTheme { theme } => {
+            apply_desktop_theme(mut s, if theme == "dark" { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+        }
         .PickSettingsSection { section } => { s.settings_section = section.clone() }
         .ToggleSessionMenu => {
             s.session_menu_open = !s.session_menu_open
@@ -5956,6 +6056,15 @@ fn on(
             if s.show_settings {
                 let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
                 populate_provider_settings(mut s, current_config)
+            }
+        }
+        .SetReasoningEffort { effort } => {
+            s.reasoning_effort = effort.clone()
+            s.model_open = false
+            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            updated.reasoning_effort = s.reasoning_effort.clone()
+            core.save_config_at(s.config_root, updated) catch { err =>
+                s.messages.push("Astracode error: could not save reasoning effort: ${err.message}".clone())
             }
         }
         .SetPermissionMode { mode } => {
@@ -6159,6 +6268,10 @@ fn icon_stem(icon: u64) -> str {
         ICON_DOWNLOAD => "download",
         ICON_BRANCH => "branch",
         ICON_TRASH => "trash",
+        ICON_BRAIN => "brain",
+        ICON_API_KEY => "api_key",
+        ICON_SUN => "sun",
+        ICON_MOON => "moon",
         _ => "plus",
     }
 }
@@ -6544,12 +6657,12 @@ test "terminal tab overflow keeps capacity and scrolls active tab into view" {
     for i in 1..7u64 {
         state.terminal_tabs.push(DesktopTerminalTab { id: i, workspace: "/repo", running: true })
     }
-    assert terminal_tab_capacity(terminal_tabs_estimated_width(state)) == 3u64
+    assert terminal_tab_capacity(terminal_tabs_estimated_width(state)) == 2u64
     clamp_terminal_tab_scroll(mut state)
-    assert state.terminal_tab_scroll == 3u64
+    assert state.terminal_tab_scroll == 4u64
     state.terminal_tab_scroll = 0u64
     scroll_terminal_tab_into_view(mut state, 5u64)
-    assert state.terminal_tab_scroll == 2u64
+    assert state.terminal_tab_scroll == 3u64
     scroll_terminal_tab_into_view(mut state, 1u64)
     assert state.terminal_tab_scroll == 0u64
 }
@@ -6557,7 +6670,7 @@ test "terminal tab overflow keeps capacity and scrolls active tab into view" {
 test "terminal tab labels truncate like ZCode tabs" {
     let fitted = ui.tokens.fit("very-long-workspace-name 10", 16u64, ui.tokens.Cut.Right)
     assert fitted == "very-long-works…"
-    assert ui.tokens.fit("desktop-copytheme-repo 7", 13u64, ui.tokens.Cut.Middle) == "deskto…repo 7"
+    assert ui.tokens.fit("desktop-copytheme-repo 7", 18u64, ui.tokens.Cut.Middle) == "desktop-c…e-repo 7"
 }
 
 test "desktop copy command copies nth response and writes backup" {
