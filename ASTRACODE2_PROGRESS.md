@@ -226,3 +226,12 @@
 - Model-invocable skills are advertised in the real system prompt and `disable-model-invocation` rejects `use_skill`; integration evidence shows the mock provider received the project skill metadata. Evidence: `evidence/skills/system-prompt.txt`.
 - TUI `/skills` lists discovered skills and `/skill args` loads the real `SKILL.md` into the model prompt; unit tests cover both paths.
 - Remaining gaps: plugin-qualified names, `allowed-tools` permission semantics, actual model/effort switching, multiline YAML list forms, and compatibility config toggles.
+
+## 2026-12-27 — OpenCode structure + HeroUI visual pass
+
+- Reworked the Blood-native desktop shell using measured OpenCode structure (conversation + Review split, 696/720 content metrics, collapsed steps) and HeroUI v3 semantic design tokens (layered background/surface/surface-secondary, stronger accent, 8/10/12/16px radius scale, borderless composer field, overlay surfaces).
+- Added real motion affordances through Blood UI: spring sidebar/Review widths, fade/slide entry for cards, menus, permission prompts and dialogs, and animated control transitions. Added a HeroUI-style dark-mode switch in Settings.
+- Real Linux GUI validation covered empty state, model menu, prompt submission, permission approval, expanded steps, Review diff panel, dark settings, and light theme. Evidence screenshots: `evidence/ui/`.
+- Fixed real interaction defects found during GUI testing: composer controls were hard to hit because the input area overlapped them; Escape previously quit the whole app instead of closing transient UI; working-status chip incorrectly expanded across the top bar.
+- Regression before commit: core 46/46, TUI 3/3, CLI check, desktop check/build all pass.
+- Honest remaining UI gaps: integrated terminal, provider editing, richer diff actions, command palette, frame-by-frame motion comparison, and final cross-platform visual validation are still incomplete.
