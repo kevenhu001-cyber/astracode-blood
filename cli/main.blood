@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -750,11 +750,37 @@ fn memory_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys
     2u8
 }
 
-fn mcp_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn mcp_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, http.Client } {
     let root = core.config_home()
     let config = core.load_config_at(root) catch { _ => core.default_config() }
     if args.len() == 1u64 || args[1] == "list" {
-        let text = core.mcp_servers_json(config)
+        let effective = core.load_effective_mcp_config_at(root, canonical_workspace("."))
+        let text = core.mcp_servers_json(effective)
+        out_ignore("$text
+")
+        return 0u8
+    }
+    if args[1] == "tools" && args.len() > 2u64 {
+        let effective = core.load_effective_mcp_config_at(root, canonical_workspace("."))
+        let text = core.mcp_list_tools(effective, args[2]) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: ${err.message}")
+                return 1u8
+            },
+        }
+        out_ignore("$text
+")
+        return 0u8
+    }
+    if args[1] == "call" && args.len() > 3u64 {
+        let effective = core.load_effective_mcp_config_at(root, canonical_workspace("."))
+        let arguments = if args.len() > 4u64 { args[4] } else { "{}" }
+        let text = core.mcp_call_tool(effective, args[2], args[3], arguments) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: ${err.message}")
+                return 1u8
+            },
+        }
         out_ignore("$text
 ")
         return 0u8

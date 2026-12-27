@@ -12,6 +12,7 @@ pub struct PluginDef {
     pub command_dirs: Vec<str> = [],
     pub hooks_path: str = "",
     pub mcp_path: str = "",
+    pub inline_mcp_json: str = "",
     pub lsp_path: str = "",
 }
 
@@ -163,6 +164,7 @@ fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) 
     let command_dirs: Vec<str> = []
     let hooks_path = ""
     let mcp_path = ""
+    let inline_mcp_json = ""
     let lsp_path = ""
     for manifest_path in plugin_manifest_locations(path) {
         if read_text_optional(manifest_path) is .Some(text) {
@@ -176,6 +178,12 @@ fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) 
             command_dirs = plugin_manifest_dir_paths(parsed, "commands", path, "commands")
             hooks_path = plugin_manifest_file_path(parsed, "hooks", path, "hooks/hooks.json")
             mcp_path = plugin_manifest_file_path(parsed, "mcpServers", path, ".mcp.json")
+            if parsed.get_view("mcpServers") is .Some(field) && field is std.json.Value.Object { .. } {
+                let inline = if field.get_view("mcpServers") is .Some(nested) { nested.to_owned() } else { field.to_owned() }
+                let wrapper = jobject()
+                jput_value(mut wrapper, "mcpServers", inline)
+                inline_mcp_json = jencode(jdone(move wrapper))
+            }
             lsp_path = plugin_manifest_file_path(parsed, "lspServers", path, ".lsp.json")
             break
         }
@@ -188,7 +196,7 @@ fn load_plugin_dir(path: str, fallback_name: str, scope: str, config_root: str) 
     skill_dirs = plugin_existing_dirs(skill_dirs)
     command_dirs = plugin_existing_dirs(command_dirs)
     let trusted = scope == "user" || scope == "cli" || is_plugin_trusted(path, config_root)
-    PluginDef { name, version, description, path: path.clone(), scope: scope.clone(), trusted, has_manifest, skill_dirs, command_dirs, hooks_path, mcp_path, lsp_path }
+    PluginDef { name, version, description, path: path.clone(), scope: scope.clone(), trusted, has_manifest, skill_dirs, command_dirs, hooks_path, mcp_path, inline_mcp_json, lsp_path }
 }
 
 fn scan_plugins_root(mut out: Vec<PluginDef>, root: str, scope: str, config_root: str) needs { std.sys.Fs } {
@@ -222,6 +230,107 @@ pub fn discover_plugins(workspace: str, config_root: str) -> Vec<PluginDef> need
     out
 }
 
+fn json_string_list(value: view std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if value.get_view(key) is .Some(items) && items is std.json.Value.List { .. } {
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(item) {
+                if item.as_str() is .Some(text) { out.push(text.clone()) }
+            }
+        }
+    }
+    out
+}
+
+fn mcp_server_exists(servers: Vec<McpServerConfig>, id: str) -> bool {
+    for server in servers {
+        if server.id == id { return true }
+    }
+    false
+}
+
+/// Parses the Claude-compatible subset of `.mcp.json`: a top-level
+/// `mcpServers` object (or a bare server map) containing stdio `command`/`args`
+/// entries and HTTP `url` entries. Environment injection inside stdio child
+/// processes and arbitrary HTTP headers are not represented yet.
+fn parse_mcp_server_map(servers: view std.json.Value) -> Vec<McpServerConfig> {
+    let out: Vec<McpServerConfig> = []
+    for i in 0..object_len(servers) {
+        let id = object_key_at(servers, i)
+        if id.is_empty() { continue }
+        if object_value_at(servers, i) is .Some(server_value) {
+            let url = value_str_at(server_value, "url") ?? ""
+            let command = value_str_at(server_value, "command") ?? ""
+            let declared = value_str_at(server_value, "type") ?? value_str_at(server_value, "transport") ?? ""
+            let kind = if !declared.is_empty() { declared } else if !url.is_empty() { "http".clone() } else { "stdio".clone() }
+            if kind != "stdio" && kind != "http" && kind != "streamable-http" { continue }
+            if kind == "stdio" && command.is_empty() { continue }
+            if kind != "stdio" && url.is_empty() { continue }
+            let token_env = value_str_at(server_value, "token_env") ?? value_str_at(server_value, "tokenEnv") ?? ""
+            out.push(McpServerConfig { id: id.clone(), kind, url, command, args: json_string_list(server_value, "args"), token_env, enabled: true })
+        }
+    }
+    out
+}
+
+pub fn parse_plugin_mcp_servers(text: str) -> Vec<McpServerConfig> {
+    let root_result: std.Result<std.json.Value, std.json.Bad> = try { .Ok(std.json.Value.parse(text)?) } catch { err => .Err(err) }
+    if root_result is .Err(_) { return [] }
+    let .Ok(root) = root_result else { return [] }
+    if !(root is std.json.Value.Object { .. }) { return [] }
+    if root.get_view("mcpServers") is .Some(servers) {
+        parse_mcp_server_map(servers)
+    } else {
+        parse_mcp_server_map(root)
+    }
+}
+
+fn append_unique_mcp_servers(mut out: Vec<McpServerConfig>, servers: Vec<McpServerConfig>) {
+    for server in servers {
+        if !mcp_server_exists(out, server.id) {
+            out.push(server.clone())
+        }
+    }
+}
+
+/// Loads MCP servers from trusted plugins. A file-based `.mcp.json` wins over
+/// an inline `mcpServers` object in the same plugin, matching the original
+/// plugin contract; first-discovered plugin order wins across plugins.
+pub fn plugin_mcp_servers(workspace: str, config_root: str) -> Vec<McpServerConfig> needs { std.sys.Fs } {
+    let out: Vec<McpServerConfig> = []
+    for plugin in discover_plugins(workspace, config_root) {
+        if !plugin.trusted { continue }
+        let plugin_servers: Vec<McpServerConfig> = []
+        if !plugin.mcp_path.is_empty() {
+            if read_text_optional(plugin.mcp_path) is .Some(text) {
+                append_unique_mcp_servers(mut plugin_servers, parse_plugin_mcp_servers(text))
+            }
+        }
+        if !plugin.inline_mcp_json.is_empty() {
+            append_unique_mcp_servers(mut plugin_servers, parse_plugin_mcp_servers(plugin.inline_mcp_json))
+        }
+        append_unique_mcp_servers(mut out, plugin_servers)
+    }
+    out
+}
+
+/// Returns a copy of the user config with trusted plugin MCP servers appended.
+/// Explicitly configured servers keep priority even when disabled, so a plugin
+/// cannot silently re-enable a server id the user turned off.
+pub fn config_with_plugin_mcp_servers(move config: AstraConfig, workspace: str, config_root: str) -> AstraConfig needs { std.sys.Fs } {
+    for server in plugin_mcp_servers(workspace, config_root) {
+        if !mcp_server_exists(config.mcp_servers, server.id) {
+            config.mcp_servers.push(server.clone())
+        }
+    }
+    config
+}
+
+pub fn load_effective_mcp_config_at(config_root: str, workspace: str) -> AstraConfig needs { std.sys.Fs } {
+    let config = load_config_at(config_root) catch { _ => default_config() }
+    config_with_plugin_mcp_servers(move config, workspace, config_root)
+}
+
 pub fn plugins_json(workspace: str, config_root: str) -> str needs { std.sys.Fs } {
     let items = std.buf.new<std.json.Value>()
     for plugin in discover_plugins(workspace, config_root) {
@@ -246,6 +355,47 @@ pub fn plugins_json(workspace: str, config_root: str) -> str needs { std.sys.Fs 
 
 fn test_fs_root() -> str {
     if std.os.target_os() == 2u8 { "C:\\testfs" } else { "/testfs" }
+}
+
+
+test "plugin mcp parser accepts http and stdio server maps" {
+    let servers = parse_plugin_mcp_servers("{\"mcpServers\":{\"remote\":{\"type\":\"http\",\"url\":\"http://127.0.0.1/mcp\",\"tokenEnv\":\"MCP_TOKEN\"},\"local\":{\"command\":\"python3\",\"args\":[\"server.py\",\"--fast\"]}}}")
+    assert servers.len() == 2u64
+    assert servers[0].id == "remote"
+    assert servers[0].kind == "http"
+    assert servers[0].url == "http://127.0.0.1/mcp"
+    assert servers[0].token_env == "MCP_TOKEN"
+    assert servers[1].id == "local"
+    assert servers[1].kind == "stdio"
+    assert servers[1].args == ["server.py", "--fast"]
+    let bare = parse_plugin_mcp_servers("{\"bare\":{\"command\":\"python3\"}}")
+    assert bare.len() == 1u64
+    assert bare[0].id == "bare"
+}
+
+test "trusted plugin mcp merge keeps file precedence and config priority" {
+    provide { std.sys.MemFs } {
+        let fs_root = test_fs_root()
+        let root = std.path.join(fs_root, "homeastra")
+        let workspace = std.path.join(fs_root, "repo")
+        let plugin = std.path.join(std.path.join(std.path.join(workspace, ".astra"), "plugins"), "tools")
+        std.sys.Fs.make_dir_all(plugin)?
+        std.sys.write_text(std.path.join(plugin, "plugin.json"), "{\"name\":\"tools\",\"mcpServers\":{\"shared\":{\"type\":\"http\",\"url\":\"http://inline/shared\"},\"inline-only\":{\"type\":\"http\",\"url\":\"http://inline/only\"}}}")?
+        std.sys.write_text(std.path.join(plugin, ".mcp.json"), "{\"mcpServers\":{\"shared\":{\"type\":\"http\",\"url\":\"http://file/shared\"}}}")?
+        assert plugin_mcp_servers(workspace, root).len() == 0u64
+        trust_plugin(plugin, root)?
+        let servers = plugin_mcp_servers(workspace, root)
+        assert servers.len() == 2u64
+        assert servers[0].id == "shared"
+        assert servers[0].url == "http://file/shared"
+        assert servers[1].id == "inline-only"
+        let config = AstraConfig { mcp_servers: [McpServerConfig { id: "inline-only", kind: "http", url: "http://user/only", enabled: false }] }
+        let effective = config_with_plugin_mcp_servers(move config, workspace, root)
+        assert effective.mcp_servers.len() == 2u64
+        assert effective.mcp_servers[0].url == "http://user/only"
+        assert !effective.mcp_servers[0].enabled
+        assert effective.mcp_servers[1].id == "shared"
+    }
 }
 
 test "plugin manifest discovers trusted user skills metadata" {
