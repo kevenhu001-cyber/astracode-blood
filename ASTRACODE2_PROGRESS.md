@@ -280,3 +280,9 @@
 - Measured the user-supplied ChatGPT desktop reference image directly instead of estimating visually. Corrected the empty state to the reference geometry: 184px sidebar, 560px empty composer, 40px composer height, 20px composer radius, 28px circular send control, title at roughly 38–39% viewport height, and a compact title-to-composer gap. Active conversations now use a 720px maximum composer width.
 - Revalidated real Linux prompt and model menus after the geometry correction; both float below the empty-state composer without displacing it and remain aligned to their triggers. Evidence: `evidence/ui/appsdk-empty-measured-dark.png`, `appsdk-prompt-menu-measured-dark.png`, and `appsdk-model-menu-measured-dark.png`.
 - `blood check desktop` and the Linux desktop release build pass after this visual correction.
+
+## 2026-12-27 — Menu dismissal and session-search focus
+
+- Added real outside-click dismissal for composer prompt/model menus using a transparent overlay backdrop; menu buttons still receive their own clicks first. Verified in the running Linux window.
+- Fixed session search activation: clicking the search icon now focuses the actual search field in the same UI update, so typing immediately filters the real session list. Evidence: `evidence/ui/appsdk-session-search-filtered.png` (typing `dynamic` leaves only `dynamic router test`).
+- Reworked desktop ASCII lowercasing to copy bytes through `std.bytes.Bytes` and validate the result as UTF-8, removing the `unsafe_text_push_byte` lint warning while preserving non-ASCII session titles.

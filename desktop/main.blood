@@ -206,7 +206,7 @@ fn path_basename(path: str) -> str {
 }
 
 fn ascii_lower(text: str) -> str {
-    let out = ""
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())
     for i in 0..text.len() {
         let b = text.byte(i)
         if b >= 65u8 && b <= 90u8 {
@@ -215,7 +215,7 @@ fn ascii_lower(text: str) -> str {
             out.push_byte(b)
         }
     }
-    out
+    out.into_str_lossy()
 }
 
 fn is_transcript_step(kind: str) -> bool {
@@ -1108,18 +1108,22 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
     let raw_menu_top = if s.messages.len() == 0u64 { composer_top + 48.0 } else { composer_top - menu_extent - 8.0 }
     let menu_top = if raw_menu_top < 8.0 { 8.0 } else { raw_menu_top }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.col("composer-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
-        v.spacer("composer-menu-top", .Fixed(1.0), .Fixed(menu_top))
-        v.row("composer-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-            v.spacer("composer-menu-sidebar-space", .Fixed(sidebar_w), .Fixed(1.0))
-            v.col("composer-menu-main-space", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                if s.prompt_open {
-                    prompt_menu_above_composer(mut v, s, composer_w)
-                } else {
-                    model_menu_above_composer(mut v, s, composer_w)
+    v.stack("composer-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
+        v.rect("composer-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(.CloseOverlays)
+        v.col("composer-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("composer-menu-top", .Fixed(1.0), .Fixed(menu_top))
+            v.row("composer-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("composer-menu-sidebar-space", .Fixed(sidebar_w), .Fixed(1.0))
+                v.col("composer-menu-main-space", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    if s.prompt_open {
+                        prompt_menu_above_composer(mut v, s, composer_w)
+                    } else {
+                        model_menu_above_composer(mut v, s, composer_w)
+                    }
                 }
+                v.spacer("composer-menu-review-space", .Fixed(review_w), .Fixed(1.0))
             }
-            v.spacer("composer-menu-review-space", .Fixed(review_w), .Fixed(1.0))
         }
     }
 }
@@ -1815,7 +1819,11 @@ fn on(
         }
         .ToggleSessionSearch => {
             s.search_open = !s.search_open
-            if !s.search_open { s.session_search.set("") }
+            if s.search_open {
+                cmds.focus(ui.key("root-stack").child("root").child("session-sidebar").child("session-search-row").child("session-search"))
+            } else {
+                s.session_search.set("")
+            }
         }
         .Send => {
             let text = s.composer.value.trim()
