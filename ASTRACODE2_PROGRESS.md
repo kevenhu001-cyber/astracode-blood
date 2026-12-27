@@ -448,3 +448,9 @@
 
 - The session search field now uses the ZCode input surface with a visible subtle border instead of a borderless floating strip.
 - Empty search results render a real `No matching chats` state instead of silently collapsing the task list; validated in the Linux GUI with an unmatched query (`evidence/ui/search/no-matching-chats.png`).
+
+## 2026-12-27 — Desktop session rename
+
+- The session menu now has an inline rename editor with a focused bordered input, Save/Cancel actions, immediate sidebar/topbar update, and persistent JSON storage.
+- Fixed a deeper desktop title bug: completing another run no longer overwrites an explicit custom session title with the first prompt; the save path now preserves stored titles and is covered by a unit regression test.
+- Linux GUI validation renamed the real `write hello` session to `renamed write flow` and verified the exact persisted JSON title (`evidence/ui/session-menu/`).

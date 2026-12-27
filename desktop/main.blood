@@ -37,6 +37,8 @@ struct DesktopState {
     session_menu_open: bool = false
     session_menu_status: str = ""
     confirm_delete_session: bool = false
+    renaming_session: bool = false
+    session_rename: ui.TextField = ui.TextField {}
     session_search: ui.TextField = ui.TextField {}
     settings_base_url: ui.TextField = ui.TextField {}
     settings_api_key: ui.TextField = ui.TextField {}
@@ -112,6 +114,10 @@ enum Msg {
     ExportSession
     ForkSession
     DeleteSession
+    StartRenameSession
+    CancelRenameSession
+    SaveRenameSession
+    SessionRename { change: ui.FieldChange }
     SessionSearch { change: ui.FieldChange }
     SettingsBaseUrl { change: ui.FieldChange }
     SettingsApiKey { change: ui.FieldChange }
@@ -268,6 +274,10 @@ fn catalog_search_changed(move change: ui.FieldChange) -> Msg {
 
 fn session_search_changed(move change: ui.FieldChange) -> Msg {
     .SessionSearch { change: move change }
+}
+
+fn session_rename_changed(move change: ui.FieldChange) -> Msg {
+    .SessionRename { change: move change }
 }
 
 fn workspace_path_changed(move change: ui.FieldChange) -> Msg {
@@ -1449,10 +1459,25 @@ fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, re
                     enter_dy: -4.0
                     fade_exit: true
                 }), gap: 2.0 }) { mut v =>
-                    v.text("session-menu-heading", "SESSION", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_SEMIBOLD), pad: ui.Insets.xy(10.0, 5.0) }))
+                    v.text("session-menu-heading", if s.renaming_session { "RENAME SESSION" } else { "SESSION" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_SEMIBOLD), pad: ui.Insets.xy(10.0, 5.0) }))
+                    if s.renaming_session {
+                        v.row("rename-input-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 6.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
+                            let rename_st = v.style(ui.Style {
+                                pad: ui.Insets.xy(2.0, 3.0)
+                                bg: .Some(ui.Color.clear())
+                                color: .Some(t.text)
+                                font: ui.Font.sized(12.0, FONT_REGULAR)
+                            })
+                            v.text_field("rename-input", "Session name", s.session_rename, .{ style: rename_st }, |move c| session_rename_changed(move c))
+                        }
+                        session_menu_item(mut v, "save-rename", "Save name", false, s.theme, .SaveRenameSession)
+                        session_menu_item(mut v, "cancel-rename", "Cancel", false, s.theme, .CancelRenameSession)
+                    } else {
+                    session_menu_item(mut v, "session-rename", "Rename session", false, s.theme, .StartRenameSession)
                     session_menu_item(mut v, "session-export", "Export Markdown", false, s.theme, .ExportSession)
                     session_menu_item(mut v, "session-fork", "Fork session", false, s.theme, .ForkSession)
                     session_menu_item(mut v, "session-delete", if s.confirm_delete_session { "Confirm delete" } else { "Delete session" }, true, s.theme, .DeleteSession)
+                    }
                     if !s.session_menu_status.is_empty() {
                         v.text("session-menu-status", s.session_menu_status, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(10.0, 5.0) }))
                     }
@@ -1960,11 +1985,19 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 
-fn session_display_title(s: DesktopState) -> str {
-    for m in s.history {
+fn session_title_for_save(s: DesktopState, messages: Vec<core.ChatMessage>) -> str {
+    for cached in s.session_cache {
+        if cached.id == s.session_id && !cached.title.is_empty() { return cached.title.clone() }
+    }
+    for m in messages {
         if m.role == "user" && !m.content.is_empty() { return m.content.clone() }
     }
-    "New task".clone()
+    ""
+}
+
+fn session_display_title(s: DesktopState) -> str {
+    let title = session_title_for_save(s, s.history.clone())
+    if title.is_empty() { "New task".clone() } else { title }
 }
 
 fn clamp_content_width(width: f32) -> f32 {
@@ -2765,12 +2798,7 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) {
             } else {
                 s.messages.push("Tokens: input $input_tokens · output $output_tokens".clone())
             }
-            let session_title = ""
-            for mi in 0..messages.len() {
-                if session_title.is_empty() && messages[mi].role == "user" {
-                    session_title = messages[mi].content.clone()
-                }
-            }
+            let session_title = session_title_for_save(s, messages.clone())
             let cached = core.Session {
                 id: s.session_id.clone(),
                 workspace: s.workspace.clone(),
@@ -3909,6 +3937,53 @@ fn on(
             s.session_menu_open = !s.session_menu_open
             s.session_menu_status = ""
             s.confirm_delete_session = false
+            s.renaming_session = false
+            s.session_rename.set("")
+        }
+        .SessionRename { change } => { let _ = s.session_rename.apply_change(change) }
+        .StartRenameSession => {
+            s.renaming_session = true
+            s.confirm_delete_session = false
+            s.session_menu_status = ""
+            s.session_rename.set(session_display_title(s))
+            cmds.focus(ui.key("root-stack").child("session-menu-overlay").child("session-menu-positioner").child("session-menu-band").child("session-menu").child("rename-input-row").child("rename-input"))
+        }
+        .CancelRenameSession => {
+            s.renaming_session = false
+            s.session_rename.set("")
+            s.session_menu_status = ""
+        }
+        .SaveRenameSession => {
+            let title = s.session_rename.value.trim()
+            if title.is_empty() {
+                s.session_menu_status = "Enter a session name".clone()
+            } else {
+                let session = core.Session { id: s.session_id.clone(), workspace: s.workspace.clone() }
+                for cached in s.session_cache {
+                    if cached.id == s.session_id {
+                        session.title = cached.title.clone()
+                        session.model = cached.model.clone()
+                        session.created_at = cached.created_at.clone()
+                        session.updated_at = cached.updated_at.clone()
+                        session.messages = cached.messages.clone()
+                        session.total_usage = cached.total_usage.clone()
+                    }
+                }
+                session.title = title.clone()
+                if !s.model_id.is_empty() { session.model = s.model_id.clone() }
+                if s.history.len() > 0u64 { session.messages = s.history.clone() }
+                let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_session_at(s.config_root, session)?) } catch { err => .Err(err) }
+                if saved is .Ok(_) {
+                    let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
+                    s.sessions = move next_sessions
+                    s.session_cache = move next_cache
+                    s.renaming_session = false
+                    s.session_rename.set("")
+                    s.session_menu_status = "Renamed".clone()
+                } else {
+                    s.session_menu_status = "Could not rename session".clone()
+                }
+            }
         }
         .ExportSession => {
             let exported = write_session_export(s.config_root, s.workspace, s.session_id, s.history.clone())
@@ -3993,7 +4068,7 @@ fn on(
         .CloseOverlays => {
             if s.model_open { s.model_open = false }
             if s.prompt_open { s.prompt_open = false }
-            if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = "" }
+            if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
             if s.search_open { s.search_open = false; s.session_search.set("") }
             if s.show_settings { s.show_settings = false }
         }
@@ -4428,4 +4503,14 @@ test "workspace sessions sort newest file changes first" {
         assert loaded.0[0u64] == "second"
         assert loaded.0[1u64] == "first"
     }
+}
+
+test "session save titles preserve explicit rename over first prompt" {
+    let s = DesktopState { session_id: "s-rename".clone() }
+    s.session_cache.push(core.Session { id: "s-rename", workspace: "/repo", title: "custom title", model: "m", messages: [] })
+    let messages: Vec<core.ChatMessage> = []
+    messages.push(core.ChatMessage.user("original prompt"))
+    assert session_title_for_save(s, messages.clone()) == "custom title"
+    let fresh = DesktopState { session_id: "new-session".clone() }
+    assert session_title_for_save(fresh, messages) == "original prompt"
 }

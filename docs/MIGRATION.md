@@ -17,7 +17,7 @@
 - [x] partial 计划模式（CLI `--plan`、Desktop composer Plan 模式与 TUI `/plan` 已实测：强制只读权限并注入计划系统提示；完整计划审阅工作流待实现）
 - [x] partial 上下文压缩、Token 统计、费用估算（近似 token 统计、阈值压缩、压缩事件与费率成本已实现并单测；精确 tokenizer 与模型-specific 策略待实现）
 - [x] done 会话 JSON 持久化保存/读取/列表
-- [x] partial 会话恢复（Desktop 可点击恢复、按修改时间排序、导出 Markdown、fork、删除；CLI `--resume` 可继续持久化会话；rewind/share 待实现）
+- [x] partial 会话恢复（Desktop 可点击恢复、按修改时间排序、重命名、导出 Markdown、fork、删除；CLI `--resume` 可继续持久化会话；rewind/share 待实现）
 
 ## 模型生态与 BYOK
 
