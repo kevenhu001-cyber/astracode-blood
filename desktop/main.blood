@@ -219,6 +219,8 @@ enum Msg {
     ImportCatalogModel { index: u64 }
     CatalogDone { provider_key: str, text: str, is_error: bool }
     CatalogLoaded { provider_key: str, entries: Vec<core.CatalogModelInfo>, error: str }
+    WorkspaceFilesChanged { paths: Vec<str>, count: u64, overflow: bool }
+    WorkspaceWatchFailed { text: str }
     OpenChangedFile { path: str }
     CloseFilePreview
     CloseOverlays
@@ -264,6 +266,11 @@ struct TerminalRequest {
     bytes: Vec<u8> = []
     rows: u64 = 0u64
     cols: u64 = 0u64
+}
+
+struct WatchRequest {
+    workspace: str = ""
+    operation: str = "attach"
 }
 
 struct CatalogRequest {
@@ -403,6 +410,16 @@ fn workspace_git_branch(workspace: str) -> str needs { std.sys.Fs } {
     }
 }
 
+fn normalized_separators(path: str) -> str {
+    std.text.replace(path, "\\", "/")
+}
+
+fn workspace_contains_path(workspace: str, path: str) -> bool {
+    let root = normalized_separators(workspace)
+    let candidate = normalized_separators(path)
+    candidate == root || candidate.starts_with("$root/")
+}
+
 fn run_workspace_git(workspace: str, git_args: Vec<str>) -> (i64, str, str) needs { std.sys.Process } {
     let cmd = std.sys.command("git")
     std.sys.arg(mut cmd, "-C")
@@ -423,14 +440,12 @@ fn run_workspace_git(workspace: str, git_args: Vec<str>) -> (i64, str, str) need
 }
 
 fn truncate_diff_lines(text: str, max_lines: u64) -> str {
-    let lines = std.text.split(text, "
-")
+    let lines = std.text.split(text, "\n")
     if lines.len() <= max_lines { return text.clone() }
     let out = ""
     for i in 0..max_lines {
         out.push(lines[i])
-        out.push("
-")
+        out.push("\n")
     }
     out.push("… diff truncated …")
     out
@@ -438,9 +453,7 @@ fn truncate_diff_lines(text: str, max_lines: u64) -> str {
 
 fn append_git_diff_piece(mut text: str, piece: str) {
     if piece.trim().is_empty() { return }
-    if !text.is_empty() && !text.ends_with("
-") { text.push("
-") }
+    if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
     text.push(piece)
 }
 
@@ -458,15 +471,10 @@ fn workspace_git_snapshot(workspace: str) -> (bool, bool, str) needs { std.sys.P
     let unstaged = run_workspace_git(workspace, unstaged_args)
     if unstaged.0 == 0i64 { append_git_diff_piece(mut combined, unstaged.1) }
 
-    let staged_args: Vec<str> = ["diff", "--cached", "--no-ext-diff", "--unified=3", "--"]
-    let staged = run_workspace_git(workspace, staged_args)
-    if staged.0 == 0i64 { append_git_diff_piece(mut combined, staged.1) }
-
     let untracked_args: Vec<str> = ["ls-files", "--others", "--exclude-standard"]
     let untracked = run_workspace_git(workspace, untracked_args)
     if untracked.0 == 0i64 {
-        let paths = std.text.split(untracked.1, "
-")
+        let paths = std.text.split(untracked.1, "\n")
         let added = 0u64
         for path in paths {
             let clean = path.trim()
@@ -706,6 +714,13 @@ fn strip_terminal_control(text: str) -> str {
         i += 1u64
     }
     out.into_str_lossy()
+}
+
+test "workspace containment accepts descendants and rejects siblings" {
+    assert workspace_contains_path("/tmp/repo", "/tmp/repo")
+    assert workspace_contains_path("/tmp/repo", "/tmp/repo/file.txt")
+    assert !workspace_contains_path("/tmp/repo", "/tmp/repository/file.txt")
+    assert !workspace_contains_path("/tmp/repo", "/tmp/other/file.txt")
 }
 
 test "terminal output strips ansi and repeated shell prompts" {
@@ -4173,6 +4188,77 @@ fn desktop_terminal_worker(
     })
 }
 
+fn desktop_watch_worker(
+    req_ch: std.sync.Channel<WatchRequest>,
+    ui_sink: std.sync.Sink<Msg>,
+) needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let cfg = watch.Config.opencode()
+    cfg.gitignore = true
+    let open_result: std.Result<watch.Watch, std.sys.IoError> = try {
+        .Ok(watch.Watch.open(move cfg)?)
+    } catch {
+        err => .Err(err),
+    }
+    match move open_result {
+        .Err(err) => {
+            let _ = ui_sink.send(Msg.WorkspaceWatchFailed { text: "File watching unavailable: $err".clone() })
+        },
+        .Ok(w) => {
+            defer watch.Watch.close(move w)
+            let batch: Vec<watch.Event> = Vec.with_capacity(32u64)
+            let overflows: Vec<watch.Overflow> = Vec.with_capacity(4u64)
+            let closed = false
+            while !closed {
+                let draining = true
+                while draining {
+                    match req_ch.try_recv() {
+                        .Ok(req) => {
+                            if req.operation == "attach" && !req.workspace.is_empty() {
+                                let attached = w.attach(req.workspace)
+                                if attached is .None {
+                                    let _ = ui_sink.try_send(Msg.WorkspaceWatchFailed { text: "Could not watch ${req.workspace}".clone() })
+                                }
+                            }
+                        },
+                        .Err(.Empty) => { draining = false },
+                        .Err(.Closed) => {
+                            draining = false
+                            closed = true
+                        },
+                    }
+                }
+                if closed { break }
+                batch.clear()
+                let read_result: std.Result<u64, std.sys.IoError> = try {
+                    .Ok(w.next_batch(mut batch, 100u64)?)
+                } catch {
+                    err => .Err(err),
+                }
+                if read_result is .Err(err) {
+                    let _ = ui_sink.try_send(Msg.WorkspaceWatchFailed { text: "File watcher error: $err".clone() })
+                    break
+                }
+                let .Ok(count) = read_result else { break }
+                overflows.clear()
+                let overflow_count = w.take_overflow(mut overflows)
+                if overflow_count > 0u64 {
+                    let _ = w.rescan()
+                }
+                if count > 0u64 || overflow_count > 0u64 {
+                    let paths: Vec<str> = []
+                    for event in batch {
+                        if paths.len() < 8u64 {
+                            paths.push(event.path.clone())
+                        }
+                    }
+                    let overflow = overflow_count > 0u64
+                    let _ = ui_sink.try_send(Msg.WorkspaceFilesChanged { paths: move paths, count, overflow })
+                }
+            }
+        },
+    }
+}
+
 fn accumulated_session_usage(root: str, workspace: str, session_id: str, usage: core.Usage) -> core.Usage needs { std.sys.Fs } {
     let existing: std.Result<core.Session, core.StoreError> = try {
         .Ok(core.load_session_at(root, workspace, session_id)?)
@@ -4673,14 +4759,7 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
     }
 }
 
-fn service_terminal_file_preview(mut s: DesktopState) needs { std.sys.Fs } {
-    if s.terminal_file_request.is_empty() { return }
-    let path = s.terminal_file_request.clone()
-    let line = s.terminal_file_line
-    let col = s.terminal_file_col
-    s.terminal_file_request = ""
-    s.terminal_file_line = 0u64
-    s.terminal_file_col = 0u64
+fn load_file_preview(mut s: DesktopState, path: str, line: u64, col: u64) needs { std.sys.Fs } {
     let bytes_result: std.Result<Vec<u8>, std.sys.IoError> = try {
         .Ok(std.sys.Fs.read(path)?)
     } catch {
@@ -4722,6 +4801,29 @@ fn service_terminal_file_preview(mut s: DesktopState) needs { std.sys.Fs } {
     s.file_preview_text = text
     s.file_preview_truncated = bytes.len() > cap
     s.file_preview_error = ""
+}
+
+fn refresh_open_file_preview(mut s: DesktopState, paths: Vec<str>) needs { std.sys.Fs } {
+    if !s.file_preview_open { return }
+    let current = normalized_separators(s.file_preview_path)
+    let changed = false
+    for path in paths {
+        if normalized_separators(path) == current { changed = true }
+    }
+    if changed {
+        load_file_preview(mut s, s.file_preview_path.clone(), s.file_preview_line, s.file_preview_col)
+    }
+}
+
+fn service_terminal_file_preview(mut s: DesktopState) needs { std.sys.Fs } {
+    if s.terminal_file_request.is_empty() { return }
+    let path = s.terminal_file_request.clone()
+    let line = s.terminal_file_line
+    let col = s.terminal_file_col
+    s.terminal_file_request = ""
+    s.terminal_file_line = 0u64
+    s.terminal_file_col = 0u64
+    load_file_preview(mut s, path, line, col)
 }
 
 fn feed_terminal_output(mut s: DesktopState, tab_id: u64, move data: Vec<u8>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
@@ -4853,6 +4955,21 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
                 if id == s.active_terminal_tab { sync_active_terminal_state(mut s) }
             }
         },
+        .WorkspaceFilesChanged { paths, count, overflow } => {
+            if count > 0u64 || overflow {
+                let relevant = overflow
+                for path in paths {
+                    if workspace_contains_path(s.workspace, path) { relevant = true }
+                }
+                if relevant {
+                    refresh_workspace_review(mut s)
+                    refresh_open_file_preview(mut s, paths)
+                }
+            }
+        },
+        .WorkspaceWatchFailed { text } => {
+            s.messages.push("Astracode: $text".clone())
+        },
         _ => (),
     }
 }
@@ -4891,7 +5008,8 @@ fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
     s.stream_open = false
 }
 
-fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, terminal_req_sink: std.sync.Sink<TerminalRequest>) -> u64 needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let drained = 0u64
     loop {
         let next = ui_ch.try_recv()
         if next is .Err(_) { break }
@@ -4905,16 +5023,21 @@ fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, termin
             },
             other => apply_agent_update(mut s, move other),
         }
+        drained += 1u64
     }
+    drained
 }
 
-fn drain_permission_requests(mut s: DesktopState, perm: PermissionUi) {
+fn drain_permission_requests(mut s: DesktopState, perm: PermissionUi) -> u64 {
+    let drained = 0u64
     loop {
         let next = perm.requests.try_recv()
         if next is .Err(_) { break }
         let .Ok(req) = next else { break }
         s.pending_permissions.push(req)
+        drained += 1u64
     }
+    drained
 }
 
 fn apply_catalog_done(mut s: DesktopState, perm: PermissionUi, text: str, is_error: bool) needs { std.sys.Fs, std.sys.Env } {
@@ -4941,7 +5064,8 @@ fn apply_catalog_loaded(mut s: DesktopState, provider_key: str, move entries: Ve
     }
 }
 
-fn drain_catalog_updates(mut s: DesktopState, catalog_ch: std.sync.Channel<Msg>, perm: PermissionUi) needs { std.sys.Fs, std.sys.Env } {
+fn drain_catalog_updates(mut s: DesktopState, catalog_ch: std.sync.Channel<Msg>, perm: PermissionUi) -> u64 needs { std.sys.Fs, std.sys.Env } {
+    let drained = 0u64
     loop {
         let next = catalog_ch.try_recv()
         if next is .Err(_) { break }
@@ -4951,7 +5075,9 @@ fn drain_catalog_updates(mut s: DesktopState, catalog_ch: std.sync.Channel<Msg>,
         } else if update is Msg.CatalogLoaded { provider_key, entries, error, .. } {
             apply_catalog_loaded(mut s, provider_key, move entries, error)
         }
+        drained += 1u64
     }
+    drained
 }
 
 fn answer_permission(mut s: DesktopState, perm: PermissionUi, move decision: core.PermissionDecision) {
@@ -5166,6 +5292,7 @@ fn on(
     move cmds: ui.Cmds<Msg>,
     req_sink: std.sync.Sink<AgentRequest>,
     terminal_req_sink: std.sync.Sink<TerminalRequest>,
+    watch_req_sink: std.sync.Sink<WatchRequest>,
     catalog_req_sink: std.sync.Sink<CatalogRequest>,
     ui_ch: std.sync.Channel<Msg>,
     catalog_ch: std.sync.Channel<Msg>,
@@ -5679,6 +5806,8 @@ fn on(
                             let _ = try { core.save_session_at(s.config_root, snapshot)? } catch { core.StoreError { .. } => () }
                         }
                         s.workspace = next_workspace.clone()
+                        let attach_watch = WatchRequest { workspace: next_workspace.clone(), operation: "attach" }
+                        let _ = watch_req_sink.try_send(move attach_watch)
                         s.terminal_tab_scroll = 0u64
                         if s.terminal_visible {
                             let _ = ensure_workspace_terminal(mut s, terminal_req_sink)
@@ -6246,6 +6375,21 @@ fn on(
         .ToggleReviewCollapse => { s.review_collapsed = !s.review_collapsed }
         .ToggleReviewFile { path } => { toggle_review_file_collapse(mut s, path.clone()) }
         .ToggleReview => { s.review_visible = !s.review_visible }
+        .WorkspaceFilesChanged { paths, count, overflow } => {
+            if count > 0u64 || overflow {
+                let relevant = overflow
+                for path in paths {
+                    if workspace_contains_path(s.workspace, path) { relevant = true }
+                }
+                if relevant {
+                    refresh_workspace_review(mut s)
+                    refresh_open_file_preview(mut s, paths)
+                }
+            }
+        }
+        .WorkspaceWatchFailed { text } => {
+            s.messages.push("Astracode: $text".clone())
+        }
         .OpenChangedFile { path } => {
             s.terminal_file_request = resolve_terminal_file_path(path, "", s.workspace)
             s.terminal_file_line = 0u64
@@ -6511,6 +6655,9 @@ fn run_window(
     h: f32,
     move state: DesktopState,
     terminal_req_sink: std.sync.Sink<TerminalRequest>,
+    ui_ch: std.sync.Channel<Msg>,
+    catalog_ch: std.sync.Channel<Msg>,
+    perm: PermissionUi,
     draw: |DesktopState, mut ui.View<Msg>| -> () from { draw },
     on: |mut DesktopState, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
 ) -> u8 needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
@@ -6533,6 +6680,10 @@ fn run_window(
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
             sh.poll_inputs_with(16u64, mut into, mut scene, mut state, text, draw, on)
         }
+        let drained = drain_agent_updates(mut state, ui_ch, terminal_req_sink)
+        drained += drain_catalog_updates(mut state, catalog_ch, perm)
+        drained += drain_permission_requests(mut state, perm)
+        if drained > 0u64 { scene.invalidate() }
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
         service_terminal_file_preview(mut state)
         if open {
@@ -6552,12 +6703,15 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
     let req_sink = req_ch.sink()
     let terminal_req_ch = std.sync.Channel.new<TerminalRequest>(8u64)
     let terminal_req_sink = terminal_req_ch.sink()
+    let watch_req_ch = std.sync.Channel.new<WatchRequest>(4u64)
+    let watch_req_sink = watch_req_ch.sink()
     let catalog_req_ch = std.sync.Channel.new<CatalogRequest>(2u64)
     let catalog_req_sink = catalog_req_ch.sink()
     let catalog_ch = std.sync.Channel.new<Msg>(8u64)
     let ui_ch = std.sync.Channel.new<Msg>(64u64)
     let ui_sink = ui_ch.sink()
     let terminal_ui_sink = ui_ch.sink()
+    let watch_ui_sink = ui_ch.sink()
     let catalog_ui_sink = catalog_ch.sink()
     let cancel_ch = std.sync.Channel.unbounded<u64>()
     let cancel_sink = cancel_ch.sink()
@@ -6570,26 +6724,35 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
         let terminal_worker = fork {
             desktop_terminal_worker(terminal_req_ch, terminal_ui_sink)
         }
+        let watch_worker = fork {
+            desktop_watch_worker(watch_req_ch, watch_ui_sink)
+        }
         let catalog_worker = fork {
             desktop_catalog_worker(catalog_req_ch, catalog_ui_sink)
         }
-        let rc = run_window("Astracode", 1280.0, 800.0, move state, terminal_req_sink, draw, { mut s, move msg, move cmds =>
-            on(mut s, move msg, move cmds, req_sink, terminal_req_sink, catalog_req_sink, ui_ch, catalog_ch, perm, cancel_sink, steer_sink)
+        let initial_watch = WatchRequest { workspace: state.workspace.clone(), operation: "attach" }
+        let _ = watch_req_sink.try_send(move initial_watch)
+        let rc = run_window("Astracode", 1280.0, 800.0, move state, terminal_req_sink, ui_ch, catalog_ch, perm, draw, { mut s, move msg, move cmds =>
+            on(mut s, move msg, move cmds, req_sink, terminal_req_sink, watch_req_sink, catalog_req_sink, ui_ch, catalog_ch, perm, cancel_sink, steer_sink)
         })
         std.sync.Sink.release(move req_sink)
         std.sync.Sink.release(move terminal_req_sink)
+        std.sync.Sink.release(move watch_req_sink)
         std.sync.Sink.release(move catalog_req_sink)
         let _ = std.tasks.Task.join(move worker)
         let _ = std.tasks.Task.join(move terminal_worker)
+        let _ = std.tasks.Task.join(move watch_worker)
         let _ = std.tasks.Task.join(move catalog_worker)
         std.sync.Sink.release(move ui_sink)
         std.sync.Sink.release(move terminal_ui_sink)
+        std.sync.Sink.release(move watch_ui_sink)
         std.sync.Sink.release(move catalog_ui_sink)
         std.sync.Sink.release(move cancel_sink)
         std.sync.Sink.release(move steer_sink)
         let PermissionUi { requests: perm_requests, response_sink: perm_response_sink, ends: perm_ends, router_config } = move perm
         std.sync.Channel.close(req_ch)
         std.sync.Channel.close(terminal_req_ch)
+        std.sync.Channel.close(watch_req_ch)
         std.sync.Channel.close(catalog_req_ch)
         std.sync.Channel.close(catalog_ch)
         std.sync.Channel.close(ui_ch)
@@ -6601,6 +6764,7 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
         std.sync.Channel.close(perm_requests)
         let _ = std.sync.Channel.into_vec(move req_ch)
         let _ = std.sync.Channel.into_vec(move terminal_req_ch)
+        let _ = std.sync.Channel.into_vec(move watch_req_ch)
         let _ = std.sync.Channel.into_vec(move catalog_req_ch)
         let _ = std.sync.Channel.into_vec(move catalog_ch)
         let _ = std.sync.Channel.into_vec(move ui_ch)

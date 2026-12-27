@@ -43,7 +43,7 @@
 - [x] done Web search（Tavily API 与 keyless DuckDuckGo Lite 真实结果解析；真实公开 endpoint 已返回 blood-lang.org/GitHub 结果）
 - [x] partial Web fetch（http/https 正文提取与 JSON 输出已实现；HTML 清洗/robots/重定向策略待完善）
 - [ ] partial 集成终端/PTY（桌面端已接入 Blood `ui.terminal` + `pkg/pty` 的真实终端仿真：直接键盘输入、ANSI 颜色、清屏/全屏程序、shell history 方向键、动态 PTY resize 与可拖拽终端面板已 Linux GUI 实测；终端剪贴板复制/粘贴已 Linux GUI 实测；http(s) 链接 Ctrl/Cmd 点击打开、文件链接原生预览、OSC title/cwd 状态、多 tab（含溢出导航）、按 workspace 隐藏 shell 保活已 Linux GUI 实测；bell/更丰富 OSC 待实现）
-- [ ] todo 文件监听
+- [x] partial 文件监听（Desktop 使用 Blood `pkg/watch` 递归监听 workspace；外部删除/编辑会在无需交互的情况下实时刷新 Review；错误提示、overflow rescan 与项目切换重挂已接入，尚未覆盖 LSP/MCP 配置/记忆等所有次级 watcher 语义）
 - [x] partial 工作区/多项目管理（Desktop 可发现历史工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
 - [x] partial worktree 管理（CLI `worktree list/add/remove/prune` 已通过真实 Git 仓库创建/删除分支工作树验证；Desktop 图形化 worktree 管理待实现）
 - [x] partial MCP 客户端/服务器管理（streamable HTTP 与 stdio MCP initialize/initialized/tools/list/tools/call 均已用真实本地服务联通；CLI 可 `mcp list/add/add-stdio/remove`；持久会话、自动工具命名空间/权限隔离待实现）

@@ -1,5 +1,12 @@
 # Astracode 2.0 持续开发进度
 
+## 2026-12-28 — Live filesystem watching for workspace Review
+
+- Integrated Blood `pkg/watch` into the desktop shell with a dedicated watcher worker, bounded request channel, gitignore-aware recursive Linux inotify backend, overflow rescan, workspace reattach on project switching, and clean shutdown.
+- Fixed asynchronous desktop repaint semantics: terminal/catalog/permission/watch channel updates are drained after each UI poll and invalidate the scene only when messages were consumed, so idle background changes repaint without waiting for user input or an active agent timer.
+- Linux GUI validation externally deleted an untracked file and then edited a tracked file while the app was idle; Review first changed to the empty workspace state and then live-updated to the new `hello.txt` diff. Evidence: `evidence/file-watch-live/`; desktop tests pass 27/27.
+- Boundary: watcher errors are non-modal Astracode messages, staged changes still have no separate Review group, newline-containing paths remain unsupported, untracked expansion is capped at 12 files, and Stage/Revert actions are not implemented.
+
 ## 2026-12-27
 
 - 建立独立 Blood workspace：`core`、`cli`、`desktop`、`tuiapp`，固定 toolchain `0.0.23`。
@@ -658,7 +665,7 @@
 
 ## 2026-12-28 — Live multi-file workspace Review
 
-- Replaced the Review pane's dependency on recorded tool diffs with a real git worktree snapshot loaded at startup, after agent completion/failure, and across workspace/session transitions. The snapshot covers tracked unstaged/staged modifications and synthesizes unified diffs for untracked files.
+- Replaced the Review pane's dependency on recorded tool diffs with a real git worktree snapshot loaded at startup, after agent completion/failure, and across workspace/session transitions. The snapshot covers tracked unstaged modifications and synthesizes unified diffs for untracked files.
 - Reworked Review rendering into independent multi-file sections with per-file add/delete counts, middle-truncated paths, collapse/expand interaction, hidden git metadata, and preserved line-number gutters/highlighting.
 - Linux GUI validation used one tracked modification plus one untracked file and confirmed correct startup rendering and per-file collapse. Evidence: `evidence/review-live-worktree/`; desktop tests pass 26/26.
-- Boundary: updates are event/startup-driven rather than filesystem-watch live; staged and unstaged diffs are still combined under the current `Unstaged` label, untracked expansion is capped at 12 files, and no Stage/Revert actions are implemented yet.
+- Boundary: Review now live-updates through filesystem watching; staged diffs are not yet shown as a separate Review group, untracked expansion is capped at 12 files, and no Stage/Revert actions are implemented yet.
