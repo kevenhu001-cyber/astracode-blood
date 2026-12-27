@@ -561,3 +561,10 @@
 - The visible transcript is rebuilt from the rewound model history rather than retaining removed assistant/tool messages. Workspace diffs intentionally remain visible because rewind does not revert file changes.
 - Linux GUI validation ran `say hi` (real `hello.txt` write), executed `/rewind 1`, verified persisted active/backup sessions (`1` vs `4` messages), and clicked the new backup row to reopen the original conversation. Evidence: `evidence/desktop-rewind/`; desktop targeted tests pass 15/15.
 - Boundary: rewind is conversation-history rewind only; it does not revert file edits or recalculate historical total token usage.
+
+## 2026-12-27 — Desktop copy and theme commands
+
+- Added desktop `/copy [n] [path]`: copies raw assistant-response markdown for the latest or nth-latest response, always writes a backup (`ASTRA_COPY_FILE` or `<config>/last-copy.txt`), supports writing to workspace-relative/absolute/`~` paths, and reports clipboard failure instead of silently dropping it.
+- Added desktop `/theme [dark|light]`; bare `/theme` cycles the two implemented design-token themes. Theme changes update terminal panes immediately and persist through `config.json`. The settings toggle now uses the same implementation.
+- Linux GUI validation: `/copy` wrote `last-copy.txt` and Ctrl+V pasted exactly `hello done` into the composer; `/theme light` switched the full native UI to light tokens and persisted config; bare `/theme` cycled back to dark. Evidence: `evidence/desktop-copy-theme/`; desktop targeted tests pass 17/17.
+- Boundary: multi-theme picker, `auto` OS theme following, and the original external-editor `/edit-prompt` flow remain unimplemented.

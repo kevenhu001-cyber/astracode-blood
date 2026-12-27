@@ -2366,6 +2366,8 @@ fn slash_command_specs() -> Vec<SlashCommandSpec> {
     specs.push(SlashCommandSpec { command: "/session-info", description: "Show current session details" })
     specs.push(SlashCommandSpec { command: "/history", description: "Show recent message history" })
     specs.push(SlashCommandSpec { command: "/rewind", description: "Rewind conversation messages", insert_argument: true })
+    specs.push(SlashCommandSpec { command: "/copy", description: "Copy latest response", insert_argument: true })
+    specs.push(SlashCommandSpec { command: "/theme", description: "Switch color theme", insert_argument: true })
     specs.push(SlashCommandSpec { command: "/doctor", description: "Check local configuration" })
     specs.push(SlashCommandSpec { command: "/context", description: "Show context state" })
     specs.push(SlashCommandSpec { command: "/rename", description: "Rename this session", insert_argument: true })
@@ -2459,7 +2461,97 @@ fn slash_tail(prompt: str, command: str) -> str {
     "".clone()
 }
 
-fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+fn split_first_word(text: str) -> (str, str) {
+    let trimmed = text.trim()
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b == 32u8 || b == 9u8 {
+            return (trimmed[0u64..i].clone(), trimmed[i + 1u64..trimmed.len()].trim().clone())
+        }
+    }
+    (trimmed.clone(), "")
+}
+
+fn path_is_absolute(path: str) -> bool {
+    if path.starts_with("/") { return true }
+    if path.len() >= 3u64 && path.byte(1) == 58u8 {
+        let slash = path.byte(2)
+        if slash == 47u8 || slash == 92u8 { return true }
+    }
+    false
+}
+
+fn expand_user_path(path: str) -> str needs { std.sys.Env } {
+    if path == "~" { return std.sys.Env.var("HOME") ?? path.clone() }
+    if path.starts_with("~/") {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if !home.is_empty() { return std.path.join(home, path[2u64..path.len()].clone()) }
+    }
+    path.clone()
+}
+
+fn resolve_copy_output_path(path: str, workspace: str) -> str needs { std.sys.Env } {
+    let expanded = expand_user_path(path)
+    if path_is_absolute(expanded) { expanded } else { std.path.join(workspace, expanded) }
+}
+
+fn copy_backup_path(root: str) -> str needs { std.sys.Env } {
+    let custom = std.sys.Env.var("ASTRA_COPY_FILE") ?? ""
+    if custom.is_empty() { std.path.join(root, "last-copy.txt") } else { expand_user_path(custom) }
+}
+
+fn write_copy_text(path: str, text: str) -> (bool, str) needs { std.sys.Fs } {
+    let parent_result: std.Result<str, std.NotFound> = try {
+        .Ok(std.path.parent(path)?)
+    } catch {
+        err => .Err(err),
+    }
+    if parent_result is .Ok(parent) && !parent.is_empty() {
+        std.sys.Fs.make_dir_all(parent) catch { err => return (false, "could not create copy directory: $err".clone()) }
+    }
+    std.sys.write_text(path, text) catch {
+        err => return (false, "could not write copy: $err".clone()),
+    }
+    (true, "")
+}
+
+fn parse_copy_index(text: str) -> u64 {
+    if text.is_empty() { return 0u64 }
+    let n = 0u64
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 48u8 || b > 57u8 { return 0u64 }
+        n = n * 10u64 + (b - 48u8).to_u64()
+    }
+    n
+}
+
+fn nth_latest_assistant_message(history: Vec<core.ChatMessage>, nth: u64) -> str {
+    let ix = history.len()
+    let seen = 0u64
+    while ix > 0u64 {
+        ix -= 1u64
+        if history[ix].role == "assistant" && !history[ix].content.trim().is_empty() {
+            seen += 1u64
+            if seen == nth { return history[ix].content.clone() }
+        }
+    }
+    ""
+}
+
+fn apply_desktop_theme(mut s: DesktopState, theme: ui.tokens.Theme) needs { std.sys.Fs } {
+    s.theme = theme
+    for tab in mut s.terminal_tabs {
+        tab.pane.set_theme(if s.theme is .Light { .Light } else { .Dark })
+    }
+    let updated = core.load_config_at(s.config_root) catch { core.StoreError { .. } => core.default_config() }
+    updated.theme = if s.theme is .Light { "light" } else { "dark" }
+    core.save_config_at(s.config_root, updated) catch { err =>
+        s.messages.push("Astracode error: could not save theme: ${err.message}".clone())
+    }
+}
+
+fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let root = s.config_root.clone()
     if command == "/memory" {
         let entries = core.load_memory_at(root)
@@ -2554,6 +2646,62 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
         for i in 0..shown {
             let target = if hooks[i].kind == "http" { hooks[i].url.clone() } else { hooks[i].command.clone() }
             s.messages.push("${hooks[i].event} ${hooks[i].matcher}: ${hooks[i].kind} $target".clone())
+        }
+        return true
+    }
+    if command == "/copy" {
+        let first = split_first_word(argument)
+        let nth = 1u64
+        let output_path = ""
+        if !first.0.is_empty() {
+            let n = parse_copy_index(first.0)
+            if n > 0u64 {
+                nth = n
+                output_path = first.1.clone()
+            } else if first.0 == "0" {
+                s.messages.push("Astracode error: copy index starts at 1")
+                return true
+            } else {
+                output_path = argument.clone()
+            }
+        }
+        let text = nth_latest_assistant_message(s.history, nth)
+        if text.is_empty() {
+            s.messages.push("Astracode error: no assistant response to copy")
+            return true
+        }
+        let backup = copy_backup_path(root)
+        let backup_result = write_copy_text(backup, text)
+        if !backup_result.0 {
+            s.messages.push("Astracode error: ${backup_result.1}")
+            return true
+        }
+        if output_path.is_empty() {
+            s.clipboard_write_request = text.clone()
+            s.messages.push("copied response to clipboard; backup: $backup".clone())
+        } else {
+            let resolved = resolve_copy_output_path(output_path, s.workspace)
+            let output_result = write_copy_text(resolved, text)
+            if output_result.0 {
+                s.messages.push("copied response to $resolved; backup: $backup".clone())
+            } else {
+                s.messages.push("Astracode error: ${output_result.1}")
+            }
+        }
+        return true
+    }
+    if command == "/theme" {
+        if argument.is_empty() {
+            apply_desktop_theme(mut s, if s.theme is .Dark { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
+            s.messages.push("theme: ${if s.theme is .Dark { "dark" } else { "light" }}".clone())
+        } else if argument == "dark" {
+            apply_desktop_theme(mut s, ui.tokens.Theme.Dark)
+            s.messages.push("theme: dark")
+        } else if argument == "light" {
+            apply_desktop_theme(mut s, ui.tokens.Theme.Light)
+            s.messages.push("theme: light")
+        } else {
+            s.messages.push("Astracode error: supported themes: dark, light")
         }
         return true
     }
@@ -2672,7 +2820,7 @@ fn desktop_command_parts(text: str) -> (str, str) {
 }
 
 fn is_desktop_command(command: str) -> bool {
-    command == "/help" || command == "/new" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
+    command == "/help" || command == "/new" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/copy" || command == "/theme" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
 }
 
 fn desktop_help_text() -> str {
@@ -2686,6 +2834,8 @@ fn desktop_help_text() -> str {
 - `/tasks`, `/skills`, `/mcps`, `/hooks` inspect background tasks and extensions
 - `/session-info`, `/history`, `/doctor`, `/context` inspect state
 - `/rewind <count>` rewind conversation history after saving a backup
+- `/copy [n] [path]` copy a response to the clipboard or a file
+- `/theme [dark|light]` switch the persisted color theme
 - `/rename <title>` rename this session
 - `/export` export a Markdown transcript
 - `/fork` fork this session
@@ -3852,7 +4002,9 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
     if !s.clipboard_write_request.is_empty() {
         let text = s.clipboard_write_request.clone()
         s.clipboard_write_request = ""
-        let _ = sh.clipboard_write(text)
+        if !sh.clipboard_write(text) {
+            s.messages.push("Astracode error: host clipboard is unavailable")
+        }
     }
     if s.clipboard_paste_requested {
         s.clipboard_paste_requested = false
@@ -5256,15 +5408,7 @@ fn on(
             }
         }
         .ToggleTheme => {
-            s.theme = match s.theme { .Dark => .Light, .Light => .Dark }
-            for i in 0..s.terminal_tabs.len() {
-                s.terminal_tabs[i].pane.set_theme(if s.theme is .Light { .Light } else { .Dark })
-            }
-            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
-            updated.theme = if s.theme is .Light { "light".clone() } else { "dark".clone() }
-            core.save_config_at(s.config_root, updated) catch { err =>
-                s.messages.push("Astracode error: could not save theme: ${err.message}".clone())
-            }
+            apply_desktop_theme(mut s, match s.theme { .Dark => .Light, .Light => .Dark })
         }
         .PickSettingsSection { section } => { s.settings_section = section.clone() }
         .ToggleSessionMenu => {
@@ -5903,13 +6047,15 @@ test "desktop slash command parsing recognizes commands without swallowing paths
     assert is_desktop_command("/remember")
     assert is_desktop_command("/doctor")
     assert is_desktop_command("/rewind")
+    assert is_desktop_command("/copy")
+    assert is_desktop_command("/theme")
     assert desktop_help_text().contains("/always-approve")
     assert desktop_help_text().contains("/compact")
     assert desktop_help_text().contains("/remember")
 }
 
 test "desktop memory slash commands use persistent memory" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
         let state = DesktopState { config_root: "/homeastra" }
         assert desktop_lookup_command(mut state, "/memory", "")
         assert state.messages[state.messages.len() - 1u64] == "memory: no entries"
@@ -5924,7 +6070,7 @@ test "desktop memory slash commands use persistent memory" {
 }
 
 test "desktop rewind saves backup before truncating history" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
         let state = DesktopState {
             config_root: "/homeastra", workspace: "/repo", session_id: "s1",
             history: [core.ChatMessage.user("one"), core.ChatMessage.assistant("two", []), core.ChatMessage.user("three")],
@@ -5953,8 +6099,32 @@ test "desktop rewind saves backup before truncating history" {
     }
 }
 
+test "desktop copy command copies nth response and writes backup" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let state = DesktopState {
+            config_root: "/homeastra", workspace: "/repo",
+            history: [core.ChatMessage.user("one"), core.ChatMessage.assistant("first answer", []), core.ChatMessage.user("two"), core.ChatMessage.assistant("latest answer", [])],
+        }
+        assert desktop_lookup_command(mut state, "/copy", "")
+        assert state.clipboard_write_request == "latest answer"
+        assert std.sys.Fs.read_text("/homeastra/last-copy.txt")? == "latest answer"
+        assert desktop_lookup_command(mut state, "/copy", "2 out.txt")
+        assert std.sys.Fs.read_text("/repo/out.txt")? == "first answer"
+    }
+}
+
+test "desktop theme command persists selected theme" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        let state = DesktopState { config_root: "/homeastra", theme: ui.tokens.Theme.Dark }
+        assert desktop_lookup_command(mut state, "/theme", "light")
+        assert state.theme is .Light
+        let config = core.load_config_at("/homeastra")?
+        assert config.theme == "light"
+    }
+}
+
 test "desktop slash autocomplete filters command prefixes" {
-    assert slash_menu_matches("/", false).len() == 25u64
+    assert slash_menu_matches("/", false).len() == 27u64
     assert slash_menu_matches("/mod", false).len() == 1u64
     assert slash_menu_matches("/mod", false)[0u64].command == "/model"
     assert slash_menu_matches("/rename title", false).len() == 0u64
