@@ -107,6 +107,8 @@ struct DesktopState {
     review_collapsed: bool = false
     review_visible: bool = true
     slash_menu_dismissed: bool = false
+    clipboard_write_request: str = ""
+    clipboard_paste_requested: bool = false
 }
 
 enum Msg {
@@ -2851,6 +2853,30 @@ fn terminal_key_mods(mods: ui.Mods) -> vt.KeyMods {
     }
 }
 
+fn terminal_shortcut(key: ui.KeyIn, mods: vt.KeyMods) -> Option<ui.terminal.PaneInput> {
+    let ch = match key {
+        .Char { ch } => ch,
+        _ => 0u32,
+    }
+    let ctrl_shift = mods.ctrl && mods.shift && !mods.super_key && !mods.alt
+    if std.os.target() is .MacOs {
+        let cmd_only = mods.super_key && !mods.shift && !mods.ctrl && !mods.alt
+        if (cmd_only || ctrl_shift) && (ch == 102u32 || ch == 70u32) { return .Some(ui.terminal.PaneInput.OpenFind) }
+        if (cmd_only && (ch == 99u32 || ch == 67u32)) || (ctrl_shift && (ch == 99u32 || ch == 67u32)) { return .Some(ui.terminal.PaneInput.Copy) }
+        if (cmd_only || ctrl_shift) && (ch == 118u32 || ch == 86u32) { return .Some(ui.terminal.PaneInput.Paste("")) }
+        if cmd_only && key is .Up { return .Some(ui.terminal.PaneInput.JumpPrompt(-1i64)) }
+        if cmd_only && key is .Down { return .Some(ui.terminal.PaneInput.JumpPrompt(1i64)) }
+        return .None
+    }
+    if !ctrl_shift { return .None }
+    if ch == 102u32 || ch == 70u32 { return .Some(ui.terminal.PaneInput.OpenFind) }
+    if ch == 99u32 || ch == 67u32 { return .Some(ui.terminal.PaneInput.Copy) }
+    if ch == 118u32 || ch == 86u32 { return .Some(ui.terminal.PaneInput.Paste("")) }
+    if key is .Up { return .Some(ui.terminal.PaneInput.JumpPrompt(-1i64)) }
+    if key is .Down { return .Some(ui.terminal.PaneInput.JumpPrompt(1i64)) }
+    .None
+}
+
 fn terminal_vt_key(key: ui.KeyIn) -> Option<vt.Key> {
     match key {
         .Tab => .Some(vt.Key.Tab),
@@ -2902,6 +2928,7 @@ fn terminal_pane_input(move ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> 
         .Text { text } => .Some(ui.terminal.PaneInput.Commit { text: move text, composed: false }),
         .Composing { text, caret } => .Some(ui.terminal.PaneInput.Preedit { text: move text, cursor: caret }),
         .Key { key, repeat } => {
+            if terminal_shortcut(key, mods) is .Some(shortcut) { return .Some(shortcut) }
             let has_chord = mods.ctrl || mods.alt || mods.super_key
             if key is .Char { .. } && !has_chord { return .None }
             let .Some(vt_key) = terminal_vt_key(key) else { return .None }
@@ -2944,7 +2971,7 @@ fn resize_terminal_pane(mut s: DesktopState, width: f32, height: f32, terminal_r
     if width < 40.0 || height < 32.0 { return }
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
     s.terminal_pane.handle_input(ui.terminal.PaneInput.Resize { width_pt: width, height_pt: height }, std.sys.Clock.now(), mut actions)
-    drain_terminal_pane_actions(mut actions, terminal_req_sink)
+    drain_terminal_pane_actions(mut s, mut actions, terminal_req_sink)
 }
 
 fn clamp_terminal_height(height: f32) -> f32 {
@@ -2960,10 +2987,10 @@ fn handle_terminal_ui_event(mut s: DesktopState, move ev: ui.InputEvent, termina
     if terminal_pane_input(move ev) is .Some(input) {
         s.terminal_pane.handle_input(input, now, mut actions)
     }
-    drain_terminal_pane_actions(mut actions, terminal_req_sink)
+    drain_terminal_pane_actions(mut s, mut actions, terminal_req_sink)
 }
 
-fn drain_terminal_pane_actions(mut actions: Vec<ui.terminal.PaneAction>, terminal_req_sink: std.sync.Sink<TerminalRequest>) {
+fn drain_terminal_pane_actions(mut s: DesktopState, mut actions: Vec<ui.terminal.PaneAction>, terminal_req_sink: std.sync.Sink<TerminalRequest>) {
     if actions.len() == 0u64 { return }
     let drained: Vec<ui.terminal.PaneAction> = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
     for act in move drained {
@@ -2977,7 +3004,32 @@ fn drain_terminal_pane_actions(mut actions: Vec<ui.terminal.PaneAction>, termina
                 let req = TerminalRequest { operation: "resize".clone(), rows: size.rows, cols: size.cols }
                 let _ = terminal_req_sink.try_send(move req)
             },
+            .CopyText(text) => {
+                s.clipboard_write_request = move text
+            },
+            .RequestPaste => {
+                s.clipboard_paste_requested = true
+            },
             _ => (),
+        }
+    }
+}
+
+fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { ui.WindowHost, std.sys.Clock } {
+    if !s.clipboard_write_request.is_empty() {
+        let text = s.clipboard_write_request.clone()
+        s.clipboard_write_request = ""
+        let _ = sh.clipboard_write(text)
+    }
+    if s.clipboard_paste_requested {
+        s.clipboard_paste_requested = false
+        match sh.clipboard_read() {
+            .Some(text) => {
+                let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+                s.terminal_pane.handle_input(ui.terminal.PaneInput.Paste(move text), std.sys.Clock.now(), mut actions)
+                drain_terminal_pane_actions(mut s, mut actions, terminal_req_sink)
+            },
+            .None => (),
         }
     }
 }
@@ -2985,7 +3037,7 @@ fn drain_terminal_pane_actions(mut actions: Vec<ui.terminal.PaneAction>, termina
 fn feed_terminal_output(mut s: DesktopState, move data: Vec<u8>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
     s.terminal_pane.feed(data, std.sys.Clock.now(), mut actions)
-    drain_terminal_pane_actions(mut actions, terminal_req_sink)
+    drain_terminal_pane_actions(mut s, mut actions, terminal_req_sink)
 }
 
 fn apply_agent_update(mut s: DesktopState, move msg: Msg) {
@@ -3683,7 +3735,7 @@ fn on(
             drain_permission_requests(mut s, perm)
             let pane_actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
             s.terminal_pane.tick(std.sys.Clock.now(), mut pane_actions)
-            drain_terminal_pane_actions(mut pane_actions, terminal_req_sink)
+            drain_terminal_pane_actions(mut s, mut pane_actions, terminal_req_sink)
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 { cmds.after(std.time.millis(80i64), .Tick) }
         }
         .Stream { .. } | .Line { .. } | .Done { .. } | .Failed { .. } | .Diff { .. } => apply_agent_update(mut s, move msg),
@@ -4633,16 +4685,37 @@ fn run_window(
     w: f32,
     h: f32,
     move state: DesktopState,
+    terminal_req_sink: std.sync.Sink<TerminalRequest>,
     draw: |DesktopState, mut ui.View<Msg>| -> () from { draw },
     on: |mut DesktopState, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
-) -> u8 needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs } {
+) -> u8 needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let sh = ui.Window.open(w, h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 980.0, min_h_pt: 640.0 })
     if !sh.is_open() { return 2u8 }
     defer sh.close()
     register_ui_fonts(mut sh)
     upload_icon_assets(mut sh, mut state)
     let scene = ui.Scene.new<Msg>(w, h)
-    sh.run_with(mut scene, mut state, 16u64, draw, on)
+    let initial_kind = scene.step_host_with(state, mut sh, draw)
+    if !(initial_kind is ui.engine.FrameKind.Idle) {
+        let _ = sh.present(mut scene, initial_kind, scene.wants_frame())
+    }
+    let empty_ev = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, empty_ev)
+    let text = ui.OutlineText {}
+    let open = true
+    while open {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
+            sh.poll_inputs_with(16u64, mut into, mut scene, mut state, text, draw, on)
+        }
+        service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
+        if open {
+            let kind = scene.step_host_with(state, mut sh, draw)
+            if !(kind is ui.engine.FrameKind.Idle) {
+                let _ = sh.present(mut scene, kind, scene.wants_frame())
+            }
+        }
+    }
     0u8
 }
 
@@ -4674,7 +4747,7 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
         let catalog_worker = fork {
             desktop_catalog_worker(catalog_req_ch, catalog_ui_sink)
         }
-        let rc = run_window("Astracode", 1280.0, 800.0, move state, draw, { mut s, move msg, move cmds =>
+        let rc = run_window("Astracode", 1280.0, 800.0, move state, terminal_req_sink, draw, { mut s, move msg, move cmds =>
             on(mut s, move msg, move cmds, req_sink, terminal_req_sink, catalog_req_sink, ui_ch, catalog_ch, perm, cancel_sink, steer_sink)
         })
         std.sync.Sink.release(move req_sink)
@@ -4872,4 +4945,11 @@ test "desktop slash autocomplete filters command prefixes" {
     assert slash_menu_matches("/mod", false)[0u64].command == "/model"
     assert slash_menu_matches("/rename title", false).len() == 0u64
     assert slash_menu_matches("/", true).len() == 0u64
+}
+
+test "terminal shortcuts map linux control shift paste and copy" {
+    let mods = vt.KeyMods { shift: true, ctrl: true }
+    assert terminal_shortcut(.Char { ch: 'v' }, mods) is .Some(ui.terminal.PaneInput.Paste(""))
+    assert terminal_shortcut(.Char { ch: 'c' }, mods) is .Some(ui.terminal.PaneInput.Copy)
+    assert terminal_shortcut(.Char { ch: 'v' }, vt.KeyMods { ctrl: true }) is .None
 }

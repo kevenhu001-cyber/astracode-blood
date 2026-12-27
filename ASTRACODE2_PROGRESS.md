@@ -472,3 +472,11 @@
 - Typing `/` opens a ZCode-style filtered command menu with mono command names, descriptions, Enter affordances, scrolling, animation, and correct positioning below the empty-state composer or above the active composer. Selecting no-argument commands executes them; selecting `/rename` inserts the command prefix and restores composer focus.
 - Linux GUI validation covered menu opening, filtering, `/usage`, focus restoration, and `/rename autocomplete rename` persistence in the sidebar/top bar (`evidence/ui/slash-commands/`).
 - The workspace picker implementation was revised after Windows CI exposed an upstream `ui.desktop` MSVC inline-assembly refusal: Astracode now uses system dialog launchers directly (osascript on macOS, PowerShell FolderBrowserDialog on Windows, kdialog/zenity on Linux) and no longer links the upstream `ui.desktop` FFI package.
+
+## 2026-12-27 — Terminal clipboard integration
+
+- Replaced the desktop window loop with a custom public Blood UI loop (`poll_inputs_with` → clipboard servicing → `step_host_with` → `present`) so terminal pane actions can reach the real host clipboard while preserving host text measurement, routed input, timers, animation and agent progress events.
+- Wired terminal clipboard shortcuts through the semantic UI input layer: Linux/Windows use Ctrl+Shift+C/V/F and prompt navigation; macOS uses Cmd+C/V/F plus supported Ctrl+Shift fallbacks. Plain Ctrl+C/V remain PTY input rather than being intercepted.
+- `PaneAction.CopyText` now writes to the host clipboard and `PaneAction.RequestPaste` reads it back into `ui.terminal`'s paste path, including upstream safe-paste behavior for pasted content.
+- Linux GUI validation proved both directions: composer text pasted into the terminal executed successfully, and drag-selected terminal output copied with Ctrl+Shift+C pasted back into the composer. Evidence: `evidence/ui/terminal-clipboard/`; desktop targeted tests pass 10/10.
+- Honest remaining terminal gaps: multiple tabs and ZCode-style per-workspace hidden-session retention are still missing; link opening, bell/title/cwd side effects and richer OSC actions are still ignored.
