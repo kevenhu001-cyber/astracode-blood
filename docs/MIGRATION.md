@@ -86,7 +86,7 @@
 - [ ] partial 真实模型 API 端到端测试（三种协议本地集成与桌面端到端已通过；真实商业 API key 尚未配置/验证）
 - [ ] todo TUI/Desktop headless + GUI 测试
 - [ ] todo 性能/稳定性/长会话测试
-- [ ] partial Linux AppImage/DEB（DEB 曾构建并 smoke test；AppImage 未完成；最新 UI 资产版安装包待 CI 验证）
+- [x] partial Linux AppImage/DEB（DEB 与 AppImage 均有真实构建脚本；AppImage 已在 Linux 图形桌面真实启动并完成解包/资产/动态库闭包验证；DEB 含桌面入口、图标与原生依赖声明；最新版本仍待本轮 CI 复核）
 - [ ] partial Windows MSI/EXE（MSI 曾构建并 smoke test；最新 UI 资产版 WiX GUID 回归已修复、待 CI 验证；EXE bootstrapper 未完成）
 - [ ] partial macOS DMG（DMG 曾构建并挂载 smoke test；最新 UI 资产版安装包待 CI 验证）
 - [ ] partial GitHub Actions 跨平台构建（Linux/Windows/macOS workflow 已建立并曾通过；最新 UI 资产版待本轮 CI 验证）

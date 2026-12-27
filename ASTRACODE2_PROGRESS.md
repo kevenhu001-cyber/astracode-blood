@@ -1,5 +1,13 @@
 # Astracode 2.0 持续开发进度
 
+## 2026-12-28 — Linux AppImage packaging and desktop detail polish
+
+- Added `packaging/linux/build-appimage.sh`: a real type-2 AppImage containing CLI, TUI, desktop, Inter fonts, Apps SDK UI icons, wgpu-native, and the non-glibc shared-library closure reported by `ldd`. Both appimagetool and the type-2 runtime are SHA256-verified before use.
+- Added AppStream metadata and a simple native application icon; improved the DEB with a desktop icon plus explicit runtime `Depends`/`Recommends` for Wayland/XCB/font/Vulkan libraries.
+- Locally extracted the AppImage, verified bundled assets/libraries and dynamic-link closure, then launched it on the real Linux graphical desktop with a fresh config home. Evidence: `evidence/packaging-appimage/`.
+- Wired AppImage build/extraction/CLI verification into Linux CI artifacts. Boundary: glibc and system Vulkan/graphics drivers remain host dependencies, and CI verifies extraction/CLI rather than opening a GUI on the headless runner.
+- Refined terminal tab typography to the smaller Codex-like 13pt tab label size so long workspace names truncate inside the intended tab width instead of being clipped by the close control.
+
 ## 2026-12-28 — Codex Review groups and git actions
 
 - Split the live workspace snapshot into independent unstaged and staged diff groups. Review now auto-selects the nonempty group, can be toggled between `Unstaged` and `Staged`, and no longer combines unrelated staged/untracked output under the wrong label.

@@ -100,6 +100,22 @@ jobs:
         run: |
           ./packaging/linux/build-deb.sh 0.1.0 dist/linux-x86_64/astracode dist/linux-x86_64/astracode-tui dist/linux-x86_64/astracode-desktop dist/astracode_0.1.0_amd64.deb
           (cd dist && sha256sum astracode_0.1.0_amd64.deb > astracode_0.1.0_amd64.deb.sha256)
+      - name: Build Linux AppImage installer
+        working-directory: .
+        run: |
+          ./packaging/linux/build-appimage.sh 0.1.0 dist/linux-x86_64/astracode dist/linux-x86_64/astracode-tui dist/linux-x86_64/astracode-desktop dist/astracode-0.1.0-linux-x86_64.AppImage
+          (cd dist && sha256sum astracode-0.1.0-linux-x86_64.AppImage > astracode-0.1.0-linux-x86_64.AppImage.sha256)
+      - name: Verify Linux AppImage installer
+        working-directory: .
+        run: |
+          mkdir -p dist/appimage-verify
+          cd dist/appimage-verify
+          ../astracode-0.1.0-linux-x86_64.AppImage --appimage-extract >/dev/null
+          test -x squashfs-root/usr/bin/astracode-desktop-bin
+          test -f squashfs-root/usr/lib/libwgpu_native.so
+          test -f squashfs-root/usr/bin/fonts/Inter-Regular.otf
+          test -f squashfs-root/usr/share/metainfo/astracode.appdata.xml
+          squashfs-root/usr/bin/astracode version | grep 'astracode 0.1.0'
       - name: Verify Linux DEB installer
         working-directory: .
         run: |
@@ -114,6 +130,8 @@ jobs:
             dist/astracode-linux-x86_64.tar.gz
             dist/astracode_0.1.0_amd64.deb
             dist/astracode_0.1.0_amd64.deb.sha256
+            dist/astracode-0.1.0-linux-x86_64.AppImage
+            dist/astracode-0.1.0-linux-x86_64.AppImage.sha256
 
   macos:
     runs-on: macos-15

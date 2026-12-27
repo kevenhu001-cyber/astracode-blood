@@ -24,7 +24,7 @@ This repository is under active reconstruction and is not yet a finished replace
 - permission approval, privacy-preserving audit metadata
 - persistent sessions, resume, fork, rewind, export and usage reporting
 - detached background shell tasks with persistent output, CLI management and process-group cancellation
-- Linux desktop motion/permission UI and Linux DEB packaging
+- Linux desktop motion/permission UI plus Linux DEB and AppImage packaging
 - cross-platform CI for Linux, macOS and Windows, including a Windows MSI build path
 
 Known gaps are tracked honestly in `docs/MIGRATION.md` and `ASTRACODE2_PROGRESS.md`; in particular persistent LSP sessions/diagnostics, interactive terminal embedding, plugins, vector/remember/dream memory workflows, secure credential storage, full hook semantics and final macOS/Windows desktop validation are still incomplete.
@@ -42,7 +42,7 @@ blood build cli -o target/bin/astracode
 blood build tuiapp -o target/bin/astracode-tui
 ```
 
-The Linux desktop requires the native `pkg/ui` dependencies and `wgpu-native` v29. See `docs/PERFORMANCE.md`, `packaging/linux/build-deb.sh`, and `.github/workflows/astracode2.yml` for the exact build environment.
+The Linux desktop requires the native `pkg/ui` dependencies and `wgpu-native` v29. See `docs/PERFORMANCE.md`, `packaging/linux/build-deb.sh`, `packaging/linux/build-appimage.sh`, and `.github/workflows/astracode2.yml` for the exact build environment. The packaging scripts produce a dependency-aware DEB and a type-2 AppImage with bundled fonts, icons, wgpu-native, and non-glibc runtime libraries.
 
 ## License
 
