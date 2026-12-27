@@ -394,3 +394,9 @@
 - Implemented dynamic terminal resize propagation: `PaneInput.Resize` is translated into `ResizePty` actions and the worker calls `Pty.resize`. Linux GUI validation showed `stty size` reporting `8 110` after layout-driven resize rather than the initial fixed size.
 - Real GUI evidence covers direct typing, Up-arrow shell history, ANSI color rendering, `clear` screen control, dynamic size, and `less hello.txt` full-screen/alternate-screen interaction. Evidence: `evidence/ui/terminal-emulator/`.
 - Honest remaining terminal gaps: clipboard copy/paste integration, multiple terminal tabs, and ZCode-style per-workspace hidden-session retention are not implemented; switching workspace still restarts the visible shell. Mouse selection may be interpreted by the emulator, but `CopyText` actions are not yet connected to the host clipboard.
+
+## 2026-12-27 — Resizable ZCode-style terminal frame
+
+- Added a real 4px drag separator above the embedded terminal frame. Dragging vertically resizes the frame between 140px and 460px with the existing motion system; empty-state layout now compensates by reducing the welcome top spacing instead of pushing the terminal and composer off-screen.
+- Resize drags now feed `PaneInput.Resize` into `ui.terminal` and forward the resulting `ResizePty` action to the persistent PTY worker, so shell applications receive real terminal dimensions while the frame is being resized.
+- Linux GUI validation: `stty size` changed from `8 110` to `13 110` after dragging the separator upward, and the resized empty-state layout stayed inside the window. Evidence: `evidence/ui/terminal-emulator/resizable-panel-pty.png`; workspace tests 54/54 passed.

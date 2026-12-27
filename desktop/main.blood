@@ -77,6 +77,10 @@ struct DesktopState {
     run_start_tick: u64 = 0
     last_duration_ms: u64 = 0
     terminal_visible: bool = false
+    terminal_height: f32 = 220.0
+    terminal_dragging: bool = false
+    terminal_drag_y: f32 = 0.0
+    terminal_drag_height: f32 = 220.0
     terminal_lines: Vec<str> = []
     terminal_pane: ui.terminal.PaneState = new_terminal_pane(ui.tokens.Theme.Dark)
     terminal_running: bool = false
@@ -136,6 +140,9 @@ enum Msg {
     ToggleReviewCollapse
     ToggleReview
     ToggleTerminal
+    TerminalDragStart { y: f32 }
+    TerminalDragMove { y: f32, width: f32 }
+    TerminalDragEnd { width: f32 }
     TerminalLine { text: str }
     TerminalOutput { data: Vec<u8> }
     TerminalEvent { ev: ui.InputEvent }
@@ -1328,6 +1335,26 @@ fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
 }
 
 
+fn terminal_resize_handle(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(t.text.with_alpha(0.08))
+        pressed_bg: .Some(t.accent.with_alpha(0.28))
+        pad: ui.Insets.zero()
+    })
+    v.row("terminal-resize", ui.Box { w: .Fill, h: .Fixed(4.0), style: st }) { mut v =>
+        v.rect("indicator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { .. }, y, rect, .. } => .Send(Msg.TerminalDragStart { y: rect.y + y }),
+        ui.InputEvent { kind: .Move, y, rect, .. } => .Send(Msg.TerminalDragMove { y: rect.y + y, width: rect.w }),
+        ui.InputEvent { kind: .Up { .. }, rect, .. } => .Send(Msg.TerminalDragEnd { width: rect.w }),
+        ui.InputEvent { kind: .Cancel, rect, .. } => .Send(Msg.TerminalDragEnd { width: rect.w }),
+        _ => .Pass,
+    })
+}
+
 fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     v.col("terminal-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style {
@@ -1880,7 +1907,10 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 v.row("empty-center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.spacer("empty-left", .Fill, .Fill)
                     v.col("empty-content", ui.Box { w: .Fixed(content_w), h: .Fill, align: .Center, gap: 0.0 }) { mut v =>
-                        v.spacer("empty-top-space", .Fixed(1.0), .Fixed(viewport_h * 0.25))
+                        let empty_terminal_h = v.spring("empty-terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, ui.motion.SETTLE)
+                        let terminal_extra = if empty_terminal_h > 220.0 { empty_terminal_h - 220.0 } else { 0.0 }
+                        let empty_top_space = viewport_h * 0.25 - terminal_extra
+                        v.spacer("empty-top-space", .Fixed(1.0), .Fixed(if empty_top_space < 24.0 { 24.0 } else { empty_top_space }))
                         v.stack("welcome-brand", ui.Box { w: .Fill, h: .Fixed(142.0) }) { mut v =>
                             v.row("welcome-watermark-row", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
                                 v.decorative()
@@ -1899,10 +1929,10 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 permission_card(mut v, s.pending_permissions[0u64], s.theme, s)
                             }
                         }
-                        let empty_terminal_h = v.spring("empty-terminal-height", if s.terminal_visible { if s.pending_permissions.len() > 0u64 { 150.0 } else { 220.0 } } else { 0.0 }, ui.motion.SETTLE)
                         if empty_terminal_h > 1.0 {
                             v.spacer("empty-composer-terminal-space", .Fixed(1.0), .Fixed(12.0))
                             v.col("empty-terminal-shell", ui.Box { w: .Fill, h: .Fixed(empty_terminal_h) }) { mut v =>
+                                terminal_resize_handle(mut v, s)
                                 terminal_panel(mut v, s)
                             }
                         }
@@ -1933,11 +1963,12 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.spacer("conversation-right", .Fill, .Fill)
                     }
                 }
-                let terminal_h = v.spring("terminal-height", if s.terminal_visible { 220.0 } else { 0.0 }, ui.motion.SETTLE)
+                let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, ui.motion.SETTLE)
                 if terminal_h > 1.0 {
                     v.row("terminal-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("terminal-left", .Fill, .Fill)
                         v.col("terminal-shell", ui.Box { w: .Fixed(content_w), h: .Fixed(terminal_h), pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                            terminal_resize_handle(mut v, s)
                             terminal_panel(mut v, s)
                         }
                         v.spacer("terminal-right", .Fill, .Fill)
@@ -2431,6 +2462,17 @@ fn terminal_pane_input(move ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> 
     }
 }
 
+fn resize_terminal_pane(mut s: DesktopState, width: f32, height: f32, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
+    if width < 40.0 || height < 32.0 { return }
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    s.terminal_pane.handle_input(ui.terminal.PaneInput.Resize { width_pt: width, height_pt: height }, std.sys.Clock.now(), mut actions)
+    drain_terminal_pane_actions(mut actions, terminal_req_sink)
+}
+
+fn clamp_terminal_height(height: f32) -> f32 {
+    if height < 140.0 { 140.0 } else if height > 460.0 { 460.0 } else { height }
+}
+
 fn handle_terminal_ui_event(mut s: DesktopState, move ev: ui.InputEvent, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
     let now = std.sys.Clock.now()
@@ -2888,6 +2930,23 @@ fn on(
                 }
             }
             if s.terminal_visible { cmds.after(std.time.millis(40i64), .Tick) }
+        }
+        .TerminalDragStart { y } => {
+            s.terminal_dragging = true
+            s.terminal_drag_y = y
+            s.terminal_drag_height = s.terminal_height
+        }
+        .TerminalDragMove { y, width } => {
+            if s.terminal_dragging {
+                let next = s.terminal_drag_height + (s.terminal_drag_y - y)
+                s.terminal_height = clamp_terminal_height(next)
+                resize_terminal_pane(mut s, width - 24.0, s.terminal_height - 48.0, terminal_req_sink)
+                cmds.after(std.time.millis(16i64), .Tick)
+            }
+        }
+        .TerminalDragEnd { width } => {
+            s.terminal_dragging = false
+            resize_terminal_pane(mut s, width - 24.0, s.terminal_height - 48.0, terminal_req_sink)
         }
         .TerminalEvent { ev } => {
             handle_terminal_ui_event(mut s, ev.clone(), terminal_req_sink)
@@ -3995,4 +4054,10 @@ pub fn main() -> u8 {
         let resolved_config = core.resolve_config_api_keys(move routed_config)
         launch_with_router(move state, move resolved_config)
     }
+}
+
+test "terminal height clamp bounds interactive resize" {
+    assert clamp_terminal_height(80.0) == 140.0
+    assert clamp_terminal_height(220.0) == 220.0
+    assert clamp_terminal_height(700.0) == 460.0
 }
