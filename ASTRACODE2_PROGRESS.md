@@ -713,3 +713,12 @@
 - Reworked Review rendering into independent multi-file sections with per-file add/delete counts, middle-truncated paths, collapse/expand interaction, hidden git metadata, and preserved line-number gutters/highlighting.
 - Linux GUI validation used one tracked modification plus one untracked file and confirmed correct startup rendering and per-file collapse. Evidence: `evidence/review-live-worktree/`; desktop tests pass 26/26.
 - Boundary: Review now live-updates through filesystem watching; staged diffs are not yet shown as a separate Review group, untracked expansion is capped at 12 files; Stage/Unstage/Revert-all actions exist, but per-file and hunk actions are not implemented yet.
+
+
+## 2026-12-28 — Real desktop @ file mentions
+
+- Added a bounded workspace file index for the desktop composer. Typing `@` now opens a real file picker filtered by the trailing query; clicking a file inserts a canonical `@path` token and restores composer focus.
+- The plus menu now contains a real “Mention a file” action in addition to prompt presets. File scanning intentionally skips hidden entries, dependency/build directories, and secret-looking names; it is capped for large repositories rather than pretending to be a full workspace search index.
+- Sending a prompt expands exact `@path` tokens with bounded UTF-8 file contents (up to three files, 12KiB each) for the provider while keeping the visible user bubble concise. Exact token matching prevents partial-path false positives, and session titles strip attachment bodies.
+- Linux GUI validation covered menu opening, file insertion, and sending a real mention. Evidence: `evidence/file-mentions/`; desktop tests pass 32/32.
+- Boundary: mentions are textual tokens rather than richly styled composer chips because Blood text fields do not yet expose inline object/attachment spans; paths with whitespace are not yet supported, binary files are not represented, and the index refreshes on startup/project switch rather than continuously.

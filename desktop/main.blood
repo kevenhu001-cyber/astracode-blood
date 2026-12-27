@@ -126,6 +126,10 @@ struct DesktopState {
     collapsed_review_files: Vec<str> = []
     review_visible: bool = true
     slash_menu_dismissed: bool = false
+    workspace_files: Vec<str> = []
+    mention_open: bool = false
+    mention_query: str = ""
+    mention_items: Vec<str> = []
     clipboard_write_request: str = ""
     clipboard_paste_requested: bool = false
     terminal_link_request: str = ""
@@ -147,6 +151,8 @@ enum Msg {
     Composer { change: ui.FieldChange }
     PromptPreset { text: str }
     InsertSlashCommand { command: str, insert_argument: bool }
+    InsertMentionToken
+    PickMentionFile { path: str }
     TogglePromptMenu
     ToggleSessionSearch
     ToggleSessionMenu
@@ -1045,6 +1051,137 @@ fn steps_toggle(mut v: ui.View<Msg>, expanded: bool, count: u64, duration_ms: u6
     v.button_box("steps-toggle", "$action $count $noun$duration  ⌄", .Hug, .Fixed { pt: 22.0 }, st, .ToggleSteps)
 }
 
+fn mention_sensitive_name(name: str) -> bool {
+    let lower = ascii_lower(name)
+    lower.contains("secret") || lower.contains("credential") || lower.contains("api_key") || lower.contains("apikey") || lower.contains("token") || lower.contains(".env") || lower.ends_with(".pem") || lower.ends_with(".key") || lower.ends_with(".p12") || lower.ends_with(".pfx")
+}
+
+fn scan_workspace_files_recursive(abs_dir: str, rel_dir: str, depth: u64, mut out: Vec<str>, mut visited: u64) needs { std.sys.Fs } {
+    if depth > 6u64 || out.len() >= 400u64 || visited >= 2500u64 { return }
+    let entries = std.sys.Fs.list(abs_dir) catch { _ => return }
+    for e in entries {
+        if out.len() >= 400u64 || visited >= 2500u64 { return }
+        if e.hidden || e.name.starts_with(".") { continue }
+        let lower = ascii_lower(e.name)
+        if lower == "target" || lower == "node_modules" || lower == "dist" || lower == "build" || lower == "__pycache__" { continue }
+        if mention_sensitive_name(e.name) { continue }
+        visited += 1u64
+        let child_abs = std.path.join_in(std.path.host_flavor(), abs_dir, e.name)
+        let child_rel = if rel_dir.is_empty() { e.name.clone() } else { "$rel_dir/${e.name}" }
+        if e.kind == std.sys.FileKind.Dir {
+            scan_workspace_files_recursive(child_abs, child_rel, depth + 1u64, mut out, mut visited)
+        } else if e.kind == std.sys.FileKind.File {
+            out.push(child_rel.clone())
+        }
+    }
+}
+
+fn scan_workspace_files(workspace: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    scan_workspace_files_recursive(workspace, "", 0u64, mut out, mut 0u64)
+    out
+}
+
+fn refresh_workspace_files(mut s: DesktopState) needs { std.sys.Fs } {
+    s.workspace_files = scan_workspace_files(s.workspace)
+}
+
+fn trailing_mention_token(text: str) -> (bool, u64, str) {
+    if text.is_empty() { return (false, 0u64, "") }
+    let start = text.len()
+    while start > 0u64 {
+        let b = text.byte(start - 1u64)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 { break }
+        start -= 1u64
+    }
+    if start >= text.len() || text.byte(start) != 64u8 { return (false, 0u64, "") }
+    (true, start, text[start + 1u64..text.len()].clone())
+}
+
+fn update_mention_state(mut s: DesktopState) {
+    let token = trailing_mention_token(s.composer.value)
+    s.mention_items.clear()
+    if !token.0 {
+        s.mention_open = false
+        s.mention_query = ""
+        return
+    }
+    let query = ascii_lower(token.2)
+    s.mention_query = token.2.clone()
+    for path in s.workspace_files {
+        if s.mention_items.len() >= 8u64 { break }
+        if query.is_empty() || ascii_lower(path).contains(query) {
+            s.mention_items.push(path.clone())
+        }
+    }
+    s.mention_open = s.mention_items.len() > 0u64
+}
+
+fn replace_trailing_mention(text: str, path: str) -> str {
+    let token = trailing_mention_token(text)
+    let prefix = if token.0 { text[0u64..token.1].clone() } else { text.clone() }
+    let out = prefix
+    if !out.is_empty() && !out.ends_with(" ") && !out.ends_with("\n") { out.push(" ") }
+    out.push("@")
+    out.push(path)
+    out.push(" ")
+    out
+}
+
+fn bounded_file_text(text: str, max_bytes: u64) -> str {
+    if text.len() <= max_bytes { return text.clone() }
+    let end = text.floor_char_boundary(max_bytes)
+    let out = text[0u64..end].clone()
+    out.push("\n… file truncated …")
+    out
+}
+
+fn read_text_optional_desktop(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        _ => return .None,
+    }
+    .Some(text)
+}
+
+fn mention_token_present(prompt: str, token: str) -> bool {
+    let normalized = std.text.replace(prompt, "\n", " ")
+    normalized = std.text.replace(normalized, "\t", " ")
+    for part in std.text.split(normalized, " ") {
+        if part == token { return true }
+    }
+    false
+}
+
+fn expand_file_mentions(prompt: str, workspace: str, candidates: Vec<str>) -> str needs { std.sys.Fs } {
+    let expanded = prompt.clone()
+    let attached = 0u64
+    for rel in candidates {
+        if attached >= 3u64 { break }
+        let token = "@$rel"
+        if !mention_token_present(prompt, token) { continue }
+        let path = std.path.join_in(std.path.host_flavor(), workspace, rel)
+        if read_text_optional_desktop(path) is .Some(text) {
+            expanded.push("\n\n--- Attached file: ")
+            expanded.push(rel)
+            expanded.push(" ---\n")
+            expanded.push(bounded_file_text(text, 12000u64))
+            expanded.push("\n--- End file: ")
+            expanded.push(rel)
+            expanded.push(" ---")
+            attached += 1u64
+        }
+    }
+    expanded
+}
+
+fn composer_prompt_id(empty: bool) -> ui.Id {
+    if empty {
+        ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
+    } else {
+        ui.key("root-stack").child("root").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row").child("prompt")
+    }
+}
+
 fn tool_icon(text: str, failed: bool) -> u64 {
     if failed { return ICON_ERROR }
     if text.contains("shell") || text.contains("terminal") { ICON_TERMINAL }
@@ -1940,7 +2077,7 @@ fn permission_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f
     }
 }
 
-fn prompt_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, title: str, prompt: str, s: DesktopState) {
+fn prompt_menu_action_item(mut v: ui.View<Msg>, key: str, icon: u64, title: str, s: DesktopState, move msg: Msg) {
     let t = chrome_theme(s.theme)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
@@ -1957,7 +2094,11 @@ fn prompt_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, title: str, prompt
         app_icon(mut v, "${key}-icon", s, icon, 16.0)
         v.text("${key}-label", title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
     }
-    v.on_click(.PromptPreset { text: prompt.clone() })
+    v.on_click(move msg)
+}
+
+fn prompt_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, title: str, prompt: str, s: DesktopState) {
+    prompt_menu_action_item(mut v, key, icon, title, s, .PromptPreset { text: prompt.clone() })
 }
 
 fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
@@ -1979,7 +2120,9 @@ fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
                 enter_dy: -5.0
                 fade_exit: true
             }), gap: 2.0 }) { mut v =>
-                v.text("prompt-menu-heading", "PROMPTS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                v.text("prompt-menu-heading", "INSERT", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                prompt_menu_action_item(mut v, "prompt-mention-file", ICON_FILE_CODE, "Mention a file", s, .InsertMentionToken)
+                v.text("prompt-menu-preset-heading", "PROMPTS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
                 prompt_menu_item(mut v, "prompt-explain", ICON_SEARCH, "Explain this repo", "Explain this repository's structure and key modules.", s)
                 prompt_menu_item(mut v, "prompt-fix", ICON_FILE_CODE, "Find a bug", "Inspect this repository for a concrete bug and propose a minimal fix.", s)
                 prompt_menu_item(mut v, "prompt-feature", ICON_COMPOSE, "Add a feature", "Implement a small useful feature in this repository and validate it.", s)
@@ -2393,13 +2536,14 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
 
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, terminal_h: f32, empty_composer_w: f32, active_composer_w: f32) {
     let slash_matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
-    let slash_open = !s.prompt_open && !s.model_open && !s.permission_open && slash_matches.len() > 0u64
-    if !s.prompt_open && !s.model_open && !s.permission_open && !slash_open { return }
+    let slash_open = !s.prompt_open && !s.model_open && !s.permission_open && !s.mention_open && slash_matches.len() > 0u64
+    if !s.prompt_open && !s.model_open && !s.permission_open && !s.mention_open && !slash_open { return }
     let model_menu_extent = 70.0 + (30.0 * s.models.len().to_f32()) + 150.0
     let capped_model_extent = if model_menu_extent > 360.0 { 360.0 } else { model_menu_extent }
     let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
     let slash_extent = if raw_slash_extent > 286.0 { 286.0 } else { raw_slash_extent }
-    let menu_extent = if s.prompt_open { 113.0 } else if s.model_open { capped_model_extent } else if s.permission_open { 184.0 } else { slash_extent }
+    let mention_extent = 36.0 + (30.0 * s.mention_items.len().to_f32())
+    let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.permission_open { 184.0 } else if s.mention_open { mention_extent } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
     let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - 136.0 }
@@ -2420,6 +2564,8 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
                         model_menu_above_composer(mut v, s, composer_w)
                     } else if s.permission_open {
                         permission_menu_above_composer(mut v, s, composer_w)
+                    } else if s.mention_open {
+                        mention_menu_above_composer(mut v, s, composer_w)
                     } else {
                         slash_menu_above_composer(mut v, s, composer_w)
                     }
@@ -3042,6 +3188,59 @@ fn slash_menu_matches(value: str, dismissed: bool) -> Vec<SlashCommandSpec> {
     matches
 }
 
+fn mention_menu_item(mut v: ui.View<Msg>, index: u64, path: str, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let key = "mention-file-$index"
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: 6.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        pad: ui.Insets.xy(8.0, 4.0)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "mention-file-icon-$index", s, ICON_FILE_CODE, 15.0)
+        v.text("mention-file-path-$index", path, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+    }
+    v.on_click(.PickMentionFile { path: path.clone() })
+}
+
+fn mention_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    if !s.mention_open { return }
+    let t = chrome_theme(s.theme)
+    v.row("mention-menu-center", ui.Box { w: .Fill }) { mut v =>
+        v.spacer("mention-menu-left", .Fill, .Fill)
+        v.row("mention-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+            let raw_h = 36.0 + (30.0 * s.mention_items.len().to_f32())
+            let menu_h = if raw_h > 286.0 { 286.0 } else { raw_h }
+            v.scroll("mention-menu", ui.Box { w: .Fixed(430.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
+                pad: ui.Insets.all(4.0)
+                radius: 8.0
+                bg: .Some(t.surface)
+                border_w: 0.0
+                border: .Some(hero_separator(s.theme))
+                shadow_blur: 15.0
+                shadow_dy: 10.0
+                shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                blocks_input: true
+                fade_enter: true
+                enter_dy: -5.0
+                fade_exit: true
+            }) }) { mut v =>
+                v.text("mention-menu-heading", "FILES", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                for i in 0..s.mention_items.len() {
+                    mention_menu_item(mut v, i, s.mention_items[i], s)
+                }
+            }
+            v.spacer("mention-menu-rest", .Fill, .Fill)
+        }
+        v.spacer("mention-menu-right", .Fill, .Fill)
+    }
+}
+
 fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     let key = "slash-command-$index"
@@ -3585,12 +3784,17 @@ fn desktop_usage_summary(s: DesktopState) -> str {
     }
 }
 
+fn session_title_text(content: str) -> str {
+    let ix = content.find("\n\n--- Attached file:") ?? content.len()
+    content[0u64..ix].trim().clone()
+}
+
 fn session_title_for_save(s: DesktopState, messages: Vec<core.ChatMessage>) -> str {
     for cached in s.session_cache {
-        if cached.id == s.session_id && !cached.title.is_empty() { return cached.title.clone() }
+        if cached.id == s.session_id && !cached.title.is_empty() { return session_title_text(cached.title) }
     }
     for m in messages {
-        if m.role == "user" && !m.content.is_empty() { return m.content.clone() }
+        if m.role == "user" && !m.content.is_empty() { return session_title_text(m.content) }
     }
     ""
 }
@@ -5453,6 +5657,7 @@ fn on(
         .Composer { change } => {
             let _ = s.composer.apply_change(change)
             s.slash_menu_dismissed = false
+            update_mention_state(mut s)
         }
         .InsertSlashCommand { command, insert_argument } => {
             if insert_argument {
@@ -5664,6 +5869,24 @@ fn on(
             s.settings_use_existing_provider = false
             s.settings_status = ""
         }
+        .InsertMentionToken => {
+            let current = s.composer.value.clone()
+            if current.is_empty() {
+                s.composer.set("@")
+            } else if current.ends_with(" ") || current.ends_with("\n") {
+                s.composer.set("$current@")
+            } else {
+                s.composer.set("$current @")
+            }
+            s.prompt_open = false
+            update_mention_state(mut s)
+            cmds.focus(composer_prompt_id(s.messages.len() == 0u64))
+        }
+        .PickMentionFile { path } => {
+            s.composer.set(replace_trailing_mention(s.composer.value, path))
+            update_mention_state(mut s)
+            cmds.focus(composer_prompt_id(s.messages.len() == 0u64))
+        }
         .PromptPreset { text } => {
             s.composer.set(text)
             s.prompt_open = false
@@ -5776,9 +5999,10 @@ fn on(
                         cmds.send(.SetPermissionMode { mode: "always-approve".clone() })
                     }
                 } else {
-                s.history.push(core.ChatMessage.user(text.clone()))
+                let expanded_text = expand_file_mentions(text, s.workspace, s.workspace_files.clone())
+                s.history.push(core.ChatMessage.user(expanded_text.clone()))
                 let req = AgentRequest {
-                    prompt: text.clone(), model_id: s.model_id.clone(), workspace: s.workspace.clone(),
+                    prompt: expanded_text.clone(), model_id: s.model_id.clone(), workspace: s.workspace.clone(),
                     session_id: s.session_id.clone(), config_root: s.config_root.clone(), messages: s.history.clone(), input_cost_per_million: s.input_cost_per_million, output_cost_per_million: s.output_cost_per_million, context_window: s.context_window, run_id: s.next_run_id,
                     system_extra: if s.permission_mode == "plan" { desktop_plan_prompt() } else { "".clone() }, permission_mode: if s.permission_mode == "default" { "".clone() } else { s.permission_mode.clone() }, session_title: session_title_for_save(s, s.history.clone()), reasoning_effort: s.reasoning_effort.clone(),
                 }
@@ -5971,6 +6195,7 @@ fn on(
                             sync_active_terminal_state(mut s)
                         }
                         s.workspace_branch = workspace_git_branch(next_workspace)
+                        refresh_workspace_files(mut s)
                         let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
                         s.sessions = move next_sessions
                         s.session_cache = move next_cache
@@ -6715,6 +6940,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
     let state = DesktopState { theme: if config.theme == "light" { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, user_name }
     refresh_workspace_review(mut state)
+    refresh_workspace_files(mut state)
     state
 }
 
@@ -7373,4 +7599,53 @@ test "empty composer overlay anchor follows terminal-aware layout" {
     assert empty_composer_top(800.0, 0.0) == 358.0
     assert empty_composer_top(800.0, 220.0) == 298.600006
     assert empty_composer_top(500.0, 300.0) == 166.0
+}
+
+
+test "workspace mention scanning skips hidden dependency and secret files" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/repo/src")?
+        std.sys.Fs.make_dir_all("/repo/node_modules/pkg")?
+        std.sys.Fs.make_dir_all("/repo/.hidden")?
+        std.sys.write_text("/repo/README.md", "readme")?
+        std.sys.write_text("/repo/src/lib.txt", "library")?
+        std.sys.write_text("/repo/node_modules/pkg/index.js", "dependency")?
+        std.sys.write_text("/repo/.env", "SECRET=1")?
+        std.sys.write_text("/repo/.hidden/file.txt", "hidden")?
+        let files = scan_workspace_files("/repo")
+        let has_readme = false
+        let has_lib = false
+        let has_env = false
+        let has_dep = false
+        for file in files {
+            if file == "README.md" { has_readme = true }
+            if file == "src/lib.txt" { has_lib = true }
+            if file == ".env" { has_env = true }
+            if file == "node_modules/pkg/index.js" { has_dep = true }
+        }
+        assert has_readme && has_lib && !has_env && !has_dep
+    }
+}
+
+test "mention token replacement and expansion attach real file contents" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Fs.make_dir_all("/repo/src")?
+        std.sys.write_text("/repo/src/lib.txt", "library body")?
+        let token = trailing_mention_token("explain @sr")
+        assert token.0 && token.2 == "sr"
+        assert replace_trailing_mention("explain @sr", "src/lib.txt") == "explain @src/lib.txt "
+        assert mention_token_present("explain @src/lib.txt now", "@src/lib.txt")
+        assert !mention_token_present("explain @src/lib.txt-extra", "@src/lib.txt")
+        let expanded = expand_file_mentions("explain @src/lib.txt now", "/repo", ["src/lib.txt"])
+        assert expanded.contains("--- Attached file: src/lib.txt ---")
+        assert expanded.contains("library body")
+    }
+}
+
+
+test "session titles omit expanded mention attachment bodies" {
+    let expanded = "explain @src/lib.txt\n\n--- Attached file: src/lib.txt ---\nlibrary body\n--- End file: src/lib.txt ---"
+    assert session_title_text(expanded) == "explain @src/lib.txt"
+    let state = DesktopState { config_root: "/homeastra", session_id: "s1" }
+    assert session_title_for_save(state, [core.ChatMessage.user(expanded)]) == "explain @src/lib.txt"
 }
