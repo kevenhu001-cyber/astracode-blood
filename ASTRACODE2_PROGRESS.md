@@ -286,3 +286,8 @@
 - Added real outside-click dismissal for composer prompt/model menus using a transparent overlay backdrop; menu buttons still receive their own clicks first. Verified in the running Linux window.
 - Fixed session search activation: clicking the search icon now focuses the actual search field in the same UI update, so typing immediately filters the real session list. Evidence: `evidence/ui/appsdk-session-search-filtered.png` (typing `dynamic` leaves only `dynamic router test`).
 - Reworked desktop ASCII lowercasing to copy bytes through `std.bytes.Bytes` and validate the result as UTF-8, removing the `unsafe_text_push_byte` lint warning while preserving non-ASCII session titles.
+
+## 2026-12-27 — Portable bundled-asset executable lookup
+
+- Replaced the Linux-only `/proc/self/exe` desktop asset lookup with a narrow native adapter shared by the packaged app: procfs on Linux, `_NSGetExecutablePath` + `realpath` on macOS, and `GetModuleFileNameW` + UTF-8 conversion on Windows. This keeps fonts and Apps SDK icons resolvable when end users launch installed app bundles rather than running from the source tree.
+- Linux validation: `blood check desktop` and the release desktop build pass, and a real window launched outside the repository still renders the bundled Apps SDK icons/Inter typography correctly. Windows/macOS compilation is delegated to cross-platform CI for this commit; runtime behavior there remains honestly unverified until a platform runner smoke test exercises the desktop binary.

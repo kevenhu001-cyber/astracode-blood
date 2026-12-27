@@ -107,6 +107,10 @@ struct AgentRequest {
     run_id: u64 = 0
 }
 
+priv extern service ExePathSys {
+    fn exe_path(mut out: [u8]) -> u64 = "blood_astracode_exe_path"
+}
+
 linear struct PermissionUi {
     requests: std.sync.Channel<core.PermissionRequest>,
     response_sink: std.sync.Sink<core.PermissionDecision>,
@@ -2168,13 +2172,20 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
     DesktopState { workspace, workspace_branch: workspace_git_branch(workspace), models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), session_cache: move session_cache, user_name }
 }
 
-fn executable_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-    // `std.os.args` intentionally excludes argv[0]. On Linux, resolving the
-    // procfs executable symlink is the reliable way to find bundled assets;
-    // portable argv0 access is still an upstream Blood API gap.
-    let resolved = std.path.resolve("/proc/self/exe") catch { _ => "" }
-    if resolved.is_empty() { return "" }
-    std.path.parent(resolved) catch { _ => "" }
+fn current_executable_path() -> str needs { ExePathSys } {
+    provide { std.mem.Arena } {
+        let buf: [u8] = std.slice.new<u8>(4096u64, 0u8)
+        let n = ExePathSys.exe_path(mut buf)
+        if n == 0u64 { "" } else { std.text.from_utf8_lossy(buf[0u64..n]) }
+    }
+}
+
+fn executable_dir() -> str needs { ExePathSys, std.sys.Fs } {
+    // `std.os.args` intentionally excludes argv[0], so bundled asset lookup uses a narrow
+    // platform adapter: procfs on Linux, `_NSGetExecutablePath` on macOS, and Win32 on Windows.
+    let exe_path = current_executable_path()
+    if exe_path.is_empty() { return "" }
+    std.path.parent(exe_path) catch { _ => "" }
 }
 
 fn font_file(exe_dir: str, name: str) -> str needs { std.sys.Fs } {
@@ -2258,7 +2269,7 @@ fn icon_file(exe_dir: str, name: str) -> str needs { std.sys.Fs } {
     name.clone()
 }
 
-fn upload_icon_assets(mut sh: ui.Window, mut state: DesktopState) needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
+fn upload_icon_assets(mut sh: ui.Window, mut state: DesktopState) needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs } {
     let exe_dir = executable_dir()
     state.icons = Vec.with_capacity<ui.ImageId>(ICON_COUNT * ICON_VARIANT_COUNT)
     for variant in 0..ICON_VARIANT_COUNT {
@@ -2274,7 +2285,7 @@ fn upload_icon_assets(mut sh: ui.Window, mut state: DesktopState) needs { ui.Win
     }
 }
 
-fn register_ui_fonts(mut sh: ui.Window) needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
+fn register_ui_fonts(mut sh: ui.Window) needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs } {
     let exe_dir = executable_dir()
     let _ = sh.font(FONT_REGULAR, font_file(exe_dir, "Inter-Regular.otf"), 0u8)
     let _ = sh.font(FONT_MEDIUM, font_file(exe_dir, "Inter-Medium.otf"), 1u8)
@@ -2290,7 +2301,7 @@ fn run_window(
     move state: DesktopState,
     draw: |DesktopState, mut ui.View<Msg>| -> () from { draw },
     on: |mut DesktopState, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
-) -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
+) -> u8 needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs } {
     let sh = ui.Window.open(w, h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 980.0, min_h_pt: 640.0 })
     if !sh.is_open() { return 2u8 }
     defer sh.close()
@@ -2302,7 +2313,7 @@ fn run_window(
 }
 
 fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
-    needs { ui.WindowHost, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
+    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
 {
     let req_ch = std.sync.Channel.new<AgentRequest>(8u64)
     let req_sink = req_ch.sink()
@@ -2343,7 +2354,7 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
 }
 
 fn launch_with_router(move state: DesktopState, move config: core.AstraConfig) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, ui.WindowHost }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, ui.WindowHost, ExePathSys }
 {
     let policy = core.PermissionPolicy { mode: state.permission_mode.clone() }
     let permission_requests = std.sync.Channel.unbounded<core.PermissionRequest>()
@@ -2374,7 +2385,7 @@ fn readonly_permission_ui() -> (PermissionUi, std.sync.Shared<std.sync.Mutex<cor
 
 pub fn main() -> u8 {
     let http_config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), ui.WindowHost } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), ui.WindowHost, ExePathSys } {
         let state = load_state()
         let root = core.config_home()
         let config = core.load_config_at(root) catch { _ => core.default_config() }
