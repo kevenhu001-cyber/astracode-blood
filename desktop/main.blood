@@ -201,6 +201,7 @@ enum Msg {
     TogglePermissionMenu
     ToggleWorktreeMenu
     PickWorktree { index: u64 }
+    CreateWorktree
     PickModel { index: u64 }
     OpenSession { index: u64 }
     SelectWorkspace { index: u64 }
@@ -514,6 +515,49 @@ fn discover_workspace_worktrees(workspace: str) -> (Vec<str>, Vec<str>) needs { 
         return ([workspace.clone()], [if branch.is_empty() { "current".clone() } else { branch }])
     }
     parse_worktree_porcelain(result.1, workspace, branch)
+}
+
+fn generated_worktree_names(main_path: str, serial: u64) -> (str, str) {
+    let flavor = std.path.host_flavor()
+    let parent = std.path.parent_in(flavor, main_path) catch { _ => "" }
+    let base = std.path.file_name_in(flavor, main_path) catch { _ => "workspace" }
+    if parent.is_empty() || base.is_empty() { return ("", "") }
+    (std.path.join_in(flavor, parent, "$base-wt-$serial"), "astracode/wt-$serial")
+}
+
+fn create_workspace_worktree(workspace: str, now_ns: u64) -> (bool, str, str) needs { std.sys.Fs, std.sys.Process } {
+    let discovered = discover_workspace_worktrees(workspace)
+    if discovered.0.len() == 0u64 { return (false, "", "no git worktree root found".clone()) }
+    let main_path = discovered.0[0u64].clone()
+    let chosen_path = ""
+    let chosen_branch = ""
+    let first_serial = now_ns % 100000u64
+    for attempt in 0..200u64 {
+        let serial = first_serial + attempt
+        let names = generated_worktree_names(main_path, serial)
+        if names.0.is_empty() {
+            return (false, "", "could not derive a sibling worktree path".clone())
+        }
+        let path_exists = std.sys.Fs.exists(names.0) catch { _ => true }
+        if path_exists { continue }
+        let branch_args: Vec<str> = ["branch", "--list", names.1.clone()]
+        let branch_result = run_workspace_git(workspace, branch_args)
+        if branch_result.0 == 0i64 && branch_result.1.trim().is_empty() {
+            chosen_path = names.0
+            chosen_branch = names.1
+            break
+        }
+    }
+    if chosen_path.is_empty() {
+        return (false, "", "could not allocate a unique worktree name".clone())
+    }
+    let args: Vec<str> = ["worktree", "add", "-q", "-b", chosen_branch.clone(), chosen_path.clone()]
+    let result = run_workspace_git(workspace, args)
+    if result.0 != 0i64 {
+        let detail = if result.2.trim().is_empty() { result.1.trim().clone() } else { result.2.trim().clone() }
+        return (false, "", if detail.is_empty() { "git worktree add failed".clone() } else { detail })
+    }
+    (true, chosen_path, chosen_branch)
 }
 
 fn refresh_workspace_worktrees(mut s: DesktopState) needs { std.sys.Fs, std.sys.Process } {
@@ -2631,7 +2675,7 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
     let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
     let slash_extent = if raw_slash_extent > 286.0 { 286.0 } else { raw_slash_extent }
     let mention_extent = 36.0 + (30.0 * s.mention_items.len().to_f32())
-    let raw_worktree_extent = 36.0 + (42.0 * s.worktree_paths.len().to_f32())
+    let raw_worktree_extent = 76.0 + (42.0 * s.worktree_paths.len().to_f32())
     let worktree_extent = if raw_worktree_extent > 320.0 { 320.0 } else { raw_worktree_extent }
     let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.permission_open { 184.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
@@ -3308,13 +3352,35 @@ fn worktree_menu_item(mut v: ui.View<Msg>, index: u64, path: str, branch: str, a
     v.on_click(.PickWorktree { index })
 }
 
+fn worktree_create_item(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child("worktree-create")
+    let st = v.style(ui.Style {
+        radius: 6.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        pad: ui.Insets.xy(8.0, 4.0)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row("worktree-create", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "worktree-create-icon", s, ICON_PLUS, 15.0)
+        v.col("worktree-create-text", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            v.text("worktree-create-title", "New worktree", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_MEDIUM), text_trim: .Cap }))
+            v.text("worktree-create-subtitle", "From current HEAD", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+    v.on_click(.CreateWorktree)
+}
+
 fn worktree_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     if !s.worktree_open { return }
     let t = chrome_theme(s.theme)
     v.row("worktree-menu-center", ui.Box { w: .Fill }) { mut v =>
         v.spacer("worktree-menu-left", .Fill, .Fill)
         v.row("worktree-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
-            let raw_h = 36.0 + (42.0 * s.worktree_paths.len().to_f32())
+            let raw_h = 76.0 + (42.0 * s.worktree_paths.len().to_f32())
             let menu_h = if raw_h > 320.0 { 320.0 } else { raw_h }
             v.scroll("worktree-menu", ui.Box { w: .Fixed(390.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
@@ -3331,6 +3397,7 @@ fn worktree_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32
                 fade_exit: true
             }) }) { mut v =>
                 v.text("worktree-menu-heading", "WORKTREES", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                worktree_create_item(mut v, s)
                 for i in 0..s.worktree_paths.len() {
                     let branch = if i < s.worktree_branches.len() { s.worktree_branches[i].clone() } else { "detached".clone() }
                     worktree_menu_item(mut v, i, s.worktree_paths[i], branch, s.worktree_paths[i] == s.workspace, s)
@@ -6259,6 +6326,39 @@ fn on(
                 s.permission_open = false
             }
         }
+        .CreateWorktree => {
+            s.worktree_open = false
+            if s.running {
+                s.messages.push("Finish or cancel the current run before creating a worktree.".clone())
+            } else {
+                let created = create_workspace_worktree(s.workspace, std.sys.Clock.now())
+                if created.0 {
+                    let target = created.1.clone()
+                    let branch = created.2.clone()
+                    let existing = false
+                    let existing_index = 0u64
+                    for wi in 0..s.workspaces.len() {
+                        if s.workspaces[wi] == target {
+                            existing = true
+                            existing_index = wi
+                        }
+                    }
+                    let target_index = if existing {
+                        existing_index
+                    } else {
+                        s.workspaces.push(target.clone())
+                        let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                        let updated = core.remember_workspace_in_config(move updated, target.clone())
+                        core.save_config_at(s.config_root, updated) catch { _ => () }
+                        s.workspaces.len() - 1u64
+                    }
+                    s.messages.push("Created worktree $branch".clone())
+                    cmds.send(.SelectWorkspace { index: target_index })
+                } else {
+                    s.messages.push("Could not create worktree: ${created.2}".clone())
+                }
+            }
+        }
         .PickWorktree { index } => {
             s.worktree_open = false
             if index < s.worktree_paths.len() {
@@ -7881,6 +7981,13 @@ test "mention keyboard selection wraps within filtered files" {
     assert moved_mention_index(0u64, 0u64, true) == 0u64
 }
 
+
+test "generated worktree names use sibling paths and unique branches" {
+    let names = generated_worktree_names("/tmp/repo", 123456789u64)
+    assert names.0 == "/tmp/repo-wt-123456789"
+    assert names.1 == "astracode/wt-123456789"
+    assert generated_worktree_names("/", 1u64).0 == ""
+}
 
 test "git worktree porcelain parser reads paths branches and detached heads" {
     let parsed = parse_worktree_porcelain("worktree /repo\nHEAD 1111111111112222\nbranch refs/heads/main\n\nworktree /repo-wt\nHEAD abcdefabcdefabcdef\nbranch refs/heads/feature\n", "/repo", "main")

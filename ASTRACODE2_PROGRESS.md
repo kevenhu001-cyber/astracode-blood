@@ -746,3 +746,11 @@
 - Implemented bounded `$VAR`/`${VAR}` expansion from the parent process environment. Unknown variables expand empty; secret values are used in process/request construction but not printed in CLI output.
 - Real Linux validation: a trusted project stdio MCP server received `MCP_TEST_ENV=outer-child` and `STATIC=yes`; a local streamable HTTP MCP server received `X-Test=outer-header` on initialize/initialized/tools/list. Evidence: `evidence/mcp-env-headers/`; workspace tests pass 105/105.
 - Boundary: OAuth discovery/refresh, persistent MCP process/session reuse, per-server cwd/timeout lifecycle controls, and CLI/Desktop editing of env/header maps remain unimplemented.
+
+
+## 2026-12-28 — One-click desktop worktree creation
+
+- Extended the composer worktree menu with a real “New worktree” action. It creates a sibling worktree from the primary repository root at current HEAD using a compact unique `astracode/wt-*` branch, remembers the new workspace, and switches through the normal project/session/watch/terminal transition path.
+- Name allocation checks both sibling path existence and local branch existence, avoiding collisions without exposing long clock identifiers in the UI. Creation is blocked during an active agent run and reports real git errors if the repository cannot create a worktree.
+- Linux GUI validation used a real repository with `main`/`feature` worktrees: clicking New worktree created `/tmp/desktop-worktree-repo-wt-26962` on branch `astracode/wt-26962`, switched the composer branch label, and showed the new row selected on reopening the menu. Evidence: `evidence/ui-worktree-create/`; desktop tests pass 36/36.
+- Boundary: creation is automatic from current HEAD and does not copy uncommitted changes; custom branch/path input, deletion, and pruning are still unimplemented graphically.
