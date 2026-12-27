@@ -72,6 +72,7 @@ struct DesktopState {
     terminal_input: ui.TextField = ui.TextField {}
     terminal_lines: Vec<str> = []
     terminal_running: bool = false
+    active_terminal_id: u64 = 0
     next_terminal_id: u64 = 1
     catalog_running: bool = false
     catalog_status: str = ""
@@ -172,6 +173,7 @@ struct TerminalRequest {
     workspace: str = "."
     config_root: str = ""
     command: str = ""
+    operation: str = "write"
 }
 
 struct CatalogRequest {
@@ -221,6 +223,13 @@ priv const ICON_PX: u64 = 48u64
 
 fn composer_changed(move change: ui.FieldChange) -> Msg {
     .Composer { change: move change }
+}
+
+fn push_terminal_line(mut s: DesktopState, move text: str) {
+    s.terminal_lines.push(text)
+    while s.terminal_lines.len() > 240u64 {
+        let _old = s.terminal_lines.remove(0u64) catch { std.NotFound {} => break }
+    }
 }
 
 fn terminal_changed(move change: ui.FieldChange) -> Msg {
@@ -318,6 +327,52 @@ fn ascii_lower(text: str) -> str {
         }
     }
     out.into_str_lossy()
+}
+
+fn strip_terminal_control(text: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())
+    let i = 0u64
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == 27u8 {
+            if i + 1u64 < text.len() && text.byte(i + 1u64) == 91u8 {
+                i += 2u64
+                while i < text.len() {
+                    let c = text.byte(i)
+                    i += 1u64
+                    if c >= 64u8 && c <= 126u8 { break }
+                }
+                continue
+            }
+            if i + 1u64 < text.len() && text.byte(i + 1u64) == 93u8 {
+                i += 2u64
+                while i < text.len() {
+                    let c = text.byte(i)
+                    if c == 7u8 {
+                        i += 1u64
+                        break
+                    }
+                    if c == 27u8 && i + 1u64 < text.len() && text.byte(i + 1u64) == 92u8 {
+                        i += 2u64
+                        break
+                    }
+                    i += 1u64
+                }
+                continue
+            }
+            i += if i + 1u64 < text.len() { 2u64 } else { 1u64 }
+            continue
+        }
+        if b != 13u8 && b != 8u8 { out.push_byte(b) }
+        i += 1u64
+    }
+    out.into_str_lossy()
+}
+
+test "terminal output strips ansi and repeated shell prompts" {
+    assert strip_terminal_control("\x1b[31mred\x1b[0m\r\n") == "red\n"
+    assert terminal_display_line("$ $ /tmp") == "/tmp"
+    assert terminal_display_line("plain output") == "plain output"
 }
 
 fn is_transcript_step(kind: str) -> bool {
@@ -977,6 +1032,7 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
         focus_for: focus_owner
     })
     v.text_field("prompt", "Ask Astracode", f, .{ style: st }, |move c| composer_changed(move c))
+    v.on_key(.Enter, ui.Mods {}, Msg.Send)
 }
 
 fn themed_icon_id(s: DesktopState, icon: u64) -> ui.ImageId {
@@ -1279,7 +1335,8 @@ fn terminal_input_field(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.T
         font: ui.Font.sized(12.0, ui.FACE_MONO)
         focus_for: focus_owner
     })
-    v.text_field("terminal-input", "ls -la  ·  Ctrl+Enter to run", f, .{ style: st }, |move c| terminal_changed(move c))
+    v.text_field("terminal-input", "type a shell command  ·  Enter to send", f, .{ style: st }, |move c| terminal_changed(move c))
+    v.on_key(.Enter, ui.Mods {}, Msg.RunTerminalCommand)
 }
 
 fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
@@ -1308,7 +1365,7 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
         }
         v.scroll("terminal-output", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.xy(2.0, 2.0), style: v.style(ui.Style { bg: .Some(t.bg.with_alpha(0.44)), radius: 8.0 }) }) { mut v =>
             if s.terminal_lines.len() == 0u64 {
-                v.text("terminal-empty", "Run workspace shell commands here. Write-capable commands still require permission approval.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.all(7.0) }))
+                v.text("terminal-empty", "Interactive workspace shell. Commands you type run directly as your user.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.all(7.0) }))
             } else {
                 let start = if s.terminal_lines.len() > 80u64 { s.terminal_lines.len() - 80u64 } else { 0u64 }
                 for i in start..s.terminal_lines.len() {
@@ -1333,13 +1390,13 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
                 font: ui.Font.aligned(14.0, FONT_MEDIUM, .Center)
                 pad: ui.Insets.xy(7.0, 2.0)
                 radius: 6.0
-                bg: .Some(if s.terminal_running { hero_default_fill(s.theme) } else { hero_primary_solid(s.theme) })
-                hover_bg: .Some(if s.terminal_running { hero_hover_fill(s.theme) } else { hero_primary_solid_hover(s.theme) })
-                pressed_bg: .Some(if s.terminal_running { hero_pressed_fill(s.theme) } else { hero_primary_solid_active(s.theme) })
-                color: .Some(if s.terminal_running { t.muted } else { hero_primary_text(s.theme) })
+                bg: .Some(hero_primary_solid(s.theme))
+                hover_bg: .Some(hero_primary_solid_hover(s.theme))
+                pressed_bg: .Some(hero_primary_solid_active(s.theme))
+                color: .Some(hero_primary_text(s.theme))
                 focus_for: input_id
             })
-            v.button_box("terminal-run", if s.terminal_running { "…" } else { "Run" }, .Fixed { pt: 44.0 }, .Fixed { pt: 24.0 }, run_st, .RunTerminalCommand)
+            v.button_box("terminal-run", "Send", .Fixed { pt: 62.0 }, .Fixed { pt: 24.0 }, run_st, .RunTerminalCommand)
         }
     }
 }
@@ -1999,7 +2056,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     settings_dialog(mut v, s)
     }
     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Send)
-    v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, Msg.RunTerminalCommand)
+    v.key(ui.KeyIn.Enter, ui.Mods { ctrl: true }, Msg.RunTerminalCommand)
     v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
     v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, Msg.ToggleSessionSearch)
     v.key(ui.KeyIn.Char { ch: 'n' }, ui.Mods { cmd: true }, Msg.NewSession)
@@ -2066,13 +2123,133 @@ fn terminal_output_text(output: str) -> str {
     if text.len() > 6000u64 { "${text[0u64..6000u64]}\n… output truncated" } else { text }
 }
 
+fn terminal_display_line(line: str) -> str {
+    let display = line.clone()
+    while display.starts_with("$ ") {
+        display = display[2u64..display.len].clone()
+    }
+    display
+}
+
+fn drain_terminal_pending(mut pending: str, ui_sink: std.sync.Sink<Msg>, flush_partial: bool) {
+    loop {
+        let ix = pending.find("\n") ?? pending.len
+        if ix == pending.len { break }
+        let line = pending[0u64..ix].clone()
+        pending = pending[ix + 1u64..pending.len].clone()
+        let raw_display = terminal_display_line(line)
+        let display = if raw_display.len() > 4000u64 { "${raw_display[0u64..4000u64]}…" } else { raw_display }
+        if !display.is_empty() && display != "stty -echo" {
+            let _ = ui_sink.send(Msg.TerminalLine { text: display })
+        }
+    }
+    if flush_partial && !pending.is_empty() {
+        let raw_display = terminal_display_line(pending)
+        let display = if raw_display.len() > 4000u64 { "${raw_display[0u64..4000u64]}…" } else { raw_display }
+        if !display.is_empty() && display != "stty -echo" {
+            let _ = ui_sink.send(Msg.TerminalLine { text: display })
+        }
+        pending = ""
+    }
+}
+
+fn run_interactive_terminal(
+    move p: pty.Pty,
+    req_ch: std.sync.Channel<TerminalRequest>,
+    ui_sink: std.sync.Sink<Msg>,
+    terminal_id: u64,
+) -> bool needs { pty.PtySys, std.os.Libc } {
+    let closed = false
+    let stopping = false
+    let pending = ""
+    p.write_all(std.bytes.of_str("stty -echo\n")) catch {
+        std.sys.IoError { .. } => (),
+    }
+    while !closed && !stopping && !p.is_eof() {
+        let draining = true
+        while draining {
+            match req_ch.try_recv() {
+                .Ok(next_req) => {
+                    if next_req.operation == "stop" {
+                        stopping = true
+                    } else if next_req.operation == "write" {
+                        let bytes = std.bytes.of_str(next_req.command)
+                        bytes.push(10u8)
+                        p.write_all(bytes) catch {
+                            std.sys.IoError { .. } => {
+                                let _ = ui_sink.send(Msg.TerminalLine { text: "Could not write to shell" })
+                                stopping = true
+                            },
+                        }
+                    }
+                },
+                .Err(.Empty) => { draining = false },
+                .Err(.Closed) => {
+                    draining = false
+                    closed = true
+                },
+            }
+            if stopping || closed { draining = false }
+        }
+        if stopping || closed { break }
+        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+        let read_result: std.Result<u64, std.sys.IoError> = try {
+            .Ok(p.read_within(mut buf, std.time.millis(25i64))?)
+        } catch {
+            err => .Err(err),
+        }
+        if read_result is .Err(err) {
+            if err.kind is std.sys.IoKind.TimedOut {
+                drain_terminal_pending(mut pending, ui_sink, true)
+                continue
+            }
+            let _ = ui_sink.send(Msg.TerminalLine { text: "Shell read error: $err".clone() })
+            break
+        }
+        let .Ok(n) = read_result else { break }
+        if n > 0u64 {
+            let raw = std.text.from_utf8_lossy(buf.view_of())
+            let clean = strip_terminal_control(raw)
+            pending.push(clean)
+            drain_terminal_pending(mut pending, ui_sink, false)
+        }
+    }
+    let _status = pty.Pty.kill_and_close(move p)
+    let _ = ui_sink.send(Msg.TerminalDone { id: terminal_id, text: "Interactive shell closed" })
+    closed
+}
+
 fn desktop_terminal_worker(
     req_ch: std.sync.Channel<TerminalRequest>,
     ui_sink: std.sync.Sink<Msg>,
-) needs { core.PermissionBroker, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+) needs { core.PermissionBroker, std.sys.Fs, std.sys.Process, std.sys.Clock, pty.PtySys, std.os.Libc } {
     loop {
         let req = req_ch.recv() catch {
             std.sync.ChannelClosed { .. } => break,
+        }
+        if req.operation == "start" {
+            let env_pairs: Vec<(str, str)> = []
+            env_pairs.push(("TERM", "dumb"))
+            env_pairs.push(("PS1", ""))
+            let spawn_result: std.Result<pty.Pty, std.sys.IoError> = try {
+                .Ok(if std.os.target() is .Windows {
+                    pty.Pty.spawn("powershell.exe", [], pty.SpawnOptions { cwd: req.workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(24u16, 100u16) })?
+                } else {
+                    pty.Pty.spawn("/bin/bash", ["--noprofile", "--norc", "-i"], pty.SpawnOptions { cwd: req.workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(24u16, 100u16) })?
+                })
+            } catch {
+                err => .Err(err),
+            }
+            match move spawn_result {
+                .Err(err) => {
+                    let _ = ui_sink.send(Msg.TerminalLine { text: "Could not start interactive shell: $err".clone() })
+                },
+                .Ok(p) => {
+                    let _ = ui_sink.send(Msg.TerminalLine { text: "Interactive shell started in ${req.workspace}".clone() })
+                    if run_interactive_terminal(move p, req_ch, ui_sink, req.id) { break }
+                },
+            }
+            continue
         }
         let _ = ui_sink.send(Msg.TerminalLine { text: "$ ${req.command}".clone() })
         let args_json = "{\"command\":${core.json_quote(req.command)},\"timeout_ms\":30000}"
@@ -2277,11 +2454,14 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) {
             s.review_visible = true
         },
         .TerminalLine { text } => {
-            s.terminal_lines.push(text.clone())
+            push_terminal_line(mut s, text.clone())
         },
         .TerminalDone { id, text } => {
-            s.terminal_lines.push(text.clone())
-            s.terminal_running = false
+            if id == s.active_terminal_id {
+                push_terminal_line(mut s, text.clone())
+                s.terminal_running = false
+                s.active_terminal_id = 0u64
+            }
         },
         _ => (),
     }
@@ -2594,27 +2774,40 @@ fn on(
         .CatalogSearch { change } => { let _ = s.catalog_search.apply_change(change) }
         .ToggleTerminal => {
             s.terminal_visible = !s.terminal_visible
+            if s.terminal_visible && !s.terminal_running {
+                let req = TerminalRequest { id: s.next_terminal_id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "start" }
+                if terminal_req_sink.try_send(move req) is .Ok(_) {
+                    s.active_terminal_id = s.next_terminal_id
+                    s.next_terminal_id += 1u64
+                    s.terminal_running = true
+                } else {
+                    push_terminal_line(mut s, "terminal queue is unavailable".clone())
+                }
+            }
             if s.terminal_visible { cmds.after(std.time.millis(40i64), .Tick) }
         }
         .RunTerminalCommand => {
             let command = s.terminal_input.value.trim()
-            if command.is_empty() || s.terminal_running { return cmds }
+            if command.is_empty() { return cmds }
             let req = TerminalRequest { id: s.next_terminal_id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), command: command.clone() }
             if terminal_req_sink.try_send(move req) is .Ok(_) {
+                push_terminal_line(mut s, "$ $command".clone())
                 s.next_terminal_id += 1u64
-                s.terminal_running = true
                 s.terminal_input.set("")
                 cmds.after(std.time.millis(80i64), .Tick)
             } else {
-                s.terminal_lines.push("terminal queue is unavailable".clone())
+                push_terminal_line(mut s, "terminal queue is unavailable".clone())
             }
         }
         .TerminalLine { text } => {
-            s.terminal_lines.push(text.clone())
+            push_terminal_line(mut s, text.clone())
         }
         .TerminalDone { id, text } => {
-            s.terminal_lines.push(text.clone())
-            s.terminal_running = false
+            if id == s.active_terminal_id {
+                push_terminal_line(mut s, text.clone())
+                s.terminal_running = false
+                s.active_terminal_id = 0u64
+            }
         }
         .BrowseCatalog { provider_key } => {
             if s.catalog_browser_open && s.catalog_provider_key == provider_key {
@@ -2898,7 +3091,25 @@ fn on(
                             }
                             let _ = try { core.save_session_at(s.config_root, snapshot)? } catch { core.StoreError { .. } => () }
                         }
+                        let had_terminal = s.terminal_running
+                        if had_terminal {
+                            let stop = TerminalRequest { id: s.next_terminal_id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "stop" }
+                            let _ = terminal_req_sink.try_send(move stop)
+                            s.next_terminal_id += 1u64
+                            s.terminal_running = false
+                            s.active_terminal_id = 0u64
+                        }
+                        s.terminal_lines.clear()
+                        s.terminal_input.set("")
                         s.workspace = next_workspace.clone()
+                        if had_terminal && s.terminal_visible {
+                            let start = TerminalRequest { id: s.next_terminal_id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "start" }
+                            if terminal_req_sink.try_send(move start) is .Ok(_) {
+                                s.active_terminal_id = s.next_terminal_id
+                                s.next_terminal_id += 1u64
+                                s.terminal_running = true
+                            }
+                        }
                         s.workspace_branch = workspace_git_branch(next_workspace)
                         let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
                         s.sessions = move next_sessions
@@ -3533,7 +3744,7 @@ fn run_window(
 }
 
 fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
-    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
+    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker, pty.PtySys, std.os.Libc }
 {
     let req_ch = std.sync.Channel.new<AgentRequest>(8u64)
     let req_sink = req_ch.sink()
@@ -3599,7 +3810,7 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
 }
 
 fn launch_with_router(move state: DesktopState, move config: core.AstraConfig) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, ui.WindowHost, ExePathSys }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc }
 {
     let policy = core.PermissionPolicy { mode: state.permission_mode.clone() }
     let permission_requests = std.sync.Channel.unbounded<core.PermissionRequest>()
@@ -3630,7 +3841,7 @@ fn readonly_permission_ui() -> (PermissionUi, std.sync.Shared<std.sync.Mutex<cor
 
 pub fn main() -> u8 {
     let http_config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), ui.WindowHost, ExePathSys } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc } {
         let state = load_state()
         let root = core.config_home()
         let config = core.load_config_at(root) catch { _ => core.default_config() }

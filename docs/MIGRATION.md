@@ -42,7 +42,7 @@
 - [x] partial LSP 集成（兼容 `.astra/lsp.json` 的 command/args/extensionToLanguage/startupTimeout 子集；真实 rust-analyzer hover 与 document_symbols 已验证；definition/references 已通过真实 rust-analyzer 验证；持久会话、诊断、socket transport、workspaceOpen、重启监管待实现）
 - [x] done Web search（Tavily API 与 keyless DuckDuckGo Lite 真实结果解析；真实公开 endpoint 已返回 blood-lang.org/GitHub 结果）
 - [x] partial Web fetch（http/https 正文提取与 JSON 输出已实现；HTML 清洗/robots/重定向策略待完善）
-- [ ] partial 集成终端/PTY（桌面端 workspace shell 面板已实测：命令执行、权限审批、输出渲染；完整交互式 PTY/终端仿真待实现）
+- [ ] partial 集成终端/PTY（桌面端 workspace shell 面板已升级为真实持久 PTY：Linux GUI 实测 cwd/env 跨命令保持、无换行输出渲染、隐藏/重开面板保持同一 shell；全屏终端仿真、方向键/Ctrl 键和 curses 交互待实现）
 - [ ] todo 文件监听
 - [x] partial 工作区/多项目管理（Desktop 可发现历史工作区、点击切换项目、按项目隔离恢复会话，并可用真实路径添加新项目；原生目录选择器、worktree 管理与多项目并行后台运行待实现）
 - [x] partial worktree 管理（CLI `worktree list/add/remove/prune` 已通过真实 Git 仓库创建/删除分支工作树验证；Desktop 图形化 worktree 管理待实现）
@@ -69,7 +69,7 @@
 - [ ] todo 原版完整 CLI 参数兼容层
 - [ ] partial TUI 全屏交互界面（多行输入、异步流式、工具时间线、权限审批、多轮会话已实测；命令/会话/主题/终端面板待实现）
 - [ ] partial ZCode/Apps SDK 风格 Blood 原生桌面 UI（原生窗口、264px 项目/会话侧栏、顶部工作区栏、结构化 composer、密集 Markdown 会话、右侧 Review 面板、真实图标、模型选择、主题切换、异步流式、权限审批卡、动画 diff/permission/settings 面板、浮动菜单、实时 provider/model 设置、多项目切换/添加；仍需多轮视觉/交互打磨）
-- [ ] partial 深色/浅色主题、动画、设置页、Diff 面板、终端面板（主题切换、Diff 面板、shell 终端面板已有；动画/完整设置/完整 PTY 待实现）
+- [ ] partial 深色/浅色主题、动画、设置页、Diff 面板、终端面板（主题切换、Diff 面板、真实持久 PTY 终端面板已有；动画细节/完整设置/全屏终端仿真待实现）
 
 ## 原版命令迁移（首批清单）
 
