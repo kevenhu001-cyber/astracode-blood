@@ -7,6 +7,14 @@ pub struct AgentRunResult {
     pub turns: u64 = 0,
 }
 
+pub struct ConversationCompaction {
+    pub messages: Vec<ChatMessage> = [],
+    pub before_tokens: u64 = 0,
+    pub after_tokens: u64 = 0,
+    pub compacted: bool = false,
+    pub usage: Usage = Usage {},
+}
+
 fn tool_denied_message(reason: str) -> str {
     if reason.is_empty() {
         "permission denied".clone()
@@ -127,6 +135,34 @@ fn transcript_excerpt(messages: Vec<ChatMessage>, max_chars: u64) -> str {
     text
 }
 
+/// Compacts a conversation with the configured model. This is used both by
+/// automatic threshold compaction and by user-invoked `/compact` commands.
+pub fn compact_conversation(messages: Vec<ChatMessage>, model: str, target_tokens: u64) -> ConversationCompaction needs { ModelProvider } fails { ProviderError } {
+    let before = approximate_tokens(messages)
+    let transcript = transcript_excerpt(messages, 24000u64)
+    let request = CompletionRequest {
+        model: model.clone(),
+        system_prompt: "You compact coding-agent conversation history. Preserve the user's objective, decisions, file paths, tool results, errors, constraints, and next steps. Return only the compacted state summary.".clone(),
+        messages: [ChatMessage.user(transcript)],
+        tools: [],
+        max_output_tokens: target_tokens,
+        temperature: Option.None,
+        reasoning_effort: "".clone(),
+        stream: false,
+    }
+    let result = completion_without_events(request)?
+    let summary = result.message.content.trim()
+    if summary.is_empty() {
+        return ConversationCompaction { messages: messages.clone(), before_tokens: before, after_tokens: before, compacted: false, usage: result.usage.clone() }
+    }
+    let original = first_user_text(messages)
+    let compacted_messages: Vec<ChatMessage> = []
+    compacted_messages.push(ChatMessage.user(original))
+    compacted_messages.push(ChatMessage.assistant("Compacted conversation state:\n$summary", []))
+    let after = approximate_tokens(compacted_messages)
+    ConversationCompaction { messages: move compacted_messages, before_tokens: before, after_tokens: after, compacted: true, usage: result.usage.clone() }
+}
+
 /// Compacts the conversation when the approximate context crosses the
 /// configured threshold. Compaction failure is deliberately non-fatal: the
 /// agent continues with the uncompacted history rather than losing user work.
@@ -134,33 +170,16 @@ fn compact_if_needed(mut messages: Vec<ChatMessage>, model: str, options: AgentR
     if options.context_token_limit == 0u64 { return }
     let before = approximate_tokens(messages)
     if before <= options.context_token_limit { return }
-    let transcript = transcript_excerpt(messages, 24000u64)
-    let request = CompletionRequest {
-        model: model.clone(),
-        system_prompt: "You compact coding-agent conversation history. Preserve the user's objective, decisions, file paths, tool results, errors, constraints, and next steps. Return only the compacted state summary.".clone(),
-        messages: [ChatMessage.user(transcript)],
-        tools: [],
-        max_output_tokens: options.compaction_target_tokens,
-        temperature: Option.None,
-        reasoning_effort: "".clone(),
-        stream: false,
-    }
-    let outcome: std.Result<CompletionResult, ProviderError> = try {
-        .Ok(completion_without_events(request)?)
+    let outcome: std.Result<ConversationCompaction, ProviderError> = try {
+        .Ok(compact_conversation(messages, model, options.compaction_target_tokens)?)
     } catch {
         err => .Err(err),
     }
     if outcome is .Err(_) { return }
-    let .Ok(result) = outcome else { return }
-    let summary = result.message.content.trim()
-    if summary.is_empty() { return }
-    let original = first_user_text(messages)
-    let compacted: Vec<ChatMessage> = []
-    compacted.push(ChatMessage.user(original))
-    compacted.push(ChatMessage.assistant("Compacted conversation state:\n$summary", []))
-    messages = move compacted
-    let after = approximate_tokens(messages)
-    emit_agent_event(sink, AgentEvent.ContextCompacted { before_tokens: before, after_tokens: after })
+    let .Ok(compaction) = outcome else { return }
+    if !compaction.compacted { return }
+    messages = compaction.messages.clone()
+    emit_agent_event(sink, AgentEvent.ContextCompacted { before_tokens: before, after_tokens: compaction.after_tokens })
 }
 
 /// Runs the shared autonomous agent loop. The concrete model, host tools and
@@ -558,5 +577,26 @@ test "agent compacts oversized context before completion" {
             if event is AgentEvent.ContextCompacted { .. } { saw_compact = true }
         }
         assert saw_compact
+    }
+}
+
+test "manual conversation compaction preserves objective and usage" {
+    provide { CompactTestProvider } {
+        let messages: Vec<ChatMessage> = [ChatMessage.user("fix the compiler"), ChatMessage.assistant("inspected lexer and parser", [])]
+        let outcome: std.Result<ConversationCompaction, ProviderError> = try {
+            .Ok(compact_conversation(messages, "test-model", 256u64)?)
+        } catch {
+            err => .Err(err),
+        }
+        let .Ok(compaction) = outcome else {
+            assert false
+            return
+        }
+        assert compaction.compacted
+        assert compaction.messages.len() == 2u64
+        assert compaction.messages[0].content == "fix the compiler"
+        assert compaction.messages[1].content.contains("SUMMARY: keep task goal")
+        assert compaction.usage.input_tokens == 100u64
+        assert compaction.usage.output_tokens == 10u64
     }
 }

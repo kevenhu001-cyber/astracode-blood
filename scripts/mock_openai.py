@@ -10,6 +10,19 @@ class H(BaseHTTPRequestHandler):
         n=int(self.headers.get('content-length','0'))
         body=json.loads(self.rfile.read(n))
         saw_tool=any(m.get('role')=='tool' for m in body.get('messages',[]))
+        is_compact=any(m.get('role')=='system' and 'compact coding-agent' in m.get('content','') for m in body.get('messages',[]))
+        if is_compact and not body.get('stream'):
+            payload=json.dumps({
+              "id":"compact","object":"chat.completion","model":body.get('model','mock-model'),
+              "choices":[{"index":0,"message":{"role":"assistant","content":"MOCK COMPACTION SUMMARY: preserve objective, files, decisions, and next steps"},"finish_reason":"stop"}],
+              "usage":{"prompt_tokens":120,"completion_tokens":18}
+            },separators=(',',':')).encode()
+            self.send_response(200)
+            self.send_header('content-type','application/json')
+            self.send_header('content-length',str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if not saw_tool:
             events=[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         else:
