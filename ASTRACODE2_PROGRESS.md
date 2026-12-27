@@ -506,6 +506,14 @@
 - Linux GUI validation confirmed the terminal header shows the workspace path immediately on startup and updates to `/tmp/astra-visual-test2/subdir` after `cd subdir` (`evidence/ui/terminal-state/automatic-cwd-*.png`).
 - Windows PowerShell automatic cwd integration is not yet implemented; external programs/shell configurations that emit OSC sequences are still surfaced cross-platform when present.
 
+## 2026-12-27 — Multi-terminal tabs and workspace shell retention
+
+- Reworked the desktop terminal backend from one shell into a scoped terminal manager: terminal requests carry stable session ids, a manager routes input/resize/stop operations to independent PTY workers, and each terminal tab owns its own `ui.terminal.PaneState` scrollback/title/cwd state.
+- Added ZCode-style terminal tabs: tabs are scoped to the active workspace, use project-derived labels (`project`, `project 2`, …), show running-state dots, support activation, plus creation, and real close/dispose behavior. Closing the panel still only hides the terminal and does not kill shells.
+- Implemented cross-workspace retention: switching projects hides the old workspace's tabs but keeps their shell processes and pane buffers alive; switching back restores the existing tabs instead of resetting scrollback or concatenating prompts.
+- Linux GUI validation proved independent tab input, buffer retention across tab switches, cross-workspace shell retention, and real process disposal on tab close (child bash count dropped from 2 to 1). Evidence: `evidence/ui/terminal-tabs/`; workspace tests pass 64/64.
+- Honest boundary: the current manager uses eight fixed scoped worker slots for the lifetime of one app run and does not reuse slots after close. This is a Blood structured-concurrency implementation boundary, not intentional product semantics; dynamic worker ownership needs a safer channel/startup design. Terminal file links, bell side effects and richer OSC actions remain unimplemented.
+
 ## 2026-12-27 — ZCode-style bottom terminal frame
 
 - Reworked terminal layout into an independent bottom workspace frame: it now spans the center workspace width in active sessions and spans the main frame below the centered content in empty draft sessions, instead of being trapped inside the transcript/centered composer column.

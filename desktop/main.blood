@@ -8,6 +8,15 @@ fn new_terminal_pane(theme: ui.tokens.Theme) -> ui.terminal.PaneState {
     }
 }
 
+struct DesktopTerminalTab {
+    id: u64 = 0
+    workspace: str = ""
+    pane: ui.terminal.PaneState = new_terminal_pane(ui.tokens.Theme.Dark)
+    running: bool = false
+    title: str = ""
+    cwd: str = ""
+}
+
 struct DesktopState {
     theme: ui.tokens.Theme = .Dark
     workspace: str = "."
@@ -92,9 +101,11 @@ struct DesktopState {
     terminal_drag_y: f32 = 0.0
     terminal_drag_height: f32 = 220.0
     terminal_lines: Vec<str> = []
-    terminal_pane: ui.terminal.PaneState = new_terminal_pane(ui.tokens.Theme.Dark)
     terminal_running: bool = false
     active_terminal_id: u64 = 0
+    active_terminal_tab: u64 = 0
+    terminal_tabs: Vec<DesktopTerminalTab> = []
+    terminal_width_pt: f32 = 800.0
     next_terminal_id: u64 = 1
     catalog_running: bool = false
     catalog_status: str = ""
@@ -168,11 +179,14 @@ enum Msg {
     ToggleReviewCollapse
     ToggleReview
     ToggleTerminal
+    NewTerminalTab
+    ActivateTerminalTab { id: u64 }
+    CloseTerminalTab { id: u64 }
     TerminalDragStart { y: f32 }
     TerminalDragMove { y: f32, width: f32 }
     TerminalDragEnd { width: f32 }
     TerminalLine { text: str }
-    TerminalOutput { data: Vec<u8> }
+    TerminalOutput { id: u64, data: Vec<u8> }
     TerminalEvent { ev: ui.InputEvent }
     TerminalDone { id: u64, text: str }
     SyncModelsDev { provider_key: str }
@@ -210,6 +224,7 @@ struct AgentRequest {
     system_extra: str = ""
     permission_mode: str = ""
 }
+
 
 struct TerminalRequest {
     id: u64 = 0
@@ -1573,6 +1588,37 @@ fn terminal_resize_handle(mut v: ui.View<Msg>, s: DesktopState) {
     })
 }
 
+fn terminal_tab_button(mut v: ui.View<Msg>, s: DesktopState, id: u64, label: str, running: bool, selected: bool) {
+    let t = chrome_theme(s.theme)
+    let bg = if selected { hero_hover_fill(s.theme) } else { ui.Color.clear() }
+    v.row("terminal-tab-$id", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 4.0, style: v.style(ui.Style {
+        pad: ui.Insets.xy(7.0, 2.0)
+        radius: 6.0
+        bg: .Some(bg)
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+    }) }) { mut v =>
+        if running {
+            v.rect("terminal-tab-dot-$id", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(t.accent), radius: 3.0 }) })
+        }
+        v.text("terminal-tab-label-$id", label.clone(), v.style(ui.Style { color: .Some(if selected { t.text } else { t.muted }), font: ui.Font.sized(12.0, if selected { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        v.row("terminal-tab-close-$id", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 4.0, hover_bg: .Some(hero_pressed_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)) }) }) { mut v =>
+            app_icon(mut v, "terminal-tab-close-icon-$id", s, ICON_CLOSE, 9.0)
+        }
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { .. }, x, rect, .. } => {
+            if x >= rect.w - 22.0 {
+                .Send(Msg.CloseTerminalTab { id })
+            } else {
+                .Send(Msg.ActivateTerminalTab { id })
+            }
+        },
+        _ => .Pass,
+    })
+}
+
 fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     v.col("terminal-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style {
@@ -1589,8 +1635,20 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
     }), pad: ui.Insets.xy(12.0, 8.0), gap: 8.0 }) { mut v =>
         v.row("terminal-head", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
             app_icon(mut v, "terminal-title-icon", s, ICON_TERMINAL, 14.0)
-            v.text("terminal-title", if s.terminal_title.is_empty() { "Terminal" } else { s.terminal_title.clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
-            v.text("terminal-workspace", terminal_path_display(if s.terminal_cwd.is_empty() { s.workspace.clone() } else { s.terminal_cwd.clone() }), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            v.text("terminal-title", "Terminal", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("terminal-shell-label", if s.terminal_title.is_empty() { terminal_path_display(if s.terminal_cwd.is_empty() { s.workspace.clone() } else { s.terminal_cwd.clone() }) } else { s.terminal_title.clone() }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+            v.row("terminal-tabs", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                let tab_ordinal = 0u64
+                for i in 0..s.terminal_tabs.len() {
+                    if s.terminal_tabs[i].workspace == s.workspace {
+                        tab_ordinal += 1u64
+                        let tab_label = path_basename(s.workspace)
+                        if tab_ordinal > 1u64 { tab_label.push(" $tab_ordinal") }
+                        terminal_tab_button(mut v, s, s.terminal_tabs[i].id, tab_label, s.terminal_tabs[i].running, s.terminal_tabs[i].id == s.active_terminal_tab)
+                    }
+                }
+                ghost_icon_button(mut v, "new-terminal-tab", ICON_PLUS, false, s, .NewTerminalTab)
+            }
             v.spacer("terminal-fill", .Fill, .Fill)
             if s.terminal_running {
                 v.text("terminal-running", "Running", v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(10.0, FONT_SEMIBOLD) }))
@@ -1604,9 +1662,12 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
                     v.text("terminal-line-$i", s.terminal_lines[i], v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
                 }
             }
-            ui.terminal.view_pane(s.terminal_pane, mut v)
-            v.on_input(|move e| .Send(Msg.TerminalEvent { ev: move e }))
+            let active_ix = terminal_tab_index(s, s.active_terminal_tab)
+            if active_ix < s.terminal_tabs.len() {
+                ui.terminal.view_pane(s.terminal_tabs[active_ix].pane, mut v)
+            }
         }
+        v.on_input(|move e| .Send(Msg.TerminalEvent { ev: move e }))
     }
 }
 
@@ -2741,7 +2802,7 @@ fn run_interactive_terminal(
         let .Ok(n) = read_result else { break }
         if n > 0u64 {
             let data = std.bytes.Bytes.into_vec(move buf)
-            let _ = ui_sink.send(Msg.TerminalOutput { data: move data })
+            let _ = ui_sink.send(Msg.TerminalOutput { id: terminal_id, data: move data })
         }
     }
     let _status = pty.Pty.kill_and_close(move p)
@@ -2749,68 +2810,119 @@ fn run_interactive_terminal(
     closed
 }
 
+fn terminal_shell_worker(
+    req_ch: std.sync.Channel<TerminalRequest>,
+    ui_sink: std.sync.Sink<Msg>,
+) needs { pty.PtySys, std.os.Libc } {
+    let first = req_ch.recv() catch {
+        std.sync.ChannelClosed { .. } => return,
+    }
+    if !(first.operation == "start") { return }
+    let terminal_id = first.id
+    let workspace = first.workspace.clone()
+    let env_pairs: Vec<(str, str)> = []
+    env_pairs.push(("TERM", "xterm-256color"))
+    env_pairs.push(("PS1", "$ "))
+    env_pairs.push(("PROMPT_COMMAND", "printf \"\x1b]7;file://%s\x07\" \"$$PWD\""))
+    let spawn_result: std.Result<pty.Pty, std.sys.IoError> = try {
+        .Ok(if std.os.target() is .Windows {
+            pty.Pty.spawn("powershell.exe", [], pty.SpawnOptions { cwd: workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(6u16, 80u16) })?
+        } else {
+            pty.Pty.spawn("/bin/bash", ["--noprofile", "--norc", "-i"], pty.SpawnOptions { cwd: workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(6u16, 80u16) })?
+        })
+    } catch {
+        err => .Err(err),
+    }
+    match move spawn_result {
+        .Err(err) => {
+            let _ = ui_sink.send(Msg.TerminalLine { text: "Could not start interactive shell: $err".clone() })
+            let _ = ui_sink.send(Msg.TerminalDone { id: terminal_id, text: "Interactive shell failed" })
+        },
+        .Ok(p) => {
+            let _ = run_interactive_terminal(move p, req_ch, ui_sink, terminal_id)
+        },
+    }
+}
+
+priv const TERMINAL_WORKER_SLOTS: u64 = 8u64
+
 fn desktop_terminal_worker(
     req_ch: std.sync.Channel<TerminalRequest>,
     ui_sink: std.sync.Sink<Msg>,
-) needs { core.PermissionBroker, std.sys.Fs, std.sys.Process, std.sys.Clock, pty.PtySys, std.os.Libc } {
-    loop {
-        let req = req_ch.recv() catch {
-            std.sync.ChannelClosed { .. } => break,
-        }
-        if req.operation == "start" {
-            let env_pairs: Vec<(str, str)> = []
-            env_pairs.push(("TERM", "xterm-256color"))
-            env_pairs.push(("PS1", "$ "))
-            env_pairs.push(("PROMPT_COMMAND", "printf \"\x1b]7;file://%s\x07\" \"$$PWD\""))
-            let spawn_result: std.Result<pty.Pty, std.sys.IoError> = try {
-                .Ok(if std.os.target() is .Windows {
-                    pty.Pty.spawn("powershell.exe", [], pty.SpawnOptions { cwd: req.workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(6u16, 80u16) })?
-                } else {
-                    pty.Pty.spawn("/bin/bash", ["--noprofile", "--norc", "-i"], pty.SpawnOptions { cwd: req.workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(6u16, 80u16) })?
-                })
-            } catch {
-                err => .Err(err),
-            }
-            match move spawn_result {
-                .Err(err) => {
-                    let _ = ui_sink.send(Msg.TerminalLine { text: "Could not start interactive shell: $err".clone() })
-                },
-                .Ok(p) => {
-                    if run_interactive_terminal(move p, req_ch, ui_sink, req.id) { break }
-                },
-            }
-            continue
-        }
-        let _ = ui_sink.send(Msg.TerminalLine { text: "$ ${req.command}".clone() })
-        let args_json = "{\"command\":${core.json_quote(req.command)},\"timeout_ms\":30000}"
-        let call = core.ToolCall { id: "terminal-${req.id}", name: "shell", arguments_json: args_json }
-        let decision = core.PermissionBroker.authorize(call.clone(), req.workspace)
-        let allowed = decision is core.PermissionDecision.Allow || decision is core.PermissionDecision.AllowForSession
-        if !allowed {
-            let reason = match decision {
-                core.PermissionDecision.Deny { reason } => reason.clone(),
-                _ => "permission was not granted".clone(),
-            }
-            core.audit_tool_execution(req.config_root, call, req.workspace, "denied")
-            let _ = ui_sink.send(Msg.TerminalDone { id: req.id, text: "Denied: $reason".clone() })
-            continue
-        }
-        let result: std.Result<str, core.ToolError> = try {
-            .Ok(core.execute_host_tool(call.clone(), req.workspace, req.config_root)?)
-        } catch {
-            err => .Err(err),
-        }
-        match result {
-            .Ok(output) => {
-                core.audit_tool_execution(req.config_root, call, req.workspace, "ok")
-                let _ = ui_sink.send(Msg.TerminalDone { id: req.id, text: terminal_output_text(output) })
-            },
-            .Err(err) => {
-                core.audit_tool_execution(req.config_root, call, req.workspace, "error")
-                let _ = ui_sink.send(Msg.TerminalDone { id: req.id, text: "Error: ${err.message}".clone() })
-            },
-        }
+) needs { std.tasks.Tasks, pty.PtySys, std.os.Libc } {
+    let channels: Vec<std.sync.Channel<TerminalRequest>> = Vec.new_linear<std.sync.Channel<TerminalRequest>>()
+    let sinks: Vec<std.sync.Sink<TerminalRequest>> = Vec.new_linear<std.sync.Sink<TerminalRequest>>()
+    for i in 0..TERMINAL_WORKER_SLOTS {
+        let ch = std.sync.Channel.new<TerminalRequest>(64u64)
+        let sink = ch.sink()
+        channels.push_linear(move ch)
+        sinks.push_linear(move sink)
     }
+    let used_slots: Vec<bool> = []
+    for i in 0..TERMINAL_WORKER_SLOTS { used_slots.push(false) }
+    let terminal_slots: Vec<u64> = []
+    let terminal_worker_slots: Vec<u64> = []
+    let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+    scope {
+        loop {
+            let req = req_ch.recv() catch {
+                std.sync.ChannelClosed { .. } => break,
+            }
+            if req.operation == "start" {
+                let existing = false
+                for i in 0..terminal_slots.len() {
+                    if terminal_slots[i] == req.id { existing = true }
+                }
+                if existing { continue }
+                let slot = TERMINAL_WORKER_SLOTS
+                for i in 0..TERMINAL_WORKER_SLOTS {
+                    if slot == TERMINAL_WORKER_SLOTS && !used_slots[i] { slot = i }
+                }
+                if slot == TERMINAL_WORKER_SLOTS {
+                    let _ = ui_sink.send(Msg.TerminalLine { text: "Terminal session limit reached" })
+                    let _ = ui_sink.send(Msg.TerminalDone { id: req.id, text: "Terminal session limit reached" })
+                    continue
+                }
+                used_slots[slot] = true
+                terminal_slots.push(req.id)
+                terminal_worker_slots.push(slot)
+                let task = fork {
+                    terminal_shell_worker(channels[slot], ui_sink)
+                }
+                tasks.push_linear(move task)
+                let _ = sinks[slot].try_send(move req)
+                continue
+            }
+            let found = false
+            let found_ix = 0u64
+            for i in 0..terminal_slots.len() {
+                if terminal_slots[i] == req.id {
+                    found = true
+                    found_ix = i
+                }
+            }
+            if !found { continue }
+            let slot = terminal_worker_slots[found_ix]
+            if req.operation == "close" {
+                let stop = TerminalRequest { id: req.id, operation: "stop" }
+                let _ = sinks[slot].try_send(move stop)
+                let _ = terminal_slots.remove(found_ix) catch { std.NotFound {} => 0u64 }
+                let _ = terminal_worker_slots.remove(found_ix) catch { std.NotFound {} => 0u64 }
+            } else {
+                let _ = sinks[slot].try_send(move req)
+            }
+        }
+        Vec.drain_with<std.sync.Sink<TerminalRequest>>(move sinks, |move sink: std.sync.Sink<TerminalRequest>| {
+            std.sync.Sink.release(move sink)
+        })
+        Vec.drain_with<std.tasks.Task<(), std.tasks.NoError>>(move tasks, |move task: std.tasks.Task<(), std.tasks.NoError>| {
+            let _ = std.tasks.Task.join(move task)
+        })
+    }
+    Vec.drain_with<std.sync.Channel<TerminalRequest>>(move channels, |move ch: std.sync.Channel<TerminalRequest>| {
+        std.sync.Channel.close(ch)
+        let _ = std.sync.Channel.into_vec(move ch)
+    })
 }
 
 fn desktop_agent_worker(
@@ -3022,9 +3134,12 @@ fn terminal_pane_input(move ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> 
 
 fn resize_terminal_pane(mut s: DesktopState, width: f32, height: f32, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
     if width < 40.0 || height < 32.0 { return }
+    s.terminal_width_pt = width
+    let ix = terminal_tab_index(s, s.active_terminal_tab)
+    if ix >= s.terminal_tabs.len() { return }
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-    s.terminal_pane.handle_input(ui.terminal.PaneInput.Resize { width_pt: width, height_pt: height }, std.sys.Clock.now(), mut actions)
-    drain_terminal_pane_actions(mut s, mut actions, terminal_req_sink)
+    s.terminal_tabs[ix].pane.handle_input(ui.terminal.PaneInput.Resize { width_pt: width, height_pt: height }, std.sys.Clock.now(), mut actions)
+    drain_terminal_pane_actions(mut s, s.active_terminal_tab, mut actions, terminal_req_sink)
 }
 
 fn clamp_terminal_height(height: f32) -> f32 {
@@ -3032,15 +3147,18 @@ fn clamp_terminal_height(height: f32) -> f32 {
 }
 
 fn handle_terminal_ui_event(mut s: DesktopState, move ev: ui.InputEvent, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
+    let ix = terminal_tab_index(s, s.active_terminal_tab)
+    if ix >= s.terminal_tabs.len() { return }
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
     let now = std.sys.Clock.now()
     if ev.rect.w > 0.0 && ev.rect.h > 0.0 {
-        s.terminal_pane.handle_input(ui.terminal.PaneInput.Resize { width_pt: ev.rect.w, height_pt: ev.rect.h }, now, mut actions)
+        s.terminal_width_pt = ev.rect.w
+        s.terminal_tabs[ix].pane.handle_input(ui.terminal.PaneInput.Resize { width_pt: ev.rect.w, height_pt: ev.rect.h }, now, mut actions)
     }
     if terminal_pane_input(move ev) is .Some(input) {
-        s.terminal_pane.handle_input(input, now, mut actions)
+        s.terminal_tabs[ix].pane.handle_input(input, now, mut actions)
     }
-    drain_terminal_pane_actions(mut s, mut actions, terminal_req_sink)
+    drain_terminal_pane_actions(mut s, s.active_terminal_tab, mut actions, terminal_req_sink)
 }
 
 fn ascii_scheme_byte(byte: u8) -> u8 {
@@ -3097,25 +3215,110 @@ fn spawn_system_opener(target: str) -> bool needs { std.sys.Process } {
     }
 }
 
-fn drain_terminal_pane_actions(mut s: DesktopState, mut actions: Vec<ui.terminal.PaneAction>, terminal_req_sink: std.sync.Sink<TerminalRequest>) {
+fn terminal_tab_index(s: DesktopState, id: u64) -> u64 {
+    for i in 0..s.terminal_tabs.len() {
+        if s.terminal_tabs[i].id == id { return i }
+    }
+    s.terminal_tabs.len()
+}
+
+fn sync_active_terminal_state(mut s: DesktopState) {
+    let ix = terminal_tab_index(s, s.active_terminal_tab)
+    if ix >= s.terminal_tabs.len() {
+        s.active_terminal_id = 0u64
+        s.terminal_running = false
+        s.terminal_title = ""
+        s.terminal_cwd = ""
+        return
+    }
+    s.active_terminal_id = s.terminal_tabs[ix].id
+    s.terminal_running = s.terminal_tabs[ix].running
+    s.terminal_title = s.terminal_tabs[ix].title.clone()
+    s.terminal_cwd = s.terminal_tabs[ix].cwd.clone()
+}
+
+fn create_terminal_tab(mut s: DesktopState, terminal_req_sink: std.sync.Sink<TerminalRequest>) -> bool {
+    let id = s.next_terminal_id
+    let req = TerminalRequest { id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "start" }
+    if !(terminal_req_sink.try_send(move req) is .Ok(_)) {
+        push_terminal_line(mut s, "terminal queue is unavailable".clone())
+        return false
+    }
+    s.next_terminal_id += 1u64
+    s.terminal_tabs.push(DesktopTerminalTab {
+        id,
+        workspace: s.workspace.clone(),
+        pane: new_terminal_pane(s.theme),
+        running: true,
+    })
+    s.active_terminal_tab = id
+    sync_active_terminal_state(mut s)
+    true
+}
+
+fn ensure_workspace_terminal(mut s: DesktopState, terminal_req_sink: std.sync.Sink<TerminalRequest>) -> bool {
+    let current_ix = terminal_tab_index(s, s.active_terminal_tab)
+    if current_ix < s.terminal_tabs.len() && s.terminal_tabs[current_ix].workspace == s.workspace {
+        sync_active_terminal_state(mut s)
+        return true
+    }
+    for i in 0..s.terminal_tabs.len() {
+        if s.terminal_tabs[i].workspace == s.workspace {
+            s.active_terminal_tab = s.terminal_tabs[i].id
+            sync_active_terminal_state(mut s)
+            return true
+        }
+    }
+    create_terminal_tab(mut s, terminal_req_sink)
+}
+
+fn close_terminal_tab(mut s: DesktopState, id: u64, terminal_req_sink: std.sync.Sink<TerminalRequest>, notify_manager: bool) {
+    if notify_manager {
+        let req = TerminalRequest { id, operation: "close" }
+        let _ = terminal_req_sink.try_send(move req)
+    }
+    let ix = terminal_tab_index(s, id)
+    if ix >= s.terminal_tabs.len() { return }
+    let closing_workspace = s.terminal_tabs[ix].workspace.clone()
+    let was_active = s.active_terminal_tab == id
+    let _ = s.terminal_tabs.remove(ix) catch { std.NotFound {} => return }
+    if was_active {
+        s.active_terminal_tab = 0u64
+        for i in 0..s.terminal_tabs.len() {
+            if s.active_terminal_tab == 0u64 && s.terminal_tabs[i].workspace == closing_workspace {
+                s.active_terminal_tab = s.terminal_tabs[i].id
+            }
+        }
+    }
+    let current_has_tab = false
+    for i in 0..s.terminal_tabs.len() {
+        if s.terminal_tabs[i].workspace == s.workspace { current_has_tab = true }
+    }
+    if !current_has_tab { s.terminal_visible = false }
+    sync_active_terminal_state(mut s)
+}
+
+fn drain_terminal_pane_actions(mut s: DesktopState, tab_id: u64, mut actions: Vec<ui.terminal.PaneAction>, terminal_req_sink: std.sync.Sink<TerminalRequest>) {
     if actions.len() == 0u64 { return }
     let drained: Vec<ui.terminal.PaneAction> = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
     for act in move drained {
         match move act {
             .SendBytes(bytes) => {
                 let data = std.bytes.Bytes.into_vec(move bytes)
-                let req = TerminalRequest { operation: "write_raw".clone(), bytes: move data }
+                let req = TerminalRequest { id: tab_id, operation: "write_raw".clone(), bytes: move data }
                 let _ = terminal_req_sink.try_send(move req)
             },
             .ResizePty { size, .. } => {
-                let req = TerminalRequest { operation: "resize".clone(), rows: size.rows, cols: size.cols }
+                let req = TerminalRequest { id: tab_id, operation: "resize".clone(), rows: size.rows, cols: size.cols }
                 let _ = terminal_req_sink.try_send(move req)
             },
             .TitleChanged(title) => {
-                s.terminal_title = move title
+                let ix = terminal_tab_index(s, tab_id)
+                if ix < s.terminal_tabs.len() { s.terminal_tabs[ix].title = move title }
             },
             .CwdChanged(cwd) => {
-                s.terminal_cwd = move cwd
+                let ix = terminal_tab_index(s, tab_id)
+                if ix < s.terminal_tabs.len() { s.terminal_tabs[ix].cwd = move cwd }
             },
             .OpenLink(target) => {
                 match move target {
@@ -3134,6 +3337,7 @@ fn drain_terminal_pane_actions(mut s: DesktopState, mut actions: Vec<ui.terminal
             _ => (),
         }
     }
+    if tab_id == s.active_terminal_tab { sync_active_terminal_state(mut s) }
 }
 
 fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { ui.WindowHost, std.sys.Clock, std.sys.Process } {
@@ -3146,9 +3350,12 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
         s.clipboard_paste_requested = false
         match sh.clipboard_read() {
             .Some(text) => {
-                let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-                s.terminal_pane.handle_input(ui.terminal.PaneInput.Paste(move text), std.sys.Clock.now(), mut actions)
-                drain_terminal_pane_actions(mut s, mut actions, terminal_req_sink)
+                let ix = terminal_tab_index(s, s.active_terminal_tab)
+                if ix < s.terminal_tabs.len() {
+                    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+                    s.terminal_tabs[ix].pane.handle_input(ui.terminal.PaneInput.Paste(move text), std.sys.Clock.now(), mut actions)
+                    drain_terminal_pane_actions(mut s, s.active_terminal_tab, mut actions, terminal_req_sink)
+                }
             },
             .None => (),
         }
@@ -3160,10 +3367,12 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
     }
 }
 
-fn feed_terminal_output(mut s: DesktopState, move data: Vec<u8>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
+fn feed_terminal_output(mut s: DesktopState, tab_id: u64, move data: Vec<u8>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
+    let ix = terminal_tab_index(s, tab_id)
+    if ix >= s.terminal_tabs.len() { return }
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-    s.terminal_pane.feed(data, std.sys.Clock.now(), mut actions)
-    drain_terminal_pane_actions(mut s, mut actions, terminal_req_sink)
+    s.terminal_tabs[ix].pane.feed(data, std.sys.Clock.now(), mut actions)
+    drain_terminal_pane_actions(mut s, tab_id, mut actions, terminal_req_sink)
 }
 
 fn apply_agent_update(mut s: DesktopState, move msg: Msg) {
@@ -3248,11 +3457,11 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) {
         .TerminalLine { text } => {
             push_terminal_line(mut s, text.clone())
         },
-        .TerminalDone { id, text } => {
-            if id == s.active_terminal_id {
-                push_terminal_line(mut s, text.clone())
-                s.terminal_running = false
-                s.active_terminal_id = 0u64
+        .TerminalDone { id, .. } => {
+            let ix = terminal_tab_index(s, id)
+            if ix < s.terminal_tabs.len() {
+                s.terminal_tabs[ix].running = false
+                if id == s.active_terminal_tab { sync_active_terminal_state(mut s) }
             }
         },
         _ => (),
@@ -3299,7 +3508,7 @@ fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, termin
         if next is .Err(_) { break }
         let .Ok(update) = next else { break }
         match move update {
-            .TerminalOutput { data } => feed_terminal_output(mut s, move data, terminal_req_sink),
+            .TerminalOutput { id, data } => feed_terminal_output(mut s, id, move data, terminal_req_sink),
             other => apply_agent_update(mut s, move other),
         }
     }
@@ -3605,17 +3814,24 @@ fn on(
         .CatalogSearch { change } => { let _ = s.catalog_search.apply_change(change) }
         .ToggleTerminal => {
             s.terminal_visible = !s.terminal_visible
-            if s.terminal_visible && !s.terminal_running {
-                let req = TerminalRequest { id: s.next_terminal_id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "start" }
-                if terminal_req_sink.try_send(move req) is .Ok(_) {
-                    s.active_terminal_id = s.next_terminal_id
-                    s.next_terminal_id += 1u64
-                    s.terminal_running = true
-                } else {
-                    push_terminal_line(mut s, "terminal queue is unavailable".clone())
-                }
-            }
+            if s.terminal_visible { let _ = ensure_workspace_terminal(mut s, terminal_req_sink) }
             if s.terminal_visible { cmds.after(std.time.millis(40i64), .Tick) }
+        }
+        .NewTerminalTab => {
+            if create_terminal_tab(mut s, terminal_req_sink) {
+                s.terminal_visible = true
+                resize_terminal_pane(mut s, s.terminal_width_pt, s.terminal_height - 48.0, terminal_req_sink)
+                cmds.after(std.time.millis(40i64), .Tick)
+            }
+        }
+        .ActivateTerminalTab { id } => {
+            s.active_terminal_tab = id
+            sync_active_terminal_state(mut s)
+            resize_terminal_pane(mut s, s.terminal_width_pt, s.terminal_height - 48.0, terminal_req_sink)
+            cmds.after(std.time.millis(40i64), .Tick)
+        }
+        .CloseTerminalTab { id } => {
+            close_terminal_tab(mut s, id, terminal_req_sink, true)
         }
         .TerminalDragStart { y } => {
             s.terminal_dragging = true
@@ -3642,11 +3858,11 @@ fn on(
         .TerminalLine { text } => {
             push_terminal_line(mut s, text.clone())
         }
-        .TerminalDone { id, text } => {
-            if id == s.active_terminal_id {
-                push_terminal_line(mut s, text.clone())
-                s.terminal_running = false
-                s.active_terminal_id = 0u64
+        .TerminalDone { id, .. } => {
+            let ix = terminal_tab_index(s, id)
+            if ix < s.terminal_tabs.len() {
+                s.terminal_tabs[ix].running = false
+                if id == s.active_terminal_tab { sync_active_terminal_state(mut s) }
             }
         }
         .BrowseCatalog { provider_key } => {
@@ -3862,9 +4078,11 @@ fn on(
             drain_agent_updates(mut s, ui_ch, terminal_req_sink)
             drain_catalog_updates(mut s, catalog_ch, perm)
             drain_permission_requests(mut s, perm)
-            let pane_actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-            s.terminal_pane.tick(std.sys.Clock.now(), mut pane_actions)
-            drain_terminal_pane_actions(mut s, mut pane_actions, terminal_req_sink)
+            for i in 0..s.terminal_tabs.len() {
+                let pane_actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+                s.terminal_tabs[i].pane.tick(std.sys.Clock.now(), mut pane_actions)
+                drain_terminal_pane_actions(mut s, s.terminal_tabs[i].id, mut pane_actions, terminal_req_sink)
+            }
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 { cmds.after(std.time.millis(80i64), .Tick) }
         }
         .Stream { .. } | .Line { .. } | .Done { .. } | .Failed { .. } | .Diff { .. } => apply_agent_update(mut s, move msg),
@@ -4006,26 +4224,11 @@ fn on(
                             }
                             let _ = try { core.save_session_at(s.config_root, snapshot)? } catch { core.StoreError { .. } => () }
                         }
-                        let had_terminal = s.terminal_running
-                        if had_terminal {
-                            let stop = TerminalRequest { id: s.next_terminal_id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "stop" }
-                            let _ = terminal_req_sink.try_send(move stop)
-                            s.next_terminal_id += 1u64
-                            s.terminal_running = false
-                            s.active_terminal_id = 0u64
-                        }
-                        s.terminal_lines.clear()
-                        s.terminal_title = ""
-                        s.terminal_cwd = ""
-                        s.terminal_pane = new_terminal_pane(s.theme)
                         s.workspace = next_workspace.clone()
-                        if had_terminal && s.terminal_visible {
-                            let start = TerminalRequest { id: s.next_terminal_id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "start" }
-                            if terminal_req_sink.try_send(move start) is .Ok(_) {
-                                s.active_terminal_id = s.next_terminal_id
-                                s.next_terminal_id += 1u64
-                                s.terminal_running = true
-                            }
+                        if s.terminal_visible {
+                            let _ = ensure_workspace_terminal(mut s, terminal_req_sink)
+                        } else {
+                            sync_active_terminal_state(mut s)
                         }
                         s.workspace_branch = workspace_git_branch(next_workspace)
                         let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
@@ -4434,7 +4637,9 @@ fn on(
         }
         .ToggleTheme => {
             s.theme = match s.theme { .Dark => .Light, .Light => .Dark }
-            s.terminal_pane.set_theme(if s.theme is .Light { .Light } else { .Dark })
+            for i in 0..s.terminal_tabs.len() {
+                s.terminal_tabs[i].pane.set_theme(if s.theme is .Light { .Light } else { .Dark })
+            }
             let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
             updated.theme = if s.theme is .Light { "light".clone() } else { "dark".clone() }
             core.save_config_at(s.config_root, updated) catch { err =>
