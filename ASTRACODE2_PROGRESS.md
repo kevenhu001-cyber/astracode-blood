@@ -212,3 +212,10 @@
 - Upgraded hooks: real regex matchers through Blood `pkg/regex`, command and HTTP handlers, trusted project `.astra/hooks`, CLI `trust/untrust` and agent `--trust`, TUI `/hooks` and `/hooks-trust`.
 - Added PreToolUse `updatedInput` and PostToolUse `additionalContext`/`updatedToolOutput` handling. Validation: untrusted project hook did not run; after trust a command hook blocked writes; an HTTP hook received the real JSON payload and blocked writes; a rewrite hook redirected `hello.txt` to `hooked.txt` and replaced the model-visible output. Evidence: `evidence/hooks/`.
 - Honest remaining gap: hooks still execute inside the tool executor after the agent permission decision, so ordering is not yet the original pre-permission semantics; full lifecycle events and ask/defer are pending.
+
+## 2026-12-27 — Hook input/output rewrite validation
+
+- PreToolUse `updatedInput` now rewrites the effective tool call before dispatch; invalid/non-object rewrites are rejected instead of silently accepted.
+- PostToolUse `updatedToolOutput` replaces only the model-visible output while audit/hook execution continues to use the effective call metadata.
+- Real validation: a trusted project hook redirected `hello.txt` to `hooked.txt` with rewritten content, and the model-visible result became `replacement visible to model` plus hook context. Evidence: `evidence/hooks/rewrite-session.json`.
+- Remaining honest gap: hooks still run inside the executor after the agent permission decision rather than in the original pre-permission position; full hook lifecycle semantics remain pending.

@@ -501,9 +501,24 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
         }
         let effective_call = call.clone()
         if !pre_hook.updated_input_json.is_empty() {
-            let parsed = std.json.Value.parse(pre_hook.updated_input_json) catch { _ => std.json.Value.Null }
-            if parsed is std.json.Value.Object { .. } {
-                effective_call.arguments_json = pre_hook.updated_input_json.clone()
+            let parsed: std.Result<std.json.Value, std.json.Bad> = try {
+                .Ok(std.json.Value.parse(pre_hook.updated_input_json)?)
+            } catch {
+                err => .Err(err),
+            }
+            match parsed {
+                .Ok(rewritten) => {
+                    if rewritten is std.json.Value.Object { .. } {
+                        effective_call.arguments_json = jencode(move rewritten)
+                    } else {
+                        audit_tool_execution(config_root, call, workspace, "hook-invalid-rewrite")
+                        fail tool_error("hook updatedInput was not a JSON object", call.name, true)
+                    }
+                },
+                .Err(_) => {
+                    audit_tool_execution(config_root, call, workspace, "hook-invalid-rewrite")
+                    fail tool_error("hook updatedInput was not valid JSON", call.name, true)
+                },
             }
         }
         let outcome: std.Result<str, ToolError> = try {
