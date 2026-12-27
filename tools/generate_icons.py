@@ -35,6 +35,10 @@ ICONS = {
     'hand_front': 'HandFront.tsx',
     'shield_lock': 'ShieldLock.tsx',
     'back_to_app': 'BackToApp.tsx',
+    'pencil': 'Pencil.tsx',
+    'download': 'Download.tsx',
+    'branch': 'Branch.tsx',
+    'trash': 'Trash.tsx',
 }
 
 VARIANTS = {

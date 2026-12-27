@@ -302,7 +302,11 @@ priv const ICON_MORE: u64 = 15u64
 priv const ICON_HAND: u64 = 16u64
 priv const ICON_SHIELD: u64 = 17u64
 priv const ICON_BACK: u64 = 18u64
-priv const ICON_COUNT: u64 = 19u64
+priv const ICON_PENCIL: u64 = 19u64
+priv const ICON_DOWNLOAD: u64 = 20u64
+priv const ICON_BRANCH: u64 = 21u64
+priv const ICON_TRASH: u64 = 22u64
+priv const ICON_COUNT: u64 = 23u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -701,7 +705,7 @@ fn solid_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, theme: ui
     let st = v.style(ui.Style {
         font: ui.Font.aligned(14.0, FONT_MEDIUM, .Center)
         pad: ui.Insets.xy(8.0, 5.0)
-        radius: 6.0
+        radius: 8.0
         bg: .Some(strong_action_fill(theme))
         hover_bg: .Some(strong_action_hover(theme))
         pressed_bg: .Some(strong_action_active(theme))
@@ -717,7 +721,7 @@ fn secondary_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, the
     let st = v.style(ui.Style {
         font: ui.Font.aligned(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR }, .Center)
         pad: ui.Insets.xy(8.0, 4.0)
-        radius: 6.0
+        radius: 8.0
         bg: .Some(if active { hero_default_fill(theme) } else { t.accent.with_alpha(if theme is .Dark { 0.10 } else { 0.09 }) })
         hover_bg: .Some(if active { active_hover_fill(theme) } else { t.accent.with_alpha(if theme is .Dark { 0.18 } else { 0.13 }) })
         pressed_bg: .Some(t.accent.with_alpha(if theme is .Dark { 0.26 } else { 0.20 }))
@@ -736,7 +740,7 @@ fn danger_button(mut v: ui.View<Msg>, key: str, label: str, confirm: bool, theme
     let st = v.style(ui.Style {
         font: ui.Font.aligned(12.0, if confirm { FONT_MEDIUM } else { FONT_REGULAR }, .Center)
         pad: ui.Insets.xy(8.0, 4.0)
-        radius: 6.0
+        radius: 8.0
         bg: .Some(danger.with_alpha(if confirm { 0.22 } else { 0.10 }))
         hover_bg: .Some(danger.with_alpha(0.18))
         pressed_bg: .Some(danger.with_alpha(0.26))
@@ -817,6 +821,15 @@ fn steps_toggle(mut v: ui.View<Msg>, expanded: bool, count: u64, duration_ms: u6
         focus_for: id
     })
     v.button_box("steps-toggle", "$action $count $noun$duration  ⌄", .Hug, .Fixed { pt: 22.0 }, st, .ToggleSteps)
+}
+
+fn tool_icon(text: str, failed: bool) -> u64 {
+    if failed { return ICON_ERROR }
+    if text.contains("shell") || text.contains("terminal") { ICON_TERMINAL }
+    else if text.contains("git") { ICON_BRANCH }
+    else if text.contains("write") || text.contains("edit") || text.contains("patch") || text.contains("file") { ICON_FILE_CODE }
+    else if text.contains("search") || text.contains("read") || text.contains("grep") { ICON_SEARCH }
+    else { ICON_CHECK }
 }
 
 fn tool_display_name(text: str, failed: bool) -> str {
@@ -1006,7 +1019,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
         v.col(key, ui.Box { style: st, w: .Fill, h: .Hug, max_w: 696.0, gap: 4.0 }) { mut v =>
             if kind != "assistant" && kind != "system" && kind != "step" {
                 v.row("meta", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                    app_icon(mut v, "tool-icon-image", s, ICON_TERMINAL, 14.0)
+                    app_icon(mut v, "tool-icon-image", s, tool_icon(parts.2, kind == "error"), 14.0)
                     v.text("tool-label", tool_name, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
                 }
             }
@@ -1296,6 +1309,10 @@ fn icon_fallback(icon: u64) -> str {
         ICON_HAND => "✋",
         ICON_SHIELD => "◆",
         ICON_BACK => "←",
+        ICON_PENCIL => "✎",
+        ICON_DOWNLOAD => "↓",
+        ICON_BRANCH => "⎇",
+        ICON_TRASH => "×",
         _ => "•",
     }
 }
@@ -1447,7 +1464,7 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             let model_menu_h = 34.0 + (30.0 * s.models.len().to_f32())
             let capped_model_menu_h = if model_menu_h > 274.0 { 274.0 } else { model_menu_h }
             v.scroll("model-menu", ui.Box { style: menu_st, w: .Fixed(300.0), h: .Fixed(capped_model_menu_h), gap: 2.0 }) { mut v =>
-                v.text("model-menu-label", "Model", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                v.text("model-menu-label", "MODEL", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
                 for i in 0..s.models.len() {
                     let active = i == s.selected_model
                     let id = v.scope_id().child("model-item-$i")
@@ -1588,7 +1605,7 @@ fn permission_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f
                 enter_dy: -5.0
                 fade_exit: true
             }), gap: 2.0 }) { mut v =>
-                v.text("permission-menu-heading", "Permissions", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                v.text("permission-menu-heading", "PERMISSIONS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
                 permission_menu_item(mut v, "permission-default", "Default permissions", "default", s)
                 permission_menu_item(mut v, "permission-auto", "Auto-edit", "auto", s)
                 permission_menu_item(mut v, "permission-readonly", "Read only", "readonly", s)
@@ -1601,53 +1618,24 @@ fn permission_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f
     }
 }
 
-fn suggested_prompt_chip(mut v: ui.View<Msg>, key: str, icon: u64, label: str, prompt: str, s: DesktopState) {
+fn prompt_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, title: str, prompt: str, s: DesktopState) {
     let t = chrome_theme(s.theme)
-    let text_color = t.text.with_alpha(if s.theme is .Dark { 0.72 } else { 0.76 })
-    let st = v.style(ui.Style {
-        radius: 8.0
-        border_w: 0.0
-        border: .Some(ui.Color.clear())
-        bg: .Some(t.accent.with_alpha(if s.theme is .Dark { 0.09 } else { 0.10 }))
-        hover_bg: .Some(t.accent.with_alpha(if s.theme is .Dark { 0.16 } else { 0.12 }))
-        pressed_bg: .Some(t.accent.with_alpha(if s.theme is .Dark { 0.24 } else { 0.18 }))
-        pad: ui.Insets.xy(12.0, 5.0)
-        transition: .Curve(ui.motion.SNAP.enter)
-        fade_enter: true
-        enter_dy: 4.0
-    })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
-        v.row("${key}-icon-chip", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, bg: .Some(t.accent.with_alpha(if s.theme is .Dark { 0.24 } else { 0.20 })) }) }) { mut v =>
-            app_icon(mut v, "${key}-icon", s, icon, 12.0)
-        }
-        v.text("${key}-label", label, v.style(ui.Style { color: .Some(text_color), font: ui.Font.sized(14.0, FONT_REGULAR) }))
-    }
-    v.on_click(.PromptPreset { text: prompt.clone() })
-}
-
-fn suggested_prompts_row(mut v: ui.View<Msg>, s: DesktopState) {
-    v.row("draft-suggested-prompts", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
-        suggested_prompt_chip(mut v, "draft-prompt-explain", ICON_SEARCH, "Explain this repo", "Explain this repository's structure and key modules.", s)
-        suggested_prompt_chip(mut v, "draft-prompt-bug", ICON_FILE_CODE, "Find a bug", "Inspect this repository for a concrete bug and propose a minimal fix.", s)
-        suggested_prompt_chip(mut v, "draft-prompt-feature", ICON_COMPOSE, "Add a feature", "Implement a small useful feature in this repository and validate it.", s)
-    }
-}
-
-fn prompt_menu_item(mut v: ui.View<Msg>, key: str, title: str, prompt: str, theme: ui.tokens.Theme) {
-    let t = chrome_theme(theme)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        font: ui.Font.sized(14.0, FONT_REGULAR)
         color: .Some(t.text)
         pad: ui.Insets.xy(8.0, 4.0)
-        radius: 6.0
+        radius: 8.0
         bg: .Some(ui.Color.clear())
-        hover_bg: .Some(hero_hover_fill(theme))
-        pressed_bg: .Some(hero_pressed_fill(theme))
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
         transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
     })
-    v.button_box(key, title, .Fill, .Fixed { pt: 28.0 }, st, .PromptPreset { text: prompt.clone() })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        v.text("${key}-label", title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+    }
+    v.on_click(.PromptPreset { text: prompt.clone() })
 }
 
 fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
@@ -1670,9 +1658,9 @@ fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
                 fade_exit: true
             }), gap: 2.0 }) { mut v =>
                 v.text("prompt-menu-heading", "PROMPTS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
-                prompt_menu_item(mut v, "prompt-explain", "Explain this repo", "Explain this repository's structure and key modules.", s.theme)
-                prompt_menu_item(mut v, "prompt-fix", "Find a bug", "Inspect this repository for a concrete bug and propose a minimal fix.", s.theme)
-                prompt_menu_item(mut v, "prompt-feature", "Add a feature", "Implement a small useful feature in this repository and validate it.", s.theme)
+                prompt_menu_item(mut v, "prompt-explain", ICON_SEARCH, "Explain this repo", "Explain this repository's structure and key modules.", s)
+                prompt_menu_item(mut v, "prompt-fix", ICON_FILE_CODE, "Find a bug", "Inspect this repository for a concrete bug and propose a minimal fix.", s)
+                prompt_menu_item(mut v, "prompt-feature", ICON_COMPOSE, "Add a feature", "Implement a small useful feature in this repository and validate it.", s)
             }
             v.spacer("prompt-menu-rest", .Fill, .Fill)
         }
@@ -1681,22 +1669,25 @@ fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
 }
 
 
-fn session_menu_item(mut v: ui.View<Msg>, key: str, label: str, danger: bool, theme: ui.tokens.Theme, move msg: Msg) {
-    let t = chrome_theme(theme)
+fn session_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, danger: bool, s: DesktopState, move msg: Msg) {
+    let t = chrome_theme(s.theme)
     let id = v.scope_id().child(key)
-    let danger_color = if theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+    let danger_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
     let st = v.style(ui.Style {
-        font: ui.Font.sized(13.0, FONT_REGULAR)
         color: .Some(if danger { danger_color } else { t.text })
-        pad: ui.Insets.xy(8.0, 5.0)
-        radius: 6.0
+        pad: ui.Insets.xy(8.0, 4.0)
+        radius: 8.0
         bg: .Some(ui.Color.clear())
-        hover_bg: .Some(hero_hover_fill(theme))
-        pressed_bg: .Some(hero_pressed_fill(theme))
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
         transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
     })
-    v.button_box(key, label, .Fill, .Fixed { pt: 30.0 }, st, move msg)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if danger { danger_color } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+    }
+    v.on_click(move msg)
 }
 
 fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_w: f32) {
@@ -1739,13 +1730,13 @@ fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, re
                             })
                             v.text_field("rename-input", "Session name", s.session_rename, .{ style: rename_st }, |move c| session_rename_changed(move c))
                         }
-                        session_menu_item(mut v, "save-rename", "Save name", false, s.theme, .SaveRenameSession)
-                        session_menu_item(mut v, "cancel-rename", "Cancel", false, s.theme, .CancelRenameSession)
+                        session_menu_item(mut v, "save-rename", ICON_CHECK, "Save name", false, s, .SaveRenameSession)
+                        session_menu_item(mut v, "cancel-rename", ICON_CLOSE, "Cancel", false, s, .CancelRenameSession)
                     } else {
-                    session_menu_item(mut v, "session-rename", "Rename session", false, s.theme, .StartRenameSession)
-                    session_menu_item(mut v, "session-export", "Export Markdown", false, s.theme, .ExportSession)
-                    session_menu_item(mut v, "session-fork", "Fork session", false, s.theme, .ForkSession)
-                    session_menu_item(mut v, "session-delete", if s.confirm_delete_session { "Confirm delete" } else { "Delete session" }, true, s.theme, .DeleteSession)
+                    session_menu_item(mut v, "session-rename", ICON_PENCIL, "Rename session", false, s, .StartRenameSession)
+                    session_menu_item(mut v, "session-export", ICON_DOWNLOAD, "Export Markdown", false, s, .ExportSession)
+                    session_menu_item(mut v, "session-fork", ICON_BRANCH, "Fork session", false, s, .ForkSession)
+                    session_menu_item(mut v, "session-delete", ICON_TRASH, if s.confirm_delete_session { "Confirm delete" } else { "Delete session" }, true, s, .DeleteSession)
                     }
                     if !s.session_menu_status.is_empty() {
                         v.text("session-menu-status", s.session_menu_status, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 5.0) }))
@@ -2129,7 +2120,7 @@ fn managed_provider_row(mut v: ui.View<Msg>, index: u64, label: str, active: boo
     let key = "managed-provider-$index"
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        radius: 6.0
+        radius: 8.0
         pad: ui.Insets.xy(8.0, 4.0)
         bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
@@ -2436,7 +2427,9 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                         if s.provider_manage_ids.len() == 0u64 {
                             v.text("provider-manager-empty", "No providers configured", small_st)
                         } else {
-                            v.scroll("provider-manager-list", ui.Box { w: .Fill, h: .Fixed(118.0), gap: 2.0 }) { mut v =>
+                            let provider_rows_h = 2.0 + (30.0 * s.provider_manage_labels.len().to_f32())
+                            let provider_list_h = if provider_rows_h > 118.0 { 118.0 } else { provider_rows_h }
+                            v.scroll("provider-manager-list", ui.Box { w: .Fill, h: .Fixed(provider_list_h), gap: 2.0 }) { mut v =>
                                 for pi in 0..s.provider_manage_labels.len() {
                                     managed_provider_row(mut v, pi, s.provider_manage_labels[pi], !s.adding_provider && s.provider_manage_index == pi, s)
                                 }
@@ -6008,6 +6001,10 @@ fn icon_stem(icon: u64) -> str {
         ICON_HAND => "hand_front",
         ICON_SHIELD => "shield_lock",
         ICON_BACK => "back_to_app",
+        ICON_PENCIL => "pencil",
+        ICON_DOWNLOAD => "download",
+        ICON_BRANCH => "branch",
+        ICON_TRASH => "trash",
         _ => "plus",
     }
 }
@@ -6485,6 +6482,13 @@ test "terminal file links resolve relative to shell cwd" {
     assert resolve_terminal_file_path("src/main.blood", "file://host/tmp/work", "/tmp/workspace") == "/tmp/work/src/main.blood"
     assert resolve_terminal_file_path("/absolute/file.blood", "file://host/tmp/work", "/tmp/workspace") == "/absolute/file.blood"
     assert resolve_terminal_file_path("src/main.blood", "", "/tmp/workspace") == "/tmp/workspace/src/main.blood"
+}
+
+test "tool icons follow tool semantics" {
+    assert tool_icon("write_file: hello.txt", false) == ICON_FILE_CODE
+    assert tool_icon("shell: ls", false) == ICON_TERMINAL
+    assert tool_icon("git_diff: workspace", false) == ICON_BRANCH
+    assert tool_icon("write_file: failed", true) == ICON_ERROR
 }
 
 test "permission trigger labels follow Codex wording" {

@@ -628,3 +628,11 @@
 - Made the composer send button state-dependent in the measured Codex style: gray while the draft is empty, strong black/white once text is present or a run is active. Permission primary actions use the same strong-action treatment.
 - Fixed active-composer bottom clipping by reserving real bottom inset space; validated active session + Review + bottom terminal in the dark theme and full-page settings in both themes. Evidence: `evidence/ui-codex-settings/`; desktop tests pass 22/22.
 - Boundary: settings content remains Astracode-specific because provider/model management requires forms absent from Codex's simpler account settings; this is structural/style alignment, not a control-for-control clone.
+
+## 2026-12-28 — Codex menu, markdown, and settings detail pass
+
+- Added aligned official Apps SDK UI icons to composer prompt and session menus, normalized menu rows to the shared 32px/8px control pattern, and added Pencil/Download/Branch/Trash assets for real session actions rather than text-only menu items.
+- Normalized small action buttons to the same 8px control radius and restored consistent uppercase menu group labels; semantic tool rows now choose file/search/git/terminal/error icons based on the actual tool instead of always using a terminal glyph.
+- Fixed Providers settings density: the provider list height now follows the actual row count up to its scroll cap instead of leaving a large blank fixed-height area for a single provider.
+- Linux GUI validation confirmed real sidebar search filtering, expanded tool-step rendering, block markdown rendering, prompt/session menus, and the fixed Providers form. Evidence: `evidence/ui-codex-detail/`; desktop tests pass 23/23.
+- Boundary: inline markdown emphasis/code remains flattened because Blood's public rich-text kernel still lacks a host render adapter; block markdown structure is real and validated.
