@@ -274,3 +274,9 @@
 - Desktop model state now tracks stable config ids beside backend model ids, so editing duplicate backend names does not mutate the wrong route. All add/edit/remove paths update both `config.json` and the live dynamic router registry without restart.
 - Real Linux GUI validation: created `Added Mock` / `added-mock` through the running settings dialog with the mock OpenAI-compatible base URL and key, verified the new provider/model/default route in `config.json`, then used Remove → Confirm and verified both the custom provider and model were removed. Evidence: `evidence/ui/appsdk-settings-add-model.png`, `appsdk-settings-model-added.png`, and `appsdk-settings-model-removed.png`.
 - Regression before commit: core 47/47, TUI 3/3, CLI/TUI/desktop `blood check`, and Linux desktop release build pass. Honest gaps: provider parameters cannot yet be edited independently of a model route, API keys still use local JSON rather than OS credential storage, and the settings form is not yet a full models.dev browser.
+
+## 2026-12-27 — Pixel-measured ChatGPT empty-state alignment
+
+- Measured the user-supplied ChatGPT desktop reference image directly instead of estimating visually. Corrected the empty state to the reference geometry: 184px sidebar, 560px empty composer, 40px composer height, 20px composer radius, 28px circular send control, title at roughly 38–39% viewport height, and a compact title-to-composer gap. Active conversations now use a 720px maximum composer width.
+- Revalidated real Linux prompt and model menus after the geometry correction; both float below the empty-state composer without displacing it and remain aligned to their triggers. Evidence: `evidence/ui/appsdk-empty-measured-dark.png`, `appsdk-prompt-menu-measured-dark.png`, and `appsdk-model-menu-measured-dark.png`.
+- `blood check desktop` and the Linux desktop release build pass after this visual correction.
