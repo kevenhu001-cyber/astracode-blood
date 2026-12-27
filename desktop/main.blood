@@ -106,11 +106,13 @@ struct DesktopState {
     catalog_loading: bool = false
     review_collapsed: bool = false
     review_visible: bool = true
+    slash_menu_dismissed: bool = false
 }
 
 enum Msg {
     Composer { change: ui.FieldChange }
     PromptPreset { text: str }
+    InsertSlashCommand { command: str, insert_argument: bool }
     TogglePromptMenu
     ToggleSessionSearch
     ToggleSessionMenu
@@ -1617,12 +1619,16 @@ fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
 }
 
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, empty_composer_w: f32, active_composer_w: f32) {
-    if !s.prompt_open && !s.model_open { return }
+    let slash_matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
+    let slash_open = !s.prompt_open && !s.model_open && slash_matches.len() > 0u64
+    if !s.prompt_open && !s.model_open && !slash_open { return }
     let model_menu_extent = 34.0 + (30.0 * s.models.len().to_f32())
     let capped_model_extent = if model_menu_extent > 274.0 { 274.0 } else { model_menu_extent }
-    let menu_extent = if s.prompt_open { 113.0 } else { capped_model_extent }
+    let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
+    let slash_extent = if raw_slash_extent > 286.0 { 286.0 } else { raw_slash_extent }
+    let menu_extent = if s.prompt_open { 113.0 } else if s.model_open { capped_model_extent } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
-    let composer_top = if s.messages.len() == 0u64 { viewport_h * 0.25 + 142.0 } else { viewport_h - 96.0 }
+    let composer_top = if s.messages.len() == 0u64 { viewport_h * 0.25 + 213.0 } else { viewport_h - 96.0 }
     let raw_menu_top = if s.messages.len() == 0u64 { composer_top + 88.0 } else { composer_top - menu_extent - 8.0 }
     let menu_top = if raw_menu_top < 8.0 { 8.0 } else { raw_menu_top }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -1636,8 +1642,10 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
                 v.col("composer-menu-main-space", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                     if s.prompt_open {
                         prompt_menu_above_composer(mut v, s, composer_w)
-                    } else {
+                    } else if s.model_open {
                         model_menu_above_composer(mut v, s, composer_w)
+                    } else {
+                        slash_menu_above_composer(mut v, s, composer_w)
                     }
                 }
                 v.spacer("composer-menu-review-space", .Fixed(review_w), .Fixed(1.0))
@@ -1995,7 +2003,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
 fn run_picker_command(program: str, args: Vec<str>) -> (i64, str) needs { std.sys.Process } {
     let cmd = std.sys.command(program)
     for arg in args { std.sys.arg(mut cmd, arg) }
-    cmd.timeout_ns = 10u64 * 1000000000u64
+    cmd.timeout_ns = 300u64 * 1000000000u64
     let out = std.sys.Process.run_status(cmd) catch { _ => return (-1i64, "") }
     let code = match out.status {
         .Code(code) => code.to_i64(),
@@ -2011,7 +2019,7 @@ fn picker_command_available(program: str) -> bool needs { std.sys.Process } {
     run_picker_command(program, args).0 == 0i64
 }
 
-fn pick_workspace_directory() -> (bool, bool, str) needs { ui.desktop.Host, std.sys.Process } {
+fn pick_workspace_directory() -> (bool, bool, str) needs { std.sys.Process } {
     if std.os.target() is .Linux {
         if picker_command_available("kdialog") {
             let args: Vec<str> = []
@@ -2033,22 +2041,152 @@ fn pick_workspace_directory() -> (bool, bool, str) needs { ui.desktop.Host, std.
         }
         return (false, false, "")
     }
-    let result: std.Result<Option<Vec<str>>, ui.desktop.Error> = try {
-        .Ok(ui.desktop.open_files(ui.desktop.OpenFileOptions {
-            title: .Some("Open workspace".clone()),
-            prompt: .Some("Open".clone()),
-            can_choose_files: false,
-            can_choose_directories: true,
-        })?)
-    } catch {
-        err => .Err(err),
+    if std.os.target() is .MacOs {
+        let script = "POSIX path of (choose folder with prompt \"Open workspace\")".clone()
+        let args: Vec<str> = []
+        args.push("-e".clone())
+        args.push(script)
+        let result = run_picker_command("osascript", args)
+        if result.0 == 0i64 && !result.1.trim().is_empty() { return (true, true, result.1.trim().clone()) }
+        return (false, true, "")
     }
-    if result is .Err(_) { return (false, false, "") }
-    let .Ok(paths) = result else { return (false, false, "") }
-    match paths {
-        .Some(files) => if files.len() > 0u64 { (true, true, files[0u64].clone()) } else { (false, true, "") },
-        .None => (false, true, ""),
+    if std.os.target() is .Windows {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $$d = New-Object System.Windows.Forms.FolderBrowserDialog; $$d.Description = 'Open workspace'; if ($$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $$d.SelectedPath }".clone()
+        let args: Vec<str> = []
+        args.push("-NoProfile".clone())
+        args.push("-STA".clone())
+        args.push("-Command".clone())
+        args.push(script)
+        let result = run_picker_command("powershell.exe", args)
+        if result.0 == 0i64 && !result.1.trim().is_empty() { return (true, true, result.1.trim().clone()) }
+        return (false, true, "")
     }
+    (false, false, "")
+}
+
+struct SlashCommandSpec {
+    command: str = ""
+    description: str = ""
+    insert_argument: bool = false
+}
+
+fn slash_command_specs() -> Vec<SlashCommandSpec> {
+    let specs: Vec<SlashCommandSpec> = []
+    specs.push(SlashCommandSpec { command: "/help", description: "Show available commands" })
+    specs.push(SlashCommandSpec { command: "/new", description: "Start a new task" })
+    specs.push(SlashCommandSpec { command: "/model", description: "Open model picker" })
+    specs.push(SlashCommandSpec { command: "/plan", description: "Plan before editing" })
+    specs.push(SlashCommandSpec { command: "/ask", description: "Approve sensitive actions" })
+    specs.push(SlashCommandSpec { command: "/auto", description: "Auto-approve file edits" })
+    specs.push(SlashCommandSpec { command: "/always-approve", description: "Run tools without asking" })
+    specs.push(SlashCommandSpec { command: "/usage", description: "Show session usage" })
+    specs.push(SlashCommandSpec { command: "/rename", description: "Rename this session", insert_argument: true })
+    specs.push(SlashCommandSpec { command: "/export", description: "Export Markdown transcript" })
+    specs.push(SlashCommandSpec { command: "/fork", description: "Fork this session" })
+    specs.push(SlashCommandSpec { command: "/delete", description: "Delete this session" })
+    specs.push(SlashCommandSpec { command: "/quit", description: "Close Astracode" })
+    specs
+}
+
+fn slash_menu_prefix(value: str, dismissed: bool) -> str {
+    if dismissed { return "" }
+    let trimmed = value.trim()
+    if !trimmed.starts_with("/") { return "" }
+    let space_ix = trimmed.find(" ") ?? 0u64
+    if space_ix > 0u64 { return "" }
+    trimmed.clone()
+}
+
+fn slash_menu_matches(value: str, dismissed: bool) -> Vec<SlashCommandSpec> {
+    let prefix = slash_menu_prefix(value, dismissed)
+    let matches: Vec<SlashCommandSpec> = []
+    if prefix.is_empty() { return matches }
+    for spec in slash_command_specs() {
+        if spec.command.starts_with(prefix) { matches.push(spec.clone()) }
+    }
+    matches
+}
+
+fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    let key = "slash-command-$index"
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: 6.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(theme))
+        pressed_bg: .Some(hero_pressed_fill(theme))
+        pad: ui.Insets.xy(8.0, 4.0)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        v.col("slash-command-name-$index", ui.Box { w: .Fixed(116.0) }) { mut v =>
+            v.text("slash-command-text-$index", spec.command, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+        }
+        v.text("slash-command-description-$index", spec.description, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        v.spacer("slash-command-fill-$index", .Fill, .Fill)
+        v.text("slash-command-enter-$index", "↵", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+    }
+    v.on_click(.InsertSlashCommand { command: spec.command.clone(), insert_argument: spec.insert_argument })
+}
+
+fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    let matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
+    if matches.len() == 0u64 { return }
+    let t = chrome_theme(s.theme)
+    v.row("slash-menu-center", ui.Box { w: .Fill }) { mut v =>
+        v.spacer("slash-menu-left", .Fill, .Fill)
+        v.row("slash-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+            let raw_h = 36.0 + (30.0 * matches.len().to_f32())
+            let menu_h = if raw_h > 286.0 { 286.0 } else { raw_h }
+            v.scroll("slash-menu", ui.Box { w: .Fixed(390.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
+                pad: ui.Insets.all(4.0)
+                radius: 8.0
+                bg: .Some(t.surface)
+                border_w: 1.0
+                border: .Some(hero_separator(s.theme))
+                shadow_blur: 15.0
+                shadow_dy: 10.0
+                shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                blocks_input: true
+                fade_enter: true
+                enter_dy: -5.0
+                fade_exit: true
+            }) }) { mut v =>
+                v.text("slash-menu-heading", "COMMANDS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_SEMIBOLD), pad: ui.Insets.xy(10.0, 5.0) }))
+                for i in 0..matches.len() {
+                    slash_menu_item(mut v, i, matches[i], s.theme)
+                }
+            }
+            v.spacer("slash-menu-rest", .Fill, .Fill)
+        }
+        v.spacer("slash-menu-right", .Fill, .Fill)
+    }
+}
+
+fn desktop_command_parts(text: str) -> (str, str) {
+    let trimmed = text.trim()
+    if !trimmed.starts_with("/") { return ("", "") }
+    let ix = trimmed.find(" ") ?? trimmed.len
+    (trimmed[0..ix].clone(), if ix < trimmed.len { trimmed[ix + 1..trimmed.len].trim().clone() } else { "".clone() })
+}
+
+fn is_desktop_command(command: str) -> bool {
+    command == "/help" || command == "/new" || command == "/quit" || command == "/usage" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
+}
+
+fn desktop_help_text() -> str {
+    "Available commands:
+- `/new` start a new task
+- `/model` open the model menu, or `/model <id>` switch directly
+- `/plan`, `/ask`, `/auto`, `/always-approve` change permission mode
+- `/usage` show cumulative session usage
+- `/rename <title>` rename this session
+- `/export` export a Markdown transcript
+- `/fork` fork this session
+- `/delete` delete this session
+- `/quit` close Astracode".clone()
 }
 
 fn compact_token_count(n: u64) -> str {
@@ -3253,9 +3391,28 @@ fn on(
     perm: PermissionUi,
     cancel_sink: std.sync.Sink<u64>,
     steer_sink: std.sync.Sink<str>,
-) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, ui.desktop.Host } {
+) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
     match msg {
-        .Composer { change } => { let _ = s.composer.apply_change(change) }
+        .Composer { change } => {
+            let _ = s.composer.apply_change(change)
+            s.slash_menu_dismissed = false
+        }
+        .InsertSlashCommand { command, insert_argument } => {
+            if insert_argument {
+                s.composer.set("$command ")
+                s.slash_menu_dismissed = false
+                let prompt_id = if s.messages.len() == 0u64 {
+                    ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
+                } else {
+                    ui.key("root-stack").child("root").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row").child("prompt")
+                }
+                cmds.focus(prompt_id)
+            } else {
+                s.composer.set(command)
+                s.slash_menu_dismissed = true
+                cmds.send(.Send)
+            }
+        }
         .SessionSearch { change } => { let _ = s.session_search.apply_change(change) }
         .WorkspacePath { change } => { let _ = s.workspace_path.apply_change(change) }
         .SettingsBaseUrl { change } => { let _ = s.settings_base_url.apply_change(change) }
@@ -3440,6 +3597,62 @@ fn on(
                     s.messages.push("Astracode error: steering queue is unavailable".clone())
                 }
             } else if !text.is_empty() {
+                let command_parts = desktop_command_parts(text)
+                if is_desktop_command(command_parts.0) {
+                    s.composer.set("")
+                    if command_parts.0 == "/help" {
+                        s.messages.push("Astracode: ${desktop_help_text()}")
+                    } else if command_parts.0 == "/usage" {
+                        s.messages.push("Tokens: ${compact_token_count(s.total_input_tokens)} in · ${compact_token_count(s.total_output_tokens)} out · ${format_cost_usd(s.total_cost_usd)}")
+                    } else if command_parts.0 == "/new" {
+                        cmds.send(.NewSession)
+                    } else if command_parts.0 == "/quit" {
+                        cmds.quit()
+                    } else if command_parts.0 == "/export" {
+                        cmds.send(.ExportSession)
+                    } else if command_parts.0 == "/fork" {
+                        cmds.send(.ForkSession)
+                    } else if command_parts.0 == "/delete" {
+                        cmds.send(.ToggleSessionMenu)
+                        cmds.send(.DeleteSession)
+                    } else if command_parts.0 == "/rename" {
+                        if command_parts.1.is_empty() {
+                            s.messages.push("Astracode error: usage: /rename <title>".clone())
+                        } else {
+                            s.session_rename.set(command_parts.1)
+                            cmds.send(.SaveRenameSession)
+                        }
+                    } else if command_parts.0 == "/model" {
+                        if command_parts.1.is_empty() {
+                            cmds.send(.ToggleModelMenu)
+                        } else {
+                            let found = false
+                            for mi in 0..s.model_config_ids.len() {
+                                if !found && (s.model_config_ids[mi] == command_parts.1 || (mi < s.models.len() && s.models[mi] == command_parts.1)) {
+                                    s.selected_model = mi
+                                    if mi < s.model_backend_ids.len() && !s.model_backend_ids[mi].is_empty() {
+                                        s.model_id = s.model_backend_ids[mi].clone()
+                                        s.input_cost_per_million = s.model_input_costs[mi]
+                                        s.output_cost_per_million = s.model_output_costs[mi]
+                                        s.context_window = s.model_context_windows[mi]
+                                    }
+                                    found = true
+                                }
+                            }
+                            if !found {
+                                s.messages.push("Astracode error: unknown configured model: ${command_parts.1}".clone())
+                            }
+                        }
+                    } else if command_parts.0 == "/plan" {
+                        cmds.send(.SetPermissionMode { mode: "plan".clone() })
+                    } else if command_parts.0 == "/ask" {
+                        cmds.send(.SetPermissionMode { mode: "default".clone() })
+                    } else if command_parts.0 == "/auto" {
+                        cmds.send(.SetPermissionMode { mode: "auto".clone() })
+                    } else if command_parts.0 == "/always-approve" {
+                        cmds.send(.SetPermissionMode { mode: "always-approve".clone() })
+                    }
+                } else {
                 s.history.push(core.ChatMessage.user(text.clone()))
                 let req = AgentRequest {
                     prompt: text.clone(), model_id: s.model_id.clone(), workspace: s.workspace.clone(),
@@ -3459,6 +3672,7 @@ fn on(
                 } else {
                     let _ = try { s.history.pop()? } catch { std.NotFound {} => core.ChatMessage.user("") }
                     s.messages.push("Astracode error: agent queue is full".clone())
+                }
                 }
             }
         }
@@ -4181,6 +4395,7 @@ fn on(
         .ToggleReviewCollapse => { s.review_collapsed = !s.review_collapsed }
         .ToggleReview => { s.review_visible = !s.review_visible }
         .CloseOverlays => {
+            s.slash_menu_dismissed = true
             if s.model_open { s.model_open = false }
             if s.prompt_open { s.prompt_open = false }
             if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
@@ -4432,7 +4647,7 @@ fn run_window(
 }
 
 fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
-    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker, pty.PtySys, std.os.Libc, ui.desktop.Host }
+    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker, pty.PtySys, std.os.Libc }
 {
     let req_ch = std.sync.Channel.new<AgentRequest>(8u64)
     let req_sink = req_ch.sink()
@@ -4498,7 +4713,7 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
 }
 
 fn launch_with_router(move state: DesktopState, move config: core.AstraConfig) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc, ui.desktop.Host }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc }
 {
     let policy = core.PermissionPolicy { mode: state.permission_mode.clone() }
     let permission_requests = std.sync.Channel.unbounded<core.PermissionRequest>()
@@ -4529,7 +4744,7 @@ fn readonly_permission_ui() -> (PermissionUi, std.sync.Shared<std.sync.Mutex<cor
 
 pub fn main() -> u8 {
     let http_config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc } {
         let state = load_state()
         let root = core.config_home()
         let config = core.load_config_at(root) catch { _ => core.default_config() }
@@ -4640,4 +4855,21 @@ test "desktop usage summary compacts tokens and rounds cost" {
     assert compact_token_count(1250000u64) == "1.2m"
     assert format_cost_usd(0.046f64) == "$0.05"
     assert desktop_usage_summary(s) == "1.2k in · 860 out · $0.05"
+}
+
+test "desktop slash command parsing recognizes commands without swallowing paths" {
+    assert desktop_command_parts("/rename Better title").0 == "/rename"
+    assert desktop_command_parts("/rename Better title").1 == "Better title"
+    assert desktop_command_parts("/tmp/repository").0 == "/tmp/repository"
+    assert !is_desktop_command("/tmp/repository")
+    assert is_desktop_command("/plan")
+    assert desktop_help_text().contains("/always-approve")
+}
+
+test "desktop slash autocomplete filters command prefixes" {
+    assert slash_menu_matches("/", false).len() == 13u64
+    assert slash_menu_matches("/mod", false).len() == 1u64
+    assert slash_menu_matches("/mod", false)[0u64].command == "/model"
+    assert slash_menu_matches("/rename title", false).len() == 0u64
+    assert slash_menu_matches("/", true).len() == 0u64
 }

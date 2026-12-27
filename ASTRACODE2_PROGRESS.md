@@ -465,3 +465,10 @@
 
 - Open workspace now has a real Browse action in addition to manual path entry. macOS/Windows route through Blood `ui.desktop` native directory dialogs; Linux uses an installed `kdialog` or `zenity` when available and honestly falls back to manual path entry otherwise.
 - Linux GUI validation opened a real KDialog directory picker, selected `/tmp/astra-other-project`, populated the workspace path, and Add switched the active project/session context (`evidence/ui/workspace-picker/`).
+
+## 2026-12-27 — Desktop slash commands and autocomplete
+
+- Desktop composer now supports a real slash-command surface: `/help`, `/new`, `/model`, `/plan`, `/ask`, `/auto`, `/always-approve`, `/usage`, `/rename`, `/export`, `/fork`, `/delete`, and `/quit`. Unknown absolute paths beginning with `/` still pass through to the agent.
+- Typing `/` opens a ZCode-style filtered command menu with mono command names, descriptions, Enter affordances, scrolling, animation, and correct positioning below the empty-state composer or above the active composer. Selecting no-argument commands executes them; selecting `/rename` inserts the command prefix and restores composer focus.
+- Linux GUI validation covered menu opening, filtering, `/usage`, focus restoration, and `/rename autocomplete rename` persistence in the sidebar/top bar (`evidence/ui/slash-commands/`).
+- The workspace picker implementation was revised after Windows CI exposed an upstream `ui.desktop` MSVC inline-assembly refusal: Astracode now uses system dialog launchers directly (osascript on macOS, PowerShell FolderBrowserDialog on Windows, kdialog/zenity on Linux) and no longer links the upstream `ui.desktop` FFI package.
