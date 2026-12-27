@@ -105,6 +105,7 @@ enum Msg {
     RemoveManagedProvider
     Send
     CancelRun
+    ToggleAgentMode
     ToggleModelMenu
     PickModel { index: u64 }
     OpenSession { index: u64 }
@@ -151,6 +152,7 @@ struct AgentRequest {
     output_cost_per_million: f64 = 0.0
     context_window: u64 = 0
     run_id: u64 = 0
+    system_extra: str = ""
 }
 
 struct TerminalRequest {
@@ -376,7 +378,7 @@ fn hero_surface_tertiary(theme: ui.tokens.Theme) -> ui.Color {
 }
 
 fn hero_default_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x242424u32, 1.0) } else { ui.Color.from_rgb(0xe5e5e5u32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x303030u32, 1.0) } else { ui.Color.from_rgb(0xe5e5e5u32, 1.0) }
 }
 
 fn hero_segment(theme: ui.tokens.Theme) -> ui.Color {
@@ -384,11 +386,11 @@ fn hero_segment(theme: ui.tokens.Theme) -> ui.Color {
 }
 
 fn hero_hover_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x242424u32, 1.0) } else { ui.Color.from_rgb(0xe5e5e5u32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x2a2a2au32, 1.0) } else { ui.Color.from_rgb(0xebebebu32, 1.0) }
 }
 
 fn hero_pressed_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x303030u32, 1.0) } else { ui.Color.from_rgb(0xd4d4d4u32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x3d3d3du32, 1.0) } else { ui.Color.from_rgb(0xd4d4d4u32, 1.0) }
 }
 
 fn hero_separator(theme: ui.tokens.Theme) -> ui.Color {
@@ -505,16 +507,16 @@ fn steps_toggle(mut v: ui.View<Msg>, expanded: bool, count: u64, duration_ms: u6
     v.button_box("steps-toggle", "$action $count $noun$duration  ⌄", .Hug, .Fixed { pt: 22.0 }, st, .ToggleSteps)
 }
 
-fn tool_display_name(text: str) -> str {
+fn tool_display_name(text: str, failed: bool) -> str {
     let ix = text.find(": ") ?? text.len
     let raw = text[0..ix].clone()
-    if raw == "write_file" { "Updated" }
-    else if raw == "read_file" { "Read" }
-    else if raw == "apply_patch" || raw == "patch" { "Edited" }
-    else if raw == "shell" { "Shell" }
-    else if raw == "search" || raw == "grep" { "Searched" }
-    else if raw == "git" { "Git" }
-    else { raw.clone() }
+    if raw == "write_file" { if failed { "Update failed" } else { "Updated" } }
+    else if raw == "read_file" { if failed { "Read failed" } else { "Read" } }
+    else if raw == "apply_patch" || raw == "patch" { if failed { "Edit failed" } else { "Edited" } }
+    else if raw == "shell" { if failed { "Shell failed" } else { "Shell" } }
+    else if raw == "search" || raw == "grep" { if failed { "Search failed" } else { "Searched" } }
+    else if raw == "git" { if failed { "Git failed" } else { "Git" } }
+    else if failed { "Tool failed" } else { raw.clone() }
 }
 
 fn markdown_font(size: f32, face: u8, line_height: f32) -> ui.Font {
@@ -648,7 +650,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
     let red = ui.Color.from_rgb(0xef4444u32, 1.0)
     let amber = ui.Color.from_rgb(0xf59e0bu32, 1.0)
     let color = if user { accent } else if kind == "tool-done" { green } else if kind == "error" { red } else if kind == "tool" { amber } else if kind == "system" { t.muted } else { accent }
-    let tool_name = tool_display_name(parts.2)
+    let tool_name = tool_display_name(parts.2, kind == "error")
     if user {
         v.row(key, ui.Box { w: .Fill, justify: .End }) { mut v =>
             let st = v.style(ui.Style {
@@ -1325,6 +1327,10 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn desktop_plan_prompt() -> str {
+    "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks.".clone()
+}
+
 fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let shell_st = v.style(ui.Style {
@@ -1355,6 +1361,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 let frame = frames[(s.tick / 2u64) % frames.len()]
                 v.text("composer-spinner", frame, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_SEMIBOLD), pad: ui.Insets.xy(4.0, 5.0) }))
             }
+            toolbar_button(mut v, "composer-plan-mode", "Plan", s.permission_mode == "plan", s.theme, .ToggleAgentMode)
             composer_model_select(mut v, s)
             send_button(mut v, s)
         }
@@ -1604,10 +1611,11 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                         v.row("settings-permission-controls", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                             toolbar_button(mut v, "perm-default", "Ask", s.permission_mode == "default", s.theme, .SetPermissionMode { mode: "default" })
                             toolbar_button(mut v, "perm-auto", "Auto edit", s.permission_mode == "auto", s.theme, .SetPermissionMode { mode: "auto" })
-                            toolbar_button(mut v, "perm-readonly", "Read only", s.permission_mode == "readonly" || s.permission_mode == "plan", s.theme, .SetPermissionMode { mode: "readonly" })
+                            toolbar_button(mut v, "perm-readonly", "Read only", s.permission_mode == "readonly", s.theme, .SetPermissionMode { mode: "readonly" })
+                            toolbar_button(mut v, "perm-plan", "Plan", s.permission_mode == "plan", s.theme, .SetPermissionMode { mode: "plan" })
                             toolbar_button(mut v, "perm-always", "Always", s.permission_mode == "always-approve", s.theme, .SetPermissionMode { mode: "always-approve" })
                         }
-                        v.text("settings-permission-note", if s.permission_mode == "default" { "Write and shell actions ask before running" } else if s.permission_mode == "auto" { "File and Git edits run automatically; shell still asks" } else if s.permission_mode == "readonly" || s.permission_mode == "plan" { "Only read-only tools are allowed" } else { "All tool actions run without asking" }, small_st)
+                        v.text("settings-permission-note", if s.permission_mode == "default" { "Write and shell actions ask before running" } else if s.permission_mode == "auto" { "File and Git edits run automatically; shell still asks" } else if s.permission_mode == "readonly" { "Only read-only tools are allowed" } else if s.permission_mode == "plan" { "Read-only inspection, then a concrete implementation plan" } else { "All tool actions run without asking" }, small_st)
                     }
                     section_label(mut v, "settings-theme-label", "APPEARANCE", s.theme)
                     v.row("settings-theme-row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(11.0, 10.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 12.0, border_w: 1.0, border: .Some(t.border) }) }) { mut v =>
@@ -2054,7 +2062,7 @@ fn desktop_agent_worker(
                 std.sync.Sink.release(move forward_sink)
             }
             let result: std.Result<core.AgentRunResult, core.AgentError> = try {
-                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs(), max_turns: 16, system_prompt: core.compose_system_prompt(req.workspace, req.config_root, ""), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64 }, cancel_ch, req.run_id, steer_ch, event_sink)?)
+                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs(), max_turns: 16, system_prompt: core.compose_system_prompt(req.workspace, req.config_root, req.system_extra), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64 }, cancel_ch, req.run_id, steer_ch, event_sink)?)
             } catch {
                 err => .Err(err),
             }
@@ -2206,7 +2214,7 @@ fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
                 s.messages.push("• tool ${call.name}".clone())
             }
         } else if m.role == "tool" {
-            s.messages.push("✓ ${m.name}: ${m.content}")
+            s.messages.push(if m.error { "✗ ${m.name}: ${m.content}" } else { "✓ ${m.name}: ${m.content}" })
             let output_json = json_object_tail(m.content)
             let diff = core.json_field_or_empty(output_json, "diff")
             if !diff.is_empty() {
@@ -2557,6 +2565,7 @@ fn on(
                 let req = AgentRequest {
                     prompt: text.clone(), model_id: s.model_id.clone(), workspace: s.workspace.clone(),
                     session_id: s.session_id.clone(), config_root: s.config_root.clone(), messages: s.history.clone(), input_cost_per_million: s.input_cost_per_million, output_cost_per_million: s.output_cost_per_million, context_window: s.context_window, run_id: s.next_run_id,
+                    system_extra: if s.permission_mode == "plan" { desktop_plan_prompt() } else { "".clone() },
                 }
                 if req_sink.try_send(move req) is .Ok(_) {
                     s.current_run_id = s.next_run_id
@@ -2593,6 +2602,10 @@ fn on(
         .PermissionReject => {
             answer_permission(mut s, perm, core.PermissionDecision.Deny { reason: "rejected by user".clone() })
             cmds.after(std.time.millis(80i64), .Tick)
+        }
+        .ToggleAgentMode => {
+            let next_mode = if s.permission_mode == "plan" { "default" } else { "plan" }
+            cmds.send(.SetPermissionMode { mode: next_mode })
         }
         .CancelRun => {
             if s.running {

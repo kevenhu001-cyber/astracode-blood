@@ -222,11 +222,14 @@ test "config and session json roundtrip in memory fs" {
             id: "s1",
             workspace: "/repo",
             title: "test",
-            messages: [ChatMessage.user("hello")],
+            messages: [ChatMessage.user("hello"), ChatMessage.tool_result("call-1", "write_file", "permission denied", true)],
         }
         save_session_at(root, session)?
         let got = load_session_at(root, "/repo", "s1")?
-        assert got.messages.len() == 1u64
+        assert got.messages.len() == 2u64
+        assert got.messages[1].error
+        let legacy = std.json.decode<ChatMessage>("{\"role\":\"tool\",\"content\":\"permission denied\",\"name\":\"write_file\",\"tool_call_id\":\"call-legacy\"}")?
+        assert !legacy.error
         assert list_session_ids_at(root, "/repo")? == ["s1"]
         assert list_workspaces_at(root) == ["/repo"]
 

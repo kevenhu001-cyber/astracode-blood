@@ -14,7 +14,7 @@
 - [x] partial 并行工具调用（`parallel_tools` 可并发执行最多 8 个只读文件/search/list 查询并保序合并；自动调度模型返回的多个 mutating tool calls 待实现）
 - [x] partial 子 Agent 编排（`spawn_agent` 以有界深度真实运行子 Agent、独立消息/usage/turns 并返回最终文本；并行子 Agent 与嵌套递归编排待实现）
 - [x] partial 长时间后台任务（detached OS 进程、输出/退出状态持久化、CLI `tasks list/start/status/output/cancel`、agent background_* 工具、POSIX 进程组取消已实测；Windows taskkill 路径已实现但尚未 Runner 实测；无富交互任务 UI）
-- [ ] todo 计划模式
+- [x] partial 计划模式（CLI `--plan` 与 Desktop composer Plan 模式已实测：强制只读权限并注入计划系统提示；TUI/完整计划审阅工作流待实现）
 - [x] partial 上下文压缩、Token 统计、费用估算（近似 token 统计、阈值压缩、压缩事件与费率成本已实现并单测；精确 tokenizer 与模型-specific 策略待实现）
 - [x] done 会话 JSON 持久化保存/读取/列表
 - [x] partial 会话恢复（Desktop 可点击恢复；CLI `--resume` 可继续持久化会话；`export` Markdown 已实现；fork/rewind/share 待实现）
