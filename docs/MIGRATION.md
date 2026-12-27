@@ -29,7 +29,7 @@
 - [x] done Anthropic Messages 适配器（请求、非流式、SSE 文本/工具调用增量；本地协议集成通过）
 - [x] done Gemini generateContent/streamGenerateContent 适配器（文本与 functionCall；本地协议集成通过）
 - [x] partial models.dev 目录同步与本地缓存（CLI `sync-models` 已真实下载 api.json、缓存并导入 OpenAI 工具模型；Anthropic/Google 路径已实现但尚未逐 provider 实测）
-- [x] partial 自定义供应商/模型删除、切换 UI/命令（CLI providers/models add/remove/use 与 models.dev 元数据已实现；Desktop 选择器映射真实 model id，Settings 可新增/编辑/删除 provider+model route 并即时生效，新增模型可选择既有 provider 或新建 provider；models.dev OpenAI/Anthropic/Gemini 目录同步已在桌面端实测；独立 provider 管理与图形化目录浏览/筛选页待实现）
+- [x] partial 自定义供应商/模型删除、切换 UI/命令（CLI providers/models add/remove/use 与 models.dev 元数据已实现；Desktop 选择器映射真实 model id，Settings 可新增/编辑/删除模型并即时生效，新增模型可选择既有 provider 或新建 provider；provider 也可独立新增、编辑、启用/禁用和删除（删除时级联清理其 model routes）；models.dev OpenAI/Anthropic/Gemini 目录同步已在桌面端实测；图形化目录浏览/筛选页待实现）
 - [ ] todo 安全凭据存储（OS keychain 或加密存储）
 
 ## 工具与工作区
@@ -68,7 +68,7 @@
 - [x] done CLI 实时流式事件渲染（本地协议集成通过）
 - [ ] todo 原版完整 CLI 参数兼容层
 - [ ] partial TUI 全屏交互界面（多行输入、异步流式、工具时间线、权限审批、多轮会话已实测；命令/会话/主题/终端面板待实现）
-- [ ] partial ChatGPT/Apps SDK 风格 Blood 原生桌面 UI（原生窗口、200px 侧栏、会话区、胶囊输入框、真实 Apps SDK 图标、模型选择、主题切换、异步流式、权限审批卡、运行活动胶囊、取消按钮、动画 diff/permission/settings 面板、浮动菜单、实时 provider/model 设置、多项目切换/添加；仍需多轮视觉/交互打磨）
+- [ ] partial ZCode/Apps SDK 风格 Blood 原生桌面 UI（原生窗口、264px 项目/会话侧栏、顶部工作区栏、结构化 composer、密集 Markdown 会话、右侧 Review 面板、真实图标、模型选择、主题切换、异步流式、权限审批卡、动画 diff/permission/settings 面板、浮动菜单、实时 provider/model 设置、多项目切换/添加；仍需多轮视觉/交互打磨）
 - [ ] partial 深色/浅色主题、动画、设置页、Diff 面板、终端面板（主题切换、Diff 面板、shell 终端面板已有；动画/完整设置/完整 PTY 待实现）
 
 ## 原版命令迁移（首批清单）
