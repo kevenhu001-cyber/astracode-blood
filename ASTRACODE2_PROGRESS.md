@@ -568,3 +568,9 @@
 - Added desktop `/theme [dark|light]`; bare `/theme` cycles the two implemented design-token themes. Theme changes update terminal panes immediately and persist through `config.json`. The settings toggle now uses the same implementation.
 - Linux GUI validation: `/copy` wrote `last-copy.txt` and Ctrl+V pasted exactly `hello done` into the composer; `/theme light` switched the full native UI to light tokens and persisted config; bare `/theme` cycled back to dark. Evidence: `evidence/desktop-copy-theme/`; desktop targeted tests pass 17/17.
 - Boundary: multi-theme picker, `auto` OS theme following, and the original external-editor `/edit-prompt` flow remain unimplemented.
+
+## 2026-12-27 — Automatic compaction usage accounting
+
+- Fixed core automatic compaction accounting: provider tokens consumed by threshold-triggered compaction are now included in `AgentRunResult.usage` and `UsageUpdated` events before the next model turn, with cost calculated through the same per-model rates as normal turns. Previously automatic compaction silently made the conversation cheaper-looking while still consuming provider tokens.
+- Regression coverage compacts an oversized conversation and now asserts combined automatic-compaction + final-turn usage (`103` input / `11` output) and exact cost accounting under test rates. Core/workspace tests remain green.
+- Boundary: compaction cost uses the current model's configured rates; provider-specific separate compaction models or rate overrides are not yet configurable.

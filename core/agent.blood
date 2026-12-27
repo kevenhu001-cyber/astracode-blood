@@ -166,20 +166,25 @@ pub fn compact_conversation(messages: Vec<ChatMessage>, model: str, target_token
 /// Compacts the conversation when the approximate context crosses the
 /// configured threshold. Compaction failure is deliberately non-fatal: the
 /// agent continues with the uncompacted history rather than losing user work.
-fn compact_if_needed(mut messages: Vec<ChatMessage>, model: str, options: AgentRunOptions, sink: std.sync.Sink<AgentEvent>) needs { ModelProvider } {
-    if options.context_token_limit == 0u64 { return }
+fn compact_if_needed(mut messages: Vec<ChatMessage>, model: str, options: AgentRunOptions, sink: std.sync.Sink<AgentEvent>) -> Usage needs { ModelProvider } {
+    if options.context_token_limit == 0u64 { return Usage {} }
     let before = approximate_tokens(messages)
-    if before <= options.context_token_limit { return }
+    if before <= options.context_token_limit { return Usage {} }
     let outcome: std.Result<ConversationCompaction, ProviderError> = try {
         .Ok(compact_conversation(messages, model, options.compaction_target_tokens)?)
     } catch {
         err => .Err(err),
     }
-    if outcome is .Err(_) { return }
-    let .Ok(compaction) = outcome else { return }
-    if !compaction.compacted { return }
+    if outcome is .Err(_) { return Usage {} }
+    let .Ok(compaction) = outcome else { return Usage {} }
+    if !compaction.compacted { return Usage {} }
     messages = compaction.messages.clone()
     emit_agent_event(sink, AgentEvent.ContextCompacted { before_tokens: before, after_tokens: compaction.after_tokens })
+    let usage = compaction.usage.clone()
+    usage.cost_usd =
+        (usage.input_tokens.to_f64() * options.input_cost_per_million +
+         usage.output_tokens.to_f64() * options.output_cost_per_million) / 1000000.0
+    usage
 }
 
 /// Runs the shared autonomous agent loop. The concrete model, host tools and
@@ -200,7 +205,11 @@ pub fn run_agent_with_control(
     loop {
         fail_if_cancelled(cancel_ch, cancel_key, sink)?
         drain_steered_messages(steer_ch, mut messages, sink)
-        compact_if_needed(mut messages, model, options, sink)
+        let compaction_usage = compact_if_needed(mut messages, model, options, sink)
+        if compaction_usage.input_tokens > 0u64 || compaction_usage.output_tokens > 0u64 {
+            total_usage = Usage.add(total_usage, compaction_usage)
+            emit_agent_event(sink, AgentEvent.UsageUpdated { usage: total_usage.clone() })
+        }
         if turn >= options.max_turns.to_u64() {
             emit_agent_event(sink, AgentEvent.Error { message: "maximum agent turns reached".clone() })
             fail AgentError.Invalid { message: "maximum agent turns reached".clone() }
@@ -558,7 +567,7 @@ test "agent compacts oversized context before completion" {
         for _i in 0..400u64 { filler.push("xxxxxxxxxx") }
         let messages: Vec<ChatMessage> = [ChatMessage.user("do task"), ChatMessage.assistant(filler, [])]
         let outcome: std.Result<AgentRunResult, AgentError> = try {
-            .Ok(run_agent("/repo", "test-model", move messages, AgentRunOptions { context_token_limit: 80u64, compaction_target_tokens: 256u64 }, sink)?)
+            .Ok(run_agent("/repo", "test-model", move messages, AgentRunOptions { context_token_limit: 80u64, compaction_target_tokens: 256u64, input_cost_per_million: 1000000.0, output_cost_per_million: 1000000.0 }, sink)?)
         } catch {
             err => .Err(err),
         }
@@ -572,6 +581,9 @@ test "agent compacts oversized context before completion" {
         assert result.messages.len() == 3u64
         assert result.messages[0].content == "do task"
         assert result.messages[1].content.contains("Compacted conversation state")
+        assert result.usage.input_tokens == 103u64
+        assert result.usage.output_tokens == 11u64
+        assert result.usage.cost_usd == 114.0
         let saw_compact = false
         for event in events {
             if event is AgentEvent.ContextCompacted { .. } { saw_compact = true }
