@@ -40,7 +40,7 @@ exec "$HERE/usr/bin/astracode-desktop-bin" "$@"
 LAUNCHER
 chmod 755 "$APPDIR/AppRun" "$APPDIR/usr/bin/astracode" "$APPDIR/usr/bin/astracode-tui" "$APPDIR/usr/bin/astracode-desktop-bin"
 
-cat > "$APPDIR/com.github.kevenhu001-cyber.astracode.desktop" <<'DESKTOP'
+cat > "$APPDIR/com.github.kevenhu001_cyber.astracode.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Astracode
@@ -52,9 +52,9 @@ Categories=Development;IDE;
 DESKTOP
 cp packaging/linux/astracode.png "$APPDIR/astracode.png"
 cp packaging/linux/astracode.png "$APPDIR/usr/share/applications/astracode.png"
-cp "$APPDIR/com.github.kevenhu001-cyber.astracode.desktop" "$APPDIR/usr/share/applications/com.github.kevenhu001-cyber.astracode.desktop"
+cp "$APPDIR/com.github.kevenhu001_cyber.astracode.desktop" "$APPDIR/usr/share/applications/com.github.kevenhu001_cyber.astracode.desktop"
 mkdir -p "$APPDIR/usr/share/metainfo"
-cp packaging/linux/astracode.appdata.xml "$APPDIR/usr/share/metainfo/com.github.kevenhu001-cyber.astracode.appdata.xml"
+cp packaging/linux/astracode.appdata.xml "$APPDIR/usr/share/metainfo/com.github.kevenhu001_cyber.astracode.appdata.xml"
 
 APPIMAGETOOL_SHA256=${APPIMAGETOOL_SHA256:-e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03}
 RUNTIME_SHA256=${APPIMAGE_RUNTIME_SHA256:-617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46}
