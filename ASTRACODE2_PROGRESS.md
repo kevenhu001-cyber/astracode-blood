@@ -505,3 +505,10 @@
 - The controlled Linux bash terminal now exports a minimal `PROMPT_COMMAND` that emits OSC 7 (`file://$PWD`) before each prompt. This is safe because Astracode already starts bash with `--noprofile --norc` and a controlled prompt rather than replacing the user's shell.
 - Linux GUI validation confirmed the terminal header shows the workspace path immediately on startup and updates to `/tmp/astra-visual-test2/subdir` after `cd subdir` (`evidence/ui/terminal-state/automatic-cwd-*.png`).
 - Windows PowerShell automatic cwd integration is not yet implemented; external programs/shell configurations that emit OSC sequences are still surfaced cross-platform when present.
+
+## 2026-12-27 — ZCode-style bottom terminal frame
+
+- Reworked terminal layout into an independent bottom workspace frame: it now spans the center workspace width in active sessions and spans the main frame below the centered content in empty draft sessions, instead of being trapped inside the transcript/centered composer column.
+- Changed the terminal surface to top-only workspace rounding, closer to ZCode's bottom-dock frame language.
+- Fixed a real workspace-switch rendering bug: because Astracode does not yet retain hidden per-workspace shells, switching projects now resets the terminal pane/title/cwd along with the restarted shell. This prevents stale scrollback and concatenated prompts; it also makes the current limitation visually honest rather than implying retention.
+- Linux GUI evidence: `evidence/ui/terminal-layout/`.
