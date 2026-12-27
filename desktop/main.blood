@@ -109,6 +109,7 @@ struct DesktopState {
     slash_menu_dismissed: bool = false
     clipboard_write_request: str = ""
     clipboard_paste_requested: bool = false
+    terminal_link_request: str = ""
 }
 
 enum Msg {
@@ -3020,6 +3021,60 @@ fn handle_terminal_ui_event(mut s: DesktopState, move ev: ui.InputEvent, termina
     drain_terminal_pane_actions(mut s, mut actions, terminal_req_sink)
 }
 
+fn ascii_scheme_byte(byte: u8) -> u8 {
+    if byte >= 65u8 && byte <= 90u8 { byte + 32u8 } else { byte }
+}
+
+fn has_url_scheme(url: str, scheme: str) -> bool {
+    if url.len() < scheme.len() { return false }
+    for i in 0..scheme.len() {
+        if ascii_scheme_byte(url.byte(i)) != scheme.byte(i) { return false }
+    }
+    true
+}
+
+fn is_safe_terminal_url(url: str) -> bool {
+    if !(has_url_scheme(url, "https://") || has_url_scheme(url, "http://")) { return false }
+    for i in 0..url.len() {
+        let byte = url.byte(i)
+        if byte <= 32u8 || byte == 127u8 { return false }
+    }
+    true
+}
+
+fn spawn_system_opener(target: str) -> bool needs { std.sys.Process } {
+    let cmd = if std.os.target() is .Windows {
+        let c = std.sys.command("rundll32.exe")
+        std.sys.arg(mut c, "url.dll,FileProtocolHandler")
+        std.sys.arg(mut c, target)
+        c
+    } else if std.os.target() is .MacOs {
+        let c = std.sys.command("open")
+        std.sys.arg(mut c, target)
+        c
+    } else {
+        let c = std.sys.command("xdg-open")
+        std.sys.arg(mut c, target)
+        c
+    }
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions.piped()
+    options.stdin = std.sys.StdinMode.Null
+    options.stdout = std.sys.Stream.Null
+    options.stderr = std.sys.Stream.Null
+    options.own_group = true
+    options.detached = true
+    let child = std.sys.spawn_io(cmd, options) catch { _ => return false }
+    let detached = std.sys.IoChild.detach(move child)
+    match move detached {
+        .Ok(_) => true,
+        .Err(detach_error) => {
+            let std.sys.IoDetachError { child: failed_child, .. } = move detach_error
+            std.sys.IoChild.abort(move failed_child)
+            false
+        },
+    }
+}
+
 fn drain_terminal_pane_actions(mut s: DesktopState, mut actions: Vec<ui.terminal.PaneAction>, terminal_req_sink: std.sync.Sink<TerminalRequest>) {
     if actions.len() == 0u64 { return }
     let drained: Vec<ui.terminal.PaneAction> = std.mem.replace(mut actions, Vec.new<ui.terminal.PaneAction>())
@@ -3034,6 +3089,14 @@ fn drain_terminal_pane_actions(mut s: DesktopState, mut actions: Vec<ui.terminal
                 let req = TerminalRequest { operation: "resize".clone(), rows: size.rows, cols: size.cols }
                 let _ = terminal_req_sink.try_send(move req)
             },
+            .OpenLink(target) => {
+                match move target {
+                    .Url(url) => {
+                        if is_safe_terminal_url(url) { s.terminal_link_request = move url }
+                    },
+                    .File { .. } => (),
+                }
+            },
             .CopyText(text) => {
                 s.clipboard_write_request = move text
             },
@@ -3045,7 +3108,7 @@ fn drain_terminal_pane_actions(mut s: DesktopState, mut actions: Vec<ui.terminal
     }
 }
 
-fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { ui.WindowHost, std.sys.Clock } {
+fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { ui.WindowHost, std.sys.Clock, std.sys.Process } {
     if !s.clipboard_write_request.is_empty() {
         let text = s.clipboard_write_request.clone()
         s.clipboard_write_request = ""
@@ -3061,6 +3124,11 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
             },
             .None => (),
         }
+    }
+    if !s.terminal_link_request.is_empty() {
+        let target = s.terminal_link_request.clone()
+        s.terminal_link_request = ""
+        let _ = spawn_system_opener(target)
     }
 }
 
@@ -4721,7 +4789,7 @@ fn run_window(
     terminal_req_sink: std.sync.Sink<TerminalRequest>,
     draw: |DesktopState, mut ui.View<Msg>| -> () from { draw },
     on: |mut DesktopState, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
-) -> u8 needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+) -> u8 needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let sh = ui.Window.open(w, h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 980.0, min_h_pt: 640.0 })
     if !sh.is_open() { return 2u8 }
     defer sh.close()
@@ -4985,4 +5053,11 @@ test "terminal shortcuts map linux control shift paste and copy" {
     assert terminal_shortcut(.Char { ch: 'v' }, mods) is .Some(ui.terminal.PaneInput.Paste(""))
     assert terminal_shortcut(.Char { ch: 'c' }, mods) is .Some(ui.terminal.PaneInput.Copy)
     assert terminal_shortcut(.Char { ch: 'v' }, vt.KeyMods { ctrl: true }) is .None
+}
+
+test "terminal url opener accepts only clean http urls" {
+    assert is_safe_terminal_url("https://example.com/docs")
+    assert is_safe_terminal_url("HTTP://example.com")
+    assert !is_safe_terminal_url("file:///etc/passwd")
+    assert !is_safe_terminal_url("https://example.com/a b")
 }

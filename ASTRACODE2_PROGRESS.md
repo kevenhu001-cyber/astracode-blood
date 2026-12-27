@@ -486,3 +486,10 @@
 - Reworked the empty draft composition area closer to ZCode's measured structure: the greeting is now a compact 30px role instead of a large fixed brand block, and the composer group sits in a tighter operational arrangement.
 - Added real suggested-prompt chips below the empty composer using ZCode's h-32 / rounded-lg / 16px-gap visual contract. They are functional rather than decorative: clicking one inserts the corresponding repository prompt and restores composer focus/caret.
 - Linux GUI validation covered the empty state and real prompt insertion (`evidence/ui/draft-suggestions/`).
+
+## 2026-12-27 — Terminal URL opening
+
+- Wired `ui.terminal.PaneAction.OpenLink` into the desktop host service. Ctrl/Cmd-clicking a detected terminal URL now opens it through the platform opener (`xdg-open`, macOS `open`, or Windows `rundll32 url.dll,FileProtocolHandler`) as a detached process without shell-string interpolation.
+- Added defense-in-depth URL validation: only clean `http://` and `https://` URLs without whitespace/control bytes are opened; terminal file links remain intentionally unhandled rather than guessing an editor or cwd.
+- Linux GUI validation used a test `xdg-open` double and recorded exactly `https://example.com/docs` after Ctrl+clicking the terminal output (`evidence/ui/terminal-links/`); desktop targeted tests pass 11/11.
+- Honest remaining terminal gaps: multiple tabs, per-workspace hidden-session retention, terminal file-link handling, bell/title/cwd side effects, and richer OSC actions are still missing.
