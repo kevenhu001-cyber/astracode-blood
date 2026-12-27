@@ -356,10 +356,11 @@ pub fn lsp_document_request(server: LspServerDefinition, workspace: str, path: s
             lsp_write_frame(mut child, jsonrpc_request(request_id, method, params), tool)?
             let response = lsp_read_response(mut child, request_id, tool)?
             result = lsp_check_response(response, tool)?
-            // Language servers index asynchronously after didOpen. A null can
-            // mean either "no symbol here" or "not indexed yet", so perform a
-            // small bounded retry sequence before accepting it.
-            if !(result is std.json.Value.Null) || attempt >= 8u64 { break }
+            // Language servers index asynchronously after didOpen. Null and an
+            // empty location list can both mean "not indexed yet", so perform a
+            // small bounded retry sequence before accepting either answer.
+            let empty_locations = result is std.json.Value.List { .. } && result.len() == 0u64 && method != "textDocument/documentSymbol"
+            if (!(result is std.json.Value.Null) && !empty_locations) || attempt >= 8u64 { break }
             attempt += 1u64
             std.sys.Clock.sleep(std.time.millis(150))
         }

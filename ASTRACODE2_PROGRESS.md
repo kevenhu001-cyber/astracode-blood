@@ -194,3 +194,8 @@
 - Added `web_search` with normalized JSON output, Tavily support (`TAVILY_API_KEY`, `TAVILY_BASE_URL`) and keyless DuckDuckGo Lite fallback.
 - Validated Tavily through a local protocol mock and DuckDuckGo through the real public Lite endpoint; real query returned blood-lang.org and repository results. Evidence: `evidence/websearch/`.
 - Regression: `blood test core` passed 39/39.
+
+## 2026-12-27 — rust-analyzer definition fix
+
+- Fixed LSP indexing race: definition/reference requests now retry both null and initially empty location arrays for a bounded period after `didOpen`.
+- Real rust-analyzer definition now returns `file:///tmp/rust-lsp-workspace/src/main.rs` range line 0 character 3-6 for the `add` call. Evidence: `evidence/lsp/rust-definition-session.json`.
