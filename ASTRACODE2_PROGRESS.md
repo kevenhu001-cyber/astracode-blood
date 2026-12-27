@@ -431,3 +431,8 @@
 - Provider settings now expose a real API-key environment-variable field. Entering an env var and leaving the direct-key field blank clears the stored plaintext key and moves that provider to env-based resolution; pasting a direct key remains an explicit alternative and clears the env reference for that save.
 - Linux GUI validation selected `anthropic-mock`, entered `ANTHROPIC_API_KEY`, saved, and confirmed the durable config changed from `api_key='mock-key', api_key_env=''` to `api_key='', api_key_env='ANTHROPIC_API_KEY'` (`evidence/security/provider-env-migration.txt`). The visual fixture was restored after validation.
 - Provider settings panel height was adjusted for the added control and re-screenshotted (`evidence/ui/zai-detail2/provider-envfield.png`).
+
+## 2026-12-27 — CLI disk usage command
+
+- Implemented the original `disk-usage`/`du` command against the real Astracode home directory: recursive file/directory counts, exact byte total, and binary human-readable size; symlink entries are not followed, avoiding cycles.
+- Built `target/bin/astracode` and validated with a fixture home containing two files: output reported `8 B`, `files: 2`, `directories: 3` (`evidence/cli/disk-usage.txt`).
