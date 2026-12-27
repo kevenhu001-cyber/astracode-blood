@@ -2365,6 +2365,7 @@ fn slash_command_specs() -> Vec<SlashCommandSpec> {
     specs.push(SlashCommandSpec { command: "/hooks", description: "List discovered hooks" })
     specs.push(SlashCommandSpec { command: "/session-info", description: "Show current session details" })
     specs.push(SlashCommandSpec { command: "/history", description: "Show recent message history" })
+    specs.push(SlashCommandSpec { command: "/rewind", description: "Rewind conversation messages", insert_argument: true })
     specs.push(SlashCommandSpec { command: "/doctor", description: "Check local configuration" })
     specs.push(SlashCommandSpec { command: "/context", description: "Show context state" })
     specs.push(SlashCommandSpec { command: "/rename", description: "Rename this session", insert_argument: true })
@@ -2463,9 +2464,9 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
     if command == "/memory" {
         let entries = core.load_memory_at(root)
         if entries.len() == 0u64 {
-            s.messages.push("memory: no entries".clone())
+            s.messages.push("memory: no entries")
         } else {
-            s.messages.push("memory:".clone())
+            s.messages.push("memory:")
             let shown = if entries.len() < 8u64 { entries.len() } else { 8u64 }
             for i in 0..shown {
                 s.messages.push("${entries[i].id}: ${entries[i].text}".clone())
@@ -2475,7 +2476,7 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
     }
     if command == "/remember" {
         if argument.is_empty() {
-            s.messages.push("Astracode error: usage: /remember <fact>".clone())
+            s.messages.push("Astracode error: usage: /remember <fact>")
             return true
         }
         let entry = core.add_memory_at(root, argument, ["desktop"]) catch {
@@ -2495,16 +2496,16 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
             },
         }
         let parsed = std.json.Value.parse(text) catch {
-            _ => {
-                s.messages.push("Astracode error: background task list was invalid".clone())
+            std.json.Bad { .. } => {
+                s.messages.push("Astracode error: background task list was invalid")
                 return true
             },
         }
         if parsed is std.json.Value.List { .. } {
             if parsed.len() == 0u64 {
-                s.messages.push("background tasks: none".clone())
+                s.messages.push("background tasks: none")
             } else {
-                s.messages.push("background tasks:".clone())
+                s.messages.push("background tasks:")
                 let shown = if parsed.len() < 8u64 { parsed.len() } else { 8u64 }
                 for i in 0..shown {
                     if parsed.at_view(i) is .Some(task) {
@@ -2521,9 +2522,9 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
     if command == "/skills" {
         let skills = core.discover_skills(s.workspace, root)
         if skills.len() == 0u64 {
-            s.messages.push("skills: none discovered".clone())
+            s.messages.push("skills: none discovered")
         } else {
-            s.messages.push("skills:".clone())
+            s.messages.push("skills:")
             let shown = if skills.len() < 10u64 { skills.len() } else { 10u64 }
             for i in 0..shown {
                 let suffix = if skills[i].user_invocable { "/${skills[i].name}" } else { "not user-invocable" }
@@ -2533,11 +2534,11 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
         return true
     }
     if command == "/mcps" {
-        let config = core.load_config_at(root) catch { _ => core.default_config() }
+        let config = core.load_config_at(root) catch { core.StoreError { .. } => core.default_config() }
         if config.mcp_servers.len() == 0u64 {
-            s.messages.push("mcp: no servers configured".clone())
+            s.messages.push("mcp: no servers configured")
         } else {
-            s.messages.push("mcp servers:".clone())
+            s.messages.push("mcp servers:")
             for server in config.mcp_servers {
                 let target = if server.kind == "stdio" { server.command.clone() } else { server.url.clone() }
                 s.messages.push("${server.id}: ${server.kind} $target enabled=${server.enabled}".clone())
@@ -2556,6 +2557,81 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
         }
         return true
     }
+    if command == "/rewind" {
+        if argument.is_empty() {
+            s.messages.push("Astracode error: usage: /rewind <message-count>")
+            return true
+        }
+        let keep = std.num.parse_u64(argument) catch {
+            std.Malformed { .. } => {
+                s.messages.push("Astracode error: rewind message count must be an integer")
+                return true
+            },
+            std.Overflow { .. } => {
+                s.messages.push("Astracode error: rewind message count must be an integer")
+                return true
+            },
+        }
+        if keep > s.history.len() {
+            s.messages.push("Astracode error: rewind count exceeds history length")
+            return true
+        }
+        let backup_id = ""
+        let loaded: std.Result<core.Session, core.StoreError> = try {
+            .Ok(core.load_session_at(root, s.workspace, s.session_id)?)
+        } catch {
+            err => .Err(err),
+        }
+        if loaded is .Ok(loaded_session) {
+            let session = loaded_session
+            backup_id = "${s.session_id}-backup-${std.sys.Clock.now()}"
+            let backup = core.Session {
+                id: backup_id.clone(), workspace: session.workspace.clone(), title: "${session.title} (backup before rewind)", model: session.model.clone(),
+                created_at: session.created_at.clone(), updated_at: session.updated_at.clone(), messages: session.messages.clone(), total_usage: session.total_usage.clone(),
+            }
+            let backup_result: std.Result<(), core.StoreError> = try {
+                .Ok(core.save_session_at(root, backup)?)
+            } catch {
+                err => .Err(err),
+            }
+            if backup_result is .Err(err) {
+                s.messages.push("Astracode error: could not save rewind backup: ${err.message}".clone())
+                return true
+            }
+            let already_listed = false
+            for existing_id in s.sessions {
+                if existing_id == backup_id { already_listed = true }
+            }
+            if !already_listed {
+                s.sessions.push(backup_id.clone())
+                s.session_cache.push(backup)
+            }
+            session.messages.truncate(keep)
+            session.updated_at = "${std.sys.Clock.now()}"
+            let save_result: std.Result<(), core.StoreError> = try {
+                .Ok(core.save_session_at(root, session)?)
+            } catch {
+                err => .Err(err),
+            }
+            if save_result is .Err(err) {
+                s.messages.push("Astracode error: could not save rewound session: ${err.message}".clone())
+                return true
+            }
+        }
+        s.history.truncate(keep)
+        append_history_view(mut s, s.history.clone())
+        for si in 0..s.session_cache.len() {
+            if s.session_cache[si].id == s.session_id {
+                s.session_cache[si].messages = s.history.clone()
+            }
+        }
+        if backup_id.is_empty() {
+            s.messages.push("rewound conversation to $keep messages")
+        } else {
+            s.messages.push("rewound conversation to $keep messages; backup: $backup_id".clone())
+        }
+        return true
+    }
     if command == "/session-info" {
         s.messages.push("session: id=${s.session_id} workspace=${s.workspace}".clone())
         s.messages.push("model=${s.model_id} messages=${s.history.len()} permission=${s.permission_mode} context_window=${s.context_window}".clone())
@@ -2563,9 +2639,9 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
     }
     if command == "/history" {
         if s.history.len() == 0u64 {
-            s.messages.push("history: empty".clone())
+            s.messages.push("history: empty")
         } else {
-            s.messages.push("history:".clone())
+            s.messages.push("history:")
             let start = if s.history.len() > 8u64 { s.history.len() - 8u64 } else { 0u64 }
             for i in start..s.history.len() {
                 let content = s.history[i].content.trim()
@@ -2577,7 +2653,7 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
     }
     if command == "/doctor" {
         let config_path = core.config_path_at(root)
-        let exists = std.sys.Fs.exists(config_path) catch { _ => false }
+        let exists = std.sys.Fs.exists(config_path) catch { std.sys.IoError { .. } => false }
         s.messages.push("doctor: version 0.1.0; config $config_path exists=$exists; workspace ${s.workspace}".clone())
         return true
     }
@@ -2596,7 +2672,7 @@ fn desktop_command_parts(text: str) -> (str, str) {
 }
 
 fn is_desktop_command(command: str) -> bool {
-    command == "/help" || command == "/new" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
+    command == "/help" || command == "/new" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
 }
 
 fn desktop_help_text() -> str {
@@ -2609,6 +2685,7 @@ fn desktop_help_text() -> str {
 - `/memory`, `/remember <fact>` inspect or save persistent memory
 - `/tasks`, `/skills`, `/mcps`, `/hooks` inspect background tasks and extensions
 - `/session-info`, `/history`, `/doctor`, `/context` inspect state
+- `/rewind <count>` rewind conversation history after saving a backup
 - `/rename <title>` rename this session
 - `/export` export a Markdown transcript
 - `/fork` fork this session
@@ -5825,6 +5902,7 @@ test "desktop slash command parsing recognizes commands without swallowing paths
     assert is_desktop_command("/compact")
     assert is_desktop_command("/remember")
     assert is_desktop_command("/doctor")
+    assert is_desktop_command("/rewind")
     assert desktop_help_text().contains("/always-approve")
     assert desktop_help_text().contains("/compact")
     assert desktop_help_text().contains("/remember")
@@ -5832,7 +5910,7 @@ test "desktop slash command parsing recognizes commands without swallowing paths
 
 test "desktop memory slash commands use persistent memory" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
-        let state = DesktopState { config_root: "/homeastra".clone() }
+        let state = DesktopState { config_root: "/homeastra" }
         assert desktop_lookup_command(mut state, "/memory", "")
         assert state.messages[state.messages.len() - 1u64] == "memory: no entries"
         assert desktop_lookup_command(mut state, "/remember", "user prefers concise answers")
@@ -5845,8 +5923,38 @@ test "desktop memory slash commands use persistent memory" {
     }
 }
 
+test "desktop rewind saves backup before truncating history" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let state = DesktopState {
+            config_root: "/homeastra", workspace: "/repo", session_id: "s1",
+            history: [core.ChatMessage.user("one"), core.ChatMessage.assistant("two", []), core.ChatMessage.user("three")],
+        }
+        let original = core.Session { id: "s1", workspace: "/repo", title: "original", model: "mock", messages: state.history.clone() }
+        core.save_session_at("/homeastra", original)?
+        assert desktop_lookup_command(mut state, "/rewind", "1")
+        assert state.history.len() == 1u64
+        assert state.messages.len() == 2u64
+        assert state.messages[0u64] == "You: one"
+        assert state.messages[1u64].starts_with("rewound conversation to 1 messages")
+        let rewound = core.load_session_at("/homeastra", "/repo", "s1")?
+        assert rewound.messages.len() == 1u64
+        let ids = core.list_session_ids_at("/homeastra", "/repo")?
+        assert ids.len() == 2u64
+        let backup_found = false
+        for id in ids {
+            if id.starts_with("s1-backup-") { backup_found = true }
+        }
+        assert backup_found
+        let cached_backup = false
+        for cached in state.session_cache {
+            if cached.id.starts_with("s1-backup-") && cached.messages.len() == 3u64 { cached_backup = true }
+        }
+        assert cached_backup
+    }
+}
+
 test "desktop slash autocomplete filters command prefixes" {
-    assert slash_menu_matches("/", false).len() == 24u64
+    assert slash_menu_matches("/", false).len() == 25u64
     assert slash_menu_matches("/mod", false).len() == 1u64
     assert slash_menu_matches("/mod", false)[0u64].command == "/model"
     assert slash_menu_matches("/rename title", false).len() == 0u64

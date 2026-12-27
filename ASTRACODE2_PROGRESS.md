@@ -554,3 +554,10 @@
 - Added real desktop handlers and slash-palette entries for `/memory`, `/remember`, `/tasks`, `/skills`, `/mcps`, `/hooks`, `/session-info`, `/history`, `/doctor`, and `/context`; these read/write the same persistent memory, background-task registry, config, discovered skills/hooks, and session state as the core/TUI rather than displaying static text.
 - Linux GUI validation typed `/remember UI detail quality matters` and `/memory` through the native composer: `memory.jsonl` gained a real `desktop`-tagged entry and the transcript displayed it after rereading disk. Evidence: `evidence/desktop-commands/`; desktop targeted tests pass 14/14.
 - Boundary: these remain concise transcript inspection commands, not full graphical memory/task/MCP management panels; `/hooks` is read-only and does not implicitly trust a workspace.
+
+## 2026-12-27 — Desktop rewind with recovery backup
+
+- Added desktop `/rewind <count>` using the CLI's safety semantics but stricter failure handling: a complete backup session must be saved before the active session is truncated. The backup is immediately inserted into the sidebar session cache, so it can be opened without restarting.
+- The visible transcript is rebuilt from the rewound model history rather than retaining removed assistant/tool messages. Workspace diffs intentionally remain visible because rewind does not revert file changes.
+- Linux GUI validation ran `say hi` (real `hello.txt` write), executed `/rewind 1`, verified persisted active/backup sessions (`1` vs `4` messages), and clicked the new backup row to reopen the original conversation. Evidence: `evidence/desktop-rewind/`; desktop targeted tests pass 15/15.
+- Boundary: rewind is conversation-history rewind only; it does not revert file edits or recalculate historical total token usage.

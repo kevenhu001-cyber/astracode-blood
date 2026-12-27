@@ -17,7 +17,7 @@
 - [x] partial 计划模式（CLI `--plan`、Desktop composer Plan 模式与 TUI `/plan` 已实测：强制只读权限并注入计划系统提示；完整计划审阅工作流待实现）
 - [x] partial 上下文压缩、Token 统计、费用估算（近似 token 统计、阈值压缩、压缩事件与费率成本已实现并单测；Desktop/TUI `/compact` 已通过真实 worker + mock provider 验证并持久化压缩后的 session；Desktop composer 显示跨 run 累计 input/output/cost 并持久化 session total_usage；精确 tokenizer 与模型-specific 策略待实现）
 - [x] done 会话 JSON 持久化保存/读取/列表
-- [x] partial 会话恢复（Desktop 可点击恢复、按修改时间排序、重命名、导出 Markdown、fork、删除；CLI `--resume` 可继续持久化会话；rewind/share 待实现）
+- [x] partial 会话恢复（Desktop 可点击恢复、按修改时间排序、重命名、导出 Markdown、fork、删除、带回退备份的 `/rewind`；CLI `--resume` 可继续持久化会话；share 待实现）
 
 ## 模型生态与 BYOK
 
@@ -77,11 +77,11 @@
 
 - [ ] partial `agent`, `inspect`, `doctor`, `leader`, `configure`, `mcp`, `plugin`, `memory`, `models`, `sessions`, `usage`, `setup`, `share`, `wrap`, `export`, `trace`, `update`, `version`, `completions`, `worktree`, `disk-usage`, `workspace`, `dashboard`（已迁移 inspect/doctor/configure/models/sessions/usage/export/version/disk-usage(du) 的核心形态；其余待实现；`mcp` 已有 list/add/add-stdio/remove；`memory` 已有 list/add/search/remove 与 agent 工具；`--plan` 已实现为强制只读+计划系统提示）
 - [x] partial memory 系统（持久 JSONL 用户记忆、CLI list/add/search/remove、agent memory_write/search/list/delete 已验证；向量检索、自动注入、`/remember`/`/dream`/`/flush` 与内存整理工作流待实现）
-- [ ] todo slash commands：`/new` `/resume` `/dashboard` `/compact` `/session-info` `/edit-prompt` `/copy` `/export` `/quit` `/home` `/delete` `/rename` `/effort` `/always-approve` `/auto` `/multiline` `/history` `/compact-mode` `/vim-mode` `/minimal` `/fullscreen` `/plan` `/view-plan` `/flush` `/dream` `/hooks` `/plugins` `/marketplace` `/skills` `/imagine` `/imagine-video` `/loop` `/goal` `/deep-research` `/workflow` `/workflows` `/theme` `/feedback` `/btw` `/release-notes` `/docs` `/tutorial` `/import-claude`（TUI 已实装 `/new` `/model` `/memory` `/remember` `/mcps` `/doctor` `/context` `/export` `/fork` `/rewind` `/compact` `/plan` `/auto` `/always-approve` `/ask` `/session-info` `/usage` `/history` `/rename` `/delete` `/quit`；其余待实现）
+- [ ] todo slash commands：`/new` `/resume` `/dashboard` `/compact` `/session-info` `/edit-prompt` `/copy` `/export` `/quit` `/home` `/delete` `/rename` `/effort` `/always-approve` `/auto` `/multiline` `/history` `/compact-mode` `/vim-mode` `/minimal` `/fullscreen` `/plan` `/view-plan` `/flush` `/dream` `/hooks` `/plugins` `/marketplace` `/skills` `/imagine` `/imagine-video` `/loop` `/goal` `/deep-research` `/workflow` `/workflows` `/theme` `/feedback` `/btw` `/release-notes` `/docs` `/tutorial` `/import-claude`（TUI 已实装 `/new` `/model` `/memory` `/remember` `/mcps` `/doctor` `/context` `/export` `/fork` `/rewind` `/compact` `/plan` `/auto` `/always-approve` `/ask` `/session-info` `/usage` `/history` `/rename` `/delete` `/quit`；Desktop 已实装其中 memory/tasks/skills/MCP/hooks/session/context/rewind/compact 等检查与会话命令；`/resume` `/dashboard` `/edit-prompt` `/copy` `/theme` 等其余命令待实现）
 
 ## 测试、发行与证据
 
-- [x] done Blood workspace 单元测试（67 个当前通过）
+- [x] done Blood workspace 单元测试（69 个当前通过）
 - [x] done Linux CLI 编译与 smoke test（version/doctor/configure/models/sessions）
 - [ ] partial 真实模型 API 端到端测试（三种协议本地集成与桌面端到端已通过；真实商业 API key 尚未配置/验证）
 - [ ] todo TUI/Desktop headless + GUI 测试
