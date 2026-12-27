@@ -137,7 +137,8 @@ priv const ICON_CLOSE: u64 = 10u64
 priv const ICON_TERMINAL: u64 = 11u64
 priv const ICON_CHECK: u64 = 12u64
 priv const ICON_FILE_CODE: u64 = 13u64
-priv const ICON_COUNT: u64 = 14u64
+priv const ICON_ERROR: u64 = 14u64
+priv const ICON_COUNT: u64 = 15u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -625,7 +626,7 @@ fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: u
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
 }
 
-fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme) {
+fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
     let warn = ui.Color.from_rgb(0xf59e0bu32, 1.0)
     let st = v.style(ui.Style {
@@ -646,7 +647,7 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
     v.col("permission", ui.Box { style: st, gap: 9.0 }) { mut v =>
         v.row("permission-heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             v.col("permission-icon", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(warn.with_alpha(0.14)), radius: 10.0 }) }) { mut v =>
-                v.text("permission-glyph", "!", v.style(ui.Style { color: .Some(warn), font: ui.Font.aligned(11.0, FONT_SEMIBOLD, .Center) }))
+                app_icon(mut v, "permission-glyph-icon", s, ICON_ERROR, 13.0)
             }
             v.text("permission-title", "Allow ${req.call.name}?", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
         }
@@ -655,7 +656,7 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
         let detail = if !target.is_empty() { target.clone() } else if !command.is_empty() { command.clone() } else { "" }
         if !detail.is_empty() {
             v.row("permission-target", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(t.bg.with_alpha(0.58)), radius: 12.0, squircle: true, border_w: 1.0, border: .Some(t.border.with_alpha(0.55)) }) }) { mut v =>
-                v.text("permission-target-icon", "◇", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x56b6c2u32, 1.0)), font: ui.Font.sized(11.0, FONT_SEMIBOLD) }))
+                app_icon(mut v, "permission-target-icon-image", s, ICON_FILE_CODE, 14.0)
                 v.text("permission-target-text", detail, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(11.0, ui.FACE_MONO) }))
             }
         } else {
@@ -778,15 +779,20 @@ fn top_status_chip(mut v: ui.View<Msg>, running: bool, theme: ui.tokens.Theme) {
     }))
 }
 
-fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme) {
+fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child("prompt")
     let st = v.style(ui.Style {
         pad: ui.Insets.xy(4.0, 4.0)
         bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
         color: .Some(if f.value.is_empty() { t.muted } else { t.text })
         font: ui.Font.sized(14.0, FONT_REGULAR)
-        focus_for: id
+        focus_for: focus_owner
     })
     v.text_field("prompt", "Ask Astracode", f, .{ style: st }, |move c| composer_changed(move c))
 }
@@ -1087,10 +1093,10 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         shadow_alpha: if s.theme is .Dark { 0.12 } else { 0.08 }
         animate: true
     })
+    let shell_id = v.scope_id().child("composer-shell")
     v.row("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(40.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center, gap: 4.0 }) { mut v =>
         ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
-        composer_input(mut v, s.composer, s.theme)
-        v.spacer("composer-fill", .Fill, .Fill)
+        composer_input(mut v, s.composer, s.theme, shell_id)
         if s.running {
             let frames = ["|", "/", "-", "\\"]
             let frame = frames[(s.tick / 2u64) % frames.len()]
@@ -1387,7 +1393,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     v.row("permission-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("permission-left", .Fill, .Fill)
                         v.col("permission-shell", ui.Box { w: .Fixed(content_w), h: .Fixed(perm_h), pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
-                            permission_card(mut v, s.pending_permissions[0u64], s.theme)
+                            permission_card(mut v, s.pending_permissions[0u64], s.theme, s)
                         }
                         v.spacer("permission-right", .Fill, .Fill)
                     }
@@ -2237,6 +2243,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_TERMINAL => "terminal",
         ICON_CHECK => "check",
         ICON_FILE_CODE => "file_code",
+        ICON_ERROR => "error",
         _ => "plus",
     }
 }

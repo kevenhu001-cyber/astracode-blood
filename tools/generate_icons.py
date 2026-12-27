@@ -31,6 +31,7 @@ ICONS = {
     'terminal': 'Terminal.tsx',
     'check': 'Check.tsx',
     'file_code': 'FileCode.tsx',
+    'error': 'Error.tsx',
 }
 
 VARIANTS = {

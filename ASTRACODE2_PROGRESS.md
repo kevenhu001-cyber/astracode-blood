@@ -301,3 +301,8 @@
 
 - Added real global desktop shortcuts using the platform-primary modifier (`Ctrl` on Linux/Windows, `Cmd` on macOS through Blood's modifier mapping): primary+K opens and focuses session search, primary+N starts a new chat, primary+M opens the model menu, and primary+, opens Settings. Enter sends and Escape closes overlays as before.
 - Real Linux validation: Ctrl+K focused the sidebar search field and typing `write` filtered the session list to `write hello`. Evidence: `evidence/ui/appsdk-shortcut-search.png`.
+
+## 2026-12-27 — Seamless composer focus and Apps SDK permission icons
+
+- Fixed a real composer interaction defect exposed by GUI testing: the input and a competing spacer split the free width, so clicks in the empty middle of the capsule did not reliably focus the field and keyboard focus drew a bright inner rectangle. The input now owns the free width, clicking anywhere in the empty input region works, inner pressed/focus chrome is transparent, and the focus target is the outer capsule rather than an inner box.
+- Added the Apps SDK UI `Error` SVG to the vendored MIT icon set and regenerated all raster assets. Permission cards now use real Apps SDK icons for the warning and target file instead of unicode placeholders, with a real Linux permission prompt captured as evidence: `evidence/ui/appsdk-permission-card-icons.png`. Focused composer evidence: `evidence/ui/appsdk-composer-focused.png`.
