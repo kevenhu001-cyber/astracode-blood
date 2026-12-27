@@ -802,6 +802,73 @@ fn completions_command(shell: str) -> u8 needs { std.sys.Stdio } {
     2u8
 }
 
+fn run_git_capture(workspace: str, git_args: Vec<str>) -> (i64, str, str) needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, workspace)
+    for word in git_args {
+        std.sys.arg(mut cmd, word)
+    }
+    cmd.timeout_ns = 120u64 * 1000000000u64
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return (-1i64, "", "failed to start git".clone()),
+    }
+    let code = match out.status {
+        .Code(code) => code.to_i64(),
+        .Signal { number } => -(number.to_i64()),
+        .Unknown => -1i64,
+    }
+    (code, out.stdout, out.stderr)
+}
+
+fn worktree_command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let cwd = arg_value(args, "--cwd")
+    let workspace = canonical_workspace(if cwd.is_empty() { "." } else { cwd })
+    if args.len() < 2u64 {
+        std.sys.Stdio.eprintln("astracode: usage: worktree list|add PATH [BRANCH]|remove PATH [--force]|prune [--cwd DIR]")
+        return 2u8
+    }
+    let action = args[1]
+    let git_args: Vec<str> = []
+    if action == "list" {
+        git_args.push("worktree".clone())
+        git_args.push("list".clone())
+        git_args.push("--porcelain".clone())
+    } else if action == "add" {
+        if args.len() < 3u64 {
+            std.sys.Stdio.eprintln("astracode: usage: worktree add PATH [BRANCH] [--cwd DIR]")
+            return 2u8
+        }
+        git_args.push("worktree".clone())
+        git_args.push("add".clone())
+        if args.len() > 3u64 && !args[3].starts_with("--") {
+            git_args.push("-b".clone())
+            git_args.push(args[3].clone())
+        }
+        git_args.push(args[2].clone())
+    } else if action == "remove" {
+        if args.len() < 3u64 {
+            std.sys.Stdio.eprintln("astracode: usage: worktree remove PATH [--force] [--cwd DIR]")
+            return 2u8
+        }
+        git_args.push("worktree".clone())
+        git_args.push("remove".clone())
+        if has_flag(args, "--force") { git_args.push("--force".clone()) }
+        git_args.push(args[2].clone())
+    } else if action == "prune" {
+        git_args.push("worktree".clone())
+        git_args.push("prune".clone())
+        git_args.push("--verbose".clone())
+    } else {
+        std.sys.Stdio.eprintln("astracode: unknown worktree action: $action")
+        return 2u8
+    }
+    let result = run_git_capture(workspace, git_args)
+    if !result.1.is_empty() { out_ignore(result.1) }
+    if !result.2.is_empty() { std.sys.Stdio.eprintln(result.2) }
+    if result.0 == 0i64 { 0u8 } else { 1u8 }
+}
+
 fn doctor_command() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let root = core.config_home()
     let config_path = core.config_path_at(root)
@@ -857,6 +924,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     if command == "trust" { return trust_command(args, false) }
     if command == "untrust" { return trust_command(args, true) }
     if command == "tasks" { return tasks_command(args) }
+    if command == "worktree" { return worktree_command(args) }
     if command == "sync-models" {
         let provider = if args.len() > 1u64 && !args[1].starts_with("--") { args[1] } else { "" }
         return sync_models_command(provider)
