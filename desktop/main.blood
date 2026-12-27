@@ -63,6 +63,8 @@ struct DesktopState {
     terminal_lines: Vec<str> = []
     terminal_running: bool = false
     next_terminal_id: u64 = 1
+    catalog_running: bool = false
+    catalog_status: str = ""
     review_collapsed: bool = false
     review_visible: bool = true
 }
@@ -104,6 +106,8 @@ enum Msg {
     RunTerminalCommand
     TerminalLine { text: str }
     TerminalDone { id: u64, text: str }
+    SyncModelsDev { provider_key: str }
+    CatalogDone { provider_key: str, text: str, is_error: bool }
     CloseOverlays
     NewSession
     Quit
@@ -136,6 +140,11 @@ struct TerminalRequest {
     workspace: str = "."
     config_root: str = ""
     command: str = ""
+}
+
+struct CatalogRequest {
+    provider_key: str = ""
+    config_root: str = ""
 }
 
 priv extern service ExePathSys {
@@ -1052,7 +1061,9 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 enter_dy: 6.0
                 fade_exit: true
             })
-            v.col("model-menu", ui.Box { style: menu_st, w: .Fixed(300.0), h: .Hug, gap: 2.0 }) { mut v =>
+            let model_menu_h = 49.0 + (32.0 * s.models.len().to_f32())
+            let capped_model_menu_h = if model_menu_h > 330.0 { 330.0 } else { model_menu_h }
+            v.scroll("model-menu", ui.Box { style: menu_st, w: .Fixed(300.0), h: .Fixed(capped_model_menu_h), gap: 2.0 }) { mut v =>
                 v.text("model-menu-label", "MODEL", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_SEMIBOLD), pad: ui.Insets.xy(9.0, 5.0) }))
                 for i in 0..s.models.len() {
                     let active = i == s.selected_model
@@ -1274,7 +1285,9 @@ fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
 
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, empty_composer_w: f32, active_composer_w: f32) {
     if !s.prompt_open && !s.model_open { return }
-    let menu_extent = if s.prompt_open { 113.0 } else { 49.0 + (32.0 * s.models.len().to_f32()) }
+    let model_menu_extent = 49.0 + (32.0 * s.models.len().to_f32())
+    let capped_model_extent = if model_menu_extent > 330.0 { 330.0 } else { model_menu_extent }
+    let menu_extent = if s.prompt_open { 113.0 } else { capped_model_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
     let composer_top = if s.messages.len() == 0u64 { viewport_h * 0.373 + 51.0 } else { viewport_h - 52.0 }
     let raw_menu_top = if s.messages.len() == 0u64 { composer_top + 48.0 } else { composer_top - menu_extent - 8.0 }
@@ -1439,6 +1452,19 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                         }
                         if !s.settings_status.is_empty() {
                             v.text("settings-save-status", s.settings_status, small_st)
+                        }
+                        v.rect("settings-model-divider", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                        v.col("settings-catalog", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            v.text("settings-catalog-title", "models.dev catalog", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
+                            v.text("settings-catalog-note", "Import tool-capable models without replacing existing routes", small_st)
+                            v.row("settings-catalog-actions", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                                toolbar_button(mut v, "sync-openai-catalog", if s.catalog_running { "Syncing…" } else { "OpenAI" }, false, s.theme, .SyncModelsDev { provider_key: "openai" })
+                                toolbar_button(mut v, "sync-anthropic-catalog", "Anthropic", false, s.theme, .SyncModelsDev { provider_key: "anthropic" })
+                                toolbar_button(mut v, "sync-google-catalog", "Gemini", false, s.theme, .SyncModelsDev { provider_key: "google" })
+                            }
+                            if !s.catalog_status.is_empty() {
+                                v.text("settings-catalog-status", s.catalog_status, small_st)
+                            }
                         }
                     }
                     section_label(mut v, "settings-permission-label", "PERMISSIONS", s.theme)
@@ -1741,6 +1767,32 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 }
 
 
+
+fn desktop_catalog_worker(
+    req_ch: std.sync.Channel<CatalogRequest>,
+    ui_sink: std.sync.Sink<Msg>,
+) needs { core.CatalogSyncer } {
+    loop {
+        let req = req_ch.recv() catch {
+            std.sync.ChannelClosed { .. } => break,
+        }
+        let result: std.Result<core.CatalogImportResult, core.StoreError> = try {
+            .Ok(core.CatalogSyncer.sync(req.config_root, req.provider_key)?)
+        } catch {
+            err => .Err(err),
+        }
+        match result {
+            .Ok(imported) => {
+                let text = "models.dev ${req.provider_key}: imported ${imported.imported}, existing ${imported.skipped_existing}, unsupported ${imported.skipped_unsupported}".clone()
+                let _ = ui_sink.send(Msg.CatalogDone { provider_key: req.provider_key.clone(), text, is_error: false })
+            },
+            .Err(err) => {
+                let _ = ui_sink.send(Msg.CatalogDone { provider_key: req.provider_key.clone(), text: err.message.clone(), is_error: true })
+            },
+        }
+    }
+}
+
 fn terminal_output_text(output: str) -> str {
     let stdout = core.json_field_or_empty(output, "stdout")
     let stderr = core.json_field_or_empty(output, "stderr")
@@ -2029,6 +2081,28 @@ fn drain_permission_requests(mut s: DesktopState, perm: PermissionUi) {
     }
 }
 
+fn apply_catalog_done(mut s: DesktopState, perm: PermissionUi, text: str, is_error: bool) needs { std.sys.Fs, std.sys.Env } {
+    s.catalog_running = false
+    s.catalog_status = text.clone()
+    if !is_error {
+        let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+        let resolved = core.resolve_config_api_keys(updated.clone())
+        core.router_config_replace(perm.router_config, move resolved)
+        sync_model_choices(mut s, updated)
+    }
+}
+
+fn drain_catalog_updates(mut s: DesktopState, catalog_ch: std.sync.Channel<Msg>, perm: PermissionUi) needs { std.sys.Fs, std.sys.Env } {
+    loop {
+        let next = catalog_ch.try_recv()
+        if next is .Err(_) { break }
+        let .Ok(update) = next else { break }
+        if update is Msg.CatalogDone { text, is_error, .. } {
+            apply_catalog_done(mut s, perm, text, is_error)
+        }
+    }
+}
+
 fn answer_permission(mut s: DesktopState, perm: PermissionUi, move decision: core.PermissionDecision) {
     if s.pending_permissions.len() == 0u64 { return }
     let _req = s.pending_permissions.remove(0u64) catch { std.NotFound {} => return }
@@ -2170,7 +2244,9 @@ fn on(
     move cmds: ui.Cmds<Msg>,
     req_sink: std.sync.Sink<AgentRequest>,
     terminal_req_sink: std.sync.Sink<TerminalRequest>,
+    catalog_req_sink: std.sync.Sink<CatalogRequest>,
     ui_ch: std.sync.Channel<Msg>,
+    catalog_ch: std.sync.Channel<Msg>,
     perm: PermissionUi,
     cancel_sink: std.sync.Sink<u64>,
     steer_sink: std.sync.Sink<str>,
@@ -2208,6 +2284,24 @@ fn on(
         .TerminalDone { id, text } => {
             s.terminal_lines.push(text.clone())
             s.terminal_running = false
+        }
+        .SyncModelsDev { provider_key } => {
+            if s.catalog_running { return cmds }
+            if !(provider_key == "openai" || provider_key == "anthropic" || provider_key == "google") {
+                s.catalog_status = "Unsupported models.dev provider".clone()
+                return cmds
+            }
+            let req = CatalogRequest { provider_key: provider_key.clone(), config_root: s.config_root.clone() }
+            if catalog_req_sink.try_send(move req) is .Ok(_) {
+                s.catalog_running = true
+                s.catalog_status = "Syncing models.dev $provider_key…".clone()
+                cmds.after(std.time.millis(120i64), .Tick)
+            } else {
+                s.catalog_status = "Catalog queue is unavailable".clone()
+            }
+        }
+        .CatalogDone { provider_key, text, is_error } => {
+            apply_catalog_done(mut s, perm, text, is_error)
         }
         .PickSettingsProvider { index } => {
             if index < s.provider_choice_ids.len() {
@@ -2271,8 +2365,9 @@ fn on(
         .Tick => {
             s.tick += 1u64
             drain_agent_updates(mut s, ui_ch)
+            drain_catalog_updates(mut s, catalog_ch, perm)
             drain_permission_requests(mut s, perm)
-            if s.running { cmds.after(std.time.millis(80i64), .Tick) }
+            if s.running || s.terminal_running || s.catalog_running || s.pending_permissions.len() > 0u64 { cmds.after(std.time.millis(80i64), .Tick) }
         }
         .Stream { .. } | .Line { .. } | .Done { .. } | .Failed { .. } | .Diff { .. } => apply_agent_update(mut s, move msg),
         .PermissionAllowOnce => {
@@ -2848,15 +2943,19 @@ fn run_window(
 }
 
 fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
-    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
+    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
 {
     let req_ch = std.sync.Channel.new<AgentRequest>(8u64)
     let req_sink = req_ch.sink()
     let terminal_req_ch = std.sync.Channel.new<TerminalRequest>(8u64)
     let terminal_req_sink = terminal_req_ch.sink()
+    let catalog_req_ch = std.sync.Channel.new<CatalogRequest>(2u64)
+    let catalog_req_sink = catalog_req_ch.sink()
+    let catalog_ch = std.sync.Channel.new<Msg>(8u64)
     let ui_ch = std.sync.Channel.new<Msg>(64u64)
     let ui_sink = ui_ch.sink()
     let terminal_ui_sink = ui_ch.sink()
+    let catalog_ui_sink = catalog_ch.sink()
     let cancel_ch = std.sync.Channel.unbounded<u64>()
     let cancel_sink = cancel_ch.sink()
     let steer_ch = std.sync.Channel.unbounded<str>()
@@ -2868,20 +2967,28 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
         let terminal_worker = fork {
             desktop_terminal_worker(terminal_req_ch, terminal_ui_sink)
         }
+        let catalog_worker = fork {
+            desktop_catalog_worker(catalog_req_ch, catalog_ui_sink)
+        }
         let rc = run_window("Astracode", 1280.0, 800.0, move state, draw, { mut s, move msg, move cmds =>
-            on(mut s, move msg, move cmds, req_sink, terminal_req_sink, ui_ch, perm, cancel_sink, steer_sink)
+            on(mut s, move msg, move cmds, req_sink, terminal_req_sink, catalog_req_sink, ui_ch, catalog_ch, perm, cancel_sink, steer_sink)
         })
         std.sync.Sink.release(move req_sink)
         std.sync.Sink.release(move terminal_req_sink)
+        std.sync.Sink.release(move catalog_req_sink)
         let _ = std.tasks.Task.join(move worker)
         let _ = std.tasks.Task.join(move terminal_worker)
+        let _ = std.tasks.Task.join(move catalog_worker)
         std.sync.Sink.release(move ui_sink)
         std.sync.Sink.release(move terminal_ui_sink)
+        std.sync.Sink.release(move catalog_ui_sink)
         std.sync.Sink.release(move cancel_sink)
         std.sync.Sink.release(move steer_sink)
         let PermissionUi { requests: perm_requests, response_sink: perm_response_sink, ends: perm_ends, router_config } = move perm
         std.sync.Channel.close(req_ch)
         std.sync.Channel.close(terminal_req_ch)
+        std.sync.Channel.close(catalog_req_ch)
+        std.sync.Channel.close(catalog_ch)
         std.sync.Channel.close(ui_ch)
         std.sync.Channel.close(cancel_ch)
         std.sync.Channel.close(steer_ch)
@@ -2891,6 +2998,8 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
         std.sync.Channel.close(perm_requests)
         let _ = std.sync.Channel.into_vec(move req_ch)
         let _ = std.sync.Channel.into_vec(move terminal_req_ch)
+        let _ = std.sync.Channel.into_vec(move catalog_req_ch)
+        let _ = std.sync.Channel.into_vec(move catalog_ch)
         let _ = std.sync.Channel.into_vec(move ui_ch)
         let _ = std.sync.Channel.into_vec(move cancel_ch)
         let _ = std.sync.Channel.into_vec(move steer_ch)
@@ -2912,7 +3021,7 @@ fn launch_with_router(move state: DesktopState, move config: core.AstraConfig) -
     let router_config = std.sync.Shared.new_mutex<core.AstraConfig>(config)
     let ui_router_config = std.sync.Shared.share<std.sync.Mutex<core.AstraConfig>>(router_config)
     let perm = PermissionUi { requests: move permission_requests, response_sink: permission_response_sink, ends: ui_ends, router_config: ui_router_config }
-    provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move ends), core.RouterProvider(move router_config) } {
+    provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move ends), core.LiveCatalogSyncer, core.RouterProvider(move router_config) } {
         run_ui(move state, move perm)
     }
 }
@@ -2943,7 +3052,7 @@ pub fn main() -> u8 {
         if selected is .Err(err) {
             let policy = core.PermissionPolicy { mode: "readonly" }
             let parts = readonly_permission_ui()
-            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1), core.UnavailableProvider(err.message) } {
+            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
                 return run_ui(move state, move parts.0)
             }
         }
@@ -2956,7 +3065,7 @@ pub fn main() -> u8 {
         if key_result is .Err(err) {
             let policy = core.PermissionPolicy { mode: "readonly" }
             let parts = readonly_permission_ui()
-            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1), core.UnavailableProvider(err.message) } {
+            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
                 return run_ui(move state, move parts.0)
             }
         }

@@ -328,3 +328,10 @@
 - Terminal commands flow through the existing permission broker rather than bypassing it: a shell request produced the real permission card in the empty state, and after `Allow once` the command `printf 'terminal-ok\n'` executed and rendered `terminal-ok`. Permission decisions no longer inject fake transcript messages or switch an empty workspace into conversation mode.
 - Terminal executions now write privacy-preserving audit records to the configured Astracode home. This is an integrated shell-command terminal, not yet a full interactive PTY/terminal emulator; that remains honestly pending in the migration matrix.
 - Evidence: `evidence/ui/appsdk-terminal-permission.png`, `evidence/ui/appsdk-terminal-output.png`. Regression: core 49/49, TUI 3/3, CLI/TUI/Desktop checks pass.
+
+## 2026-12-27 — Desktop models.dev catalog sync
+
+- Added a background desktop catalog worker and a shareable core `CatalogSyncer` seam. Settings now syncs tool-capable OpenAI, Anthropic, or Gemini models from the live models.dev catalog without blocking the UI or overwriting existing routes; successful syncs refresh the dynamic provider router immediately.
+- Real GUI validation imported 26 OpenAI catalog routes into the visual-test config; a second sync truthfully reported `imported 0, existing 26, unsupported 15` rather than duplicating rows.
+- Large model menus are now capped and scrollable instead of growing beyond the window after catalog import. Event draining now continues while terminal/catalog/permission work is active, fixing asynchronous completion updates.
+- Evidence: `evidence/ui/appsdk-catalog-synced.png`, `evidence/ui/appsdk-catalog-model-menu.png`. Regression: core 49/49; desktop check passes.

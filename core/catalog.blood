@@ -1,5 +1,10 @@
 namespace core
 
+
+pub shareable service CatalogSyncer {
+    fn sync(root: str, catalog_key: str) -> CatalogImportResult fails { StoreError }
+}
+
 pub struct CatalogImportResult {
     pub provider_id: str = "",
     pub imported: u64 = 0,
@@ -165,6 +170,13 @@ pub fn sync_modelsdev_catalog_at(root: str, catalog_key: str) -> CatalogImportRe
     }
     save_config_at(root, config)?
     imported
+}
+
+
+pub layer LiveCatalogSyncer: CatalogSyncer needs { std.sys.Fs, http.Client } {
+    fn sync(root: str, catalog_key: str) -> CatalogImportResult fails { StoreError } {
+        sync_modelsdev_catalog_at(root, catalog_key)?
+    }
 }
 
 test "modelsdev catalog imports tool-capable models without overwriting" {

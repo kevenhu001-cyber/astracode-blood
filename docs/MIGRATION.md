@@ -29,7 +29,7 @@
 - [x] done Anthropic Messages 适配器（请求、非流式、SSE 文本/工具调用增量；本地协议集成通过）
 - [x] done Gemini generateContent/streamGenerateContent 适配器（文本与 functionCall；本地协议集成通过）
 - [x] partial models.dev 目录同步与本地缓存（CLI `sync-models` 已真实下载 api.json、缓存并导入 OpenAI 工具模型；Anthropic/Google 路径已实现但尚未逐 provider 实测）
-- [x] partial 自定义供应商/模型删除、切换 UI/命令（CLI providers/models add/remove/use 与 models.dev 元数据已实现；Desktop 选择器映射真实 model id，Settings 可新增/编辑/删除 provider+model route 并即时生效，新增模型可选择既有 provider 或新建 provider；独立 provider 管理与完整图形化 models.dev 管理页待实现）
+- [x] partial 自定义供应商/模型删除、切换 UI/命令（CLI providers/models add/remove/use 与 models.dev 元数据已实现；Desktop 选择器映射真实 model id，Settings 可新增/编辑/删除 provider+model route 并即时生效，新增模型可选择既有 provider 或新建 provider；models.dev OpenAI/Anthropic/Gemini 目录同步已在桌面端实测；独立 provider 管理与图形化目录浏览/筛选页待实现）
 - [ ] todo 安全凭据存储（OS keychain 或加密存储）
 
 ## 工具与工作区
