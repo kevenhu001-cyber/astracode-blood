@@ -921,3 +921,7 @@ Added real per-session sidebar metadata (aggregated persisted diff counts and re
 ## 2026-12-28 — Codex transcript window and composer strip
 
 Added real long-transcript collapsing (`N previous messages ›` reveals the full persisted history), corrected the composer strip to `Work locally` with the branch control grouped on the left as in the Codex reference, and separated model/send controls. Linux GUI evidence: `evidence/codex-history-composer-strip/`.
+
+## 2026-12-28 — Codex review affordances and markdown code blocks
+
+Added Apps SDK Open/Commit topbar icons, expandable per-file session diff rows with disclosure chevrons, language-labeled Markdown code blocks, and real host-clipboard copying for code blocks. Linux GUI validated the copy action by pasting the copied CSS back into the composer. Evidence: `evidence/codex-review-markdown/`. Inline rich Markdown styling remains an honest gap.

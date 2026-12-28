@@ -23,6 +23,9 @@ ICONS = {
     'compose': 'ChatCompose.tsx',
     'folder': 'Folder.tsx',
     'chevron_down': 'ChevronDown.tsx',
+    'chevron_right': 'ChevronRight.tsx',
+    'chevron_up': 'ChevronUp.tsx',
+    'copy': 'Copy.tsx',
     'settings': 'Settings.tsx',
     'send': 'ArrowUp.tsx',
     'mic': 'Mic.tsx',
@@ -47,6 +50,8 @@ ICONS = {
     'tools_skills': 'ToolsSkills.tsx',
     'pin': 'Pin.tsx',
     'clock': 'Clock.tsx',
+    'open_in_app': 'ArrowUpRight.tsx',
+    'commit': 'Commit.tsx',
 }
 
 VARIANTS = {

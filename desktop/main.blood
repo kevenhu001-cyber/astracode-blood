@@ -133,6 +133,7 @@ struct DesktopState {
     catalog_loading: bool = false
     review_collapsed: bool = false
     collapsed_review_files: Vec<str> = []
+    expanded_session_change_files: Vec<str> = []
     review_visible: bool = true
     commit_open: bool = false
     commit_message: ui.TextField = ui.TextField {}
@@ -196,6 +197,7 @@ enum Msg {
     ToggleOpenMenu
     RevealWorkspace
     CopyWorkspacePath
+    CopyCodeBlock { text: str }
     TogglePluginsPanel
     ToggleSkillsPanel
     ToggleAutomationsPanel
@@ -300,6 +302,7 @@ enum Msg {
     WorkspaceFilesChanged { paths: Vec<str>, count: u64, overflow: bool }
     WorkspaceWatchFailed { text: str }
     OpenChangedFile { path: str }
+    ToggleSessionChangeFile { path: str }
     CloseFilePreview
     CloseOverlays
     NewSession
@@ -405,7 +408,12 @@ priv const ICON_PLUGIN: u64 = 27u64
 priv const ICON_SKILL: u64 = 28u64
 priv const ICON_PIN: u64 = 29u64
 priv const ICON_CLOCK: u64 = 30u64
-priv const ICON_COUNT: u64 = 31u64
+priv const ICON_OPEN: u64 = 31u64
+priv const ICON_COMMIT: u64 = 32u64
+priv const ICON_CHEVRON_RIGHT: u64 = 33u64
+priv const ICON_CHEVRON_UP: u64 = 34u64
+priv const ICON_COPY: u64 = 35u64
+priv const ICON_COUNT: u64 = 36u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -735,8 +743,7 @@ fn split_diff_file_chunks(diff: str) -> Vec<str> {
     let chunks: Vec<str> = []
     let current = ""
     let current_has_plus = false
-    for line in std.text.split(diff, "
-") {
+    for line in std.text.split(diff, "\n") {
         if line.is_empty() { continue }
         if line.starts_with("diff --git ") && !current.is_empty() {
             chunks.push(current.clone())
@@ -749,8 +756,7 @@ fn split_diff_file_chunks(diff: str) -> Vec<str> {
             current_has_plus = false
         }
         current.push(line)
-        current.push("
-")
+        current.push("\n")
         if line.starts_with("+++ ") { current_has_plus = true }
     }
     if !current.trim().is_empty() { chunks.push(current.clone()) }
@@ -759,6 +765,37 @@ fn split_diff_file_chunks(diff: str) -> Vec<str> {
 
 fn diff_metadata_line(line: str) -> bool {
     line.starts_with("diff --git ") || line.starts_with("index ") || line.starts_with("new file mode ") || line.starts_with("deleted file mode ") || line.starts_with("old mode ") || line.starts_with("new mode ") || line.starts_with("similarity index ") || line.starts_with("rename from ") || line.starts_with("rename to ")
+}
+
+fn diff_chunk_for_path(diff: str, path: str) -> str {
+    for chunk in split_diff_file_chunks(diff) {
+        if diff_file_path(chunk) == path { return chunk.clone() }
+    }
+    ""
+}
+
+fn session_change_file_expanded(s: DesktopState, path: str) -> bool {
+    let found = false
+    for existing in s.expanded_session_change_files {
+        if existing == path { found = true }
+    }
+    found
+}
+
+fn toggle_session_change_file(mut s: DesktopState, path: str) {
+    let found = false
+    let found_ix = 0u64
+    for i in 0..s.expanded_session_change_files.len() {
+        if s.expanded_session_change_files[i] == path {
+            found = true
+            found_ix = i
+        }
+    }
+    if found {
+        let _ = s.expanded_session_change_files.remove(found_ix) catch { std.NotFound {} => "" }
+    } else {
+        s.expanded_session_change_files.push(path.clone())
+    }
 }
 
 fn collapsed_review_file(s: DesktopState, path: str) -> bool {
@@ -1429,14 +1466,30 @@ fn markdown_plain_text(line: str) -> str {
     out
 }
 
-fn markdown_code_block(mut v: ui.View<Msg>, key: str, lines: Vec<str>, theme: ui.tokens.Theme) {
+fn markdown_code_block(mut v: ui.View<Msg>, key: str, lines: Vec<str>, language: str, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
-    v.col(key, ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 8.0), gap: 2.0, style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 12.0, border_w: 0.0, border: .Some(hero_separator(theme)) }) }) { mut v =>
-        if lines.len() == 0u64 {
-            v.text("empty", "", v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO) }))
-        } else {
-            for i in 0..lines.len() {
-                v.text("line$i", lines[i], v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, ui.FACE_MONO) }))
+    let code_text = ""
+    for i in 0..lines.len() {
+        code_text.push(lines[i])
+        if i + 1u64 < lines.len() { code_text.push("\n") }
+    }
+    v.col(key, ui.Box { w: .Fill, pad: ui.Insets.xy(0.0, 0.0), gap: 3.0, style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 12.0, border_w: 0.0, border: .Some(hero_separator(theme)), clip_children: true }) }) { mut v =>
+        v.row("code-header", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.over_srgb(subtle_surface_fill(theme), t.text, 0.025)) }) }) { mut v =>
+            v.text("language", if language.is_empty() { "code" } else { language }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+            v.spacer("fill", .Fill, .Fill)
+            let copy_id = v.scope_id().child("copy")
+            v.row("copy", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(theme)), pressed_bg: .Some(hero_pressed_fill(theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: copy_id }) }) { mut v =>
+                app_icon(mut v, "copy-icon", s, ICON_COPY, 12.0)
+            }
+            v.on_click(.CopyCodeBlock { text: code_text.clone() })
+        }
+        v.col("code-lines", ui.Box { w: .Fill, pad: ui.Insets { left: 9.0, top: 0.0, right: 9.0, bottom: 8.0 }, gap: 2.0 }) { mut v =>
+            if lines.len() == 0u64 {
+                v.text("empty", "", v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+            } else {
+                for i in 0..lines.len() {
+                    v.text("line$i", lines[i], v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, ui.FACE_MONO) }))
+                }
             }
         }
     }
@@ -1476,12 +1529,12 @@ fn markdown_ordered_prefix(line: str) -> str {
     else { "" }
 }
 
-fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme) {
+fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
     let in_code = false
+    let code_language = ""
     let code_lines: Vec<str> = []
-    let lines = std.text.split(text, "
-")
+    let lines = std.text.split(text, "\n")
     let normal_st = v.style(ui.Style { color: .Some(t.text), font: markdown_font(14.0, FONT_REGULAR, 21.0) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted), font: markdown_font(13.0, FONT_REGULAR, 20.0) })
     let h1_st = v.style(ui.Style { color: .Some(t.text), font: markdown_font(18.0, FONT_SEMIBOLD, 24.0) })
@@ -1492,10 +1545,12 @@ fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme) {
         let line = raw.trim()
         if line.starts_with("```") {
             if in_code {
-                markdown_code_block(mut v, "code$bi", code_lines.clone(), theme)
+                markdown_code_block(mut v, "code$bi", code_lines.clone(), code_language.clone(), theme, s)
                 code_lines.clear()
+                code_language = ""
                 in_code = false
             } else {
+                code_language = line[3u64..line.len()].trim().clone()
                 in_code = true
             }
             continue
@@ -1532,7 +1587,7 @@ fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme) {
         }
     }
     if in_code {
-        markdown_code_block(mut v, "code-end", code_lines, theme)
+        markdown_code_block(mut v, "code-end", code_lines, code_language, theme, s)
     }
 }
 
@@ -1622,7 +1677,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
                     v.text("text", result_text, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
                 }
             } else if kind == "assistant" {
-                markdown_blocks(mut v, parts.2, theme)
+                markdown_blocks(mut v, parts.2, theme, s)
             } else if kind == "thinking" {
                 v.text("text", parts.2, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
             } else if kind != "tool" {
@@ -1947,6 +2002,11 @@ fn icon_fallback(icon: u64) -> str {
         ICON_SKILL => "✦",
         ICON_PIN => "⌖",
         ICON_CLOCK => "◷",
+        ICON_OPEN => "↗",
+        ICON_COMMIT => "⌥",
+        ICON_CHEVRON_RIGHT => "›",
+        ICON_CHEVRON_UP => "⌃",
+        ICON_COPY => "⧉",
         _ => "•",
     }
 }
@@ -2002,6 +2062,27 @@ fn toolbar_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, theme
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
+}
+
+fn toolbar_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, active: bool, s: DesktopState, move msg: Msg) {
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(7.0, 0.0)
+        radius: 6.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        color: .Some(t.text)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { h: .Fixed(28.0), align: .Center, gap: 5.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 14.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(13.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        app_icon(mut v, "${key}-chevron", s, ICON_CHEVRON_DOWN, 11.0)
+    }
+    v.on_click(move msg)
 }
 
 fn nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, active: bool, s: DesktopState, move msg: Msg) {
@@ -2781,8 +2862,33 @@ fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
                 v.spacer("session-change-fill-$i", .Fill, .Fill)
                 v.text("session-change-add-$i", "+${added[i]}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                 v.text("session-change-del-$i", "−${removed[i]}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                app_icon(mut v, "session-change-chevron-$i", s, if session_change_file_expanded(s, path) { ICON_CHEVRON_UP } else { ICON_CHEVRON_RIGHT }, 12.0)
             }
-            v.on_click(.OpenChangedFile { path: path.clone() })
+            v.on_click(.ToggleSessionChangeFile { path: path.clone() })
+            if session_change_file_expanded(s, path) {
+                let file_diff = diff_chunk_for_path(s.latest_diff, path)
+                let lines = std.text.split(file_diff, "\n")
+                let shown_lines = 0u64
+                v.col("session-change-diff-$i", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { bg: .Some(if s.theme is .Dark { ui.Color.from_rgb(0x111213u32, 1.0) } else { ui.Color.from_rgb(0xf7f7f8u32, 1.0) }), radius: 8.0 }) }) { mut v =>
+                    for line_i in 0..lines.len() {
+                        let line = lines[line_i]
+                        if line.is_empty() || diff_metadata_line(line) || line.starts_with("--- ") || line.starts_with("+++ ") { continue }
+                        if shown_lines >= 24u64 { continue }
+                        shown_lines += 1u64
+                        let add_line = line.starts_with("+")
+                        let del_line = line.starts_with("-")
+                        let hunk_line = line.starts_with("@@")
+                        let line_color = if add_line { add_color } else if del_line { del_color } else if hunk_line { t.subtle } else { t.muted }
+                        let line_bg = if add_line { ui.Color.over_srgb(if s.theme is .Dark { ui.Color.from_rgb(0x111213u32, 1.0) } else { ui.Color.from_rgb(0xf7f7f8u32, 1.0) }, add_color, 0.09) } else if del_line { ui.Color.over_srgb(if s.theme is .Dark { ui.Color.from_rgb(0x111213u32, 1.0) } else { ui.Color.from_rgb(0xf7f7f8u32, 1.0) }, del_color, 0.09) } else { ui.Color.clear() }
+                        v.row("session-diff-row-$i-$line_i", ui.Box { w: .Fill, h: .Fixed(18.0), pad: ui.Insets.xy(5.0, 0.0), style: v.style(ui.Style { bg: .Some(line_bg) }) }) { mut v =>
+                            v.text("session-diff-line-$i-$line_i", ui.tokens.fit(line, 82u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(line_color), font: ui.Font.sized(11.0, ui.FACE_MONO) }))
+                        }
+                    }
+                    if lines.len() > 24u64 {
+                        v.text("session-change-diff-more-$i", "diff truncated for display", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 3.0) }))
+                    }
+                }
+            }
         }
         if count > shown {
             v.text("session-changes-more", "+${count - shown} more", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(6.0, 2.0) }))
@@ -5112,9 +5218,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.text("top-session-project", ui.tokens.fit(project_label, 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
                     }
                     v.spacer("top-fill", .Fill, .Fill)
-                    toolbar_button(mut v, "open-menu-trigger", "Open", s.open_menu_open, s.theme, .ToggleOpenMenu)
+                    toolbar_icon_button(mut v, "open-menu-trigger", ICON_OPEN, "Open", s.open_menu_open, s, .ToggleOpenMenu)
                     if any_review_diff(s) {
-                        toolbar_button(mut v, "open-commit-dialog", "Commit", false, s.theme, .ToggleCommitDialog)
+                        toolbar_icon_button(mut v, "open-commit-dialog", ICON_COMMIT, "Commit", false, s, .ToggleCommitDialog)
                     }
                     if any_review_diff(s) {
                         let top_stats = diff_stats(active_review_diff(s))
@@ -7352,6 +7458,7 @@ fn on(
                     refresh_workspace_review(mut s)
                     s.review_collapsed = false
                     s.show_full_history = false
+                    s.expanded_session_change_files.clear()
                     s.running = false
                 }
             }
@@ -7469,6 +7576,7 @@ fn on(
                         refresh_workspace_worktrees(mut s)
                         s.show_steps = false
                         s.show_full_history = false
+                        s.expanded_session_change_files.clear()
                         s.prompt_open = false
                         s.last_duration_ms = 0u64
                         s.session_seq += 1u64
@@ -8064,6 +8172,9 @@ fn on(
             s.clipboard_write_request = s.workspace.clone()
             s.open_menu_open = false
         }
+        .CopyCodeBlock { text } => {
+            s.clipboard_write_request = move text
+        }
         .ToggleSessionMenu => {
             s.session_menu_open = !s.session_menu_open
             s.session_menu_status = ""
@@ -8341,6 +8452,9 @@ fn on(
         .WorkspaceWatchFailed { text } => {
             s.messages.push("Astracode: $text".clone())
         }
+        .ToggleSessionChangeFile { path } => {
+            toggle_session_change_file(mut s, path)
+        }
         .OpenChangedFile { path } => {
             s.terminal_file_request = resolve_terminal_file_path(path, "", s.workspace)
             s.terminal_file_line = 0u64
@@ -8380,6 +8494,7 @@ fn on(
             s.review_collapsed = false
             s.show_steps = false
             s.show_full_history = false
+            s.expanded_session_change_files.clear()
             s.prompt_open = false
             s.last_duration_ms = 0u64
             s.session_seq += 1u64
@@ -8604,6 +8719,11 @@ fn icon_stem(icon: u64) -> str {
         ICON_SKILL => "tools_skills",
         ICON_PIN => "pin",
         ICON_CLOCK => "clock",
+        ICON_OPEN => "open_in_app",
+        ICON_COMMIT => "commit",
+        ICON_CHEVRON_RIGHT => "chevron_right",
+        ICON_CHEVRON_UP => "chevron_up",
+        ICON_COPY => "copy",
         _ => "plus",
     }
 }
@@ -9245,6 +9365,14 @@ test "diff file summaries track per-file statistics" {
     assert summaries.2[0u64] == 1u64
     assert summaries.1[1u64] == 2u64
     assert summaries.2[1u64] == 0u64
+}
+
+test "session change diff chunk lookup matches file path" {
+    let diff = "--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1 @@\n+one\n--- a/b.txt\n+++ b/b.txt\n@@ -0,0 +1 @@\n+two\n"
+    let chunk = diff_chunk_for_path(diff, "b.txt")
+    assert chunk.contains("+two")
+    assert !chunk.contains("+one")
+    assert diff_chunk_for_path(diff, "missing.txt").is_empty()
 }
 
 test "diff chunks split git and plain multi-file diffs" {
