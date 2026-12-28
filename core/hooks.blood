@@ -11,6 +11,8 @@ pub struct HookCommand {
     pub source: str = "",
     pub plugin_root: str = "",
     pub plugin_name: str = "",
+    pub env_names: Vec<str> = [],
+    pub env_values: Vec<str> = [],
 }
 
 pub struct HookDecision {
@@ -114,6 +116,40 @@ fn hook_source_label(source: str) -> str {
     }
 }
 
+fn hook_env_key_valid(key: str) -> bool {
+    if key.is_empty() { return false }
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        let alpha = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        let digit = b >= 48u8 && b <= 57u8
+        if !(alpha || digit || b == 95u8) { return false }
+        if i == 0u64 && digit { return false }
+    }
+    true
+}
+
+fn hook_env_key_reserved(key: str) -> bool {
+    key == "ASTRA_HOOK_EVENT" || key == "ASTRA_HOOK_NAME" || key == "ASTRA_SESSION_ID" || key == "ASTRA_WORKSPACE_ROOT" ||
+    key == "CLAUDE_PROJECT_DIR" || key == "ASTRA_PLUGIN_ROOT" || key == "ASTRA_PLUGIN_DATA" ||
+    key == "CLAUDE_PLUGIN_ROOT" || key == "CLAUDE_PLUGIN_DATA" ||
+    key == "GROK_HOOK_EVENT" || key == "GROK_HOOK_NAME" || key == "GROK_SESSION_ID" || key == "GROK_WORKSPACE_ROOT"
+}
+
+fn parse_hook_env(handler: view std.json.Value, mut names: Vec<str>, mut values: Vec<str>) {
+    if handler.get_view("env") is .Some(env) {
+        for i in 0..object_len(env) {
+            let key = object_key_at(env, i)
+            if !hook_env_key_valid(key) || hook_env_key_reserved(key) { continue }
+            if object_value_at(env, i) is .Some(value) {
+                if value.as_str() is .Some(text) {
+                    names.push(key.clone())
+                    values.push(text.clone())
+                }
+            }
+        }
+    }
+}
+
 fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
     let root = std.json.Value.parse(text) catch { _ => return }
     if root.get_view("hooks") is .Some(events) {
@@ -127,16 +163,19 @@ fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
                         if group.get_view("hooks") is .Some(handlers) {
                             for hi in 0..handlers.len() {
                                 if handlers.at_view(hi) is .Some(handler) {
+                                    let env_names: Vec<str> = []
+                                    let env_values: Vec<str> = []
+                                    parse_hook_env(handler, mut env_names, mut env_values)
                                     let kind = hook_str(handler, "type")
                                     if kind == "command" {
                                         let command = hook_str(handler, "command")
                                         if !command.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, command, timeout_seconds: hook_timeout_seconds(handler, event), source: source.clone() })
+                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, command, timeout_seconds: hook_timeout_seconds(handler, event), source: source.clone(), env_names: move env_names, env_values: move env_values })
                                         }
                                     } else if kind == "http" {
                                         let url = hook_str(handler, "url")
                                         if !url.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, url, timeout_seconds: hook_timeout_seconds(handler, event), source: source.clone() })
+                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, url, timeout_seconds: hook_timeout_seconds(handler, event), source: source.clone(), env_names: move env_names, env_values: move env_values })
                                         }
                                     }
                                 }
@@ -337,6 +376,31 @@ fn parse_hook_decision(stdout: str, move decision: HookDecision) -> HookDecision
     decision
 }
 
+fn hook_source_dir(hook: HookCommand) -> str {
+    if !hook.plugin_root.is_empty() { return hook.plugin_root.clone() }
+    std.path.parent_in(std.path.host_flavor(), hook.source) catch { _ => "" }
+}
+
+fn resolved_hook_command(hook: HookCommand) -> str needs { std.sys.Fs } {
+    let command = hook.command.trim()
+    if command.is_empty() || command.starts_with("/") { return command.clone() }
+    let simple_path = true
+    for i in 0..command.len() {
+        let b = command.byte(i)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 { simple_path = false }
+    }
+    if !simple_path { return command.clone() }
+    let base = hook_source_dir(hook)
+    if base.is_empty() { return command.clone() }
+    let candidate = std.path.join_in(std.path.host_flavor(), base, command)
+    let exists: std.Result<bool, std.sys.IoError> = try {
+        .Ok(std.sys.Fs.exists(candidate)?)
+    } catch {
+        err => .Err(err),
+    }
+    if exists is .Ok(true) { shell_single_quote(candidate) } else { command.clone() }
+}
+
 fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, config_root: str, tool_output: str, tool_failed: bool) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let decision = HookDecision {}
     if hook.kind == "http" {
@@ -361,13 +425,17 @@ fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, c
         std.sys.arg(mut c, "astra-hook")
         std.sys.arg(mut c, payload_path.clone())
         let hook_name = if hook.name.is_empty() { event.clone() } else { hook.name.clone() }
-        let hook_command = "export ASTRA_HOOK_EVENT=${shell_single_quote(hook_event_snake(event))} ASTRA_HOOK_NAME=${shell_single_quote(hook_name)} ASTRA_WORKSPACE_ROOT=${shell_single_quote(workspace)} CLAUDE_PROJECT_DIR=${shell_single_quote(workspace)}; "
+        let hook_command = ""
+        for i in 0..hook.env_names.len() {
+            hook_command.push("export ${hook.env_names[i]}=${shell_single_quote(hook.env_values[i])}; ")
+        }
         if !hook.plugin_root.is_empty() {
             let data_dir = plugin_hook_data_dir(config_root, hook.plugin_name)
             std.sys.Fs.make_dir_all(data_dir) catch { _ => () }
             hook_command.push("export ASTRA_PLUGIN_ROOT=${shell_single_quote(hook.plugin_root)} ASTRA_PLUGIN_DATA=${shell_single_quote(data_dir)} CLAUDE_PLUGIN_ROOT=${shell_single_quote(hook.plugin_root)} CLAUDE_PLUGIN_DATA=${shell_single_quote(data_dir)}; ")
         }
-        hook_command.push(hook.command.clone())
+        hook_command.push("export ASTRA_HOOK_EVENT=${shell_single_quote(hook_event_snake(event))} ASTRA_HOOK_NAME=${shell_single_quote(hook_name)} ASTRA_WORKSPACE_ROOT=${shell_single_quote(workspace)} CLAUDE_PROJECT_DIR=${shell_single_quote(workspace)}; ")
+        hook_command.push(resolved_hook_command(hook))
         std.sys.arg(mut c, hook_command)
         c
     }
@@ -493,6 +561,17 @@ test "hook json discovery parses http handlers" {
     assert hooks.len() == 1u64
     assert hooks[0].kind == "http"
     assert hooks[0].url == "http://127.0.0.1/hook"
+}
+
+test "hook custom env parses and reserved keys are stripped" {
+    let hooks: Vec<HookCommand> = []
+    parse_hook_file("{\"hooks\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo env\",\"env\":{\"CUSTOM\":\"visible\",\"ASTRA_HOOK_EVENT\":\"spoofed\",\"1BAD\":\"no\"}}]}]}}", "test", mut hooks)
+    assert hooks.len() == 1u64
+    assert hooks[0].env_names.len() == 1u64
+    assert hooks[0].env_names[0] == "CUSTOM"
+    assert hooks[0].env_values[0] == "visible"
+    assert hook_env_key_reserved("ASTRA_SESSION_ID")
+    assert !hook_env_key_valid("1BAD")
 }
 
 test "tool hook payload carries snake event and response details" {

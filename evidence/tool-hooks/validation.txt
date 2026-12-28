@@ -5,19 +5,19 @@ Implemented and validated:
 - Tool hook payloads include wall-clock `timestamp_ns`, `toolUseId`, `toolInputTruncated`, parsed `toolInput`, and for post-tool events a structured-or-text `toolResponse`.
 - `PostToolUseFailure` now fires when a tool dispatch/execution fails. Its `additionalContext` is appended to the model-visible tool error.
 - Successful `PostToolUse` receives the real structured tool result and its `additionalContext` remains model-visible.
-- Command hooks receive snake-case `ASTRA_HOOK_EVENT` and a generated source/event-specific `ASTRA_HOOK_NAME` in addition to the existing workspace/plugin environment variables. Hook matchers understand the original Claude/Astra tool-name aliases, and omitted PostToolUse timeouts now default to 600 seconds.
+- Command hooks receive snake-case `ASTRA_HOOK_EVENT` and a generated source/event-specific `ASTRA_HOOK_NAME` in addition to the existing workspace/plugin environment variables. Hook matchers understand the original Claude/Astra tool-name aliases, omitted PostToolUse timeouts now default to 600 seconds, custom hook `env` entries are injected with reserved identity keys protected, and simple relative hook commands resolve relative to the hook file/plugin directory before falling back to the workspace shell interpretation.
 
 Real validation:
 - `post-tool-use-failure-payload.json`: trusted project hook captured a missing-file `read_file` failure with snake event name and string error response.
 - `failure-session.json`: persisted model-visible tool error includes the hook's additional context.
 - `post-tool-use-payload.json`: trusted project hook captured successful `write_file`; `toolResponse` is the real JSON object containing path and diff.
 - `success-session.json`: persisted model-visible successful tool output includes hook context.
-- `post-tool-use-env.txt`: real hook process saw `EVENT=post_tool_use` and `NAME=success:PostToolUse[0:0]`.
+- `post-tool-use-env.txt`: real hook process saw `EVENT=post_tool_use`, `NAME=success:PostToolUse[0:0]`, and custom `CUSTOM=visible-custom-env`; spoofed reserved env values in the hook JSON did not override runner identity. This run used `capture.sh`, proving hook-file-relative command resolution because no `capture.sh` existed in the workspace root.
 - CLI stdout/stderr captures are included; the mock provider completed after receiving the hook-augmented tool messages.
 
-Automated: core hook-focused tests 9/9 passed, including original tool-name aliases and the 600-second PostToolUse default timeout.
+Automated: core hook-focused tests 10/10 passed, including original tool-name aliases, custom env parsing/reserved-key stripping, and the 600-second PostToolUse default timeout. Full core+reaching workspace tests passed 86/86 before the final env/command-resolution increment; hook-focused tests were rerun after it.
 
 Boundaries:
 - Full session/turn/compaction/subagent lifecycle events are still not fired; unsupported events remain ignored during discovery rather than pretending to execute.
 - Hook ordering is still inside the tool executor after the permission decision, not the original pre-permission ordering.
-- `timestamp_ns` is wall-clock nanoseconds, not yet the original ISO timestamp string; custom hook `env` maps, relative command resolution from hook-file directory, config/TOML hook sources, and dedup/UI failure reporting remain incomplete.
+- `timestamp_ns` is wall-clock nanoseconds, not yet the original ISO timestamp string; config/TOML hook sources, Windows hook env injection, and dedup/UI failure reporting remain incomplete.

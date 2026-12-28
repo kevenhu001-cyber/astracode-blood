@@ -56,7 +56,7 @@
 - [x] partial 交互式审批（CLI once/session/deny；Desktop/TUI Allow once/Always/Reject 已实测；rejection feedback 与细粒度规则待实现）
 - [x] partial 审批会话记忆（Desktop/ChannelPermissions 按工具名记忆 Always；细粒度路径/命令规则待实现）
 - [ ] todo 沙箱隔离
-- [x] partial Hooks（global/project command+HTTP hooks、真实 regex matcher、project folder trust、PreToolUse deny/updatedInput、PostToolUse context/output replacement 已实测；完整生命周期事件、ask/defer、严格 schema-shape validation、hook UI、Claude/Cursor/settings 来源待实现）
+- [x] partial Hooks（global/project command+HTTP hooks、真实 regex matcher 与 Claude/Astra 工具名 alias、project folder trust、PreToolUse deny/updatedInput、PostToolUse context/output replacement、PostToolUseFailure context、真实 toolResponse payload、自定义 env（reserved keys 保护）及 hook-file-relative command 已实测；完整 session/turn/compaction/subagent 生命周期事件、ask/defer、Windows hook env、严格 schema-shape validation、hook UI、Claude/Cursor/settings/TOML 来源待实现）
 - [x] partial 操作审计日志（宿主工具调用写入 `audit.jsonl`，记录时间、workspace、工具、结果、参数长度及 FNV 摘要，不复制可能含密钥的参数正文；权限审批细节与统一安全审计 UI 待实现）
 - [ ] todo 密钥零化与系统凭据后端
 

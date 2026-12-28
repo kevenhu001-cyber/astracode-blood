@@ -806,3 +806,11 @@
 - Post-tool hook payloads now carry split Pascal/snake event names, wall-clock `timestamp_ns`, `toolUseId`, `toolInputTruncated`, parsed `toolInput`, and structured-or-text `toolResponse`; successful `write_file` validation showed the real path/diff object reaching the trusted project hook.
 - Command hooks now receive snake-case `ASTRA_HOOK_EVENT` and generated source/event-specific `ASTRA_HOOK_NAME`; matchers understand original Claude/Astra tool aliases and omitted PostToolUse timeouts default to 600 seconds. Unsupported non-tool lifecycle events remain ignored at discovery instead of pretending to fire.
 - Evidence: `evidence/tool-hooks/`. Regression: hook-focused core tests 8/8. Honest boundaries: hook execution still occurs after the permission decision; full lifecycle events, ask/defer, and ISO timestamp strings remain pending.
+
+
+## 2026-12-28 — Hook custom env and hook-file-relative commands
+
+- Added custom hook `env` parsing for command hooks. Keys are validated as shell identifiers, reserved runner/plugin identity keys are stripped, custom env is exported first, and runner identity is exported last so spoofed `ASTRA_HOOK_EVENT`/`ASTRA_WORKSPACE_ROOT` values cannot override authentic values.
+- Simple relative hook commands now resolve relative to the hook file directory (or plugin root) before falling back to the historical workspace-shell interpretation. This matches the common `bin/check.sh` hook layout without breaking inline shell commands.
+- Real validation used `capture.sh` inside `.astra/hooks` with no same-named file in the workspace root; the hook still ran, saw custom `CAPTURE_TOKEN`, and saw authentic reserved identity values. Evidence updated in `evidence/tool-hooks/`.
+- Regression: hook-focused core tests 10/10. Boundary: Windows hook env injection, TOML/config-tier hook sources, lifecycle events, ask/defer, and pre-permission ordering remain pending.
