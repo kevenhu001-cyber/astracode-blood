@@ -981,3 +981,7 @@ Added the Codex-style paperclip control using the Apps SDK icon. It opens the re
 ## 2026-12-28 — Rich inline Markdown wrapping
 
 Implemented token-aware wrapping for long assistant paragraphs containing bold, inline code, and links. Rich markup no longer falls back to flattened plain text merely because the line is long, and the rendered right edge stays aligned with the measured conversation lane. Linux GUI validation used a real persisted session fixture. Extremely long unbroken words inside rich markup remain a documented boundary. Evidence: `evidence/codex-rich-markdown-wrap/`; desktop tests 46/46.
+
+## 2026-12-28 — First real Linux desktop E2E MP4
+
+Recorded and inspected a real 29.7-second Linux graphical desktop end-to-end MP4 covering clean first launch, prompt execution through the local mock provider, permission approval, agent file creation, Review diff, persistent PTY output, model switching, Settings/appearance dark-light switching, application restart, and persisted session restoration. The deterministic recorder is `tools/record-linux-e2e.sh`; artifact and boundaries are documented in `evidence/e2e/`. This is meaningful evidence but not yet the full final acceptance matrix: installer execution, CLI/TUI, plugins/MCP/LSP, and commercial-provider flows still require separate coverage.
