@@ -872,3 +872,8 @@ Implemented real CLI session inspection (`sessions` list details, `sessions sear
 
 Aligned the desktop workbench with the user-supplied Codex handbook and three reference screenshots: active session top-bar context/stats, segmented Review groups, wide split Review with a real filtered project file browser, lightweight diff syntax highlighting, compact visible file-edit operation rows, and correct workspace diff refresh when opening saved sessions. Real Linux GUI light/dark evidence is in `evidence/codex-workbench-layout/`. `blood check desktop` passed; desktop regression remained 40/40 before the final visual validation build.
 
+
+## 2026-12-28 — Codex commit workflow
+
+Added a real Codex-style commit workflow to the active-session top bar: a focused dialog with staged/unstaged counts, user-authored messages, commit-staged and explicit stage-all-and-commit actions. Linux GUI validation created a real commit in a temporary repository and refreshed Review to the clean state. Evidence is in `evidence/codex-commit/`; desktop regression remained 40/40.
+

@@ -129,6 +129,9 @@ struct DesktopState {
     review_collapsed: bool = false
     collapsed_review_files: Vec<str> = []
     review_visible: bool = true
+    commit_open: bool = false
+    commit_message: ui.TextField = ui.TextField {}
+    commit_status: str = ""
     slash_menu_dismissed: bool = false
     workspace_files: Vec<str> = []
     file_filter: ui.TextField = ui.TextField {}
@@ -228,6 +231,10 @@ enum Msg {
     StageAllReview
     UnstageAllReview
     RevertAllReview
+    ToggleCommitDialog
+    CommitMessage { change: ui.FieldChange }
+    CommitStaged
+    StageAllAndCommit
     ToggleTerminal
     NewTerminalTab
     ActivateTerminalTab { id: u64 }
@@ -379,6 +386,10 @@ fn catalog_search_changed(move change: ui.FieldChange) -> Msg {
 
 fn file_filter_changed(move change: ui.FieldChange) -> Msg {
     .FileFilter { change: move change }
+}
+
+fn commit_message_changed(move change: ui.FieldChange) -> Msg {
+    .CommitMessage { change: move change }
 }
 
 fn session_search_changed(move change: ui.FieldChange) -> Msg {
@@ -2951,6 +2962,68 @@ fn file_line_number_label(n: u64) -> str {
     if n < 10u64 { "   $n" } else if n < 100u64 { "  $n" } else if n < 1000u64 { " $n" } else { "$n" }
 }
 
+fn commit_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.commit_open { return }
+    let t = chrome_theme(s.theme)
+    let scrim = ui.Color.from_rgb(0x000000u32, 0.42)
+    let staged_count = split_diff_file_chunks(s.staged_diff).len()
+    let unstaged_count = split_diff_file_chunks(s.latest_diff).len()
+    v.stack("commit-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) }), w: .Fill, h: .Fill }) { mut v =>
+        v.rect("commit-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.ToggleCommitDialog)
+        v.decorative()
+        v.col("commit-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("commit-panel", ui.Box { style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(t.surface)
+                border_w: 0.0
+                border: .Some(ui.Color.clear())
+                radius: 16.0
+                pad: ui.Insets.all(18.0)
+                shadow_blur: 20.0
+                shadow_dy: 6.0
+                shadow_alpha: if s.theme is .Dark { 0.40 } else { 0.16 }
+                fade_enter: true
+                enter_dy: 8.0
+                fade_exit: true
+            }), w: .Fixed(460.0), h: .Hug, gap: 14.0 }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .ToggleCommitDialog)
+                v.row("commit-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    app_icon(mut v, "commit-icon", s, ICON_CHECK, 16.0)
+                    v.col("commit-title-wrap", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("commit-title", "Commit changes", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(16.0, FONT_SEMIBOLD) }))
+                        v.text("commit-subtitle", "$staged_count staged · $unstaged_count unstaged", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                    }
+                    ghost_icon_button(mut v, "commit-close", ICON_CLOSE, false, s, .ToggleCommitDialog)
+                }
+                v.row("commit-input-row", ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
+                    let input_st = v.style(ui.Style {
+                        pad: ui.Insets.xy(0.0, 3.0)
+                        bg: .Some(ui.Color.clear())
+                        color: .Some(if s.commit_message.value.is_empty() { t.subtle } else { t.text })
+                        font: ui.Font.sized(14.0, FONT_REGULAR)
+                    })
+                    v.text_field("commit-message", "Commit message", s.commit_message, .{ style: input_st }, |move c| commit_message_changed(move c))
+                }
+                if !s.commit_status.is_empty() {
+                    v.text("commit-status", s.commit_status, v.style(ui.Style { color: .Some(if s.commit_status.starts_with("Committed") { ui.Color.from_rgb(0x1e8a3eu32, 1.0) } else { ui.Color.from_rgb(0xef4444u32, 1.0) }), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                }
+                v.row("commit-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+                    secondary_button(mut v, "commit-cancel", "Cancel", false, s.theme, .ToggleCommitDialog)
+                    if staged_count > 0u64 {
+                        solid_button(mut v, "commit-staged", "Commit staged", 110.0, s.theme, .CommitStaged)
+                    }
+                    if unstaged_count > 0u64 {
+                        solid_button(mut v, "commit-all", if staged_count > 0u64 { "Stage rest + commit" } else { "Stage all + commit" }, 142.0, s.theme, .StageAllAndCommit)
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn file_preview_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.file_preview_open { return }
     let t = chrome_theme(s.theme)
@@ -4608,6 +4681,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     }
                     v.spacer("top-fill", .Fill, .Fill)
                     if any_review_diff(s) {
+                        toolbar_button(mut v, "open-commit-dialog", "Commit", false, s.theme, .ToggleCommitDialog)
+                    }
+                    if any_review_diff(s) {
                         let top_stats = diff_stats(active_review_diff(s))
                         let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
                         let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
@@ -4770,6 +4846,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     }
     composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, terminal_h, empty_composer_w, active_composer_w)
     session_menu_overlay(mut v, s, sidebar_w, review_w, viewport_w)
+    commit_dialog(mut v, s)
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
     }
@@ -6278,6 +6355,7 @@ fn on(
         }
         .SessionSearch { change } => { let _ = s.session_search.apply_change(change) }
         .FileFilter { change } => { let _ = s.file_filter.apply_change(change) }
+        .CommitMessage { change } => { let _ = s.commit_message.apply_change(change) }
         .WorkspacePath { change } => { let _ = s.workspace_path.apply_change(change) }
         .SettingsBaseUrl { change } => { let _ = s.settings_base_url.apply_change(change) }
         .SettingsApiKey { change } => { let _ = s.settings_api_key.apply_change(change) }
@@ -7473,6 +7551,55 @@ fn on(
             normalize_review_group(mut s)
             s.confirm_revert_all = false
         }
+        .ToggleCommitDialog => {
+            s.commit_open = !s.commit_open
+            s.commit_status = ""
+            if s.commit_open {
+                cmds.focus(ui.key("root-stack").child("commit-overlay").child("commit-center").child("commit-panel").child("commit-input-row").child("commit-message"))
+            } else {
+                s.commit_message.set("")
+            }
+        }
+        .CommitStaged => {
+            let message = s.commit_message.value.trim()
+            if message.is_empty() {
+                s.commit_status = "Enter a commit message".clone()
+            } else {
+                let args: Vec<str> = ["commit", "-m", message.clone()]
+                let result = run_workspace_git(s.workspace, args)
+                if result.0 == 0i64 {
+                    s.commit_status = "Committed staged changes".clone()
+                    s.commit_message.set("")
+                    refresh_workspace_review(mut s)
+                    s.commit_open = false
+                } else {
+                    s.commit_status = if result.2.is_empty() { "git commit failed".clone() } else { result.2.trim().clone() }
+                }
+            }
+        }
+        .StageAllAndCommit => {
+            let message = s.commit_message.value.trim()
+            if message.is_empty() {
+                s.commit_status = "Enter a commit message".clone()
+            } else {
+                let add_args: Vec<str> = ["add", "-A"]
+                let add_result = run_workspace_git(s.workspace, add_args)
+                if add_result.0 != 0i64 {
+                    s.commit_status = if add_result.2.is_empty() { "git add failed".clone() } else { add_result.2.trim().clone() }
+                } else {
+                    let args: Vec<str> = ["commit", "-m", message.clone()]
+                    let result = run_workspace_git(s.workspace, args)
+                    if result.0 == 0i64 {
+                        s.commit_status = "Committed all changes".clone()
+                        s.commit_message.set("")
+                        refresh_workspace_review(mut s)
+                        s.commit_open = false
+                    } else {
+                        s.commit_status = if result.2.is_empty() { "git commit failed".clone() } else { result.2.trim().clone() }
+                    }
+                }
+            }
+        }
         .StageAllReview => {
             let args: Vec<str> = ["add", "-A"]
             let result = run_workspace_git(s.workspace, args)
@@ -7543,6 +7670,7 @@ fn on(
             if s.search_open { s.search_open = false; s.session_search.set("") }
             if s.show_settings { s.show_settings = false }
             if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
+            if s.commit_open { s.commit_open = false; s.commit_status = "" }
         }
         .NewSession => {
             s.messages.clear()
