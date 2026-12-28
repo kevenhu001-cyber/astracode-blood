@@ -1,0 +1,74 @@
+# Plan rejection feedback validation (2026-12-28)
+
+Scope: first-stage ZCode rejection semantics for `exit_plan_mode`.
+
+## Implemented mechanism
+
+- If `exit_plan_mode` is denied after the user-facing permission decision, the agent now ends the current turn immediately with `finish_reason: plan_rejected` instead of feeding the denial back into the same model turn and letting the model loop or continue unrelated work.
+- Desktop no longer treats a final tool error as assistant output. This fixes two real rendering/storage bugs exposed by rejection:
+  - it no longer fabricates an `Astracode: permission denied...` assistant message;
+  - it no longer overwrites the live Plan artifact with the permission denial.
+- Desktop displays a system status line `plan rejected; type feedback below to revise` and, when the composer is empty, pre-fills `Revise the plan: ` so the user's next feedback naturally becomes a real user message in the next turn.
+- TUI applies the same final-message guard and rejection status line.
+- The Plan approval card now reserves enough height for its real content, so Reject/Approve no longer render underneath the composer.
+- Several desktop composer focus target paths were corrected to include the real `workspace-upper` hierarchy.
+
+## Automated checks
+
+- `BLOOD_CC="$HOME/wgpu-cc" blood test core` passed: 107/107.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop` and `blood check tuiapp` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-ui-planreject` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build cli -o /tmp/astracode-cli-planreject` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build tuiapp -o /tmp/astracode-tui-planreject` passed.
+- Full workspace `BLOOD_CC="$HOME/wgpu-cc" blood test` passed: 155/155, 0 refused.
+
+## Real CLI validation
+
+Environment: local mock OpenAI provider at `127.0.0.1:18231`, `/tmp/rejectcli-repo`, no real API key.
+
+First run:
+
+```sh
+printf 'n\n' | astracode -p 'complex implementation task' --cwd /tmp/rejectcli-repo
+```
+
+Observed in `cli-reject.out`:
+
+- the model entered Plan mode;
+- the plan and `allowedPrompts` projection were shown;
+- answering `n` produced a tool error and the run ended immediately;
+- no `write_file` permission prompt appeared and `hello.txt` was not created.
+
+Second continued run:
+
+```sh
+printf 'y\ny\n' | astracode -p 'Revise the plan: keep it smaller' --continue --plan --cwd /tmp/rejectcli-repo
+```
+
+Observed in `cli-revise.out`:
+
+- the revision feedback was a real new user prompt in the continued session;
+- the mock model produced `## Revised implementation plan`;
+- the revised `exit_plan_mode` request required approval;
+- after approval, the same run continued to `write_file`;
+- after the separate write approval, `hello.txt` contained `hello from integration`.
+
+Note: `--plan` was required for the CLI continuation because CLI Plan mode is currently a per-run flag, not durable session state. This is recorded as a remaining boundary rather than hidden.
+
+## Real Linux desktop validation
+
+The real Blood desktop GUI was run against the local mock provider in `/tmp/reject5-repo`:
+
+1. The initial `complex implementation task` entered Plan mode and displayed the plan approval card without composer overlap.
+2. Clicking `Reject` ended the turn. The transcript showed the tool failure plus `plan rejected; type feedback below to revise`; the right Plan pane continued to show the actual live plan rather than the permission denial.
+3. The empty composer was pre-filled with `Revise the plan: ` (`rejected-prefill.png`).
+4. Feedback was typed as a real user message and submitted. The mock model produced a revised plan, the right pane updated live, and a fresh approval card appeared (`revised-plan-approval.png`).
+
+## Honest boundaries
+
+- This is first-stage feedback flow, not yet ZCode's complete inline rejection-feedback editor: desktop pre-fills the normal composer rather than embedding a feedback textbox inside the approval card.
+- Automatic programmatic focus after rejection remains unverified; the composer pre-fill is visible and editable after a click, but the focus command did not prove reliable during GUI validation.
+- Rejection with feedback is not automatically submitted by the Reject button; the user edits/sends the pre-filled composer as the next real user message.
+- CLI Plan mode is not durable across separate `--continue` invocations; `--plan` must be repeated when continuing a rejected planning session.
+- The exact ZCode approval artifact metadata/signature and PascalCase wire names remain unimplemented.
+- Validation uses the local mock provider, not a commercial model API.

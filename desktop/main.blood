@@ -1420,6 +1420,8 @@ fn message_parts(text: str) -> (str, str, str) {
         ("step", "Permission", text.clone())
     } else if text.starts_with("Cancellation ") {
         ("error", "Cancellation", text.clone())
+    } else if text.starts_with("System: ") {
+        ("system", "System", strip_prefix(text, "System: "))
     } else {
         ("assistant", "Astracode", text.clone())
     }
@@ -1721,9 +1723,9 @@ fn expand_file_mentions(prompt: str, workspace: str, candidates: Vec<str>) -> st
 
 fn composer_prompt_parent_id(empty: bool) -> ui.Id {
     if empty {
-        ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row")
+        ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row")
     } else {
-        ui.key("root-stack").child("root").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row")
+        ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row")
     }
 }
 
@@ -2285,6 +2287,11 @@ fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: u
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
 }
 
+fn permission_card_target_height(s: DesktopState) -> f32 {
+    if s.pending_permissions.len() == 0u64 { return 0.0 }
+    if s.pending_permissions[0].call.name == "exit_plan_mode" { 204.0 } else { 136.0 }
+}
+
 fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
     let warn = ui.Color.from_rgb(0xf59e0bu32, 1.0)
@@ -2312,7 +2319,7 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
         }
         let target = core.json_field_or_empty(req.call.arguments_json, "path")
         let command = core.json_field_or_empty(req.call.arguments_json, "command")
-        let detail = if is_exit_plan { "Approve to exit Plan mode and start implementation.".clone() } else if !target.is_empty() { target.clone() } else if !command.is_empty() { command.clone() } else { "" }
+        let detail = if is_exit_plan { "Approve to exit Plan mode and start implementation. Reject ends this turn; type feedback below to revise.".clone() } else if !target.is_empty() { target.clone() } else if !command.is_empty() { command.clone() } else { "" }
         if !detail.is_empty() {
             v.row("permission-target", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 8.0, border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
                 app_icon(mut v, "permission-target-icon-image", s, if is_exit_plan { ICON_CHECK } else { ICON_FILE_CODE }, 14.0)
@@ -6539,7 +6546,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.row("empty-input-hint", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
                             v.text("empty-input-hint-label", "Enter to send  ·  Shift+Enter for a new line  ·  @ to mention files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
                         }
-                        let empty_perm_h = v.spring("empty-permission-height", if s.pending_permissions.len() > 0u64 { 136.0 } else { 0.0 }, ui.motion.SETTLE)
+                        let empty_perm_h = v.spring("empty-permission-height", permission_card_target_height(s), ui.motion.SETTLE)
                         if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                             v.spacer("empty-composer-permission-space", .Fixed(1.0), .Fixed(12.0))
                             v.col("empty-permission-shell", ui.Box { w: .Fill, h: .Fixed(empty_perm_h) }) { mut v =>
@@ -6584,7 +6591,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.spacer("conversation-right", .Fill, .Fill)
                     }
                 }
-                let perm_h = v.spring("permission-height", if s.pending_permissions.len() > 0u64 { 136.0 } else { 0.0 }, ui.motion.SETTLE)
+                let perm_h = v.spring("permission-height", permission_card_target_height(s), ui.motion.SETTLE)
                 if perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                     v.row("permission-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("permission-left", .Fill, .Fill)
@@ -7934,14 +7941,19 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
         },
         .Done { text, input_tokens, output_tokens, cost_usd, messages, duration_ms } => {
             s.history = messages.clone()
-            if text.len() > 0u64 {
+            let final_is_assistant = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "assistant"
+            let rejected_exit_plan = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "tool" && messages[messages.len() - 1u64].name == "exit_plan_mode" && messages[messages.len() - 1u64].error
+            if final_is_assistant && text.len() > 0u64 {
                 if s.stream_open && s.messages.len() > 0u64 {
                     s.messages[s.messages.len() - 1u64] = "Astracode: $text"
                 } else {
                     s.messages.push("Astracode: $text")
                 }
             }
-            if s.permission_mode == "plan" && !text.trim().is_empty() {
+            if rejected_exit_plan {
+                s.messages.push("System: plan rejected; type feedback below to revise".clone())
+            }
+            if final_is_assistant && s.permission_mode == "plan" && !text.trim().is_empty() {
                 let saved_plan = core.save_plan_at(s.config_root, s.workspace, s.session_id, text)
                 if saved_plan.is_empty() {
                     s.messages.push("Astracode error: could not save the plan document".clone())
@@ -8534,9 +8546,9 @@ fn on(
                 set_composer_text(mut s, "$command ")
                 s.slash_menu_dismissed = false
                 let prompt_id = if s.messages.len() == 0u64 {
-                    ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
+                    ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
                 } else {
-                    ui.key("root-stack").child("root").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row").child("prompt")
+                    ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row").child("prompt")
                 }
                 cmds.focus(prompt_id)
             } else {
@@ -8816,7 +8828,7 @@ fn on(
             move_composer_caret_end(mut s)
             s.prompt_open = false
             if s.messages.len() == 0u64 {
-                cmds.focus(ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt"))
+                cmds.focus(ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt"))
             }
         }
         .TogglePromptMenu => {
@@ -8981,7 +8993,14 @@ fn on(
             cmds.after(std.time.millis(80i64), .Tick)
         }
         .PermissionReject => {
+            let rejected_exit_plan = s.pending_permissions.len() > 0u64 && s.pending_permissions[0].call.name == "exit_plan_mode"
             answer_permission(mut s, perm, core.PermissionDecision.Deny { reason: "rejected by user".clone() })
+            if rejected_exit_plan {
+                if s.composer_text.trim().is_empty() {
+                    set_composer_text(mut s, "Revise the plan: ")
+                    move_composer_caret_end(mut s)
+                }
+            }
             cmds.after(std.time.millis(80i64), .Tick)
         }
         .ToggleAgentMode => {
@@ -9837,9 +9856,9 @@ fn on(
                 move_composer_caret_end(mut s)
                 s.skills_open = false
                 let prompt_id = if s.messages.len() == 0u64 {
-                    ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
+                    ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
                 } else {
-                    ui.key("root-stack").child("root").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row").child("prompt")
+                    ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row").child("prompt")
                 }
                 cmds.focus(prompt_id)
             }

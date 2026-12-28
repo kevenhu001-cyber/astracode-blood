@@ -317,6 +317,10 @@ pub fn run_agent_with_control(
                 let output = tool_denied_message(reason)
                 emit_agent_event(sink, AgentEvent.ToolCallFinished { call: call.clone(), output: output.clone(), is_error: true })
                 messages.push(ChatMessage.tool_result(call.id, call.name, output, true))
+                if exit_plan_call {
+                    emit_agent_event(sink, AgentEvent.Done)
+                    return AgentRunResult { messages: move messages, usage: total_usage.clone(), finish_reason: "plan_rejected".clone(), turns: turn }
+                }
                 continue
             }
             if exit_plan_call {
@@ -641,7 +645,7 @@ test "model-entered plan mode exits back to the previous mode in the same run" {
     }
 }
 
-test "rejected exit plan mode keeps later writes in plan mode" {
+test "rejected exit plan mode ends the turn" {
     provide { ExitPlanTestProvider, EchoTestTools, DenyTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
@@ -653,11 +657,12 @@ test "rejected exit plan mode keeps later writes in plan mode" {
         std.sync.Sink.release(move sink)
         std.sync.Channel.release(move ch)
         if outcome is .Ok(result) {
+            assert result.finish_reason == "plan_rejected"
+            assert result.turns == 1u64
+            assert result.messages.len() == 3u64
             assert result.messages[2].name == "exit_plan_mode"
             assert result.messages[2].error
-            assert result.messages[4].name == "write_file"
-            assert result.messages[4].error
-            assert result.messages[4].content.contains("read-only mode")
+            assert result.messages[2].content.contains("permission denied")
         } else {
             assert false
         }

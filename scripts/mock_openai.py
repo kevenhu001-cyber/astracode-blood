@@ -69,6 +69,13 @@ class H(BaseHTTPRequestHandler):
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool and 'complex implementation task' in latest_user_text:
             events=reasoning_events+[{"id":"e1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"enterplan1","type":"function","function":{"name":"enter_plan_mode","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":4}}]
+        elif body.get('messages') and body.get('messages')[-1].get('role') == 'user' and 'revise the plan' in latest_user_text.lower():
+            plan_text='## Revised implementation plan\n\n1. Keep the safe workspace inspection step.\n2. Make the smallest implementation change requested by the feedback.\n3. Run focused verification before committing.'
+            args='{"plan":"## Revised implementation plan\\n\\n1. Keep the safe workspace inspection step.\\n2. Make the smallest implementation change requested by the feedback.\\n3. Run focused verification before committing."}'
+            events=reasoning_events+[
+              {"id":"rp","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":plan_text},"finish_reason":None}]},
+              {"id":"rp2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"exitrevise1","type":"function","function":{"name":"exit_plan_mode","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":22,"completion_tokens":9}},
+            ]
         elif saw_tool and latest_tool_name=='enter_plan_mode':
             plan_text='## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.'
             events=reasoning_events+[

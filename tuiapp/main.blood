@@ -1066,12 +1066,17 @@ priv fn on(mut s: TuiState, move msg: Msg) -> tui.Action {
             s.total_input_tokens += input_tokens
             s.total_output_tokens += output_tokens
             s.total_cost_usd += cost_usd
-            if text.len() > 0u64 {
+            let final_is_assistant = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "assistant"
+            let rejected_exit_plan = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "tool" && messages[messages.len() - 1u64].name == "exit_plan_mode" && messages[messages.len() - 1u64].error
+            if final_is_assistant && text.len() > 0u64 {
                 if s.stream_open && s.messages.len() > 0u64 {
                     s.messages[s.messages.len() - 1u64] = "✻ $text"
                 } else {
                     s.messages.push("✻ $text")
                 }
+            }
+            if rejected_exit_plan {
+                s.messages.push("plan rejected; type feedback below to revise".clone())
             }
             if cost_usd > 0.0 {
                 s.messages.push("tokens in=$input_tokens out=$output_tokens cost_usd=$cost_usd".clone())
