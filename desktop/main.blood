@@ -99,6 +99,7 @@ struct DesktopState {
     latest_diff: str = ""
     staged_diff: str = ""
     review_group: str = "unstaged"
+    side_pane_tab: str = "review"
     project_sessions_expanded: bool = false
     confirm_revert_all: bool = false
     input_cost_per_million: f64 = 0.0
@@ -280,6 +281,7 @@ enum Msg {
     RefreshReview
     CycleReviewGroup
     PickReviewGroup { group: str }
+    PickSidePaneTab { tab: str }
     StageAllReview
     UnstageAllReview
     StageReviewFile { path: str }
@@ -5770,6 +5772,14 @@ fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_in
     }
 }
 
+fn side_pane_tab_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, s: DesktopState, move msg: Msg) {
+    let t = chrome_theme(s.theme)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter) }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+    }
+    v.on_click(move msg)
+}
+
 fn review_group_tab(mut v: ui.View<Msg>, key: str, label: str, count: u64, active: bool, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let tab_id = v.scope_id().child(key)
@@ -6117,15 +6127,19 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
         if review_w > 1.0 {
             let active_diff = active_review_diff(s)
-            if active_diff.is_empty() {
+            if active_diff.is_empty() || s.side_pane_tab == "files" {
                 v.col("workspace-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
                     v.col("workspace-files-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
                         v.row("workspace-files-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                            app_icon(mut v, "workspace-files-icon", s, ICON_FOLDER, 15.0)
-                            v.text("workspace-files-title", "Files", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                            v.row("side-pane-tabs-files", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 8.0 }) }) { mut v =>
+                                side_pane_tab_button(mut v, "side-tab-review-files", "Review", false, s, .PickSidePaneTab { tab: "review" })
+                                side_pane_tab_button(mut v, "side-tab-files-files", "Files", true, s, .PickSidePaneTab { tab: "files" })
+                            }
                             v.spacer("workspace-files-fill", .Fill, .Fill)
                             v.text("workspace-files-count", "${s.workspace_files.len()} files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                            ghost_icon_button(mut v, "side-pane-close-files", ICON_CLOSE, false, s, .ToggleReview)
                         }
+                        v.rect("workspace-files-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                         file_tree_panel(mut v, s)
                     }
                 }
@@ -6139,16 +6153,18 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 let unstaged_count = split_diff_file_chunks(s.latest_diff).len()
                 let staged_count = split_diff_file_chunks(s.staged_diff).len()
                 let review_header_id = v.scope_id().child("review-panel-topbar")
-                v.row("review-panel-topbar", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { border_w: 0.0, border: .Some(hero_separator(s.theme)), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: review_header_id }) }) { mut v =>
-                    app_icon(mut v, "review-panel-icon", s, ICON_FILE_CODE, 15.0)
-                    v.text("review-panel-title", "Review", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                v.row("review-panel-topbar", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { border_w: 0.0, border: .Some(hero_separator(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: review_header_id }) }) { mut v =>
+                    v.row("side-pane-tabs-review", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 8.0 }) }) { mut v =>
+                        side_pane_tab_button(mut v, "side-tab-review-review", "Review", true, s, .PickSidePaneTab { tab: "review" })
+                        side_pane_tab_button(mut v, "side-tab-files-review", "Files", false, s, .PickSidePaneTab { tab: "files" })
+                    }
                     v.spacer("review-panel-topbar-fill", .Fill, .Fill)
                     v.row("review-group-tabs", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(2.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                         review_group_tab(mut v, "review-tab-unstaged", "Unstaged", unstaged_count, s.review_group != "staged", s)
                         review_group_tab(mut v, "review-tab-staged", "Staged", staged_count, s.review_group == "staged", s)
                     }
+                    ghost_icon_button(mut v, "side-pane-close-review", ICON_CLOSE, false, s, .ToggleReview)
                 }
-                v.on_click(.ToggleReview)
                 v.rect("review-topbar-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                 v.row("review-branch-strip", ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                     let pill_st = v.style(ui.Style { bg: .Some(review_pill_fill(s.theme)), radius: 15.0, pad: ui.Insets.xy(10.0, 0.0) })
@@ -9211,7 +9227,10 @@ fn on(
             }
         }
         .ToggleReviewFile { path } => { toggle_review_file_collapse(mut s, path.clone()) }
-        .ToggleReview => { s.review_visible = !s.review_visible }
+        .ToggleReview => {
+            s.side_pane_tab = "review".clone()
+            s.review_visible = !s.review_visible
+        }
         .RefreshReview => { refresh_workspace_review(mut s) }
         .CycleReviewGroup => {
             s.review_group = if s.review_group == "staged" { "unstaged".clone() } else { "staged".clone() }
@@ -9222,6 +9241,9 @@ fn on(
             s.review_group = group.clone()
             normalize_review_group(mut s)
             s.confirm_revert_all = false
+        }
+        .PickSidePaneTab { tab } => {
+            s.side_pane_tab = tab.clone()
         }
         .ToggleCommitDialog => {
             s.commit_open = !s.commit_open
