@@ -244,6 +244,7 @@ struct DesktopState {
     extension_status: str = ""
     slash_menu_dismissed: bool = false
     workspace_files: Vec<str> = []
+    workspace_dirs: Vec<str> = []
     file_tree_collapsed_dirs: Vec<str> = []
     file_filter: ui.TextField = ui.TextField {}
     mention_open: bool = false
@@ -1936,11 +1937,11 @@ fn mention_sensitive_name(name: str) -> bool {
     lower.contains("secret") || lower.contains("credential") || lower.contains("api_key") || lower.contains("apikey") || lower.contains("token") || lower.contains(".env") || lower.ends_with(".pem") || lower.ends_with(".key") || lower.ends_with(".p12") || lower.ends_with(".pfx")
 }
 
-fn scan_workspace_files_recursive(abs_dir: str, rel_dir: str, depth: u64, mut out: Vec<str>, mut visited: u64) needs { std.sys.Fs } {
-    if depth > 6u64 || out.len() >= 400u64 || visited >= 2500u64 { return }
+fn scan_workspace_tree_recursive(abs_dir: str, rel_dir: str, depth: u64, mut files: Vec<str>, mut dirs: Vec<str>, mut visited: u64) needs { std.sys.Fs } {
+    if depth > 6u64 || files.len() >= 400u64 || visited >= 2500u64 { return }
     let entries = std.sys.Fs.list(abs_dir) catch { _ => return }
     for e in entries {
-        if out.len() >= 400u64 || visited >= 2500u64 { return }
+        if files.len() >= 400u64 || visited >= 2500u64 { return }
         if e.hidden || e.name.starts_with(".") { continue }
         let lower = ascii_lower(e.name)
         if lower == "target" || lower == "node_modules" || lower == "dist" || lower == "build" || lower == "__pycache__" { continue }
@@ -1949,21 +1950,29 @@ fn scan_workspace_files_recursive(abs_dir: str, rel_dir: str, depth: u64, mut ou
         let child_abs = std.path.join_in(std.path.host_flavor(), abs_dir, e.name)
         let child_rel = if rel_dir.is_empty() { e.name.clone() } else { "$rel_dir/${e.name}" }
         if e.kind == std.sys.FileKind.Dir {
-            scan_workspace_files_recursive(child_abs, child_rel, depth + 1u64, mut out, mut visited)
+            dirs.push(child_rel.clone())
+            scan_workspace_tree_recursive(child_abs, child_rel, depth + 1u64, mut files, mut dirs, mut visited)
         } else if e.kind == std.sys.FileKind.File {
-            out.push(child_rel.clone())
+            files.push(child_rel.clone())
         }
     }
 }
 
+fn scan_workspace_tree(workspace: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    let dirs: Vec<str> = []
+    scan_workspace_tree_recursive(workspace, "", 0u64, mut files, mut dirs, mut 0u64)
+    (files, dirs)
+}
+
 fn scan_workspace_files(workspace: str) -> Vec<str> needs { std.sys.Fs } {
-    let out: Vec<str> = []
-    scan_workspace_files_recursive(workspace, "", 0u64, mut out, mut 0u64)
-    out
+    scan_workspace_tree(workspace).0
 }
 
 fn refresh_workspace_files(mut s: DesktopState) needs { std.sys.Fs } {
-    s.workspace_files = scan_workspace_files(s.workspace)
+    let scanned = scan_workspace_tree(s.workspace)
+    s.workspace_files = scanned.0
+    s.workspace_dirs = scanned.1
 }
 
 fn trailing_mention_token(text: str) -> (bool, u64, str) {
@@ -7837,6 +7846,31 @@ fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, depth: u64, mut shown: u64) {
+    if shown >= 240u64 { return }
+    let dirs = s.workspace_dirs.clone()
+    dirs.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
+    for i in 0..dirs.len() {
+        if shown >= 240u64 { return }
+        let dir = dirs[i].clone()
+        if path_parent_dir(dir) != prefix { continue }
+        file_tree_directory_row(mut v, "file-tree-dir-$dir", s, dir, depth)
+        shown += 1u64
+        if !file_tree_dir_collapsed(s, dir) {
+            file_tree_render_level(mut v, s, dir, depth + 1u64, mut shown)
+        }
+    }
+    let files = s.workspace_files.clone()
+    files.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
+    for i in 0..files.len() {
+        if shown >= 240u64 { return }
+        let path = files[i].clone()
+        if path_parent_dir(path) != prefix { continue }
+        file_tree_file_row(mut v, "file-tree-row-$path", s, path, depth, false)
+        shown += 1u64
+    }
+}
+
 fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     v.col("file-tree-panel", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 8.0 }, gap: 4.0, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)) }) }) { mut v =>
@@ -7853,28 +7887,18 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState) {
         v.scroll("file-tree-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
             let query = ascii_lower(s.file_filter.value.trim())
             let shown = 0u64
-            let emitted_dirs: Vec<str> = []
-            let files = s.workspace_files.clone()
-            files.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
-            for i in 0..files.len() {
-                if shown >= 240u64 { break }
-                let path = files[i].clone()
-                if !query.is_empty() && !ascii_lower(path).contains(query) { continue }
-                let depth = file_tree_slash_count(path)
-                if query.is_empty() {
-                    for level in 1..(depth + 1u64) {
-                        let dir = file_tree_prefix_segments(path, level)
-                        if dir == path || file_tree_vec_contains(emitted_dirs, dir) { continue }
-                        if file_tree_has_collapsed_prefix(s, dir, level) { continue }
-                        emitted_dirs.push(dir.clone())
-                        file_tree_directory_row(mut v, "file-tree-dir-$i-$level", s, dir, level - 1u64)
-                    }
-                    if file_tree_has_collapsed_prefix(s, path, depth + 1u64) { continue }
-                    file_tree_file_row(mut v, "file-tree-row-$i", s, path, depth, false)
-                } else {
+            if query.is_empty() {
+                file_tree_render_level(mut v, s, "", 0u64, mut shown)
+            } else {
+                let files = s.workspace_files.clone()
+                files.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
+                for i in 0..files.len() {
+                    if shown >= 240u64 { break }
+                    let path = files[i].clone()
+                    if !ascii_lower(path).contains(query) { continue }
                     file_tree_file_row(mut v, "file-tree-row-$i", s, path, 0u64, true)
+                    shown += 1u64
                 }
-                shown += 1u64
             }
             if shown == 0u64 {
                 v.text("file-tree-empty", if query.is_empty() { "No files indexed" } else { "No matching files" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 12.0) }))
@@ -14121,6 +14145,7 @@ test "empty composer overlay anchor follows terminal-aware layout" {
 test "workspace mention scanning skips hidden dependency and secret files" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/repo/src")?
+        std.sys.Fs.make_dir_all("/repo/empty-dir")?
         std.sys.Fs.make_dir_all("/repo/node_modules/pkg")?
         std.sys.Fs.make_dir_all("/repo/.hidden")?
         std.sys.write_text("/repo/README.md", "readme")?
@@ -14140,6 +14165,14 @@ test "workspace mention scanning skips hidden dependency and secret files" {
             if file == "node_modules/pkg/index.js" { has_dep = true }
         }
         assert has_readme && has_lib && !has_env && !has_dep
+        let tree = scan_workspace_tree("/repo")
+        let has_empty_dir = false
+        let has_src_dir = false
+        for dir in tree.1 {
+            if dir == "empty-dir" { has_empty_dir = true }
+            if dir == "src" { has_src_dir = true }
+        }
+        assert has_empty_dir && has_src_dir
     }
 }
 
