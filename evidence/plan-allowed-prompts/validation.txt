@@ -1,0 +1,59 @@
+# Plan allowedPrompts validation (2026-12-28)
+
+Scope: first-stage ZCode-compatible `allowedPrompts` handling for `exit_plan_mode`.
+
+## Implemented mechanism
+
+- `exit_plan_mode` now constrains `allowedPrompts` entries to objects with `tool` currently limited to `Bash` and a required string `prompt`.
+- The raw `allowedPrompts` array is extracted from the approved tool call and emitted on `plan_mode_exited` stream-json events as structured JSON.
+- The model-visible `exit_plan_mode` tool output preserves a human-readable projection of the requested prompts, so they are not silently dropped.
+- The desktop approval card displays `Requested command permissions` before the user approves the plan.
+- The interactive CLI also displays the requested prompts before approval.
+- In `json`/`stream-json` output modes, interactive permission prompts now go to stderr instead of stdout, keeping stdout parseable as machine JSON while still allowing stdin approval.
+
+This intentionally follows the ZCode first-stage semantics: `allowedPrompts` is preserved and projected to the user/model/output, but it is not automatically written into durable permission rules.
+
+## Automated checks
+
+- `BLOOD_CC="$HOME/wgpu-cc" blood test core` passed: 107/107.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check cli` and `blood check desktop` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build cli -o /tmp/astracode-cli-allowedprompts` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-ui-allowedprompts` passed.
+- Full workspace `BLOOD_CC="$HOME/wgpu-cc" blood test` passed: 155/155, 0 refused.
+
+## Real CLI validation
+
+Environment: local mock OpenAI provider at `127.0.0.1:18231`, `/tmp/allowedprompt-repo`, no real API key.
+
+`printf 'y\ny\n' | astracode -p 'complex implementation task' --cwd /tmp/allowedprompt-repo` exited 0, displayed:
+
+- `Requested command permissions:`
+- `• Bash: run tests`
+
+and then wrote `hello.txt` with `hello from integration` after the separate write approval. Raw output: `cli-text.out`.
+
+In `--output-format stream-json`, stdout was parsed line-by-line as valid JSON: 27/27 events valid. The `plan_mode_exited` event contained structured:
+
+```json
+"allowed_prompts":[{"tool":"Bash","prompt":"run tests"}]
+```
+
+and the `exit_plan_mode` tool output contained `Requested command permissions` and `• Bash: run tests`. Both interactive permission prompts appeared only on stderr. Raw files: `stream.jsonl`, `stream.stderr`.
+
+## Real Linux desktop validation
+
+The real Blood desktop GUI was run against the local mock provider in `/tmp/allowedprompt-repo`:
+
+1. `complex implementation task` caused the model to call `enter_plan_mode` without approval.
+2. The plan approval card showed `Requested command permissions` and `• Bash: run tests` before approval.
+3. Clicking `Approve` exited Plan mode, and the `exit_plan_mode` tool card preserved the same requested prompt projection.
+4. The same run then requested separate approval for `write_file`; after `Allow once`, `hello.txt` was written with `hello from integration` and the Review/change card appeared.
+
+Screenshots: `approval-card.png`, `implementation-complete.png`.
+
+## Honest boundaries
+
+- `allowedPrompts` is not automatically merged into durable permission rules. That matches the first-stage ZCode design because natural-language prompts are not exact permission matchers; implementing automatic authorization from them would risk over-approval.
+- Desktop currently projects the prompts in the approval card and tool output, but there is no separate rich approval artifact or signed approval metadata yet.
+- Rejection feedback as a real user message, rejection ending the turn without feedback, and exact PascalCase/ZCode wire compatibility remain unimplemented.
+- Validation uses the local mock provider, not a commercial model API.

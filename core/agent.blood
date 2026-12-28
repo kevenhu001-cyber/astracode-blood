@@ -324,9 +324,17 @@ pub fn run_agent_with_control(
                 active_plan_return_mode = "".clone()
                 set_plan_mode_tool_surface(mut active_tools, false)
                 let output = "Plan approved. Exited plan mode; implementation may proceed.".clone()
+                let allowed_prompt_summary = plan_allowed_prompts_summary(call.arguments_json)
+                if !allowed_prompt_summary.is_empty() {
+                    output.push("
+Requested command permissions:
+")
+                    output.push(allowed_prompt_summary)
+                }
                 let argument_plan = json_field_or_empty(call.arguments_json, "plan")
                 let approved_plan = if argument_plan.trim().is_empty() { assistant.content.clone() } else { argument_plan.clone() }
-                emit_agent_event(sink, AgentEvent.PlanModeExited { plan: approved_plan })
+                let allowed_prompts_json = json_field_value_encoded_or_empty(call.arguments_json, "allowedPrompts")
+                emit_agent_event(sink, AgentEvent.PlanModeExited { plan: approved_plan, allowed_prompts_json: allowed_prompts_json.clone() })
                 emit_agent_event(sink, AgentEvent.ToolCallFinished { call: call.clone(), output: output.clone(), is_error: false })
                 messages.push(ChatMessage.tool_result(call.id, call.name, output, false))
                 continue
@@ -502,7 +510,7 @@ pub layer ExitPlanTestProvider: ModelProvider {
         } else {
             emit_agent_event(sink, AgentEvent.TextDelta { text: "## Plan\n\n1. implement".clone() })
             CompletionResult {
-                message: ChatMessage.assistant("## Plan\n\n1. implement", [ToolCall { id: "exit1", name: "exit_plan_mode", arguments_json: "{\"plan\":\"## Plan\\n\\n1. implement\"}" }]),
+                message: ChatMessage.assistant("## Plan\n\n1. implement", [ToolCall { id: "exit1", name: "exit_plan_mode", arguments_json: "{\"plan\":\"## Plan\\n\\n1. implement\",\"allowedPrompts\":[{\"tool\":\"Bash\",\"prompt\":\"run tests\"}]}" }]),
                 usage: Usage { input_tokens: 2, output_tokens: 1 },
                 finish_reason: "tool_calls",
             }
@@ -520,17 +528,25 @@ test "approved exit plan mode continues implementation in the same run" {
             err => .Err(err),
         }
         std.sync.Sink.release(move sink)
-        std.sync.Channel.release(move ch)
+        let events = std.sync.Channel.into_vec(move ch)
         if outcome is .Ok(result) {
             assert result.turns == 3u64
             assert result.messages.len() == 6u64
             assert result.messages[2].name == "exit_plan_mode"
             assert !result.messages[2].error
+            assert result.messages[2].content.contains("Bash: run tests")
             assert result.messages[3].tool_calls.len() == 1u64
             assert result.messages[4].name == "write_file"
             assert !result.messages[4].error
             assert !result.messages[4].content.contains("permission denied")
             assert result.messages[5].content == "implemented"
+            let saw_allowed_prompts = false
+            for event in events {
+                if event is AgentEvent.PlanModeExited { allowed_prompts_json, .. } {
+                    if allowed_prompts_json.contains("run tests") { saw_allowed_prompts = true }
+                }
+            }
+            assert saw_allowed_prompts
         } else {
             assert false
         }

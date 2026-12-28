@@ -628,7 +628,29 @@ pub fn enter_plan_mode_tool_spec() -> ToolSpec {
 }
 
 pub fn exit_plan_mode_tool_spec() -> ToolSpec {
-    tool_spec("exit_plan_mode", "Ask the user to approve the implementation plan and exit read-only Plan mode. Call this only when the plan is complete; pass the complete plan in the plan argument. After approval, continue implementing it in the same run.", "{\"type\":\"object\",\"properties\":{\"plan\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"allowedPrompts\":{\"type\":\"array\",\"items\":{\"type\":\"object\"}}},\"required\":[\"plan\"]}")
+    tool_spec("exit_plan_mode", "Ask the user to approve the implementation plan and exit read-only Plan mode. Call this only when the plan is complete; pass the complete plan in the plan argument. After approval, continue implementing it in the same run.", "{\"type\":\"object\",\"properties\":{\"plan\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"allowedPrompts\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"tool\":{\"type\":\"string\",\"enum\":[\"Bash\"]},\"prompt\":{\"type\":\"string\"}},\"required\":[\"tool\",\"prompt\"]}}},\"required\":[\"plan\"]}")
+}
+
+pub fn plan_allowed_prompts_summary(arguments_json: str) -> str {
+    let parsed = std.json.Value.parse(arguments_json) catch {
+        std.json.Bad { .. } => return "",
+    }
+    let out = "".clone()
+    if parsed.get_view("allowedPrompts") is .Some(list) {
+        if list is std.json.Value.List { .. } {
+            for i in 0..list.len() {
+                if list.at_view(i) is .Some(item) {
+                    let tool = value_str_at(item, "tool") ?? "tool"
+                    let prompt = value_str_at(item, "prompt") ?? ""
+                    if prompt.trim().is_empty() { continue }
+                    if !out.is_empty() { out.push("
+") }
+                    out.push("• $tool: $prompt")
+                }
+            }
+        }
+    }
+    out
 }
 
 pub fn host_tool_specs() -> Vec<ToolSpec> {
@@ -692,6 +714,13 @@ test "plan mode tool specs switch enter and exit by mode" {
     assert plain_has_enter
     assert plan_has_exit
     assert !plan_has_enter
+}
+
+test "plan allowed prompts summary preserves model projection" {
+    let text = plan_allowed_prompts_summary("{\"plan\":\"p\",\"allowedPrompts\":[{\"tool\":\"Bash\",\"prompt\":\"run tests\"},{\"tool\":\"Bash\",\"prompt\":\"install dependencies\"}]}")
+    assert text == "• Bash: run tests
+• Bash: install dependencies"
+    assert plan_allowed_prompts_summary("{\"plan\":\"p\"}") == ""
 }
 
 test "workspace paths cannot escape root" {

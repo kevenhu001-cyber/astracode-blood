@@ -87,6 +87,24 @@ fn read_line_prompt(label: str) -> str needs { std.sys.Stdio } fails { std.sys.I
     }
 }
 
+fn read_line_prompt_stderr(label: str) -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln(label)
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        let before = bytes.len()
+        let n = std.sys.Stdio.read_in_max(mut bytes, 1u64)?
+        if n == 0u64 { break }
+        let b = bytes.byte(before)
+        if b == '\n' || b == '\r' {
+            bytes.truncate(before)
+            break
+        }
+    }
+    bytes.into_str() catch {
+        std.Malformed { .. } => "",
+    }
+}
+
 fn configured_or_env_model(config: core.AstraConfig) -> (core.ProviderConfig, core.ModelConfig) needs { std.sys.Env } fails { core.ProviderError } {
     if !config.default_model.is_empty() {
         for m in config.models {
@@ -243,9 +261,12 @@ fn agent_event_json(event: core.AgentEvent, session_id: str) -> str {
             core.jput_str(mut o, "previous_mode", previous_mode)
             core.jput_str(mut o, "mode", mode)
         },
-        core.AgentEvent.PlanModeExited { plan } => {
+        core.AgentEvent.PlanModeExited { plan, allowed_prompts_json } => {
             core.jput_str(mut o, "type", "plan_mode_exited")
             core.jput_str(mut o, "plan", plan)
+            if !allowed_prompts_json.is_empty() {
+                put_json_text_or_string(mut o, "allowed_prompts", allowed_prompts_json)
+            }
         },
         core.AgentEvent.Done => {
             core.jput_str(mut o, "type", "done")
@@ -316,7 +337,7 @@ fn release_permission_ready(move ready: std.sync.Channel<str>) {
     std.sync.Channel.release(move ready)
 }
 
-pub layer InteractivePermissions(move policy: core.PermissionPolicy, move permission_ready: std.sync.Channel<str>): core.PermissionBroker needs { std.sys.Stdio } {
+pub layer InteractivePermissions(move policy: core.PermissionPolicy, move permission_ready: std.sync.Channel<str>, machine_output: bool): core.PermissionBroker needs { std.sys.Stdio } {
     let policy_state: std.sync.Mutex<core.PermissionPolicy> = interactive_policy_state(move policy)
     let session_allowed: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
     defer release_permission_ready(move permission_ready)
@@ -345,7 +366,13 @@ pub layer InteractivePermissions(move policy: core.PermissionPolicy, move permis
         } else {
             "\n[permission] ${call.name} in $workspace\narguments: ${call.arguments_json}\nAllow once? [y]es / [s]ession / [n]o: ".clone()
         }
-        let answer = read_line_prompt(shown) catch { _ => "" }
+        if call.name == "exit_plan_mode" {
+            let allowed_prompts = core.plan_allowed_prompts_summary(call.arguments_json)
+            if !allowed_prompts.is_empty() {
+                shown = "\n[permission] Review this implementation plan.\nRequested command permissions:\n$allowed_prompts\nApprove and start implementation? [y]es / [n]o: ".clone()
+            }
+        }
+        let answer = if machine_output { read_line_prompt_stderr(shown) catch { _ => "" } } else { read_line_prompt(shown) catch { _ => "" } }
         if answer == "y" || answer == "yes" || answer == "a" || answer == "allow" {
             if call.name == "exit_plan_mode" {
                 let return_mode = if current_policy.plan_return_mode.is_empty() || current_policy.plan_return_mode == "plan" { "default".clone() } else { current_policy.plan_return_mode.clone() }
@@ -502,7 +529,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
     let permission_ready = std.sync.Channel.unbounded<str>()
     let permission_ready_sink = permission_ready.sink()
     let outcome: std.Result<core.AgentRunResult, core.AgentError> =
-        provide { core.ConfiguredHostTools(root, 0u64), InteractivePermissions(move policy, move permission_ready), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(resolved_config)) } {
+        provide { core.ConfiguredHostTools(root, 0u64), InteractivePermissions(move policy, move permission_ready, output_format != "text"), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(resolved_config)) } {
             invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), output_format.clone(), session_id.clone(), agent_permission_mode.clone(), move permission_ready_sink, move prior_messages, prior_usage)
         }
     let rc = match outcome {
