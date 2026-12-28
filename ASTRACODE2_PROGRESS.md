@@ -781,3 +781,12 @@
 - Desktop session restore reconstructs Thinking blocks in transcript order; CLI/TUI/Desktop Markdown exports include reasoning sections.
 - Real validation: OpenAI-compatible mock CLI run persisted identical reasoning on both assistant turns, CLI export included reasoning, and the same session opened in the Linux desktop app showed both restored Thinking blocks plus transcript/Review. Evidence: `evidence/reasoning-persistence/`.
 - Regression: core 83/83, desktop 38/38, CLI 1/1, TUI 4/4. Boundary remains local-mock-only for commercial provider behavior.
+
+
+## 2026-12-28 — Shared session resume and safe TUI new sessions
+
+- Moved newest-first workspace session discovery into core so Desktop/TUI share one real file-mtime ordering rule instead of ad hoc directory order.
+- Implemented `/resume` in TUI and Desktop: no argument resumes the newest session; an exact id or unique prefix resumes a specific saved session. Resume restores model, transcript, reasoning blocks, tool rows, latest diff, and cumulative usage.
+- Fixed a real TUI session-loss bug: `/new` previously cleared memory but reused the same session id, so the next run could overwrite the prior session file. It now allocates a fresh unique id and resets title/history/usage.
+- Real validation: `/resume 0000` in tmux restored prompt/Thinking/tool/diff/final answer; the same command in the Linux desktop GUI restored transcript, change card, and Review. Evidence: `evidence/session-resume/`.
+- Regression: core 84/84, desktop 39/39, TUI 4/4. Boundary: TUI still lacks a graphical session picker; validation used the existing local-mock session.

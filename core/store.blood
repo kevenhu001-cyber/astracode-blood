@@ -115,6 +115,40 @@ pub fn list_session_ids_at(root: str, workspace: str) -> Vec<str> needs { std.sy
 }
 
 
+
+pub struct SessionFileMeta {
+    pub id: str = ""
+    pub modified_ns: i64 = 0i64
+}
+
+/// Loads valid sessions for one workspace sorted by file modification time,
+/// newest first. This is the shared resume ordering used by CLI/TUI/Desktop.
+pub fn list_workspace_sessions_at(root: str, workspace: str) -> Vec<Session> needs { std.sys.Fs } {
+    let session_ids = list_session_ids_at(root, workspace) catch { _ => [] }
+    let metas: Vec<SessionFileMeta> = []
+    for id in session_ids {
+        let path = session_path_at(root, workspace, id)
+        let stat_result: std.Result<std.sys.Stat, std.sys.IoError> = try { .Ok(std.sys.Fs.stat(path)?) } catch { err => .Err(err) }
+        let modified_ns = if stat_result is .Ok(st) { st.modified.ns } else { 0i64 }
+        metas.push(SessionFileMeta { id: id.clone(), modified_ns })
+    }
+    metas.sort_by(|a: SessionFileMeta, b: SessionFileMeta| -> std.Ordering {
+        if a.modified_ns > b.modified_ns { .Less } else if a.modified_ns < b.modified_ns { .Greater } else { a.id.cmp(b.id) }
+    })
+    let sessions: Vec<Session> = []
+    for meta in metas {
+        let loaded: std.Result<Session, StoreError> = try {
+            .Ok(load_session_at(root, workspace, meta.id)?)
+        } catch {
+            err => .Err(err),
+        }
+        if loaded is .Ok(session) {
+            sessions.push(session)
+        }
+    }
+    sessions
+}
+
 pub fn list_workspaces_at(root: str) -> Vec<str> needs { std.sys.Fs } {
     let sessions_root = std.path.join(root, "sessions")
     let entries = std.sys.Fs.list(sessions_root) catch { _ => return [] }

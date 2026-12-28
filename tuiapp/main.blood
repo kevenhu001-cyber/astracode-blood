@@ -28,6 +28,7 @@ struct TuiState {
     reasoning_effort: str = ""
     next_run_id: u64 = 1
     current_run_id: u64 = 0
+    session_seq: u64 = 0
 }
 
 struct AgentRequest {
@@ -290,6 +291,41 @@ priv fn skill_invocation_prompt(workspace: str, root: str, prompt: str) -> (u8, 
     (0u8, "")
 }
 
+priv fn preview_text(text: str, max_chars: u64) -> str {
+    let compact = text.trim()
+    if compact.len() > max_chars {
+        "${compact[0u64..max_chars]}…"
+    } else {
+        compact.clone()
+    }
+}
+
+priv fn append_tui_history_view(mut s: TuiState, messages: Vec<core.ChatMessage>) {
+    s.messages.clear()
+    s.latest_diff = ""
+    for m in messages {
+        if m.role == "user" {
+            s.messages.push("› ${m.content}")
+        } else if m.role == "assistant" {
+            if !m.reasoning.is_empty() {
+                s.messages.push("✦ thinking: ${m.reasoning}")
+            }
+            if !m.content.is_empty() {
+                s.messages.push("✻ ${m.content}")
+            }
+            for call in m.tool_calls {
+                s.messages.push("• tool ${call.name}".clone())
+            }
+        } else if m.role == "tool" {
+            let mark = if m.error { "✗" } else { "✓" }
+            s.messages.push("$mark ${m.name}: ${preview_text(m.content, 180u64)}".clone())
+            let diff = core.json_field_or_empty(m.content, "diff")
+            if !diff.is_empty() { s.latest_diff = diff.clone() }
+        }
+    }
+    s.stream_open = false
+}
+
 /// Handles local slash commands that do not need a model turn. Returns true
 /// when the input was consumed. These operate on real config/session/memory
 /// state rather than rendering static help-only placeholders.
@@ -300,6 +336,61 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
         s.messages.clear()
         s.history.clear()
         s.latest_diff = ""
+        s.session_title = ""
+        s.total_input_tokens = 0u64
+        s.total_output_tokens = 0u64
+        s.total_cost_usd = 0.0
+        s.session_seq += 1u64
+        s.session_id = "s${std.sys.Clock.now()}-${s.session_seq}".clone()
+        return true
+    }
+    if prompt == "/resume" || prompt.starts_with("/resume ") {
+        let query = slash_tail(prompt, "/resume")
+        let sessions = core.list_workspace_sessions_at(root, s.workspace)
+        if sessions.len() == 0u64 {
+            s.messages.push("error: no saved sessions in this workspace".clone())
+            return true
+        }
+        let selected = 0u64
+        let matches = 0u64
+        if query.is_empty() {
+            matches = 1u64
+        } else {
+            for i in 0..sessions.len() {
+                if sessions[i].id == query {
+                    selected = i
+                    matches = 1u64
+                    break
+                }
+            }
+            if matches == 0u64 {
+                for i in 0..sessions.len() {
+                    if sessions[i].id.starts_with(query) {
+                        selected = i
+                        matches += 1u64
+                    }
+                }
+            }
+        }
+        if matches == 0u64 {
+            s.messages.push("error: unknown session '$query'".clone())
+            return true
+        }
+        if matches > 1u64 {
+            s.messages.push("error: session id prefix is ambiguous; use more characters".clone())
+            return true
+        }
+        let loaded = sessions[selected]
+        s.session_id = loaded.id.clone()
+        s.session_title = loaded.title.clone()
+        if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
+        s.history = loaded.messages.clone()
+        s.total_input_tokens = loaded.total_usage.input_tokens
+        s.total_output_tokens = loaded.total_usage.output_tokens
+        s.total_cost_usd = loaded.total_usage.cost_usd
+        append_tui_history_view(mut s, loaded.messages.clone())
+        let title = if loaded.title.is_empty() { "untitled" } else { loaded.title.clone() }
+        s.messages.push("resumed session ${loaded.id}: $title".clone())
         return true
     }
     if prompt == "/model" || prompt.starts_with("/model ") {
@@ -1086,6 +1177,27 @@ test "tui slash commands use real memory and session state" {
         assert state.permission_mode == "plan"
         assert handle_slash_command(mut state, "/auto")
         assert state.permission_mode == "auto"
+        let assistant = core.ChatMessage.assistant("restored answer", [])
+        assistant.reasoning = "restored thought"
+        let session = core.Session {
+            id: "resume-target", workspace: "/repo", title: "restored title", model: "restored-model",
+            messages: [core.ChatMessage.user("restored prompt"), assistant],
+            total_usage: core.Usage { input_tokens: 12u64, output_tokens: 5u64, cost_usd: 0.25f64 },
+        }
+        core.save_session_at("/homeastra", session)?
+        assert handle_slash_command(mut state, "/resume resu")
+        assert state.session_id == "resume-target"
+        assert state.model_id == "restored-model"
+        assert state.history.len() == 2u64
+        assert state.total_input_tokens == 12u64
+        assert state.total_output_tokens == 5u64
+        assert state.messages[1] == "✦ thinking: restored thought"
+        assert state.messages[state.messages.len() - 1u64].contains("resumed session resume-target")
+        let old_id = state.session_id.clone()
+        assert handle_slash_command(mut state, "/new")
+        assert state.session_id != old_id
+        assert state.history.len() == 0u64
+        assert state.total_input_tokens == 0u64
         assert handle_slash_command(mut state, "/quit")
         assert state.quit_requested
     }

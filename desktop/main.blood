@@ -3286,6 +3286,7 @@ fn slash_command_specs() -> Vec<SlashCommandSpec> {
     let specs: Vec<SlashCommandSpec> = []
     specs.push(SlashCommandSpec { command: "/help", description: "Show available commands" })
     specs.push(SlashCommandSpec { command: "/new", description: "Start a new task" })
+    specs.push(SlashCommandSpec { command: "/resume", description: "Resume the latest or matching saved session" })
     specs.push(SlashCommandSpec { command: "/model", description: "Open model picker" })
     specs.push(SlashCommandSpec { command: "/effort", description: "Set reasoning effort", insert_argument: true })
     specs.push(SlashCommandSpec { command: "/plan", description: "Plan before editing" })
@@ -3630,6 +3631,60 @@ fn apply_desktop_theme(mut s: DesktopState, theme: ui.tokens.Theme) needs { std.
 
 fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let root = s.config_root.clone()
+    if command == "/resume" {
+        let sessions = core.list_workspace_sessions_at(root, s.workspace)
+        if sessions.len() == 0u64 {
+            s.messages.push("Astracode error: no saved sessions in this workspace")
+            return true
+        }
+        let selected = 0u64
+        let matches = 0u64
+        if argument.is_empty() {
+            matches = 1u64
+        } else {
+            for i in 0..sessions.len() {
+                if sessions[i].id == argument {
+                    selected = i
+                    matches = 1u64
+                    break
+                }
+            }
+            if matches == 0u64 {
+                for i in 0..sessions.len() {
+                    if sessions[i].id.starts_with(argument) {
+                        selected = i
+                        matches += 1u64
+                    }
+                }
+            }
+        }
+        if matches == 0u64 {
+            s.messages.push("Astracode error: unknown session '$argument'".clone())
+            return true
+        }
+        if matches > 1u64 {
+            s.messages.push("Astracode error: session id prefix is ambiguous; use more characters")
+            return true
+        }
+        let loaded = sessions[selected]
+        let (next_sessions, next_cache) = load_workspace_sessions(root, s.workspace)
+        s.sessions = move next_sessions
+        s.session_cache = move next_cache
+        s.session_id = loaded.id.clone()
+        if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
+        s.history = loaded.messages.clone()
+        s.total_input_tokens = loaded.total_usage.input_tokens
+        s.total_output_tokens = loaded.total_usage.output_tokens
+        s.total_cost_usd = loaded.total_usage.cost_usd
+        s.latest_diff = ""
+        s.staged_diff = ""
+        s.review_visible = false
+        append_history_view(mut s, loaded.messages.clone())
+        s.running = false
+        let title = if loaded.title.is_empty() { "untitled" } else { loaded.title.clone() }
+        s.messages.push("resumed session ${loaded.id}: $title".clone())
+        return true
+    }
     if command == "/memory" {
         let entries = core.load_memory_at(root)
         if entries.len() == 0u64 {
@@ -3964,12 +4019,13 @@ fn desktop_command_parts(text: str) -> (str, str) {
 }
 
 fn is_desktop_command(command: str) -> bool {
-    command == "/help" || command == "/effort" || command == "/new" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/plugins" || command == "/agents" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/copy" || command == "/theme" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
+    command == "/help" || command == "/effort" || command == "/new" || command == "/resume" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/plugins" || command == "/agents" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/copy" || command == "/theme" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
 }
 
 fn desktop_help_text() -> str {
     "Available commands:
 - `/new` start a new task
+- `/resume [id-prefix]` resume the latest or matching saved session
 - `/model` open the model menu, or `/model <id>` switch directly
 - `/effort <low|medium|high|xhigh|default>` set persisted reasoning effort
 - `/plan`, `/ask`, `/auto`, `/always-approve` change permission mode
@@ -7211,36 +7267,12 @@ fn on(
     move cmds
 }
 
-struct SessionFileMeta {
-    id: str = ""
-    modified_ns: i64 = 0i64
-}
-
 fn load_workspace_sessions(root: str, workspace: str) -> (Vec<str>, Vec<core.Session>) needs { std.sys.Fs } {
-    let session_ids = core.list_session_ids_at(root, workspace) catch { _ => [] }
-    let metas: Vec<SessionFileMeta> = []
-    for id in session_ids {
-        let path = core.session_path_at(root, workspace, id)
-        let stat_result: std.Result<std.sys.Stat, std.sys.IoError> = try { .Ok(std.sys.Fs.stat(path)?) } catch { err => .Err(err) }
-        let modified_ns = if stat_result is .Ok(st) { st.modified.ns } else { 0i64 }
-        metas.push(SessionFileMeta { id: id.clone(), modified_ns })
-    }
-    metas.sort_by(|a: SessionFileMeta, b: SessionFileMeta| -> std.Ordering {
-        if a.modified_ns > b.modified_ns { .Less } else if a.modified_ns < b.modified_ns { .Greater } else { a.id.cmp(b.id) }
-    })
     let sessions: Vec<str> = []
     let session_cache: Vec<core.Session> = []
-    for meta in metas {
-        let id = meta.id.clone()
-        let loaded: std.Result<core.Session, core.StoreError> = try {
-            .Ok(core.load_session_at(root, workspace, id)?)
-        } catch {
-            err => .Err(err),
-        }
-        if loaded is .Ok(session) {
-            sessions.push(id.clone())
-            session_cache.push(session)
-        }
+    for session in core.list_workspace_sessions_at(root, workspace) {
+        sessions.push(session.id.clone())
+        session_cache.push(session.clone())
     }
     (sessions, session_cache)
 }
@@ -7705,6 +7737,29 @@ test "restored assistant reasoning renders as thinking transcript" {
     assert s.messages[2] == "Astracode: answer"
 }
 
+test "desktop resume restores latest saved session state" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        std.sys.Env.Test.set("ASTRACODE_HOME", "/homeastra")
+        let assistant = core.ChatMessage.assistant("restored answer", [])
+        assistant.reasoning = "restored thought"
+        let session = core.Session {
+            id: "resume-target", workspace: "/repo", title: "restored title", model: "restored-model",
+            messages: [core.ChatMessage.user("restored prompt"), assistant],
+            total_usage: core.Usage { input_tokens: 9u64, output_tokens: 4u64, cost_usd: 0.5f64 },
+        }
+        core.save_session_at("/homeastra", session)?
+        let state = DesktopState { config_root: "/homeastra", workspace: "/repo", session_id: "fresh", model_id: "other" }
+        assert desktop_lookup_command(mut state, "/resume", "resu")
+        assert state.session_id == "resume-target"
+        assert state.model_id == "restored-model"
+        assert state.history.len() == 2u64
+        assert state.total_input_tokens == 9u64
+        assert state.total_cost_usd == 0.5f64
+        assert state.messages[1] == "Thinking: restored thought"
+        assert state.messages[state.messages.len() - 1u64].contains("resumed session resume-target")
+    }
+}
+
 test "workspace sessions sort newest file changes first" {
     provide { std.sys.MemFs } {
         let first = core.Session { id: "first", workspace: "/repo", title: "first", model: "m", messages: [] }
@@ -7878,7 +7933,7 @@ test "desktop theme command persists selected theme" {
 }
 
 test "desktop slash autocomplete filters command prefixes" {
-    assert slash_menu_matches("/", false).len() == 30u64
+    assert slash_menu_matches("/", false).len() == 31u64
     assert slash_menu_matches("/mod", false).len() == 1u64
     assert slash_menu_matches("/mod", false)[0u64].command == "/model"
     assert slash_menu_matches("/rename title", false).len() == 0u64
