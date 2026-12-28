@@ -262,20 +262,39 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "light.exe failed with exit code $LASTEXITCODE" }
           $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
           [System.IO.File]::WriteAllText("$msi.sha256", "$hash  $(Split-Path $msi -Leaf)`n")
-      - name: Verify Windows MSI installer
+          $bundleObj = Join-Path $bindir "astracode-bundle.wixobj"
+          $bundle = Join-Path (Get-Location) "dist\astracode-$version-windows-x86_64.exe"
+          & (Join-Path $bin "candle.exe") -nologo -arch x64 -ext WixBalExtension "-dVersion=$version" "-dMsiPath=$msi" packaging\windows\astracode-bundle.wxs -out $bundleObj
+          if ($LASTEXITCODE -ne 0) { throw "bundle candle.exe failed with exit code $LASTEXITCODE" }
+          & (Join-Path $bin "light.exe") -nologo -ext WixBalExtension -out $bundle $bundleObj
+          if ($LASTEXITCODE -ne 0) { throw "bundle light.exe failed with exit code $LASTEXITCODE" }
+          $bundleHash = (Get-FileHash $bundle -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$bundle.sha256", "$bundleHash  $(Split-Path $bundle -Leaf)`n")
+      - name: Verify Windows EXE and MSI installers
         working-directory: .
         shell: pwsh
         run: |
           $msi = Join-Path (Get-Location) "dist\astracode-0.1.0-windows-x86_64.msi"
+          $bundle = Join-Path (Get-Location) "dist\astracode-0.1.0-windows-x86_64.exe"
+          $bundleLog = Join-Path (Get-Location) "dist\bundle-install.log"
+          $proc = Start-Process $bundle -ArgumentList @("/quiet", "/norestart", "/log", "`"$bundleLog`"") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { if (Test-Path $bundleLog) { Get-Content $bundleLog -Tail 80 }; throw "bundle installer failed with exit code $($proc.ExitCode)" }
+          $exe = Join-Path $env:ProgramFiles "Astracode\bin\astracode.exe"
+          $desktop = Join-Path $env:ProgramFiles "Astracode\bin\astracode-desktop.exe"
+          if (-not (Test-Path $exe)) { throw "bundle-installed CLI not found: $exe" }
+          if (-not (Test-Path $desktop)) { throw "bundle-installed desktop not found: $desktop" }
+          $version = & $exe version 2>&1 | Out-String
+          if ($version -notmatch "astracode 0\.1\.0") { throw "unexpected bundle-installed version output: $version" }
+          $uninstallLog = Join-Path (Get-Location) "dist\msiexec-uninstall.log"
+          $uninstall = Start-Process msiexec.exe -ArgumentList @("/qn", "/x", "`"$msi`"", "/norestart", "/l*v", "`"$uninstallLog`"") -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { Get-Content $uninstallLog -Tail 80; throw "msiexec uninstall failed with exit code $($uninstall.ExitCode)" }
           $log = Join-Path (Get-Location) "dist\msiexec-install.log"
           $proc = Start-Process msiexec.exe -ArgumentList @("/qn", "/i", "`"$msi`"", "/l*v", "`"$log`"") -Wait -PassThru
           if ($proc.ExitCode -ne 0) { Get-Content $log -Tail 80; throw "msiexec failed with exit code $($proc.ExitCode)" }
-          $exe = Join-Path $env:ProgramFiles "Astracode\bin\astracode.exe"
-          $desktop = Join-Path $env:ProgramFiles "Astracode\bin\astracode-desktop.exe"
-          if (-not (Test-Path $exe)) { throw "installed CLI not found: $exe" }
-          if (-not (Test-Path $desktop)) { throw "installed desktop not found: $desktop" }
+          if (-not (Test-Path $exe)) { throw "msi-installed CLI not found: $exe" }
+          if (-not (Test-Path $desktop)) { throw "msi-installed desktop not found: $desktop" }
           $version = & $exe version 2>&1 | Out-String
-          if ($version -notmatch "astracode 0\.1\.0") { throw "unexpected installed version output: $version" }
+          if ($version -notmatch "astracode 0\.1\.0") { throw "unexpected msi-installed version output: $version" }
       - uses: actions/upload-artifact@v4
         with:
           name: astracode-windows-x86_64
@@ -283,3 +302,5 @@ jobs:
             dist/astracode-windows-x86_64.zip
             dist/astracode-*-windows-x86_64.msi
             dist/astracode-*-windows-x86_64.msi.sha256
+            dist/astracode-*-windows-x86_64.exe
+            dist/astracode-*-windows-x86_64.exe.sha256
