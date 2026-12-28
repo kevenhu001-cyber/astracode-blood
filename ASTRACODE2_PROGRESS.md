@@ -965,3 +965,7 @@ Moved model and reasoning controls into the left control cluster shown in the su
 ## 2026-12-28 — Codex workspace proportions and menu anchors
 
 Remeasured the supplied Codex reference window and corrected the desktop geometry: sidebar about 24%, conversation lane about 39%, Review about 37%, with a narrower composer and symmetric gutters. Composer controls now cluster left like Codex; model/reasoning menus anchor near their triggers, and empty-state menus no longer overlap the Work locally strip. Linux GUI evidence updated; desktop tests 45/45.
+
+## 2026-12-28 — Codex light surface color parity
+
+Pixel-measured the supplied light Codex reference and corrected the light theme: sidebar exactly `(217,217,217)`, main `(255,255,255)`, Review `(252,252,252)`. Sidebar hover/selected states now step darker from that base rather than brightening. Linux GUI evidence updated; desktop tests 45/45.
