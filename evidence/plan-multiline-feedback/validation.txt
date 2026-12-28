@@ -1,0 +1,23 @@
+Plan multiline feedback validation (2026-12-28)
+
+Implementation:
+- Desktop ExitPlanMode approval-card feedback is now an application-composed multiline editor, using one upstream single-line TextField per visual line (the same architecture as the multiline composer because Blood TextField is upstream single-line).
+- Enter inserts a real newline; arrow keys move across lines; Backspace/Delete merge lines at boundaries; Ctrl+V preserves pasted newlines.
+- Up to three lines are visible, with keyboard-centered visibility; the approval card height animates with the visible line count.
+- Empty feedback still submits an empty rejection and pre-fills `Revise the plan:`; non-empty feedback is sent as a real next user message after the rejected turn ends.
+
+Automated validation:
+- `blood test desktop -k 'plan feedback'`: 2/2 passed before final integration.
+- Final workspace `blood test`: 166/166 passed (123 executed, 43 cached).
+- `blood check desktop` passed during implementation.
+
+Real Linux GUI validation:
+- Launched `/tmp/astracode-ui-feedback` with the mock OpenAI provider in `/tmp/planpanel-repo` on the real X11 desktop.
+- Sent `complex implementation task`; the mock model entered Plan mode, submitted ExitPlanMode, and the approval card appeared.
+- Focused the feedback editor, typed text, pressed Enter, and typed on the new line. `two-lines.png` shows two visible feedback lines inside the approval card and the expanded card height.
+- Clicked Reject. `rejected-multiline.png` shows the rejection ending the turn and the multiline feedback posted as a real user bubble (`abcab` / `xx`). The mock then continued from that real feedback message.
+
+Observed boundary:
+- Clipboard multiline insertion is covered by unit tests but was not separately paste-tested in this GUI pass.
+- The editor remains application-composed rather than an upstream true multiline control; IME/emoji width behavior is not validated.
+- Enter intentionally inserts a newline inside feedback; rejection remains button-driven, avoiding accidental rejection while composing feedback.

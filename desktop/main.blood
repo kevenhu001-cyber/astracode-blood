@@ -60,7 +60,9 @@ struct DesktopState {
     input_history: Vec<str> = []
     input_history_index: u64 = 0
     input_history_draft: str = ""
-    plan_feedback: ui.TextField = ui.TextField {}
+    plan_feedback_text: str = ""
+    plan_feedback_lines: Vec<ui.TextField> = []
+    plan_feedback_active_line: u64 = 0
     pending_plan_feedback: str = ""
     messages: Vec<str> = []
     running: bool = false
@@ -219,7 +221,12 @@ struct DesktopState {
 enum Msg {
     Composer { change: ui.FieldChange }
     ComposerLine { line: u64, change: ui.FieldChange }
-    PlanFeedback { change: ui.FieldChange }
+    PlanFeedbackLine { line: u64, change: ui.FieldChange }
+    InsertPlanFeedbackNewline { line: u64, target: ui.Id }
+    MergePlanFeedbackLine { line: u64, forward: bool, target: ui.Id }
+    MovePlanFeedbackLine { line: u64, forward: bool, target: ui.Id }
+    FocusPlanFeedbackLine { line: u64, target: ui.Id }
+    PastePlanFeedback { line: u64 }
     InsertComposerNewline { line: u64, target: ui.Id }
     MergeComposerLine { line: u64, forward: bool, target: ui.Id }
     MoveComposerLine { line: u64, forward: bool, target: ui.Id }
@@ -499,8 +506,8 @@ fn composer_changed(move change: ui.FieldChange) -> Msg {
     .Composer { change: move change }
 }
 
-fn plan_feedback_changed(move change: ui.FieldChange) -> Msg {
-    .PlanFeedback { change: move change }
+fn plan_feedback_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
+    .PlanFeedbackLine { line, change: move change }
 }
 
 fn composer_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
@@ -1665,6 +1672,100 @@ fn paste_text_into_composer(mut s: DesktopState, paste: str, line: u64) {
     update_mention_state(mut s)
 }
 
+fn ensure_plan_feedback_lines(mut s: DesktopState) {
+    if s.plan_feedback_lines.len() == 0u64 {
+        let field = ui.TextField {}
+        s.plan_feedback_lines.push(field)
+    }
+}
+
+fn rebuild_plan_feedback_lines(mut s: DesktopState) {
+    s.plan_feedback_lines.clear()
+    for line in split_exact_lines(s.plan_feedback_text) {
+        let field = ui.TextField {}
+        field.set(line)
+        s.plan_feedback_lines.push(field)
+    }
+    ensure_plan_feedback_lines(mut s)
+    if s.plan_feedback_active_line >= s.plan_feedback_lines.len() { s.plan_feedback_active_line = s.plan_feedback_lines.len() - 1u64 }
+}
+
+fn set_plan_feedback_text(mut s: DesktopState, text: str) {
+    s.plan_feedback_text = text.clone()
+    rebuild_plan_feedback_lines(mut s)
+}
+
+fn recompute_plan_feedback_from_lines(mut s: DesktopState) {
+    ensure_plan_feedback_lines(mut s)
+    s.plan_feedback_text = join_composer_lines(s.plan_feedback_lines.clone())
+}
+
+fn plan_feedback_line_count(s: DesktopState) -> u64 {
+    if s.plan_feedback_lines.len() == 0u64 { 1u64 } else { s.plan_feedback_lines.len() }
+}
+
+fn plan_feedback_visible_line_count(s: DesktopState) -> u64 {
+    let count = plan_feedback_line_count(s)
+    if count > 3u64 { 3u64 } else { count }
+}
+
+fn plan_feedback_first_visible_line(s: DesktopState) -> u64 {
+    let count = plan_feedback_line_count(s)
+    let visible = plan_feedback_visible_line_count(s)
+    if count <= visible { return 0u64 }
+    let half = visible / 2u64
+    let first = if s.plan_feedback_active_line > half { s.plan_feedback_active_line - half } else { 0u64 }
+    let most = count - visible
+    if first > most { most } else { first }
+}
+
+fn paste_text_into_plan_feedback(mut s: DesktopState, paste: str, line: u64) {
+    let normalized = std.text.replace(paste, "\r\n", "\n")
+    normalized = std.text.replace(normalized, "\r", "\n")
+    if normalized.is_empty() { return }
+    ensure_plan_feedback_lines(mut s)
+    let line_index = if line < s.plan_feedback_lines.len() { line } else { 0u64 }
+    if !normalized.contains("\n") {
+        let _ = s.plan_feedback_lines[line_index].paste(normalized)
+        s.plan_feedback_active_line = line_index
+        recompute_plan_feedback_from_lines(mut s)
+        return
+    }
+
+    let source_lines: Vec<str> = []
+    for f in s.plan_feedback_lines { source_lines.push(f.value.clone()) }
+    let current = s.plan_feedback_lines[line_index].clone()
+    let start = current.selection.start()
+    let end = current.selection.end()
+    let before = current.value[0u64..start].clone()
+    let after = current.value[end..current.value.len()].clone()
+    let paste_lines = split_exact_lines(normalized)
+    let replacement: Vec<str> = []
+    replacement.push("$before${paste_lines[0u64]}")
+    if paste_lines.len() > 2u64 {
+        for mid in 1..(paste_lines.len() - 1u64) {
+            replacement.push(paste_lines[mid].clone())
+        }
+    }
+    let last_index = paste_lines.len() - 1u64
+    replacement.push("${paste_lines[last_index]}$after")
+    let parts: Vec<str> = []
+    for i in 0..source_lines.len() {
+        if i == line_index {
+            for part in replacement { parts.push(part.clone()) }
+        } else {
+            parts.push(source_lines[i].clone())
+        }
+    }
+    let target_line = line_index + last_index
+    let target_caret = paste_lines[last_index].len()
+    s.plan_feedback_active_line = target_line
+    set_plan_feedback_text(mut s, join_text_lines(parts))
+    if target_line < s.plan_feedback_lines.len() {
+        s.plan_feedback_lines[target_line].select(target_caret, target_caret)
+    }
+}
+
 fn update_mention_state(mut s: DesktopState) {
     let token = trailing_mention_token(s.composer_text)
     s.mention_items.clear()
@@ -2317,9 +2418,40 @@ fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: u
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
 }
 
+fn plan_feedback_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, line: u64, line_count: u64, at_start: bool, at_end: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id) {
+    let t = chrome_theme(theme)
+    let key = "permission-feedback-line-$line"
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(0.0, 1.0)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
+        color: .Some(if f.value.is_empty() { t.subtle } else { t.text })
+        font: ui.Font.sized(12.0, FONT_REGULAR)
+        focus_for: focus_owner
+    })
+    v.text_field(key, placeholder, f, .{ style: st }, |move c| plan_feedback_line_changed(line, move c))
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PastePlanFeedback { line }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if line + 1u64 < line_count { .Send(Msg.MovePlanFeedbackLine { line, forward: true, target: down_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if line > 0u64 { .Send(Msg.MovePlanFeedbackLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergePlanFeedbackLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergePlanFeedbackLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.InsertPlanFeedbackNewline { line, target: newline_target }),
+        _ => .Pass,
+    })
+}
+
 fn permission_card_target_height(s: DesktopState) -> f32 {
     if s.pending_permissions.len() == 0u64 { return 0.0 }
-    if core.is_exit_plan_mode_tool_name(s.pending_permissions[0].call.name) { 246.0 } else { 136.0 }
+    if core.is_exit_plan_mode_tool_name(s.pending_permissions[0].call.name) {
+        246.0 + ((plan_feedback_visible_line_count(s) - 1u64).to_f32() * 22.0)
+    } else {
+        136.0
+    }
 }
 
 fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
@@ -2370,8 +2502,31 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
             }
         }
         if is_exit_plan {
-            v.row("permission-feedback-row", ui.Box { w: .Fill }) { mut v =>
-                v.text_field("permission-feedback-input", "What should change? (optional)", s.plan_feedback, .{ style: settings_input_style(mut v, theme, s.plan_feedback.value.is_empty()) }, |move c| plan_feedback_changed(move c))
+            let line_count = plan_feedback_line_count(s)
+            let visible_line_count = plan_feedback_visible_line_count(s)
+            let first_visible_line = plan_feedback_first_visible_line(s)
+            let last_visible_line = if first_visible_line + visible_line_count > line_count { line_count } else { first_visible_line + visible_line_count }
+            let input_h = (visible_line_count.to_f32() * 22.0) + 10.0
+            v.col("permission-feedback-input", ui.Box { w: .Fill, h: .Fixed(input_h), pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 8.0, border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
+                let input_id = v.scope_id()
+                let lines_id = input_id.child("permission-feedback-lines")
+                v.col("permission-feedback-lines", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                    for line_i in first_visible_line..last_visible_line {
+                        let field = if line_i < s.plan_feedback_lines.len() { s.plan_feedback_lines[line_i].clone() } else { ui.TextField {} }
+                        let at_start = field.selection.empty() && field.selection.caret == 0u64
+                        let at_end = field.selection.empty() && field.selection.caret == field.value.len()
+                        let self_id = lines_id.child("permission-feedback-line-row-$line_i").child("permission-feedback-line-$line_i")
+                        let up_line = if line_i > 0u64 { line_i - 1u64 } else { 0u64 }
+                        let down_line = if line_i + 1u64 < line_count { line_i + 1u64 } else { line_i }
+                        let next_line = line_i + 1u64
+                        let up_id = lines_id.child("permission-feedback-line-row-$up_line").child("permission-feedback-line-$up_line")
+                        let down_id = lines_id.child("permission-feedback-line-row-$down_line").child("permission-feedback-line-$down_line")
+                        let newline_id = lines_id.child("permission-feedback-line-row-$next_line").child("permission-feedback-line-$next_line")
+                        v.row("permission-feedback-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }) { mut v =>
+                            plan_feedback_input_line(mut v, field, theme, input_id, if line_i == 0u64 && s.plan_feedback_text.is_empty() { "What should change? (optional, Enter for new lines)" } else { "" }, line_i, line_count, at_start, at_end, self_id, up_id, down_id, newline_id)
+                        }
+                    }
+                }
             }
         }
         v.row("permission-actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
@@ -8022,6 +8177,8 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
             .Some(text) => {
                 if paste_target == "composer" {
                     paste_text_into_composer(mut s, text, s.clipboard_composer_line)
+                } else if paste_target == "plan-feedback" {
+                    paste_text_into_plan_feedback(mut s, text, s.clipboard_composer_line)
                 } else {
                     let ix = terminal_tab_index(s, s.active_terminal_tab)
                     if ix < s.terminal_tabs.len() {
@@ -8680,8 +8837,84 @@ fn on(
                 update_mention_state(mut s)
             }
         }
-        .PlanFeedback { change } => {
-            let _ = s.plan_feedback.apply_change(change)
+        .PlanFeedbackLine { line, change } => {
+            ensure_plan_feedback_lines(mut s)
+            if line < s.plan_feedback_lines.len() {
+                let _ = s.plan_feedback_lines[line].apply_change(change)
+                s.plan_feedback_active_line = line
+                recompute_plan_feedback_from_lines(mut s)
+            }
+        }
+        .InsertPlanFeedbackNewline { line, target } => {
+            ensure_plan_feedback_lines(mut s)
+            if line < s.plan_feedback_lines.len() {
+                let field = s.plan_feedback_lines[line].clone()
+                let start = field.selection.start()
+                let end = field.selection.end()
+                let before = field.value[0u64..start].clone()
+                let after = field.value[end..field.value.len()].clone()
+                let parts: Vec<str> = []
+                for i in 0..s.plan_feedback_lines.len() {
+                    if i == line {
+                        parts.push(before.clone())
+                        parts.push(after.clone())
+                    } else {
+                        parts.push(s.plan_feedback_lines[i].value.clone())
+                    }
+                }
+                s.plan_feedback_active_line = line + 1u64
+                set_plan_feedback_text(mut s, join_text_lines(parts))
+                if s.plan_feedback_active_line < s.plan_feedback_lines.len() {
+                    s.plan_feedback_lines[s.plan_feedback_active_line].select(0u64, 0u64)
+                }
+                cmds.focus(target)
+                cmds.after(std.time.millis(30i64), .FocusPlanFeedbackLine { line: s.plan_feedback_active_line, target })
+            }
+        }
+        .FocusPlanFeedbackLine { line, target } => {
+            ensure_plan_feedback_lines(mut s)
+            if line < s.plan_feedback_lines.len() {
+                cmds.focus(target)
+            }
+        }
+        .MergePlanFeedbackLine { line, forward, target } => {
+            ensure_plan_feedback_lines(mut s)
+            if line < s.plan_feedback_lines.len() {
+                let parts: Vec<str> = []
+                for f in s.plan_feedback_lines { parts.push(f.value.clone()) }
+                let target_line = if forward { line } else { line - 1u64 }
+                let remove_at = if forward { line + 1u64 } else { line }
+                if target_line < parts.len() && remove_at < parts.len() && target_line != remove_at {
+                    let caret = parts[target_line].len()
+                    parts[target_line] = "${parts[target_line]}${parts[remove_at]}"
+                    let _removed = parts.remove(remove_at) catch { std.NotFound {} => "" }
+                    s.plan_feedback_active_line = target_line
+                    set_plan_feedback_text(mut s, join_text_lines(parts))
+                    if target_line < s.plan_feedback_lines.len() {
+                        s.plan_feedback_lines[target_line].select(caret, caret)
+                        cmds.focus(target)
+                        cmds.after(std.time.millis(30i64), .FocusPlanFeedbackLine { line: target_line, target })
+                    }
+                }
+            }
+        }
+        .MovePlanFeedbackLine { line, forward, target } => {
+            ensure_plan_feedback_lines(mut s)
+            if line < s.plan_feedback_lines.len() {
+                let target_line = if forward { line + 1u64 } else if line > 0u64 { line - 1u64 } else { line }
+                if target_line < s.plan_feedback_lines.len() && target_line != line {
+                    let column = s.plan_feedback_lines[line].selection.caret
+                    let bounded = if column > s.plan_feedback_lines[target_line].value.len() { s.plan_feedback_lines[target_line].value.len() } else { column }
+                    s.plan_feedback_lines[target_line].select(bounded, bounded)
+                    s.plan_feedback_active_line = target_line
+                    cmds.focus(target)
+                }
+            }
+        }
+        .PastePlanFeedback { line } => {
+            s.clipboard_paste_target = "plan-feedback"
+            s.clipboard_composer_line = line
+            s.clipboard_paste_requested = true
         }
         .InsertComposerNewline { line, target } => {
             if s.composer_multiline {
@@ -9291,10 +9524,10 @@ fn on(
         }
         .PermissionReject => {
             let rejected_exit_plan = s.pending_permissions.len() > 0u64 && core.is_exit_plan_mode_tool_name(s.pending_permissions[0].call.name)
-            let plan_feedback = if rejected_exit_plan { s.plan_feedback.value.trim().clone() } else { "" }
+            let plan_feedback = if rejected_exit_plan { s.plan_feedback_text.trim().clone() } else { "" }
             if rejected_exit_plan {
                 s.pending_plan_feedback = plan_feedback.clone()
-                s.plan_feedback.set("")
+                set_plan_feedback_text(mut s, "")
             }
             answer_permission(mut s, perm, core.PermissionDecision.Deny { reason: "rejected by user".clone() })
             if rejected_exit_plan && plan_feedback.is_empty() {
@@ -11831,6 +12064,25 @@ test "multiline composer paste inserts real lines at the selection" {
     assert s.composer_active_line == 2u64
     assert s.composer_lines[2u64].selection.caret == 5u64
     assert composer_visible_line_count(s) == 3u64
+}
+
+test "multiline plan feedback paste inserts real lines at the selection" {
+    let s = DesktopState {}
+    set_plan_feedback_text(mut s, "alpha beta")
+    s.plan_feedback_lines[0u64].select(6u64, 6u64)
+    paste_text_into_plan_feedback(mut s, "one\ntwo\nthree", 0u64)
+    assert s.plan_feedback_text == "alpha one\ntwo\nthreebeta"
+    assert s.plan_feedback_lines.len() == 3u64
+    assert s.plan_feedback_active_line == 2u64
+    assert s.plan_feedback_lines[2u64].selection.caret == 5u64
+    assert plan_feedback_visible_line_count(s) == 3u64
+}
+
+test "plan feedback visibility caps long drafts at three lines" {
+    let s = DesktopState {}
+    set_plan_feedback_text(mut s, "1\n2\n3\n4\n5")
+    assert plan_feedback_line_count(s) == 5u64
+    assert plan_feedback_visible_line_count(s) == 3u64
 }
 
 test "multiline composer helpers preserve empty lines and cap visible height" {
