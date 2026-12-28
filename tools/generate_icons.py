@@ -53,6 +53,7 @@ ICONS = {
     'open_in_app': 'ArrowUpRight.tsx',
     'commit': 'Commit.tsx',
     'play': 'Play.tsx',
+    'paperclip': 'Paperclip.tsx',
 }
 
 VARIANTS = {

@@ -973,3 +973,7 @@ Pixel-measured the supplied light Codex reference and corrected the light theme:
 ## 2026-12-28 — Real Codex-style run action
 
 Added the Codex-style topbar play action as a real workspace runner. It detects npm `dev`/`start`, Cargo binary projects, or Makefile `dev` targets; clicking opens the persistent workspace PTY and executes the command. Linux GUI validation showed `npm run dev` printing `codex-run-ok`. The action remains hidden when no runnable command is detected. Evidence: `evidence/codex-run-action/`; desktop tests 46/46.
+
+## 2026-12-28 — Real composer attachment control
+
+Added the Codex-style paperclip control using the Apps SDK icon. It opens the real workspace file-mention picker and inserts a bounded `@file` attachment reference; Linux GUI validation selected `base.txt` successfully. External file picker/image upload and voice input remain honestly unimplemented rather than fake UI. Evidence: `evidence/codex-composer-attachments/`; desktop tests 46/46.
