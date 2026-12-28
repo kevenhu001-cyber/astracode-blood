@@ -7304,7 +7304,7 @@ fn desktop_agent_worker(
         let started_ns = std.sys.Clock.now()
         if req.operation == "compact" {
             let outcome: std.Result<core.ConversationCompaction, core.ProviderError> = try {
-                .Ok(core.compact_conversation(req.messages, req.model_id, 6000u64)?)
+                .Ok(core.compact_conversation_with_plan(req.messages, req.model_id, 6000u64, core.workspace_plan_path(req.workspace, req.session_id), core.load_workspace_plan(req.workspace, req.session_id))?)
             } catch {
                 err => .Err(err),
             }
@@ -7932,6 +7932,7 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
         },
         .PlanModeExited { plan } => {
             if !plan.trim().is_empty() {
+                let _workspace_plan_path = core.save_workspace_plan(s.workspace, s.session_id, plan)
                 let saved_plan = core.save_plan_at(s.config_root, s.workspace, s.session_id, plan)
                 if saved_plan.is_empty() {
                     s.messages.push("Astracode error: could not save the plan document".clone())

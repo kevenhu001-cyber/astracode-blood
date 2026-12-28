@@ -22,6 +22,33 @@ pub fn load_plan_at(root: str, workspace: str, session_id: str) -> str needs { s
     std.sys.Fs.read_text(plan_path_at(root, workspace, session_id)) catch { _ => "" }
 }
 
+pub fn workspace_plans_dir(workspace: str) -> str {
+    std.path.join(std.path.join(workspace, ".astracode"), "plans")
+}
+
+pub fn workspace_plan_path(workspace: str, session_id: str) -> str {
+    std.path.join(workspace_plans_dir(workspace), "plan-$session_id.md")
+}
+
+pub fn save_workspace_plan(workspace: str, session_id: str, markdown: str) -> str needs { std.sys.Fs } {
+    if markdown.trim().is_empty() { return "" }
+    let dir = workspace_plans_dir(workspace)
+    std.sys.Fs.make_dir_all(dir) catch { _ => return "" }
+    let ignore_path = std.path.join(std.path.join(workspace, ".astracode"), ".gitignore")
+    if !(std.sys.Fs.exists(ignore_path) catch { _ => false }) {
+        let _ignore_written = std.sys.write_text(ignore_path, "plans/
+.gitignore
+") catch { _ => () }
+    }
+    let path = workspace_plan_path(workspace, session_id)
+    std.sys.write_text(path, markdown.clone()) catch { _ => return "" }
+    path
+}
+
+pub fn load_workspace_plan(workspace: str, session_id: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(workspace_plan_path(workspace, session_id)) catch { _ => "" }
+}
+
 test "plan documents persist per workspace and session" {
     provide { std.sys.MemFs } {
         let saved = save_plan_at("/homeastra", "/repo", "s1", "  ## Plan\n\n1. inspect  ")
@@ -29,5 +56,23 @@ test "plan documents persist per workspace and session" {
         assert load_plan_at("/homeastra", "/repo", "s1") == "## Plan\n\n1. inspect"
         assert load_plan_at("/homeastra", "/repo", "s2") == ""
         assert save_plan_at("/homeastra", "/repo", "s1", "   ") == ""
+    }
+}
+
+
+test "workspace approved plans persist in the project artifact directory" {
+    provide { std.sys.MemFs } {
+        let path = save_workspace_plan("/repo", "s1", "  ## Plan
+
+1. inspect  ")
+        assert path == "/repo/.astracode/plans/plan-s1.md"
+        assert load_workspace_plan("/repo", "s1") == "  ## Plan
+
+1. inspect  "
+        assert std.sys.Fs.read_text("/repo/.astracode/.gitignore")? == "plans/
+.gitignore
+"
+        assert load_workspace_plan("/repo", "s2") == ""
+        assert save_workspace_plan("/repo", "s1", "  ") == ""
     }
 }

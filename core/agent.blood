@@ -137,7 +137,7 @@ fn transcript_excerpt(messages: Vec<ChatMessage>, max_chars: u64) -> str {
 
 /// Compacts a conversation with the configured model. This is used both by
 /// automatic threshold compaction and by user-invoked `/compact` commands.
-pub fn compact_conversation(messages: Vec<ChatMessage>, model: str, target_tokens: u64) -> ConversationCompaction needs { ModelProvider } fails { ProviderError } {
+fn compact_conversation_impl(messages: Vec<ChatMessage>, model: str, target_tokens: u64, plan_reference: str, plan_content: str) -> ConversationCompaction needs { ModelProvider } fails { ProviderError } {
     let before = approximate_tokens(messages)
     let transcript = transcript_excerpt(messages, 24000u64)
     let request = CompletionRequest {
@@ -158,9 +158,35 @@ pub fn compact_conversation(messages: Vec<ChatMessage>, model: str, target_token
     let original = first_user_text(messages)
     let compacted_messages: Vec<ChatMessage> = []
     compacted_messages.push(ChatMessage.user(original))
-    compacted_messages.push(ChatMessage.assistant("Compacted conversation state:\n$summary", []))
+    let compacted_state = "Compacted conversation state:
+$summary".clone()
+    if !plan_reference.trim().is_empty() && !plan_content.trim().is_empty() {
+        compacted_state.push("
+
+plan_file_reference:
+A plan file exists from plan mode at: ")
+        compacted_state.push(plan_reference.trim())
+        compacted_state.push("
+
+Plan contents:
+
+")
+        compacted_state.push(plan_content)
+        compacted_state.push("
+
+If this plan is relevant to the current work and not already complete, continue working on it.")
+    }
+    compacted_messages.push(ChatMessage.assistant(compacted_state, []))
     let after = approximate_tokens(compacted_messages)
     ConversationCompaction { messages: move compacted_messages, before_tokens: before, after_tokens: after, compacted: true, usage: result.usage.clone() }
+}
+
+pub fn compact_conversation(messages: Vec<ChatMessage>, model: str, target_tokens: u64) -> ConversationCompaction needs { ModelProvider } fails { ProviderError } {
+    compact_conversation_impl(messages, model, target_tokens, "", "")?
+}
+
+pub fn compact_conversation_with_plan(messages: Vec<ChatMessage>, model: str, target_tokens: u64, plan_reference: str, plan_content: str) -> ConversationCompaction needs { ModelProvider } fails { ProviderError } {
+    compact_conversation_impl(messages, model, target_tokens, plan_reference, plan_content)?
 }
 
 /// Compacts the conversation when the approximate context crosses the
@@ -860,5 +886,23 @@ test "manual conversation compaction preserves objective and usage" {
         assert compaction.messages[1].content.contains("SUMMARY: keep task goal")
         assert compaction.usage.input_tokens == 100u64
         assert compaction.usage.output_tokens == 10u64
+    }
+}
+
+test "manual compaction reinjects approved plan reference and content" {
+    provide { CompactTestProvider } {
+        let messages: Vec<ChatMessage> = [ChatMessage.user("implement plan"), ChatMessage.assistant("approved plan was saved", [])]
+        let outcome: std.Result<ConversationCompaction, ProviderError> = try {
+            .Ok(compact_conversation_with_plan(messages, "test-model", 256u64, "/repo/.astracode/plans/plan-s1.md", "## Plan\n\n1. inspect")?)
+        } catch {
+            err => .Err(err),
+        }
+        let .Ok(compaction) = outcome else {
+            assert false
+            return
+        }
+        assert compaction.compacted
+        assert compaction.messages[1].content.contains("A plan file exists from plan mode at: /repo/.astracode/plans/plan-s1.md")
+        assert compaction.messages[1].content.contains("Plan contents:\n\n## Plan")
     }
 }
