@@ -7,7 +7,7 @@
 - [x] done 共享核心类型：供应商、模型、消息、工具、用量、会话、权限、Agent 事件
 - [x] done 事件驱动 Agent 循环（多轮、工具调用、权限决策、错误消息、用量累计）
 - [x] done 流式文本事件通道（核心）
-- [x] partial 推理摘要事件（OpenAI-compatible `reasoning_content`、Anthropic `thinking_delta`、Gemini `thought=true` parts 均已解析为统一 `ReasoningDelta`；CLI/TUI/Desktop 实时显示推理摘要并用本地三协议 mock 验证；Anthropic 使用当前 adaptive thinking/output effort 或旧模型 budget fallback，Gemini 按 2.x/3+/4 模型选择 budget/level；尚未用商业供应商真实密钥验收，且推理摘要暂不持久化到 session）
+- [x] partial 推理摘要事件（OpenAI-compatible `reasoning_content`、Anthropic `thinking_delta`、Gemini `thought=true` parts 均已解析为统一 `ReasoningDelta`；CLI/TUI/Desktop 实时显示推理摘要并用本地三协议 mock 验证；Anthropic 使用当前 adaptive thinking/output effort 或旧模型 budget fallback，Gemini 按 2.x/3+/4 模型选择 budget/level；推理摘要现在随 assistant ChatMessage 持久化、Desktop 恢复时重建 Thinking 块，CLI/TUI/Desktop export 也会包含 reasoning；尚未用商业供应商真实密钥验收）
 - [ ] partial 任务取消（turn/tool 安全点协作取消与 Desktop/TUI 取消 UI 已实测；无法中断单个阻塞 HTTP/工具调用）
 - [x] partial 追加指令 / steer（Desktop/TUI 运行中输入会经 steer channel 在安全点加入对话；CLI 单轮模式尚无交互 steer）
 - [ ] partial 自动重试与错误恢复策略（retryable provider error 自动重试已测试；更完整分类/退避待实现）

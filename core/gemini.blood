@@ -211,8 +211,10 @@ pub fn parse_gemini_final(v: std.json.Value) -> CompletionResult fails { Provide
     if state.content.is_empty() && state.calls.len() == 0u64 {
         fail provider_error("Gemini response did not contain text or function calls")
     }
+    let assistant = ChatMessage.assistant(state.content, state.calls)
+    assistant.reasoning = state.reasoning.clone()
     CompletionResult {
-        message: ChatMessage.assistant(state.content, state.calls),
+        message: assistant,
         usage: state.usage,
         finish_reason: state.finish_reason,
     }
@@ -244,8 +246,10 @@ fn parse_gemini_sse_stream(mut body: http.BodyHandle, sink: std.sync.Sink<AgentE
     if state.content.is_empty() && state.calls.len() == 0u64 {
         fail provider_error("provider stream ended without a completion")
     }
+    let assistant = ChatMessage.assistant(state.content, state.calls)
+    assistant.reasoning = state.reasoning.clone()
     CompletionResult {
-        message: ChatMessage.assistant(state.content, state.calls),
+        message: assistant,
         usage: state.usage,
         finish_reason: state.finish_reason,
     }
@@ -293,9 +297,10 @@ test "gemini request and final parser" {
     assert parsed.get_view("systemInstruction") is .Some(_)
     assert parsed.get_view("tools") is .Some(_)
 
-    let response = std.json.Value.parse("{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hi\"},{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"a\"}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":9,\"candidatesTokenCount\":3}}")?
+    let response = std.json.Value.parse("{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"brief thought\",\"thought\":true},{\"text\":\"hi\"},{\"functionCall\":{\"name\":\"read_file\",\"args\":{\"path\":\"a\"}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":9,\"candidatesTokenCount\":3}}")?
     let result = parse_gemini_final(response)?
     assert result.message.content == "hi"
+    assert result.message.reasoning == "brief thought"
     assert result.message.tool_calls.len() == 1u64
     assert result.usage.input_tokens == 9u64
 }

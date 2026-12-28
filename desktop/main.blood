@@ -2558,6 +2558,13 @@ fn write_session_export(root: str, workspace: str, session_id: str, history: Vec
 workspace: $workspace
 "
     for message in history {
+        if !message.reasoning.is_empty() {
+            text.push("
+### Reasoning
+
+${message.reasoning}
+")
+        }
         text.push("
 ## ${message.role}
 
@@ -5582,6 +5589,9 @@ fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
         if m.role == "user" {
             s.messages.push("You: ${m.content}")
         } else if m.role == "assistant" {
+            if !m.reasoning.is_empty() {
+                s.messages.push("Thinking: ${m.reasoning}")
+            }
             if !m.content.is_empty() {
                 s.messages.push("Astracode: ${m.content}")
             }
@@ -7669,14 +7679,30 @@ test "desktop session export writes real markdown transcript" {
     provide { std.sys.MemFs } {
         let history: Vec<core.ChatMessage> = []
         history.push(core.ChatMessage.user("inspect the repository"))
-        history.push(core.ChatMessage.assistant("found the main module", []))
+        let assistant = core.ChatMessage.assistant("found the main module", [])
+        assistant.reasoning = "brief thought"
+        history.push(assistant)
         let result = write_session_export("/homeastra", "/repo", "s-export", history)
         assert result.0
         assert result.1 == "/homeastra/exports/s-export.md"
         let exported = std.sys.Fs.read_text(result.1)?
         assert exported.contains("inspect the repository")
         assert exported.contains("found the main module")
+        assert exported.contains("brief thought")
     }
+}
+
+test "restored assistant reasoning renders as thinking transcript" {
+    let s = DesktopState {}
+    let messages: Vec<core.ChatMessage> = []
+    messages.push(core.ChatMessage.user("inspect"))
+    let assistant = core.ChatMessage.assistant("answer", [])
+    assistant.reasoning = "brief thought"
+    messages.push(assistant)
+    append_history_view(mut s, messages)
+    assert s.messages.len() == 3u64
+    assert s.messages[1] == "Thinking: brief thought"
+    assert s.messages[2] == "Astracode: answer"
 }
 
 test "workspace sessions sort newest file changes first" {

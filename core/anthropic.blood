@@ -140,6 +140,7 @@ pub fn anthropic_usage(v: view std.json.Value) -> Usage {
 
 pub fn parse_anthropic_final(v: std.json.Value) -> CompletionResult fails { ProviderError } {
     let content = ""
+    let reasoning = ""
     let calls: Vec<ToolCall> = []
     if v.get_view("content") is .Some(blocks) {
         for i in 0..blocks.len() {
@@ -147,6 +148,8 @@ pub fn parse_anthropic_final(v: std.json.Value) -> CompletionResult fails { Prov
                 let kind = value_str_at(block, "type") ?? ""
                 if kind == "text" {
                     content.push(value_str_at(block, "text") ?? "")
+                } else if kind == "thinking" {
+                    reasoning.push(value_str_at(block, "thinking") ?? "")
                 } else if kind == "tool_use" {
                     let input = if block.get_view("input") is .Some(x) { x.encode() } else { "{}" }
                     calls.push(ToolCall {
@@ -161,8 +164,10 @@ pub fn parse_anthropic_final(v: std.json.Value) -> CompletionResult fails { Prov
         fail provider_error("Anthropic response did not contain a content array")
     }
     let usage = if v.get_view("usage") is .Some(u) { anthropic_usage(u) } else { Usage {} }
+    let assistant = ChatMessage.assistant(content, calls)
+    assistant.reasoning = reasoning.clone()
     CompletionResult {
-        message: ChatMessage.assistant(content, calls),
+        message: assistant,
         usage,
         finish_reason: value_str_at(v, "stop_reason") ?? "",
         raw_model: value_str_at(v, "model") ?? "",
@@ -271,8 +276,10 @@ fn parse_anthropic_sse_stream(mut body: http.BodyHandle, sink: std.sync.Sink<Age
     if content.is_empty() && drafts.len() == 0u64 {
         fail provider_error("provider stream ended without a completion")
     }
+    let assistant = ChatMessage.assistant(content, draft_tool_calls(drafts))
+    assistant.reasoning = reasoning.clone()
     CompletionResult {
-        message: ChatMessage.assistant(content, draft_tool_calls(drafts)),
+        message: assistant,
         usage,
         finish_reason,
     }
@@ -323,10 +330,11 @@ test "anthropic request json uses system and tool schema" {
 }
 
 test "anthropic final parser extracts text and tool use" {
-    let text = "{\"model\":\"claude\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"},{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read_file\",\"input\":{\"path\":\"a\"}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}"
+    let text = "{\"model\":\"claude\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"brief thought\"},{\"type\":\"text\",\"text\":\"hi\"},{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read_file\",\"input\":{\"path\":\"a\"}}],\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}"
     let parsed = std.json.Value.parse(text)?
     let result = parse_anthropic_final(parsed)?
     assert result.message.content == "hi"
+    assert result.message.reasoning == "brief thought"
     assert result.message.tool_calls.len() == 1u64
     assert result.message.tool_calls[0].arguments_json.contains("\"path\":\"a\"")
     assert result.usage.input_tokens == 7u64

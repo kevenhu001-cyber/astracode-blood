@@ -772,3 +772,12 @@
 - Removed the always-visible blank right placeholder panel when no Review content exists. The right pane now appears only for a real active Review diff, reducing noise while preserving the Codex three-region layout when it matters.
 - Real Linux GUI validation covered typing, Enter submit, permission approval, write_file completion, session change summary, model/effort menu anchoring, light Review, and dark Review. Evidence: `evidence/ui-codex-composer/`; desktop tests pass 37/37.
 - Boundary: the composer still uses Blood's single-line TextField despite its multiline-like height; true Shift+Enter multiline input and Linux client-side window decorations remain unimplemented. Dark Review contrast still needs polish.
+
+
+## 2026-12-28 — Persistent reasoning summaries
+
+- Added a backward-compatible `reasoning` field to `ChatMessage`; older session/config JSON without the field still decodes with an empty value.
+- OpenAI-compatible streaming/final responses, Anthropic thinking blocks/stream deltas, and Gemini thought parts now populate the persisted assistant reasoning field instead of existing only as transient UI deltas.
+- Desktop session restore reconstructs Thinking blocks in transcript order; CLI/TUI/Desktop Markdown exports include reasoning sections.
+- Real validation: OpenAI-compatible mock CLI run persisted identical reasoning on both assistant turns, CLI export included reasoning, and the same session opened in the Linux desktop app showed both restored Thinking blocks plus transcript/Review. Evidence: `evidence/reasoning-persistence/`.
+- Regression: core 83/83, desktop 38/38, CLI 1/1, TUI 4/4. Boundary remains local-mock-only for commercial provider behavior.
