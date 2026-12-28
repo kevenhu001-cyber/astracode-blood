@@ -259,6 +259,14 @@ struct DesktopState {
     file_tree_context_x: f32 = 0.0
     file_tree_context_y: f32 = 0.0
     file_tree_watch_armed: bool = false
+    image_menu_open: bool = false
+    image_menu_x: f32 = 0.0
+    image_menu_y: f32 = 0.0
+    file_press_active: bool = false
+    file_press_path: str = ""
+    file_press_directory: bool = false
+    file_press_x: f32 = 0.0
+    file_press_y: f32 = 0.0
     file_drag_active: bool = false
     file_drag_path: str = ""
     file_drag_x: f32 = 0.0
@@ -489,6 +497,8 @@ enum Msg {
     RefreshFileTree
     FileTreeWatchTick
     ToggleFileTreeMenu
+    FileTreePress { path: str, directory: bool, x: f32, y: f32 }
+    FileTreeClick { path: str, directory: bool, search_mode: bool, wide: bool, deleted: bool }
     OpenFileTreeContext { path: str, directory: bool, deleted: bool, search_mode: bool, wide: bool, x: f32, y: f32 }
     CloseFileTreeContext
     FileTreeContextOpen
@@ -498,6 +508,11 @@ enum Msg {
     FileTreeContextCopyRelative
     FileTreeContextAddToChat
     FileTreeDrag { path: str, directory: bool, kind: ui.DragKind, x: f32, y: f32 }
+    OpenImagePreviewMenu { x: f32, y: f32 }
+    CloseImagePreviewMenu
+    ImagePreviewAddToChat
+    ImagePreviewCopy
+    ImagePreviewDownload
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
     ToolStarted { id: str, name: str, arguments_json: str }
@@ -7972,6 +7987,13 @@ fn file_drag_over_composer(s: DesktopState, x: f32, y: f32) -> bool {
     x >= rect.0 && x <= rect.0 + rect.2 && y >= rect.1 && y <= rect.1 + rect.3
 }
 
+fn file_press_dragged(active: bool, start_x: f32, start_y: f32, x: f32, y: f32) -> bool {
+    if !active { return false }
+    let dx = if x > start_x { x - start_x } else { start_x - x }
+    let dy = if y > start_y { y - start_y } else { start_y - y }
+    dx > 4.0 || dy > 4.0
+}
+
 fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: str, depth: u64, search_mode: bool) {
     let t = chrome_theme(s.theme)
     let collapsed = file_tree_dir_collapsed(s, dir)
@@ -7988,22 +8010,31 @@ fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: 
             v.rect("${key}-git-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(git_status_color(s.theme, dir_status).with_alpha(0.6)), pad: ui.Insets.zero() }) })
         }
     }
-    if search_mode {
-        v.on_click(.RevealFileTreeDir { path: dir.clone() })
-    } else {
-        v.on_click(.ToggleFileTreeDir { path: dir.clone() })
-    }
     let key_dir = dir.clone()
+    let drag_active = s.file_drag_active
+    let press_active = s.file_press_active
+    let press_x = s.file_press_x
+    let press_y = s.file_press_y
     v.on_input(|move e| match move e {
         ui.InputEvent { kind: .Down { button: .Right, .. }, x, y, rect, .. } => .Send(Msg.OpenFileTreeContext { path: key_dir.clone(), directory: true, deleted: false, search_mode, wide: true, x: rect.x + x, y: rect.y + y }),
+        ui.InputEvent { kind: .Down { button: .Left, .. }, x, y, rect, .. } => .Send(Msg.FileTreePress { path: key_dir.clone(), directory: true, x: rect.x + x, y: rect.y + y }),
+        ui.InputEvent { kind: .Move, x, y, rect, .. } => if drag_active {
+            .Send(Msg.FileTreeDrag { path: key_dir.clone(), directory: true, kind: .Move, x: rect.x + x, y: rect.y + y })
+        } else if press_active && file_press_dragged(press_active, press_x, press_y, rect.x + x, rect.y + y) {
+            .Send(Msg.FileTreeDrag { path: key_dir.clone(), directory: true, kind: .Start, x: rect.x + x, y: rect.y + y })
+        } else {
+            .Pass
+        },
+        ui.InputEvent { kind: .Up { button: .Left }, x, y, rect, .. } => if drag_active {
+            .Send(Msg.FileTreeDrag { path: key_dir.clone(), directory: true, kind: .End, x: rect.x + x, y: rect.y + y })
+        } else {
+            .Send(Msg.FileTreeClick { path: key_dir.clone(), directory: true, search_mode, wide: true, deleted: false })
+        },
+        ui.InputEvent { kind: .Cancel, x, y, rect, .. } => .Send(Msg.FileTreeDrag { path: key_dir.clone(), directory: true, kind: .Cancel, x: rect.x + x, y: rect.y + y }),
         ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if search_mode { .Send(Msg.RevealFileTreeDir { path: key_dir.clone() }) } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) },
         ui.InputEvent { kind: .Key { key: .Right, .. }, .. } => if collapsed || search_mode { if search_mode { .Send(Msg.RevealFileTreeDir { path: key_dir.clone() }) } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) } } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Left, .. }, .. } => if collapsed || search_mode { .Pass } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) },
         _ => .Pass,
-    })
-    let drag_dir = dir.clone()
-    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
-        .Some(Msg.FileTreeDrag { path: drag_dir.clone(), directory: true, kind: ev.kind, x: ev.x, y: ev.y })
     })
 }
 
@@ -8024,22 +8055,35 @@ fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str,
             v.text("${key}-git", indicator, v.style(ui.Style { color: .Some(file_color.with_alpha(0.7)), font: ui.Font.sized(14.0, FONT_BOLD) }))
         }
     }
-    if file_status != "deleted" {
-        v.on_click(.OpenWorkspaceFile { path: path.clone(), wide })
-    }
     let key_path = path.clone()
     let deleted = file_status == "deleted"
+    let drag_active = s.file_drag_active
+    let press_active = s.file_press_active
+    let press_x = s.file_press_x
+    let press_y = s.file_press_y
     v.on_input(|move e| match move e {
         ui.InputEvent { kind: .Down { button: .Right, .. }, x, y, rect, .. } => .Send(Msg.OpenFileTreeContext { path: key_path.clone(), directory: false, deleted, search_mode, wide, x: rect.x + x, y: rect.y + y }),
+        ui.InputEvent { kind: .Down { button: .Left, .. }, x, y, rect, .. } => if deleted { .Pass } else { .Send(Msg.FileTreePress { path: key_path.clone(), directory: false, x: rect.x + x, y: rect.y + y }) },
+        ui.InputEvent { kind: .Move, x, y, rect, .. } => if deleted {
+            .Pass
+        } else if drag_active {
+            .Send(Msg.FileTreeDrag { path: key_path.clone(), directory: false, kind: .Move, x: rect.x + x, y: rect.y + y })
+        } else if press_active && file_press_dragged(press_active, press_x, press_y, rect.x + x, rect.y + y) {
+            .Send(Msg.FileTreeDrag { path: key_path.clone(), directory: false, kind: .Start, x: rect.x + x, y: rect.y + y })
+        } else {
+            .Pass
+        },
+        ui.InputEvent { kind: .Up { button: .Left }, x, y, rect, .. } => if deleted {
+            .Pass
+        } else if drag_active {
+            .Send(Msg.FileTreeDrag { path: key_path.clone(), directory: false, kind: .End, x: rect.x + x, y: rect.y + y })
+        } else {
+            .Send(Msg.FileTreeClick { path: key_path.clone(), directory: false, search_mode, wide, deleted })
+        },
+        ui.InputEvent { kind: .Cancel, x, y, rect, .. } => .Send(Msg.FileTreeDrag { path: key_path.clone(), directory: false, kind: .Cancel, x: rect.x + x, y: rect.y + y }),
         ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if deleted { .Pass } else { .Send(Msg.OpenWorkspaceFile { path: key_path.clone(), wide }) },
         _ => .Pass,
     })
-    if !deleted {
-        let drag_path = path.clone()
-        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
-            .Some(Msg.FileTreeDrag { path: drag_path.clone(), directory: false, kind: ev.kind, x: ev.x, y: ev.y })
-        })
-    }
 }
 
 fn workspace_relative_display_path(workspace: str, path: str) -> str {
@@ -8070,6 +8114,56 @@ fn file_tree_is_html_file(path: str, directory: bool) -> bool {
     if directory { return false }
     let lower = ascii_lower(path)
     lower.ends_with(".html") || lower.ends_with(".htm")
+}
+
+fn download_numbered_name(filename: str, n: u64) -> str {
+    let clean = if filename.is_empty() { "image" } else { filename.clone() }
+    if n == 0u64 { return clean }
+    let dot = clean.len()
+    let i = 0u64
+    while i < clean.len() {
+        if clean.byte(i) == 46u8 { dot = i }
+        i += 1u64
+    }
+    let stem = if dot < clean.len() { clean[0u64..dot].clone() } else { clean.clone() }
+    let ext = if dot < clean.len() { clean[dot..clean.len()].clone() } else { "" }
+    "$stem ($n)$ext"
+}
+
+fn image_clipboard_mime(path: str) -> str {
+    let lower = ascii_lower(path)
+    if lower.ends_with(".png") { "image/png" }
+    else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") { "image/jpeg" }
+    else if lower.ends_with(".gif") { "image/gif" }
+    else if lower.ends_with(".webp") { "image/webp" }
+    else if lower.ends_with(".bmp") { "image/bmp" }
+    else { "" }
+}
+
+fn spawn_image_clipboard_copy(path: str, mime: str) -> bool needs { std.sys.Process } {
+    if mime.is_empty() || !(std.os.target() is .Linux) { return false }
+    let c = std.sys.command("xclip")
+    std.sys.arg(mut c, "-selection")
+    std.sys.arg(mut c, "clipboard")
+    std.sys.arg(mut c, "-t")
+    std.sys.arg(mut c, mime)
+    std.sys.arg(mut c, path)
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions.piped()
+    options.stdin = std.sys.StdinMode.Null
+    options.stdout = std.sys.Stream.Null
+    options.stderr = std.sys.Stream.Null
+    options.own_group = true
+    options.detached = true
+    let child = std.sys.spawn_io(c, options) catch { _ => return false }
+    let detached = std.sys.IoChild.detach(move child)
+    match move detached {
+        .Ok(_) => true,
+        .Err(detach_error) => {
+            let std.sys.IoDetachError { child: failed_child, .. } = move detach_error
+            std.sys.IoChild.abort(move failed_child)
+            false
+        },
+    }
 }
 
 fn image_preview_pixel_ratio_milli(path: str) -> u64 {
@@ -8203,6 +8297,45 @@ fn file_tree_context_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f
     }
 }
 
+fn image_preview_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.image_menu_open { return }
+    let t = chrome_theme(s.theme)
+    let menu_w = 176.0
+    let menu_h = 96.0
+    let max_x = viewport_w - menu_w - 8.0
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_x = if s.image_menu_x < 8.0 { 8.0 } else if s.image_menu_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { s.image_menu_x }
+    let menu_y = if s.image_menu_y < 8.0 { 8.0 } else if s.image_menu_y > max_y { if max_y < 8.0 { 8.0 } else { max_y } } else { s.image_menu_y }
+    v.stack("image-preview-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("image-preview-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseImagePreviewMenu),
+            _ => .Pass,
+        })
+        v.col("image-preview-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("image-preview-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("image-preview-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("image-preview-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("image-preview-menu", ui.Box { w: .Fixed(menu_w), gap: 2.0, style: v.style(ui.Style {
+                    pad: ui.Insets.all(4.0)
+                    radius: 8.0
+                    bg: .Some(t.surface)
+                    border_w: 1.0
+                    border: .Some(glass_control_border(s.theme))
+                    shadow_alpha: if s.theme is .Dark { 0.38 } else { 0.14 }
+                    shadow_blur: 18.0
+                    shadow_dy: 8.0
+                    glass_rim: .Some(subtle_glass_rim())
+                }) }) { mut v =>
+                    file_tree_context_item(mut v, "image-menu-add-chat", ICON_MESSAGE_PLUS, "Add to chat", true, s, .ImagePreviewAddToChat)
+                    file_tree_context_item(mut v, "image-menu-copy", ICON_COPY, "Copy image", !image_clipboard_mime(s.file_preview_path).is_empty(), s, .ImagePreviewCopy)
+                    file_tree_context_item(mut v, "image-menu-download", ICON_DOWNLOAD, "Download", true, s, .ImagePreviewDownload)
+                }
+            }
+        }
+    }
+}
+
 fn file_drag_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.file_drag_active { return }
     let t = chrome_theme(s.theme)
@@ -8324,6 +8457,11 @@ fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState, content_wi
                 v.text("file-manager-image-loading", "Loading image…", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
             }
         }
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { button: .Right, .. }, x, y, rect, .. } => .Send(Msg.OpenImagePreviewMenu { x: rect.x + x, y: rect.y + y }),
+            ui.InputEvent { kind: .Key { key: .F { n: 10u8 }, .. }, mods, rect, .. } => if mods.shift { .Send(Msg.OpenImagePreviewMenu { x: rect.x + (rect.w / 2.0), y: rect.y + (rect.h / 2.0) }) } else { .Pass },
+            _ => .Pass,
+        })
         return
     }
     if file_preview_is_markdown(s.file_preview_path) && s.file_preview_markdown_mode == "preview" {
@@ -9767,6 +9905,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     file_preview_menu_overlay(mut v, s, viewport_w)
     file_tree_menu_overlay(mut v, s, viewport_w)
     file_tree_context_overlay(mut v, s, viewport_w, viewport_h)
+    image_preview_menu_overlay(mut v, s, viewport_w, viewport_h)
     file_drag_overlay(mut v, s)
     plugins_dialog(mut v, s)
     skills_dialog(mut v, s)
@@ -13825,6 +13964,26 @@ fn on(
         .ToggleFileTreeMenu => {
             s.file_tree_menu_open = !s.file_tree_menu_open
         }
+        .FileTreePress { path, directory, x, y } => {
+            s.file_press_active = true
+            s.file_press_path = move path
+            s.file_press_directory = directory
+            s.file_press_x = x
+            s.file_press_y = y
+        }
+        .FileTreeClick { path, directory, search_mode, wide, deleted } => {
+            s.file_press_active = false
+            s.file_press_path = ""
+            if directory {
+                if search_mode {
+                    cmds.send(.RevealFileTreeDir { path })
+                } else {
+                    cmds.send(.ToggleFileTreeDir { path })
+                }
+            } else if !deleted {
+                cmds.send(.OpenWorkspaceFile { path, wide })
+            }
+        }
         .OpenFileTreeContext { path, directory, deleted, search_mode, wide, x, y } => {
             s.file_tree_context_open = true
             s.file_tree_context_path = path.clone()
@@ -13840,6 +13999,7 @@ fn on(
         }
         .CloseFileTreeContext => {
             s.file_tree_context_open = false
+      s.image_menu_open = false
         }
         .FileTreeContextOpen => {
             if !s.file_tree_context_deleted {
@@ -13892,13 +14052,82 @@ fn on(
             s.file_tree_context_open = false
             cmds.focus(composer_focus_id(s))
         }
+        .OpenImagePreviewMenu { x, y } => {
+            close_menu_overlays(mut s)
+            s.image_menu_open = true
+            s.image_menu_x = x
+            s.image_menu_y = y
+        }
+        .CloseImagePreviewMenu => {
+            s.image_menu_open = false
+        }
+        .ImagePreviewAddToChat => {
+            append_file_mention_to_composer(mut s, workspace_relative_display_path(s.workspace, s.file_preview_path), false)
+            push_desktop_toast(mut s, mut cmds, "Image added to chat", "default", "top-center")
+            s.image_menu_open = false
+            cmds.focus(composer_focus_id(s))
+        }
+        .ImagePreviewCopy => {
+            let mime = image_clipboard_mime(s.file_preview_path)
+            let target = std.path.join(s.workspace, s.file_preview_path)
+            if spawn_image_clipboard_copy(target, mime) {
+                push_desktop_toast(mut s, mut cmds, "Image copied", "default", "top-center")
+            } else {
+                push_desktop_toast(mut s, mut cmds, "Image copy requires xclip on Linux", "error", "top-center")
+            }
+            s.image_menu_open = false
+        }
+        .ImagePreviewDownload => {
+            let source = std.path.join(s.workspace, s.file_preview_path)
+            let bytes_result: std.Result<Vec<u8>, std.sys.IoError> = try {
+                .Ok(std.sys.Fs.read(source)?)
+            } catch {
+                err => .Err(err),
+            }
+            if bytes_result is .Err(_) {
+                push_desktop_toast(mut s, mut cmds, "Image download failed", "error", "top-center")
+            } else {
+                let .Ok(bytes) = bytes_result else { return cmds }
+                let home = std.sys.Env.var("HOME") ?? ""
+                if home.is_empty() {
+                    push_desktop_toast(mut s, mut cmds, "Image download failed", "error", "top-center")
+                } else {
+                    let downloads = std.path.join(home, "Downloads")
+                    std.sys.Fs.make_dir_all(downloads) catch { _ => () }
+                    let filename = path_basename(s.file_preview_path)
+                    let n = 0u64
+                    let dest = std.path.join(downloads, download_numbered_name(filename, 0u64))
+                    while n < 1000u64 && (std.sys.Fs.exists(dest) catch { _ => false }) {
+                        n += 1u64
+                        dest = std.path.join(downloads, download_numbered_name(filename, n))
+                    }
+                    let wrote: std.Result<(), std.sys.IoError> = try {
+                        .Ok(std.sys.Fs.write(dest.clone(), bytes)?)
+                    } catch {
+                        err => .Err(err),
+                    }
+                    if wrote is .Ok(_) {
+                        push_desktop_toast(mut s, mut cmds, "Image downloaded", "default", "top-center")
+                    } else {
+                        push_desktop_toast(mut s, mut cmds, "Image download failed", "error", "top-center")
+                    }
+                }
+            }
+            s.image_menu_open = false
+        }
         .FileTreeDrag { path, directory, kind, x, y } => {
             if kind is .Start || kind is .Move {
+                if kind is .Start {
+                    s.file_press_active = false
+                    s.file_press_path = ""
+                }
                 s.file_drag_active = true
                 s.file_drag_path = path.clone()
                 s.file_drag_x = x
                 s.file_drag_y = y
             } else if kind is .End {
+                s.file_press_active = false
+                s.file_press_path = ""
                 let drop = file_drag_over_composer(s, x, y)
                 if drop {
                     append_file_mention_to_composer(mut s, path.clone(), directory)
@@ -13907,6 +14136,8 @@ fn on(
                 s.file_drag_active = false
                 s.file_drag_path = ""
             } else if kind is .Cancel {
+                s.file_press_active = false
+                s.file_press_path = ""
                 s.file_drag_active = false
                 s.file_drag_path = ""
             }
@@ -15735,4 +15966,21 @@ test "agent face result badge states follow zcode semantics" {
     assert agent_face_result("cancelled") == "stopped"
     assert agent_face_result("running") == ""
     assert agent_face_result("pending") == ""
+}
+
+
+test "image download names are unique and preserve extensions" {
+    assert download_numbered_name("image.png", 0u64) == "image.png"
+    assert download_numbered_name("image.png", 1u64) == "image (1).png"
+    assert image_clipboard_mime("a/photo.JPG") == "image/jpeg"
+    assert image_clipboard_mime("a/vector.svg") == ""
+}
+
+
+
+test "file press drag threshold distinguishes click from drag" {
+    assert !file_press_dragged(true, 10.0, 10.0, 13.9, 10.0)
+    assert file_press_dragged(true, 10.0, 10.0, 14.2, 10.0)
+    assert file_press_dragged(true, 10.0, 10.0, 10.0, 14.2)
+    assert !file_press_dragged(false, 10.0, 10.0, 30.0, 30.0)
 }

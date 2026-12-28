@@ -1,0 +1,54 @@
+# ZCode image preview context menu validation
+
+Date: 2026-12-28
+Build: /tmp/astracode-imgmenu2 (Blood desktop, local debug build)
+
+Implemented by direct source inspection of ZCode `previewPaneImageContent.tsx` and
+`components/ui/context-menu.tsx`:
+
+- right-clicking the raster image preview opens a context menu using ZCode's menu language:
+  min-width 176px (`min-w-44`), 8px radius, 4px padding, 2px item gap, 28px rows, 14px text,
+  16px icons, popover border/background, shadow, and outside-click modal dismissal;
+- menu rows use the ZCode actions and Lucide icons: Add to chat, Copy image, Download;
+- Shift+F10 is wired as the keyboard invocation fallback because Blood `KeyIn` does not expose
+  a dedicated ContextMenu key;
+- Add to chat inserts the ZCode markdown mention form using the workspace-relative path;
+- Download writes the exact image bytes into the user's Downloads directory and allocates
+  `name (N).ext` when the destination already exists;
+- Copy image attempts the real Linux clipboard path through xclip with the correct image MIME
+  target and reports an honest error when that system facility is unavailable.
+
+Real Linux GUI validation (`/tmp/planpanel-repo`, image-demo.png):
+
+1. Single-clicking the image row opened the real image preview. This also validated the repair
+   of a regression caused by the earlier drag implementation: click and drag now coexist on the
+   same file-tree row. The row uses a 4px movement threshold; a press/release without movement
+   clicks, while movement starts the drag.
+2. Dragging the image row into the composer showed the drag chip and inserted
+   `[image-demo.png](./image-demo.png)`.
+3. Right-clicking the image preview opened the context menu at the pointer.
+4. Add to chat inserted the same workspace-relative markdown mention; the prior absolute-path
+   mention bug was fixed and revalidated.
+5. Download produced `/home/ubuntu/Downloads/image-demo.png`; a second download produced
+   `/home/ubuntu/Downloads/image-demo (1).png`. Both files compared byte-for-byte identical
+   with the source image (`cmp` exit 0).
+6. Copy image in this validation container reported `Image copy requires xclip on Linux`,
+   because xclip/wl-copy are not installed here. The failure is explicit rather than silent.
+
+Automated gates:
+
+- `blood check desktop`: pass
+- `blood test desktop`: 91/91 passed
+
+Boundaries:
+
+- Image clipboard copy is real only on Linux systems with xclip available; there is not yet a
+  native X11/Wayland clipboard-owner implementation or a bundled clipboard helper. macOS and
+  Windows image clipboard copy are not implemented.
+- Download uses the user's Downloads directory directly. Blood has no public native save-file
+  dialog API, so this is browser-like automatic download behavior rather than a Save As dialog.
+- SVG previews, exact checkerboard transparency background, animation, zoom/pan, and the image
+  annotation editor remain unimplemented.
+- The custom click/drag state machine is local to Astracode because Blood `View.on_drag`
+  suppresses click activation on the same control even when the pointer does not meaningfully
+  move. Keyboard Enter/Left/Right behavior is unchanged.
