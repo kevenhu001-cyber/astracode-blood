@@ -133,4 +133,5 @@ P2/边界：
 - 深色已对齐 Zai Dark：背景/侧栏 `#161616`，结构面板 `#202020`，输入/卡片 `#2b2b2b`；浅色已对齐 Zai Light 的 `#f8f8f8/#f0f0f0/#ffffff` 体系。
 - 右栏已是可拖拽 resize 且宽度持久化的 Side Pane tab 框架；无 diff 时 Files 可用，Plan mode 或已保存 plan artifact 时 Plan tab 可用。
 - Toast 第一阶段已按 ZCode 源码复制：top-center、3000ms、rounded-2xl translucent surface、copy feedback；缺 notice/action/error variants、manual/swipe dismiss、rich content 和真正 backdrop blur。
-- 已完成第一批 frame/topbar/menu/composer/file-status 迁移和 Command Center/quickpick 第一阶段；下一批 UI 重点是 tooltip、richer toast variants、Artifacts/browser/plugin surfaces、workflow/subagent detail side pane，以及 ZCode 多 pane split/full-view 的取舍。
+- Tooltip 第一阶段已按 ZCode 源码复制：instant floating surface、rounded-lg、12px text、精确深浅 tooltip 色、hover leave 隐藏；已接主要 icon-only controls，缺 Radix collision alignment、zoom animation、focus/rich content。
+- 已完成第一批 frame/topbar/menu/composer/file-status 迁移和 Command Center/quickpick 第一阶段；下一批 UI 重点是 richer toast variants、Artifacts/browser/plugin surfaces、workflow/subagent detail side pane，以及 ZCode 多 pane split/full-view 的取舍。

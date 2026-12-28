@@ -124,6 +124,12 @@ struct DesktopState {
     command_center_history_expanded: bool = false
     toasts: Vec<DesktopToast> = []
     next_toast_id: u64 = 0
+    tooltip_visible: bool = false
+    tooltip_text: str = ""
+    tooltip_x: f32 = 0.0
+    tooltip_y: f32 = 0.0
+    tooltip_w: f32 = 0.0
+    tooltip_h: f32 = 0.0
     settings_base_url: ui.TextField = ui.TextField {}
     settings_api_key: ui.TextField = ui.TextField {}
     settings_model: ui.TextField = ui.TextField {}
@@ -306,6 +312,8 @@ enum Msg {
     ToggleCommandCenterHistoryExpanded
     ClearCommandCenterHistory
     DismissToast { id: u64 }
+    TooltipShow { text: str, x: f32, y: f32, w: f32, h: f32 }
+    TooltipHide
     ToggleSessionMenu
     ToggleOpenMenu
     RevealWorkspace
@@ -3943,7 +3951,7 @@ fn sidebar_round_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: b
     v.on_click(move msg)
 }
 
-fn ghost_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: DesktopState, move msg: Msg) {
+fn ghost_icon_button_tip(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: DesktopState, tooltip: str, move msg: Msg) {
     let st = v.style(ui.Style {
         radius: 6.0
         bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
@@ -3955,6 +3963,11 @@ fn ghost_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: 
         app_icon(mut v, "${key}-icon", s, icon, 18.0)
     }
     v.on_click(move msg)
+    if !tooltip.is_empty() { attach_zai_tooltip(mut v, tooltip) }
+}
+
+fn ghost_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: DesktopState, move msg: Msg) {
+    ghost_icon_button_tip(mut v, key, icon, active, s, "", move msg)
 }
 
 fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
@@ -4717,6 +4730,47 @@ fn zai_toast_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x2b2b2bu32, 0.60) } else { ui.Color.from_rgb(0xffffffu32, 0.60) }
 }
 
+fn zai_tooltip_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x2b2b2bu32, 1.0) } else { ui.Color.from_rgb(0xf0f0f0u32, 1.0) }
+}
+
+fn zai_tooltip_text(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xf8f8f8u32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+}
+
+fn tooltip_overlay(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.tooltip_visible || s.tooltip_text.is_empty() { return }
+    let font = ui.Font.sized(12.0, FONT_MEDIUM)
+    let text_w = v.measure_text(s.tooltip_text, font)
+    let bubble_w = text_w + 24.0
+    let bubble_h = 28.0
+    let viewport_w = v.width()
+    let viewport_h = v.height()
+    let ideal_x = s.tooltip_x + (s.tooltip_w * 0.5) - (bubble_w * 0.5)
+    let x = if ideal_x < 8.0 { 8.0 } else if ideal_x + bubble_w > viewport_w - 8.0 { viewport_w - bubble_w - 8.0 } else { ideal_x }
+    let above_y = s.tooltip_y - bubble_h - 6.0
+    let below_y = s.tooltip_y + s.tooltip_h + 6.0
+    let y = if above_y >= 8.0 { above_y } else if below_y + bubble_h <= viewport_h - 8.0 { below_y } else { 8.0 }
+    v.col("zai-tooltip-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.spacer("tooltip-top-space", .Fixed(0.0), .Fixed(if y > 0.0 { y } else { 0.0 }))
+        v.row("tooltip-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero() }) { mut v =>
+            v.spacer("tooltip-left-space", .Fixed(if x > 0.0 { x } else { 0.0 }), .Fixed(1.0))
+            v.row("tooltip-bubble", ui.Box { w: .Fixed(bubble_w), h: .Fixed(bubble_h), align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(zai_tooltip_fill(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)), fade_enter: true, fade_exit: true, clip_children: true }) }) { mut v =>
+                v.text("tooltip-label", s.tooltip_text, v.style(ui.Style { color: .Some(zai_tooltip_text(s.theme)), font, text_trim: .Cap }))
+            }
+        }
+    }
+}
+
+fn attach_zai_tooltip(mut v: ui.View<Msg>, text: str) {
+    let label = text.clone()
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TooltipShow { text: label.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        ui.InputEvent { kind: .Leave, .. } => .Send(Msg.TooltipHide),
+        _ => .Pass,
+    })
+}
+
 fn toast_message_view(mut v: ui.View<Msg>, key: str, toast: DesktopToast, s: DesktopState) {
     let t = chrome_theme(s.theme)
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { radius: 16.0, bg: .Some(zai_toast_fill(s.theme)), frost: 0.60, glass: .Surface, glass_rim: .Some(subtle_glass_rim()), border_w: 1.0, border: .Some(glass_control_border(s.theme)), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: if s.theme is .Dark { 0.28 } else { 0.16 }, fade_enter: true, enter_dy: -4.0, fade_exit: true, clip_children: true }) }) { mut v =>
@@ -5265,8 +5319,8 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
             if hidden_after > 0u64 {
                 terminal_scroll_button(mut v, "terminal-tabs-right", "›", false, s)
             }
-            ghost_icon_button(mut v, "new-terminal-tab", ICON_PLUS, false, s, .NewTerminalTab)
-            ghost_icon_button(mut v, "close-terminal", ICON_CLOSE, false, s, .ToggleTerminal)
+            ghost_icon_button_tip(mut v, "new-terminal-tab", ICON_PLUS, false, s, "New terminal", .NewTerminalTab)
+            ghost_icon_button_tip(mut v, "close-terminal", ICON_CLOSE, false, s, "Close terminal", .ToggleTerminal)
         }
         v.col("terminal-output", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
             if s.terminal_lines.len() > 0u64 {
@@ -8317,7 +8371,7 @@ fn background_panel(mut v: ui.View<Msg>, s: DesktopState) {
                         v.text("background-detail-title", "Output", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
                         v.text("background-detail-id", task.id, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO) }))
                     }
-                    ghost_icon_button(mut v, "background-refresh", ICON_REFRESH, false, s, .RefreshBackgroundTasks)
+                    ghost_icon_button_tip(mut v, "background-refresh", ICON_REFRESH, false, s, "Refresh tasks", .RefreshBackgroundTasks)
                     if task.state == "running" {
                         secondary_button(mut v, "background-cancel", "Cancel", true, s.theme, .CancelBackgroundTask)
                     }
@@ -8402,8 +8456,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 v.row("sidebar-window-controls", ui.Box { h: .Fixed(36.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                     v.text("sidebar-brand", "Astracode", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, FONT_BOLD) }))
                     v.spacer("sidebar-window-fill", .Fill, .Fill)
-                    ghost_icon_button(mut v, "collapse-sidebar", ICON_SIDEBAR, false, s, .ToggleSidebar)
-                    ghost_icon_button(mut v, "sidebar-search-action", ICON_SEARCH, s.search_open, s, .ToggleSessionSearch)
+                    ghost_icon_button_tip(mut v, "collapse-sidebar", ICON_SIDEBAR, false, s, "Close sidebar", .ToggleSidebar)
+                    ghost_icon_button_tip(mut v, "sidebar-search-action", ICON_SEARCH, s.search_open, s, "Search chats", .ToggleSessionSearch)
                 }
                 nav_item(mut v, "new-chat-nav", ICON_COMPOSE, "New chat", false, s, .NewSession)
                 nav_item(mut v, "search-nav", ICON_SEARCH, "Search", s.search_open, s, .ToggleSessionSearch)
@@ -8559,16 +8613,16 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             v.row("session-topbar", ui.Box { h: .Fixed(44.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center, gap: 6.0, style: top_border }) { mut v =>
                 if s.messages.len() == 0u64 {
                     if !s.show_sidebar {
-                        ghost_icon_button(mut v, "top-sessions", ICON_SIDEBAR, false, s, .ToggleSidebar)
-                        ghost_icon_button(mut v, "top-new", ICON_COMPOSE, false, s, .NewSession)
+                        ghost_icon_button_tip(mut v, "top-sessions", ICON_SIDEBAR, false, s, "Open sidebar", .ToggleSidebar)
+                        ghost_icon_button_tip(mut v, "top-new", ICON_COMPOSE, false, s, "New chat", .NewSession)
                     }
                     v.spacer("top-fill", .Fill, .Fill)
                     toolbar_plain_icon_button(mut v, "toggle-files-pane", ICON_FOLDER, "Files", s.side_pane_tab == "files" && s.side_pane_manual_open, s, .ToggleFilesPane)
                     toolbar_plain_icon_button(mut v, "toggle-tasks-pane", ICON_CLOCK, "Tasks", s.side_pane_tab == "tasks" && s.side_pane_manual_open, s, .ToggleTasksPane)
                 } else {
                     if !s.show_sidebar {
-                        ghost_icon_button(mut v, "top-sessions", ICON_SIDEBAR, false, s, .ToggleSidebar)
-                        ghost_icon_button(mut v, "top-new", ICON_COMPOSE, false, s, .NewSession)
+                        ghost_icon_button_tip(mut v, "top-sessions", ICON_SIDEBAR, false, s, "Open sidebar", .ToggleSidebar)
+                        ghost_icon_button_tip(mut v, "top-new", ICON_COMPOSE, false, s, "New chat", .NewSession)
                     }
                     v.row("top-session-heading", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                         let compact_topbar = content_w < 700.0
@@ -8582,7 +8636,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     }
                     v.spacer("top-fill", .Fill, .Fill)
                     if !s.run_command.is_empty() {
-                        ghost_icon_button(mut v, "top-run", ICON_PLAY, false, s, .RunProject)
+                        ghost_icon_button_tip(mut v, "top-run", ICON_PLAY, false, s, "Run project", .RunProject)
                     }
                     if topbar_compact {
                         ghost_icon_button(mut v, "open-menu-trigger", ICON_OPEN, s.open_menu_open, s, .ToggleOpenMenu)
@@ -8624,7 +8678,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             v.text("top-working-label", if waiting { "Waiting" } else { "Working" }, v.style(ui.Style { color: .Some(status_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                         }
                     }
-                    ghost_icon_button(mut v, "top-session-menu", ICON_MORE, s.session_menu_open, s, .ToggleSessionMenu)
+                    ghost_icon_button_tip(mut v, "top-session-menu", ICON_MORE, s.session_menu_open, s, "Session options", .ToggleSessionMenu)
                 }
             }
             v.rect("session-topbar-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
@@ -8752,7 +8806,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             }
                             v.spacer("workspace-files-fill", .Fill, .Fill)
                             v.text("workspace-files-count", "${s.workspace_files.len()} files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                            ghost_icon_button(mut v, "side-pane-close-files", ICON_CLOSE, false, s, .CloseSidePane)
+                            ghost_icon_button_tip(mut v, "side-pane-close-files", ICON_CLOSE, false, s, "Close panel", .CloseSidePane)
                         }
                         v.rect("workspace-files-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                         file_manager_body(mut v, s)
@@ -8769,7 +8823,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         }
                         v.spacer("workspace-plan-fill", .Fill, .Fill)
                         v.text("workspace-plan-label", if s.plan_markdown.is_empty() { "Live assistant plan" } else { "Saved plan" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                        ghost_icon_button(mut v, "side-pane-close-plan", ICON_CLOSE, false, s, .CloseSidePane)
+                        ghost_icon_button_tip(mut v, "side-pane-close-plan", ICON_CLOSE, false, s, "Close panel", .CloseSidePane)
                     }
                     v.rect("workspace-plan-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                     plan_side_panel(mut v, s, review_w)
@@ -8787,7 +8841,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         }
                         v.spacer("workspace-tasks-fill", .Fill, .Fill)
                         v.text("workspace-tasks-count", "${s.background_tasks.len()} tasks", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                        ghost_icon_button(mut v, "side-pane-close-tasks", ICON_CLOSE, false, s, .CloseSidePane)
+                        ghost_icon_button_tip(mut v, "side-pane-close-tasks", ICON_CLOSE, false, s, "Close panel", .CloseSidePane)
                     }
                     v.rect("workspace-tasks-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                     background_panel(mut v, s)
@@ -8816,7 +8870,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         review_group_tab(mut v, "review-tab-unstaged", "Unstaged", unstaged_count, s.review_group != "staged", s)
                         review_group_tab(mut v, "review-tab-staged", "Staged", staged_count, s.review_group == "staged", s)
                     }
-                    ghost_icon_button(mut v, "side-pane-close-review", ICON_CLOSE, false, s, .CloseSidePane)
+                    ghost_icon_button_tip(mut v, "side-pane-close-review", ICON_CLOSE, false, s, "Close panel", .CloseSidePane)
                 }
                 v.rect("review-topbar-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                 v.row("review-branch-strip", ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
@@ -8840,7 +8894,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
                 v.rect("review-branch-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                 v.row("review-action-strip", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    ghost_icon_button(mut v, "review-refresh", ICON_REFRESH, false, s, .RefreshReview)
+                    ghost_icon_button_tip(mut v, "review-refresh", ICON_REFRESH, false, s, "Refresh review", .RefreshReview)
                     ghost_icon_button(mut v, "review-collapse-all", if s.review_collapsed { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_UP }, s.review_collapsed, s, .ToggleReviewCollapse)
                     v.spacer("review-action-fill", .Fill, .Fill)
                 }
@@ -8898,6 +8952,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
     toast_overlay(mut v, s)
+    tooltip_overlay(mut v, s)
     }
     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Send)
     v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
@@ -12371,6 +12426,17 @@ fn on(
                 }
                 i += 1u64
             }
+        }
+        .TooltipShow { text, x, y, w, h } => {
+            s.tooltip_visible = true
+            s.tooltip_text = move text
+            s.tooltip_x = x
+            s.tooltip_y = y
+            s.tooltip_w = w
+            s.tooltip_h = h
+        }
+        .TooltipHide => {
+            s.tooltip_visible = false
         }
         .ToggleSessionMenu => {
             s.session_menu_open = !s.session_menu_open
