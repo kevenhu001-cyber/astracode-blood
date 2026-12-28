@@ -247,6 +247,7 @@ struct DesktopState {
     workspace_dirs: Vec<str> = []
     workspace_untracked_files: Vec<str> = []
     file_tree_collapsed_dirs: Vec<str> = []
+    file_tree_selected_dir: str = ""
     file_filter: ui.TextField = ui.TextField {}
     mention_open: bool = false
     mention_query: str = ""
@@ -458,6 +459,7 @@ enum Msg {
     ToggleFilePreviewMenu
     SetFilePreviewMarkdownMode { mode: str }
     ToggleFileTreeDir { path: str }
+    RevealFileTreeDir { path: str }
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
     ToolStarted { id: str, name: str, arguments_json: str }
@@ -7773,26 +7775,32 @@ fn file_tree_hierarchy_guides(mut v: ui.View<Msg>, key: str, depth: u64, theme: 
     }
 }
 
-fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: str, depth: u64) {
+fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: str, depth: u64, search_mode: bool) {
     let t = chrome_theme(s.theme)
     let collapsed = file_tree_dir_collapsed(s, dir)
     let dir_status = workspace_dir_git_status(s, dir)
     let row_id = v.scope_id().child(key)
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+    let selected = s.file_tree_selected_dir == dir
+    let label = if search_mode { dir.clone() } else { path_basename(dir) }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), border_w: if selected { 1.0 } else { 0.0 }, border: .Some(if selected { interactive_accent(s.theme).with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
         file_tree_hierarchy_guides(mut v, "${key}-guides", depth, s.theme)
         app_icon(mut v, "${key}-chevron", s, if collapsed { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN }, 12.0)
-        v.text("${key}-label", ui.tokens.fit(path_basename(dir), 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if dir_status.is_empty() { t.text } else { git_status_color(s.theme, dir_status) }), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-label", ui.tokens.fit(label, 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if dir_status.is_empty() { t.text } else { git_status_color(s.theme, dir_status) }), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
         v.spacer("${key}-fill", .Fill, .Fill)
         if !dir_status.is_empty() {
             v.rect("${key}-git-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(git_status_color(s.theme, dir_status).with_alpha(0.6)), pad: ui.Insets.zero() }) })
         }
     }
-    v.on_click(.ToggleFileTreeDir { path: dir.clone() })
+    if search_mode {
+        v.on_click(.RevealFileTreeDir { path: dir.clone() })
+    } else {
+        v.on_click(.ToggleFileTreeDir { path: dir.clone() })
+    }
     let key_dir = dir.clone()
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }),
-        ui.InputEvent { kind: .Key { key: .Right, .. }, .. } => if collapsed { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) } else { .Pass },
-        ui.InputEvent { kind: .Key { key: .Left, .. }, .. } => if collapsed { .Pass } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if search_mode { .Send(Msg.RevealFileTreeDir { path: key_dir.clone() }) } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) },
+        ui.InputEvent { kind: .Key { key: .Right, .. }, .. } => if collapsed || search_mode { if search_mode { .Send(Msg.RevealFileTreeDir { path: key_dir.clone() }) } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) } } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Left, .. }, .. } => if collapsed || search_mode { .Pass } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) },
         _ => .Pass,
     })
 }
@@ -8095,7 +8103,7 @@ fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, dep
         if shown >= 240u64 { return }
         let dir = dirs[i].clone()
         if path_parent_dir(dir) != prefix { continue }
-        file_tree_directory_row(mut v, "file-tree-dir-$dir", s, dir, depth)
+        file_tree_directory_row(mut v, "file-tree-dir-$dir", s, dir, depth, false)
         shown += 1u64
         if !file_tree_dir_collapsed(s, dir) {
             file_tree_render_level(mut v, s, dir, depth + 1u64, mut shown, wide)
@@ -8136,6 +8144,15 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState, wide: bool) {
             if query.is_empty() {
                 file_tree_render_level(mut v, s, "", 0u64, mut shown, wide)
             } else {
+                let dirs = file_tree_all_dirs(s)
+                dirs.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
+                for i in 0..dirs.len() {
+                    if shown >= 240u64 { break }
+                    let dir = dirs[i].clone()
+                    if !ascii_lower(dir).contains(query) { continue }
+                    file_tree_directory_row(mut v, "file-tree-search-dir-$i", s, dir, 0u64, true)
+                    shown += 1u64
+                }
                 let files = s.workspace_files.clone()
                 files.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
                 for i in 0..files.len() {
@@ -10934,6 +10951,23 @@ fn run_desktop_session_end(s: DesktopState, session_id: str, reason: str) needs 
     core.run_session_end_hooks(session_id, reason, s.permission_mode.clone(), s.workspace, s.config_root)
 }
 
+fn reveal_file_tree_directory(mut s: DesktopState, dir: str) {
+    s.file_filter.set("")
+    s.file_tree_selected_dir = dir.clone()
+    let depth = file_tree_slash_count(dir)
+    for level in 1..(depth + 2u64) {
+        let prefix = file_tree_prefix_segments(dir, level)
+        if prefix.is_empty() { continue }
+        let existing = std.u64.MAX
+        for i in 0..s.file_tree_collapsed_dirs.len() {
+            if s.file_tree_collapsed_dirs[i] == prefix { existing = i }
+        }
+        if existing != std.u64.MAX {
+            let _ = s.file_tree_collapsed_dirs.remove(existing) catch { std.NotFound {} => "" }
+        }
+    }
+}
+
 fn on(
     mut s: DesktopState,
     move msg: Msg,
@@ -13151,6 +13185,9 @@ fn on(
                 s.file_tree_collapsed_dirs.push(path.clone())
             }
         }
+        .RevealFileTreeDir { path } => {
+            reveal_file_tree_directory(mut s, path)
+        }
         .ToggleSessionChangeFile { path } => {
             toggle_session_change_file(mut s, path)
         }
@@ -14750,6 +14787,18 @@ test "file preview detects markdown extensions" {
     assert file_preview_is_markdown("docs/guide.markdown")
     assert !file_preview_is_markdown("demo.js")
     assert !file_preview_is_markdown("markdown.txt")
+}
+
+test "revealing a searched directory expands ancestors and clears search" {
+    let s = DesktopState {}
+    s.file_filter.set("nested")
+    s.file_tree_collapsed_dirs.push("src")
+    s.file_tree_collapsed_dirs.push("src/nested")
+    reveal_file_tree_directory(mut s, "src/nested")
+    assert s.file_filter.value.is_empty()
+    assert s.file_tree_selected_dir == "src/nested"
+    assert !file_tree_dir_collapsed(s, "src")
+    assert !file_tree_dir_collapsed(s, "src/nested")
 }
 
 test "file manager navigation width follows zcode split constraints" {

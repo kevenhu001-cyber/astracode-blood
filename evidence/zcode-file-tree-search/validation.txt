@@ -1,0 +1,22 @@
+ZCode file-tree directory search validation
+Date: 2026-12-28
+Environment: real Linux GUI on DISPLAY=:0, workspace /tmp/planpanel-repo, wide FileManagerPane split.
+
+Copied from /home/ubuntu/repos/zcode/packages/ui/src/workspace-file-tree/WorkspaceFileTree.tsx and searchRows.ts:
+- search results include directories as well as files
+- search rows are flat depth-0 rows and display the workspace-relative path rather than only the basename
+- clicking a directory search result leaves search mode, clears the query, expands the target directory and its ancestors, and selects the directory row
+- ArrowRight/Enter use the same reveal action for searched directories; normal tree rows keep toggle semantics
+
+Validated:
+1. With `src` collapsed, typing `nested` showed the flat directory result `src/nested` before the matching file `src/nested/deep.txt`.
+   Screenshot: search-results.png
+2. Clicking `src/nested` cleared the query, returned to the hierarchical tree, expanded `src` and `nested`, and showed the selected directory row.
+   Screenshot: directory-revealed.png
+3. blood check desktop: pass
+4. blood test desktop: 75/75 pass, including a regression test for ancestor expansion and query clearing
+
+Honest boundaries:
+- ZCode uses a lazily fetched workspace-wide search index and worker-scored fuzzy ordering. Astracode currently scans up front, uses substring matching, and renders matching directories before files in lexicographic order within each type.
+- ZCode scrolls the revealed directory into view with its virtualizer. Blood's public scroll API does not expose a scroll-offset setter, so reveal expands/selects the row but cannot yet force-scroll it into view.
+- Search result count remains capped with the rest of Astracode's first-stage file tree renderer.
