@@ -2,6 +2,13 @@
 
 
 
+## 2026-12-28 — ZCode image preview first stage
+
+- Added real raster image preview to the ZCode-style file manager through Blood's official `image` package. PNG/JPEG/GIF/WebP/BMP/QOI/PPM decode to RGBA and upload to the native GPU; aspect ratio, natural-size display, `@Nx` logical pixel ratios, decode errors, and upload failures are handled.
+- Fixed the hidden Linux GPU slot exhaustion blocker: uploading every icon in every variant consumed 308 of `pkg/ui`'s 256 image slots. Inverted icon assets are now uploaded only for the three icons actually used inverted, leaving room for dynamic image previews.
+- Real Linux GUI validation rendered a PNG and then replaced it with a JPEG in the same pane. Evidence: `evidence/zcode-image-preview/`; desktop tests pass 83/83.
+- Boundary: no SVG vector rendering, exact checkerboard transparency stage, image clipboard copy, save/download dialog, animation, or annotation editor yet.
+
 ## 2026-12-28 — Blood 0.0.24 toolchain migration
 
 - Moved the pinned workspace, package lockfile, CI image setup, and build documentation from Blood 0.0.23 to 0.0.24 because the 0.0.23 Linux X11 host dropped right/middle mouse presses before they reached `pkg/ui`.

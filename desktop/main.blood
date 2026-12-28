@@ -278,6 +278,11 @@ struct DesktopState {
     file_preview_open: bool = false
     file_preview_path: str = ""
     file_preview_text: str = ""
+    file_preview_image_pixels: Vec<u8> = []
+    file_preview_image_id: ui.ImageId = ui.ImageId.none()
+    file_preview_image_w: u32 = 0u32
+    file_preview_image_h: u32 = 0u32
+    file_preview_image_upload_needed: bool = false
     file_preview_line: u64 = 0
     file_preview_col: u64 = 0
     file_preview_error: str = ""
@@ -7892,6 +7897,65 @@ fn file_preview_is_markdown(path: str) -> bool {
     lower.ends_with(".md") || lower.ends_with(".markdown")
 }
 
+fn file_preview_is_image(path: str) -> bool {
+    let lower = ascii_lower(path)
+    lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".gif") || lower.ends_with(".webp") || lower.ends_with(".bmp") || lower.ends_with(".qoi") || lower.ends_with(".ppm")
+}
+
+fn image_preview_pixel_ratio_milli(path: str) -> u64 {
+    let lower = ascii_lower(path)
+    let at = lower.len()
+    for i in 0..lower.len() {
+        if lower.byte(i) == 64u8 { at = i }
+    }
+    if at >= lower.len() { return 1000u64 }
+    let i = at + 1u64
+    let whole = 0u64
+    let digits = 0u64
+    while i < lower.len() && lower.byte(i) >= 48u8 && lower.byte(i) <= 57u8 {
+        whole = whole * 10u64 + (lower.byte(i) - 48u8).to_u64()
+        digits += 1u64
+        i += 1u64
+    }
+    if digits == 0u64 { return 1000u64 }
+    let frac_milli = 0u64
+    if i < lower.len() && lower.byte(i) == 46u8 {
+        i += 1u64
+        let scale = 100u64
+        let frac_digits = 0u64
+        while frac_digits < 3u64 && i < lower.len() && lower.byte(i) >= 48u8 && lower.byte(i) <= 57u8 {
+            frac_milli += (lower.byte(i) - 48u8).to_u64() * scale
+            scale = scale / 10u64
+            frac_digits += 1u64
+            i += 1u64
+        }
+        while i < lower.len() && lower.byte(i) >= 48u8 && lower.byte(i) <= 57u8 { i += 1u64 }
+    }
+    if i >= lower.len() || lower.byte(i) != 120u8 { return 1000u64 }
+    i += 1u64
+    if i >= lower.len() || lower.byte(i) != 46u8 { return 1000u64 }
+    let milli = whole * 1000u64 + frac_milli
+    if milli == 0u64 { 1000u64 } else { milli }
+}
+
+fn image_preview_fit_size(path: str, w: u32, h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
+    let ratio = image_preview_pixel_ratio_milli(path).to_f32() / 1000.0
+    let natural_w = w.to_f32() / ratio
+    let natural_h = h.to_f32() / ratio
+    if natural_w <= 0.1 || natural_h <= 0.1 { return (1.0, 1.0) }
+    let scale_w = max_w / natural_w
+    let scale_h = max_h / natural_h
+    let scale = if scale_w < scale_h { scale_w } else { scale_h }
+    let fit_scale = if scale < 1.0 { scale } else { 1.0 }
+    let display_w = natural_w * fit_scale
+    let display_h = natural_h * fit_scale
+    (if display_w > 1.0 { display_w } else { 1.0 }, if display_h > 1.0 { display_h } else { 1.0 })
+}
+
+fn icon_asset_upload_needed(variant: u64, icon: u64) -> bool {
+    variant < ICON_VARIANT_ON_LIGHT || icon == ICON_SEND || icon == ICON_STOP || icon == ICON_CHECK
+}
+
 fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
     let t = chrome_theme(s.theme)
     let row_id = v.scope_id().child(key)
@@ -8039,6 +8103,19 @@ fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState, content_wi
         v.col("file-manager-preview-error", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
             app_icon(mut v, "file-manager-preview-error-icon", s, ICON_ERROR, 20.0)
             v.text("file-manager-preview-error-text", s.file_preview_error, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+        }
+        return
+    }
+    if file_preview_is_image(s.file_preview_path) {
+        v.col("file-manager-image-preview", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0), style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)) }) }) { mut v =>
+            if !s.file_preview_image_id.is_none() {
+                let max_w = content_width - 80.0
+                let max_h = 420.0
+                let fit = image_preview_fit_size(s.file_preview_path, s.file_preview_image_w, s.file_preview_image_h, max_w, max_h)
+                v.image("file-manager-image", ui.Size { w: fit.0, h: fit.1 }, s.file_preview_image_id)
+            } else {
+                v.text("file-manager-image-loading", "Loading image…", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            }
         }
         return
     }
@@ -10542,12 +10619,33 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
     }
 }
 
+fn service_file_preview_image_upload(mut sh: ui.Window, mut s: DesktopState) -> bool needs { ui.WindowHost } {
+    if !s.file_preview_image_upload_needed { return false }
+    s.file_preview_image_upload_needed = false
+    let expected = s.file_preview_image_w.to_u64() * s.file_preview_image_h.to_u64() * 4u64
+    if s.file_preview_image_pixels.len() != expected || expected == 0u64 {
+        s.file_preview_error = "Unable to decode image"
+        s.file_preview_image_pixels.clear()
+        return true
+    }
+    s.file_preview_image_id = sh.replace_image(s.file_preview_image_id, s.file_preview_image_pixels.view_of(), s.file_preview_image_w.to_u64(), s.file_preview_image_h.to_u64())
+    if s.file_preview_image_id.is_none() {
+        s.file_preview_error = "Unable to upload image preview"
+    }
+    s.file_preview_image_pixels.clear()
+    true
+}
+
 fn load_file_preview(mut s: DesktopState, path: str, line: u64, col: u64) needs { std.sys.Fs } {
     if s.file_preview_path != path {
         s.file_preview_markdown_mode = "preview"
         s.file_preview_wrap_long_lines = false
         s.file_preview_menu_open = false
     }
+    s.file_preview_image_pixels.clear()
+    s.file_preview_image_w = 0u32
+    s.file_preview_image_h = 0u32
+    s.file_preview_image_upload_needed = false
     let bytes_result: std.Result<Vec<u8>, std.sys.IoError> = try {
         .Ok(std.sys.Fs.read(path)?)
     } catch {
@@ -10564,6 +10662,36 @@ fn load_file_preview(mut s: DesktopState, path: str, line: u64, col: u64) needs 
         return
     }
     let .Ok(bytes) = bytes_result else { return }
+    if file_preview_is_image(path) {
+        let decoded: std.Result<image.Image, image.Error> = try {
+            .Ok(image.decode(bytes.view_of(), image.Caps.default())?)
+        } catch {
+            err => .Err(err),
+        }
+        if decoded is .Err(_) {
+            s.file_preview_open = true
+            s.file_preview_path = path.clone()
+            s.file_preview_line = line
+            s.file_preview_col = col
+            s.file_preview_text = ""
+            s.file_preview_truncated = false
+            s.file_preview_error = "Unable to decode image"
+            return
+        }
+        let .Ok(img) = decoded else { return }
+        s.file_preview_open = true
+        s.file_preview_path = path.clone()
+        s.file_preview_line = line
+        s.file_preview_col = col
+        s.file_preview_text = ""
+        s.file_preview_truncated = false
+        s.file_preview_error = ""
+        s.file_preview_image_w = img.w
+        s.file_preview_image_h = img.h
+        s.file_preview_image_pixels = move img.pixels
+        s.file_preview_image_upload_needed = true
+        return
+    }
     let binary = false
     let scan_len = if bytes.len() < 4096u64 { bytes.len() } else { 4096u64 }
     for i in 0..scan_len {
@@ -13940,7 +14068,7 @@ fn upload_icon_assets(mut sh: ui.Window, mut state: DesktopState) needs { ui.Win
     for variant in 0..ICON_VARIANT_COUNT {
         for icon in 0..ICON_COUNT {
             let file = "${icon_stem(icon)}-${icon_variant_stem(variant)}.rgba"
-            let bytes = std.sys.Fs.read(icon_file(exe_dir, file)) catch { _ => [] }
+            let bytes = if icon_asset_upload_needed(variant, icon) { std.sys.Fs.read(icon_file(exe_dir, file)) catch { _ => [] } } else { [] }
             if bytes.len() == ICON_PX * ICON_PX * 4u64 {
                 state.icons.push(sh.upload_image(bytes.view_of(), ICON_PX, ICON_PX))
             } else {
@@ -14018,6 +14146,7 @@ fn run_window(
         drained += drain_permission_requests(mut state, perm)
         if drained > 0u64 { scene.invalidate() }
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
+        if service_file_preview_image_upload(mut sh, mut state) { scene.invalidate() }
         if service_terminal_file_preview(mut state) { scene.invalidate() }
         state.now_ns = std.sys.Clock.wall().ns.to_u64()
         if service_automations(mut state) { scene.invalidate() }
@@ -15235,4 +15364,39 @@ test "file tree add to chat separates mentions with whitespace" {
     set_composer_text(mut s, "explain this")
     append_file_mention_to_composer(mut s, "src/demo.txt")
     assert s.composer_text == "explain this @src/demo.txt"
+}
+
+
+test "image preview extensions follow supported raster formats" {
+    assert file_preview_is_image("assets/logo.png")
+    assert file_preview_is_image("photo.JPEG")
+    assert file_preview_is_image("animation.webp")
+    assert !file_preview_is_image("vector.svg")
+    assert !file_preview_is_image("README.md")
+}
+
+
+test "image preview fit preserves aspect ratio and never upscales" {
+    let small = image_preview_fit_size("image-demo.png", 240u32, 120u32, 480.0, 420.0)
+    assert small.0 == 240.0
+    assert small.1 == 120.0
+    let wide = image_preview_fit_size("wide.png", 800u32, 400u32, 400.0, 420.0)
+    assert wide.0 == 400.0
+    assert wide.1 == 200.0
+    let tall = image_preview_fit_size("tall.png", 200u32, 800u32, 400.0, 400.0)
+    assert tall.0 == 100.0
+    assert tall.1 == 400.0
+    let retina = image_preview_fit_size("icon@2x.png", 240u32, 120u32, 480.0, 420.0)
+    assert retina.0 == 120.0
+    assert retina.1 == 60.0
+    assert image_preview_pixel_ratio_milli("icon@1.5x.png") == 1500u64
+    assert image_preview_pixel_ratio_milli("icon.png") == 1000u64
+}
+
+test "icon assets reserve gpu image slots for dynamic previews" {
+    assert icon_asset_upload_needed(ICON_VARIANT_DARK, ICON_FOLDER)
+    assert icon_asset_upload_needed(ICON_VARIANT_LIGHT, ICON_FOLDER)
+    assert !icon_asset_upload_needed(ICON_VARIANT_ON_DARK, ICON_FOLDER)
+    assert icon_asset_upload_needed(ICON_VARIANT_ON_DARK, ICON_SEND)
+    assert icon_asset_upload_needed(ICON_VARIANT_ON_LIGHT, ICON_CHECK)
 }

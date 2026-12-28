@@ -1,0 +1,41 @@
+ZCode image-preview validation (real Linux GUI)
+================================================
+
+Environment
+- Binary: /tmp/astracode-imagepreview-vfinal, built from the committed source including ZCode-style @Nx pixel-ratio scaling.
+- Workspace: /tmp/planpanel-repo
+- ASTRACODE_HOME: /tmp/planpanel-home
+- Blood toolchain: 0.0.24
+
+Implemented behavior
+- Raster image files selected in the ZCode-style file manager now open as image previews rather than binary-file errors.
+- Supported decode formats come from Blood's official `image` package: PNG, JPEG, GIF, WebP, BMP, QOI, and PPM.
+- The preview is centered in the preview surface with ZCode's 40px image-stage padding, preserves aspect ratio, and does not upscale small images.
+- `@2x`, `@3x`, and decimal `@1.5x`-style filename pixel ratios are accounted for when calculating the logical display size.
+- Switching from one image to another reuses the same GPU image slot through `replace_image`.
+- Decode and GPU-upload failures use real error states rather than a permanent loading spinner.
+
+GPU slot constraint fixed
+- Linux `pkg/ui` exposes 256 image slots per window. Astracode previously uploaded all 77 icons in all 4 color variants (308 slots), so dynamic image upload always failed after startup.
+- The loader now uploads both normal theme variants for every icon, but uploads inverted variants only for the icons actually used inverted (send, stop, check). This preserves the existing visual behavior while leaving slots for dynamic previews.
+- Regression tests cover the slot-reservation policy and image fit math.
+
+Validated in the real Linux GUI
+- `image-demo.png` decoded and rendered as a centered image preview.
+- `second-image.jpg` then decoded and rendered in the same pane, proving replacement of the uploaded GPU image.
+- The file breadcrumb, file-tree selection, and surrounding ZCode file-manager layout remained intact.
+
+Evidence
+- png-preview.png: PNG image preview.
+- jpeg-preview.png: JPEG preview after switching files.
+
+Automated checks
+- `blood check desktop`: pass.
+- `blood test desktop`: 83/83 pass.
+
+Honest boundaries
+- This is the first image-preview stage, not the full ZCode image editor/annotator.
+- ZCode's exact 8px checkerboard transparency background is not reproduced yet; the stage currently uses the neutral preview surface. Blood canvas triangle/stroke budgets make a naive per-frame checkerboard mesh expensive.
+- Copy-image-to-clipboard and Download/Save-as are not implemented: Blood's public clipboard API is text-only and there is no cross-platform save dialog API yet.
+- SVG is not decoded by `pkg/image`; SVG files still use text/source handling rather than rendered vector preview.
+- GIF/WebP animation is first-frame-only, matching the underlying still-image decode path used here.
