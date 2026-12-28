@@ -1,0 +1,33 @@
+# PascalCase Plan protocol validation
+
+Commit context: uncommitted work after `511e991`.
+
+## What changed
+
+- Canonical Plan tools exposed to providers are now ZCode-style `EnterPlanMode` and `ExitPlanMode`.
+- Core agent, permission policy, CLI, Desktop, TUI, durable-session inference, and tests recognize both canonical PascalCase and legacy snake_case tool names, so older sessions remain resumable.
+- `ExitPlanMode` validates that `plan` is nonblank and at most 20,000 characters before showing a permission approval.
+- Permission rules treat PascalCase/snake_case Plan tool spellings as aliases.
+- Provider/system prompts now instruct models to call `EnterPlanMode`/`ExitPlanMode`.
+
+## Automated validation
+
+- Core regression covers canonical PascalCase Enter → dynamic Exit tool surface → approval → implementation in one run.
+- Legacy snake_case remains covered by the existing exit/rejection/session inference tests.
+- Blank-whitespace `plan` is rejected before permission approval; regression asserts no `PermissionRequested` event is emitted.
+- Permission-rule regression covers a legacy `exit_plan_mode` deny rule matching canonical `ExitPlanMode`.
+
+## Real CLI validation
+
+Validation home/repo: `/tmp/pascal-home`, `/tmp/pascal-repo`; mock OpenAI `127.0.0.1:18231` with `mock-key` only.
+
+- Restarted `scripts/mock_openai.py` so it emits canonical PascalCase calls.
+- Built `/tmp/astracode-cli-pascalplan`.
+- Ran `printf 'y\ny\n' | ASTRACODE_HOME=/tmp/pascal-home /tmp/astracode-cli-pascalplan -p 'complex implementation task' --cwd /tmp/pascal-repo`.
+- Output in `cli-run.out` shows real `[tool] EnterPlanMode` and `[tool] ExitPlanMode` lines.
+- Approval continued implementation, wrote `hello.txt`, and wrote the real workspace Plan artifact copied to `approved-plan.md`.
+
+## Honest boundaries
+
+- This closes Plan tool naming/schema alignment, not full ZCode wire-protocol compatibility: stream-json event names and tool result envelopes remain Astracode-native.
+- `allowedPrompts` remains projected/preserved but is still not automatically written into permission rules, matching the current ZCode first-version behavior documented in the gap analysis.

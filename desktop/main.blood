@@ -2296,13 +2296,13 @@ fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: u
 
 fn permission_card_target_height(s: DesktopState) -> f32 {
     if s.pending_permissions.len() == 0u64 { return 0.0 }
-    if s.pending_permissions[0].call.name == "exit_plan_mode" { 246.0 } else { 136.0 }
+    if core.is_exit_plan_mode_tool_name(s.pending_permissions[0].call.name) { 246.0 } else { 136.0 }
 }
 
 fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
     let warn = ui.Color.from_rgb(0xf59e0bu32, 1.0)
-    let is_exit_plan = req.call.name == "exit_plan_mode"
+    let is_exit_plan = core.is_exit_plan_mode_tool_name(req.call.name)
     let st = v.style(ui.Style {
         pad: ui.Insets.all(14.0)
         radius: 16.0
@@ -3640,7 +3640,7 @@ ${message.content}
 
 fn desktop_plan_prompt() -> str {
 
-    "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the exit_plan_mode tool; after the user approves it, continue implementing the plan in the same run.".clone()
+    "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the ExitPlanMode tool; after the user approves it, continue implementing the plan in the same run.".clone()
 }
 
 fn session_edit_diff_chunks(messages: Vec<core.ChatMessage>) -> (Vec<str>, Vec<str>) {
@@ -7977,7 +7977,7 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
         .Done { text, input_tokens, output_tokens, cost_usd, messages, duration_ms } => {
             s.history = messages.clone()
             let final_is_assistant = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "assistant"
-            let rejected_exit_plan = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "tool" && messages[messages.len() - 1u64].name == "exit_plan_mode" && messages[messages.len() - 1u64].error
+            let rejected_exit_plan = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "tool" && core.is_exit_plan_mode_tool_name(messages[messages.len() - 1u64].name) && messages[messages.len() - 1u64].error
             if final_is_assistant && text.len() > 0u64 {
                 if s.stream_open && s.messages.len() > 0u64 {
                     s.messages[s.messages.len() - 1u64] = "Astracode: $text"
@@ -9043,7 +9043,7 @@ fn on(
             cmds.after(std.time.millis(80i64), .Tick)
         }
         .PermissionReject => {
-            let rejected_exit_plan = s.pending_permissions.len() > 0u64 && s.pending_permissions[0].call.name == "exit_plan_mode"
+            let rejected_exit_plan = s.pending_permissions.len() > 0u64 && core.is_exit_plan_mode_tool_name(s.pending_permissions[0].call.name)
             let plan_feedback = if rejected_exit_plan { s.plan_feedback.value.trim().clone() } else { "" }
             if rejected_exit_plan {
                 s.pending_plan_feedback = plan_feedback.clone()

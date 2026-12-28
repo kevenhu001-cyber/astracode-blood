@@ -64,6 +64,8 @@ fn permission_tool_matches(pattern: str, tool: str) -> bool {
     if p == "grep" { return t == "search_files" }
     if p == "glob" || p == "listdir" { return t == "list_dir" }
     if p == "task" || p == "spawn_subagent" { return t == "spawn_agent" }
+    if p == "exitplanmode" || p == "exit_plan_mode" { return t == "exitplanmode" || t == "exit_plan_mode" }
+    if p == "enterplanmode" || p == "enter_plan_mode" { return t == "enterplanmode" || t == "enter_plan_mode" }
     false
 }
 
@@ -214,7 +216,7 @@ pub fn PermissionPolicy.decision(policy: PermissionPolicy, call: ToolCall) -> Pe
     if policy.mode == "always-approve" || policy.mode == "yolo" || policy.mode == "dangerously-skip-permissions" {
         return PermissionDecision.Allow
     }
-    if call.name == "exit_plan_mode" {
+    if is_exit_plan_mode_tool_name(call.name) {
         return PermissionDecision.Ask
     }
     if is_read_only_tool(call.name) {
@@ -282,6 +284,8 @@ test "exit plan mode requires explicit approval even in plan mode" {
     assert PermissionPolicy { mode: "readonly" }.decision(call) == PermissionDecision.Ask
     assert PermissionPolicy { mode: "always-approve" }.decision(call) == PermissionDecision.Allow
     assert PermissionPolicy { mode: "plan", deny: ["exit_plan_mode"] }.decision(call) is PermissionDecision.Deny { .. }
+    let canonical = ToolCall { id: "exit2", name: "ExitPlanMode", arguments_json: "{}" }
+    assert PermissionPolicy { mode: "plan", deny: ["exit_plan_mode"] }.decision(canonical) is PermissionDecision.Deny { .. }
 }
 
 test "permission compact rules match tool targets and shell segments" {
@@ -401,13 +405,13 @@ pub layer ChannelPermissions(
             let decision = inner.responses.recv() catch {
                 std.sync.ChannelClosed { .. } => PermissionDecision.Deny { reason: "permission UI closed".clone() },
             }
-            if call.name == "exit_plan_mode" && inner.policy.mode == "plan" && (decision == PermissionDecision.Allow || decision == PermissionDecision.AllowForSession) {
+            if is_exit_plan_mode_tool_name(call.name) && inner.policy.mode == "plan" && (decision == PermissionDecision.Allow || decision == PermissionDecision.AllowForSession) {
                 let return_mode = if inner.policy.plan_return_mode.is_empty() || inner.policy.plan_return_mode == "plan" { "default".clone() } else { inner.policy.plan_return_mode.clone() }
                 inner.policy.mode = return_mode
             }
             match decision {
                 PermissionDecision.AllowForSession => {
-                    if call.name != "exit_plan_mode" { inner.session_allowed.push(call.name.clone()) }
+                    if !is_exit_plan_mode_tool_name(call.name) { inner.session_allowed.push(call.name.clone()) }
                     PermissionDecision.AllowForSession
                 },
                 other => other,

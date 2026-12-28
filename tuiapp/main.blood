@@ -279,7 +279,7 @@ priv fn send_permission(response_sink: std.sync.Sink<core.PermissionDecision>, m
 
 
 priv fn tui_plan_prompt() -> str {
-    "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the exit_plan_mode tool; after the user approves it, continue implementing the plan in the same run.".clone()
+    "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the ExitPlanMode tool; after the user approves it, continue implementing the plan in the same run.".clone()
 }
 
 priv fn slash_tail(prompt: str, command: str) -> str {
@@ -1088,7 +1088,7 @@ priv fn on(mut s: TuiState, move msg: Msg) -> tui.Action needs { std.sys.Fs } {
             s.total_output_tokens += output_tokens
             s.total_cost_usd += cost_usd
             let final_is_assistant = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "assistant"
-            let rejected_exit_plan = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "tool" && messages[messages.len() - 1u64].name == "exit_plan_mode" && messages[messages.len() - 1u64].error
+            let rejected_exit_plan = messages.len() > 0u64 && messages[messages.len() - 1u64].role == "tool" && core.is_exit_plan_mode_tool_name(messages[messages.len() - 1u64].name) && messages[messages.len() - 1u64].error
             if final_is_assistant && text.len() > 0u64 {
                 if s.stream_open && s.messages.len() > 0u64 {
                     s.messages[s.messages.len() - 1u64] = "✻ $text"

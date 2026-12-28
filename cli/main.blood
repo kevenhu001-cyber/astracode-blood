@@ -349,7 +349,7 @@ pub layer InteractivePermissions(move policy: core.PermissionPolicy, move permis
             }
             found
         })
-        if already && call.name != "exit_plan_mode" { return core.PermissionDecision.Allow }
+        if already && !core.is_exit_plan_mode_tool_name(call.name) { return core.PermissionDecision.Allow }
         let current_policy = std.sync.Mutex.with<core.PermissionPolicy, core.PermissionPolicy>(policy_state, |mut stored: core.PermissionPolicy| -> core.PermissionPolicy { stored.clone() })
         let base = current_policy.decision(call)
         if base != core.PermissionDecision.Ask {
@@ -361,12 +361,12 @@ pub layer InteractivePermissions(move policy: core.PermissionPolicy, move permis
             }
             if rendered_call_id == call.id { break }
         }
-        let shown = if call.name == "exit_plan_mode" {
+        let shown = if core.is_exit_plan_mode_tool_name(call.name) {
             "\n[permission] Review this implementation plan.\nApprove and start implementation? [y]es / [n]o: ".clone()
         } else {
             "\n[permission] ${call.name} in $workspace\narguments: ${call.arguments_json}\nAllow once? [y]es / [s]ession / [n]o: ".clone()
         }
-        if call.name == "exit_plan_mode" {
+        if core.is_exit_plan_mode_tool_name(call.name) {
             let allowed_prompts = core.plan_allowed_prompts_summary(call.arguments_json)
             if !allowed_prompts.is_empty() {
                 shown = "\n[permission] Review this implementation plan.\nRequested command permissions:\n$allowed_prompts\nApprove and start implementation? [y]es / [n]o: ".clone()
@@ -374,7 +374,7 @@ pub layer InteractivePermissions(move policy: core.PermissionPolicy, move permis
         }
         let answer = if machine_output { read_line_prompt_stderr(shown) catch { _ => "" } } else { read_line_prompt(shown) catch { _ => "" } }
         if answer == "y" || answer == "yes" || answer == "a" || answer == "allow" {
-            if call.name == "exit_plan_mode" {
+            if core.is_exit_plan_mode_tool_name(call.name) {
                 let return_mode = if current_policy.plan_return_mode.is_empty() || current_policy.plan_return_mode == "plan" { "default".clone() } else { current_policy.plan_return_mode.clone() }
                 let _ = std.sync.Mutex.with<core.PermissionPolicy, bool>(policy_state, |mut stored: core.PermissionPolicy| -> bool {
                     stored.mode = return_mode.clone()
@@ -382,7 +382,7 @@ pub layer InteractivePermissions(move policy: core.PermissionPolicy, move permis
                 })
             }
             core.PermissionDecision.Allow
-        } else if call.name != "exit_plan_mode" && (answer == "s" || answer == "session") {
+        } else if !core.is_exit_plan_mode_tool_name(call.name) && (answer == "s" || answer == "session") {
             let _ = std.sync.Mutex.with<Vec<str>, bool>(session_allowed, |mut names: Vec<str>| -> bool {
                 names.push(call.name.clone())
                 true
@@ -531,7 +531,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
     let policy = core.PermissionPolicy { mode: mode.clone(), allow: merged_allow.clone(), deny: merged_deny.clone() }
     let routed_config = core.ensure_model_route(move config, provider0, model0.clone(), move api_key)
     let resolved_config = core.resolve_config_api_keys(move routed_config)
-    let system_extra = if effective_plan_mode { "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the exit_plan_mode tool; after the user approves it, continue implementing the plan in the same run." } else { "" }
+    let system_extra = if effective_plan_mode { "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the ExitPlanMode tool; after the user approves it, continue implementing the plan in the same run." } else { "" }
     let system_prompt = core.compose_system_prompt_with_session_context(workspace, root, system_extra, session_hook_context)
     let agent_permission_mode = if effective_plan_mode { "plan".clone() } else { "".clone() }
     let prior_message_count = prior_messages.len()

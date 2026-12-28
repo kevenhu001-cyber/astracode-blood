@@ -623,12 +623,20 @@ pub fn tool_spec(name: str, description: str, parameters_json: str) -> ToolSpec 
     ToolSpec { name: name.clone(), description: description.clone(), parameters_json: parameters_json.clone() }
 }
 
+pub fn is_enter_plan_mode_tool_name(name: str) -> bool {
+    name == "EnterPlanMode" || name == "enter_plan_mode"
+}
+
+pub fn is_exit_plan_mode_tool_name(name: str) -> bool {
+    name == "ExitPlanMode" || name == "exit_plan_mode"
+}
+
 pub fn enter_plan_mode_tool_spec() -> ToolSpec {
-    tool_spec("enter_plan_mode", "Enter read-only Plan mode before a non-trivial implementation task. Use this proactively when the work involves multiple files, architectural choices, unclear requirements, or meaningful behavior changes. Do not use it for simple obvious fixes or pure research. Entering Plan mode does not require user approval; while in Plan mode, inspect with read-only tools, design the implementation, then call exit_plan_mode when the plan is ready for approval.", "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}")
+    tool_spec("EnterPlanMode", "Enter read-only Plan mode before a non-trivial implementation task. Use this proactively when the work involves multiple files, architectural choices, unclear requirements, or meaningful behavior changes. Do not use it for simple obvious fixes or pure research. Entering Plan mode does not require user approval; while in Plan mode, inspect with read-only tools, design the implementation, then call ExitPlanMode when the plan is ready for approval.", "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}")
 }
 
 pub fn exit_plan_mode_tool_spec() -> ToolSpec {
-    tool_spec("exit_plan_mode", "Ask the user to approve the implementation plan and exit read-only Plan mode. Call this only when the plan is complete; pass the complete plan in the plan argument. After approval, continue implementing it in the same run.", "{\"type\":\"object\",\"properties\":{\"plan\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"allowedPrompts\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"tool\":{\"type\":\"string\",\"enum\":[\"Bash\"]},\"prompt\":{\"type\":\"string\"}},\"required\":[\"tool\",\"prompt\"]}}},\"required\":[\"plan\"]}")
+    tool_spec("ExitPlanMode", "Ask the user to approve the implementation plan and exit read-only Plan mode. Call this only when the plan is complete; pass the complete plan in the plan argument. After approval, continue implementing it in the same run.", "{\"type\":\"object\",\"properties\":{\"plan\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"allowedPrompts\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"tool\":{\"type\":\"string\",\"enum\":[\"Bash\"]},\"prompt\":{\"type\":\"string\"}},\"required\":[\"tool\",\"prompt\"]}}},\"required\":[\"plan\"]}")
 }
 
 pub fn plan_allowed_prompts_summary(arguments_json: str) -> str {
@@ -701,14 +709,14 @@ test "plan mode tool specs switch enter and exit by mode" {
     let plain_has_exit = false
     let plain_has_enter = false
     for spec in plain {
-        if spec.name == "exit_plan_mode" { plain_has_exit = true }
-        if spec.name == "enter_plan_mode" { plain_has_enter = true }
+        if spec.name == "ExitPlanMode" { plain_has_exit = true }
+        if spec.name == "EnterPlanMode" { plain_has_enter = true }
     }
     let plan_has_exit = false
     let plan_has_enter = false
     for spec in plan {
-        if spec.name == "exit_plan_mode" { plan_has_exit = true }
-        if spec.name == "enter_plan_mode" { plan_has_enter = true }
+        if spec.name == "ExitPlanMode" { plan_has_exit = true }
+        if spec.name == "EnterPlanMode" { plan_has_enter = true }
     }
     assert !plain_has_exit
     assert plain_has_enter
