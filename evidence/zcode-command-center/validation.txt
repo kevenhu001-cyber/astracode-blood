@@ -1,0 +1,45 @@
+ZCode Command Center / quickpick first-stage validation
+Date: 2026-12-28
+
+Reference source read directly:
+- /home/ubuntu/repos/zcode/packages/ui/src/command-center/CommandCenterDialog.tsx
+- /home/ubuntu/repos/zcode/packages/ui/src/quickpick/quickPickStyles.ts
+- /home/ubuntu/repos/zcode/packages/ui/src/components/ui/command.tsx
+- /home/ubuntu/repos/zcode/packages/ui/src/components/ui/dialog.tsx
+- ZCode vendored lucide-1.17.0.js for exact List, Rocket, MessagesSquare, MessageSquare, and File vector assets.
+
+Implemented and validated in real Linux X11 GUI (/tmp/planpanel-repo, mock OpenAI-compatible configuration):
+1. Ctrl+K opens a top-position command-center overlay. Ctrl+K now reliably focuses the search input without requiring a mouse click; the initial missing `command-center-header` path segment in the programmatic focus id was fixed.
+2. Layout copied from source measurements: near-top 64/80px positioning, max 512px dialog width, black/60 backdrop, rounded-2xl dialog, compact 2px dialog padding, 32px rounded-full search row, 24px rounded-full scope buttons, 32px rounded-xl result rows, section heading rhythm, no custom footer.
+3. Empty/default ordering is Recent changes, Recent tasks, then command groups. Search ordering is commands, conversations, files. Command rows are grouped as Suggested / Navigation / Panels / Configure / App rather than one incorrect generic section.
+4. Query prefixes match ZCode: `>` commands, `#` conversations, `@` files. Whitespace-separated query parts all must match. Clicking a manual scope after an explicit prefix strips the prefix while preserving the query, matching ZCode `setScope` behavior.
+5. Scope buttons use newly generated exact Lucide List/Rocket/MessagesSquare/File assets. Conversation rows use exact MessageSquare; file rows use exact generic File. Lucide license is included.
+6. Recent changes rows show real green/red `+add -del` metadata. Recent task rows show workspace and relative time, and the active task is excluded from the default Recent tasks context section as in ZCode.
+7. Keyboard validation: Ctrl+K focus, typing without clicking, `@app` search, Enter opened the real file preview; reopening and Down/Down/Enter opened a real saved conversation; Escape closed the overlay. Mouse wheel scrolling through the result list was also validated.
+8. Dark and light themes were both inspected in the running Linux GUI.
+9. Fixed a real scene invalidation bug discovered during validation: keyboard file-open previously loaded the preview state but did not repaint it. `service_terminal_file_preview` now reports a load and invalidates the scene, so keyboard-opened previews appear reliably.
+10. Windows packaging had a pre-existing asset gap: only 60 of 172 icon files were listed in the WiX installer. The icon component was regenerated to include all current icon assets and licenses, so the newly added Lucide assets and older missing icons are actually packaged. Linux/macOS packaging scripts also include the Lucide license.
+
+Automated checks:
+- `blood test desktop`: 66/66 passed.
+- Full workspace `blood test`: 171/171 passed (128 executed, 43 cached).
+- Full workspace `blood check`: passed.
+- `blood lint desktop` still reports the repository's pre-existing warning backlog; no command-center-specific warning remains after hoisting the overlay style.
+
+Evidence screenshots:
+- light-default.png: final light-theme default command center with grouped sections.
+- dark-default.png: final dark-theme default command center.
+- light-scrolled.png: manual mouse-wheel scrolling through grouped results.
+- scope-strip-prefix.png: `@app` followed by clicking Commands stripped the explicit prefix and activated Commands, matching ZCode behavior.
+- file-open-keyboard.png: `@app` + Enter opened the real app.js preview.
+- conversation-open-keyboard.png: Down/Down/Enter opened a real saved conversation.
+
+Honest remaining gaps:
+1. Search history chips/history persistence are not implemented.
+2. HighlightedMatchText-style inline match highlighting is not implemented.
+3. More results/expanded-section rows are not implemented; scoped searches currently use the 80-result ZCode cap but the all-scope expansion interaction is absent.
+4. File rows use the exact generic Lucide File icon, not ZCode's type-specific material file-icon set.
+5. Conversation search does not yet include message-content snippets or multi-line snippet rows.
+6. Keyboard Up/Down changes the active row but does not yet force the row into view when the list is scrolled; Blood's public Scroll API does not expose an obvious offset setter. Manual wheel scrolling works.
+7. Command contents are real Astracode actions, not a literal clone of ZCode cloud/login/docs/community commands that conflict with Astracode's BYOK/no-login product boundary.
+8. The command-center modal itself is validated on Linux; Windows/macOS rendering has not been physically inspected.

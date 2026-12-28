@@ -26,6 +26,19 @@ struct ToolMessageInfo {
     output: str = ""
 }
 
+struct CommandCenterRow {
+    id: str = ""
+    section: str = ""
+    title: str = ""
+    meta: str = ""
+    shortcut: str = ""
+    trailing: str = ""
+    icon: u64 = 0
+    action: str = ""
+    payload: str = ""
+    index: u64 = 0
+}
+
 struct DesktopTerminalTab {
     id: u64 = 0
     workspace: str = ""
@@ -88,6 +101,10 @@ struct DesktopState {
     renaming_session: bool = false
     session_rename: ui.TextField = ui.TextField {}
     session_search: ui.TextField = ui.TextField {}
+    command_center_open: bool = false
+    command_center_query: ui.TextField = ui.TextField {}
+    command_center_scope: str = "all"
+    command_center_active: u64 = 0
     settings_base_url: ui.TextField = ui.TextField {}
     settings_api_key: ui.TextField = ui.TextField {}
     settings_model: ui.TextField = ui.TextField {}
@@ -256,6 +273,13 @@ enum Msg {
     DismissSlashMenu
     TogglePromptMenu
     ToggleSessionSearch
+    ToggleCommandCenter
+    CloseCommandCenter
+    CommandCenterSearch { change: ui.FieldChange }
+    SetCommandCenterScope { scope: str }
+    CommandCenterMove { forward: bool }
+    PickCommandCenterSelection
+    CommandCenterPick { action: str, payload: str, index: u64 }
     ToggleSessionMenu
     ToggleOpenMenu
     RevealWorkspace
@@ -507,7 +531,12 @@ priv const ICON_COPY: u64 = 35u64
 priv const ICON_PLAY: u64 = 36u64
 priv const ICON_ATTACH: u64 = 37u64
 priv const ICON_REFRESH: u64 = 38u64
-priv const ICON_COUNT: u64 = 39u64
+priv const ICON_MESSAGE: u64 = 39u64
+priv const ICON_ROCKET: u64 = 40u64
+priv const ICON_LIST: u64 = 41u64
+priv const ICON_FILE: u64 = 42u64
+priv const ICON_MESSAGES: u64 = 43u64
+priv const ICON_COUNT: u64 = 44u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -556,6 +585,10 @@ fn automation_prompt_changed(move change: ui.FieldChange) -> Msg {
 
 fn session_search_changed(move change: ui.FieldChange) -> Msg {
     .SessionSearch { change: move change }
+}
+
+fn command_center_search_changed(move change: ui.FieldChange) -> Msg {
+    .CommandCenterSearch { change: move change }
 }
 
 fn session_rename_changed(move change: ui.FieldChange) -> Msg {
@@ -3482,6 +3515,11 @@ fn icon_fallback(icon: u64) -> str {
         ICON_CHEVRON_UP => "⌃",
         ICON_COPY => "⧉",
         ICON_REFRESH => "⟳",
+        ICON_MESSAGE => "◌",
+        ICON_ROCKET => "▲",
+        ICON_LIST => "≡",
+        ICON_FILE => "▱",
+        ICON_MESSAGES => "◌",
         _ => "•",
     }
 }
@@ -4109,6 +4147,264 @@ fn session_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, dange
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(if danger { danger_color } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
     }
     v.on_click(move msg)
+}
+
+
+fn command_center_input_id() -> ui.Id {
+    ui.key("root-stack").child("command-center-overlay").child("command-center-positioner").child("command-center-center").child("command-center-dialog").child("command-center-header").child("command-center-input-row").child("command-center-search")
+}
+
+fn command_center_matches(query: str, text: str) -> bool {
+    if query.is_empty() { return true }
+    let haystack = ascii_lower(text)
+    for part in std.text.split(query, " ") {
+        if !part.is_empty() && !haystack.contains(part) { return false }
+    }
+    true
+}
+
+fn command_center_resolved_query(raw_query: str, manual_scope: str) -> (str, str) {
+    let trimmed = raw_query.trim()
+    if trimmed.is_empty() { return ("", manual_scope.clone()) }
+    let first = trimmed.byte(0u64)
+    if first == 62u8 {
+        return (trimmed[1u64..trimmed.len()].trim().clone(), "commands")
+    }
+    if first == 35u8 {
+        return (trimmed[1u64..trimmed.len()].trim().clone(), "conversations")
+    }
+    if first == 64u8 {
+        return (trimmed[1u64..trimmed.len()].trim().clone(), "files")
+    }
+    (trimmed.clone(), manual_scope.clone())
+}
+
+fn command_center_rows(s: DesktopState) -> Vec<CommandCenterRow> {
+    let rows: Vec<CommandCenterRow> = []
+    let command_rows: Vec<CommandCenterRow> = []
+    let conversation_rows: Vec<CommandCenterRow> = []
+    let file_rows: Vec<CommandCenterRow> = []
+    let resolved = command_center_resolved_query(s.command_center_query.value, s.command_center_scope)
+    let query = ascii_lower(resolved.0)
+    let scope = if resolved.1.is_empty() { "all" } else { resolved.1.clone() }
+    let has_query = !query.is_empty()
+    let include_commands = scope == "all" || scope == "commands"
+    let include_conversations = scope == "all" || scope == "conversations"
+    let include_files = scope == "all" || scope == "files"
+
+    if include_commands {
+        let command_specs: Vec<CommandCenterRow> = [
+            CommandCenterRow { id: "cmd-new-chat", section: "Suggested", title: "New chat", shortcut: "Ctrl+N", icon: ICON_COMPOSE, action: "new-chat" },
+            CommandCenterRow { id: "cmd-search-chats", section: "Navigation", title: "Search chats", icon: ICON_SEARCH, action: "search-chats" },
+            CommandCenterRow { id: "cmd-files", section: "Panels", title: "Open Files", icon: ICON_FOLDER, action: "open-files" },
+            CommandCenterRow { id: "cmd-review", section: "Panels", title: "Open Review", icon: ICON_BRANCH, action: "open-review" },
+            CommandCenterRow { id: "cmd-tasks", section: "Panels", title: "Open Tasks", icon: ICON_CLOCK, action: "open-tasks" },
+            CommandCenterRow { id: "cmd-terminal", section: "Panels", title: "Toggle terminal", icon: ICON_TERMINAL, action: "toggle-terminal" },
+            CommandCenterRow { id: "cmd-sidebar", section: "Panels", title: "Toggle sidebar", icon: ICON_SIDEBAR, action: "toggle-sidebar" },
+            CommandCenterRow { id: "cmd-refresh-review", section: "Panels", title: "Refresh review", icon: ICON_REFRESH, action: "refresh-review" },
+            CommandCenterRow { id: "cmd-model", section: "Configure", title: "Choose model", shortcut: "Ctrl+M", icon: ICON_BRAIN, action: "open-model-menu" },
+            CommandCenterRow { id: "cmd-theme", section: "Configure", title: "Toggle theme", icon: ICON_SUN, action: "toggle-theme" },
+            CommandCenterRow { id: "cmd-settings", section: "Configure", title: "Open settings", shortcut: "Ctrl+,", icon: ICON_SETTINGS, action: "open-settings" },
+            CommandCenterRow { id: "cmd-copy-path", section: "App", title: "Copy workspace path", icon: ICON_COPY, action: "copy-workspace-path" }
+        ]
+        for row in command_specs {
+            let search_text = "${row.title} ${row.action}"
+            if command_center_matches(query, search_text) {
+                command_rows.push(row.clone())
+            }
+        }
+    }
+
+    if include_conversations {
+        let shown = 0u64
+        let limit = if has_query { if scope == "conversations" { 80u64 } else { 3u64 } } else if scope == "conversations" { 80u64 } else { 3u64 }
+        for i in 0..s.sessions.len() {
+            if shown >= limit { break }
+            if !has_query && s.sessions[i] == s.session_id { continue }
+            let title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
+            let workspace_name = if i < s.session_cache.len() { path_basename(s.session_cache[i].workspace) } else { "" }
+            let updated_label = if i < s.session_cache.len() { session_age_label(s.session_cache[i].updated_at, s.now_ns) } else { "" }
+            let search_text = "$title $workspace_name"
+            if !command_center_matches(query, search_text) { continue }
+            conversation_rows.push(CommandCenterRow { id: "session-$i", section: if has_query { "Conversations" } else { "Recent tasks" }, title, meta: workspace_name, trailing: updated_label, icon: ICON_MESSAGE, action: "session", index: i })
+            shown += 1u64
+        }
+    }
+
+    if include_files {
+        let shown = 0u64
+        let limit = if has_query { if scope == "files" { 80u64 } else { 3u64 } } else if scope == "files" { 80u64 } else { 3u64 }
+        if !has_query {
+            for chunk in split_diff_file_chunks(s.latest_diff) {
+                if shown >= limit { break }
+                let path = diff_file_path(chunk)
+                if path.is_empty() { continue }
+                let stats = diff_stats(chunk)
+                file_rows.push(CommandCenterRow { id: "changed-$path", section: "Recent changes", title: path.clone(), meta: "+${stats.0} -${stats.1}", icon: ICON_FILE, action: "file", payload: path })
+                shown += 1u64
+            }
+        } else {
+            for path in s.workspace_files {
+                if shown >= limit { break }
+                if !command_center_matches(query, path) { continue }
+                let owned_path = path.clone()
+                file_rows.push(CommandCenterRow { id: "file-$owned_path", section: "Files", title: path_basename(owned_path), meta: path_parent_dir(owned_path), icon: ICON_FILE, action: "file", payload: owned_path })
+                shown += 1u64
+            }
+        }
+    }
+
+    if has_query {
+        for row in command_rows { rows.push(row.clone()) }
+        for row in conversation_rows { rows.push(row.clone()) }
+        for row in file_rows { rows.push(row.clone()) }
+    } else {
+        for row in file_rows { rows.push(row.clone()) }
+        for row in conversation_rows { rows.push(row.clone()) }
+        for row in command_rows { rows.push(row.clone()) }
+    }
+    rows
+}
+
+fn command_center_scope_button(mut v: ui.View<Msg>, key: str, label: str, icon: u64, scope: str, active: bool, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let row_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), border_w: 0.5, border: .Some(if active { t.border } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 12.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+    }
+    v.on_click(.SetCommandCenterScope { scope: scope.clone() })
+}
+
+fn command_center_list_height(rows: Vec<CommandCenterRow>) -> f32 {
+    if rows.len() == 0u64 { return 64.0 }
+    let total: f32 = 4.0
+    let last_section = ""
+    for row in rows {
+        if row.section != last_section {
+            last_section = row.section.clone()
+            total += 40.0
+        }
+        total += 32.0
+    }
+    if total > 440.0 { 440.0 } else { total }
+}
+
+fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.command_center_open { return }
+    let t = chrome_theme(s.theme)
+    let rows = command_center_rows(s)
+    let row_count = rows.len()
+    let active_scope = command_center_resolved_query(s.command_center_query.value, s.command_center_scope).1
+    let input_id = command_center_input_id()
+    let viewport_w = v.width()
+    let viewport_h = v.height()
+    let available_w = viewport_w - 32.0
+    let dialog_w = if available_w < 512.0 { available_w } else { 512.0 }
+    let desired_h = 81.0 + command_center_list_height(rows)
+    let max_dialog_h = viewport_h - 96.0
+    let dialog_h = if desired_h > max_dialog_h && max_dialog_h > 180.0 { max_dialog_h } else { desired_h }
+    let top_inset = if viewport_w < 640.0 { 64.0 } else { 80.0 }
+    v.stack("command-center-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("command-center-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.60)), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseCommandCenter)
+        v.col("command-center-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("command-center-top-inset", .Fixed(1.0), .Fixed(top_inset))
+            v.row("command-center-center", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("command-center-left-fill", .Fill, .Fixed(1.0))
+                v.col("command-center-dialog", ui.Box { w: .Fixed(dialog_w), h: .Fixed(dialog_h), pad: ui.Insets.all(2.0), style: v.style(ui.Style {
+                    radius: 16.0
+                    bg: .Some(glass_menu_fill(s.theme))
+                    border_w: 0.5
+                    border: .Some(glass_control_border(s.theme))
+                    shadow_blur: 12.0
+                    shadow_dy: 4.0
+                    shadow_alpha: if s.theme is .Dark { 0.32 } else { 0.16 }
+                    clip_children: true
+                    fade_enter: true
+                    fade_exit: true
+                }) }) { mut v =>
+                    v.col("command-center-header", ui.Box { w: .Fill, h: .Fixed(80.0), pad: ui.Insets.all(8.0), gap: 6.0 }) { mut v =>
+                        v.row("command-center-input-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 16.0, bg: .Some(composer_surface_fill(s.theme)), border_w: 0.5, border: .Some(glass_control_border(s.theme)) }) }) { mut v =>
+                            app_icon(mut v, "command-center-search-icon", s, ICON_SEARCH, 14.0)
+                            let input_st = v.style(ui.Style {
+                                pad: ui.Insets.xy(0.0, 2.0)
+                                radius: 16.0
+                                bg: .Some(ui.Color.clear())
+                                color: .Some(if s.command_center_query.value.is_empty() { t.subtle } else { t.text })
+                                font: ui.Font.sized(14.0, FONT_REGULAR)
+                                focus_for: input_id
+                            })
+                            v.text_field("command-center-search", "Search commands, chats, files...", s.command_center_query, .{ style: input_st }, |move c| command_center_search_changed(move c))
+                            v.on_input(|move e| match move e {
+                                ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => .Send(Msg.CommandCenterMove { forward: true }),
+                                ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => .Send(Msg.CommandCenterMove { forward: false }),
+                                ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.PickCommandCenterSelection),
+                                ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => .Send(Msg.CloseCommandCenter),
+                                _ => .Pass,
+                            })
+                        }
+                        v.row("command-center-scopes", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.0 } }) { mut v =>
+                            command_center_scope_button(mut v, "cc-scope-all", "All", ICON_LIST, "all", active_scope == "all", s)
+                            command_center_scope_button(mut v, "cc-scope-commands", "Commands", ICON_ROCKET, "commands", active_scope == "commands", s)
+                            command_center_scope_button(mut v, "cc-scope-conversations", "Conversations", ICON_MESSAGES, "conversations", active_scope == "conversations", s)
+                            command_center_scope_button(mut v, "cc-scope-files", "Files", ICON_FILE, "files", active_scope == "files", s)
+                        }
+                    }
+                    v.rect("command-center-header-border", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                    v.scroll("command-center-results", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                        if row_count == 0u64 {
+                            v.row("command-center-empty-row", ui.Box { w: .Fill, h: .Fixed(56.0), align: .Center, justify: .Center }) { mut v =>
+                                v.text("command-center-empty", "No results", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                            }
+                        } else {
+                            let last_section = ""
+                            for row_i in 0..rows.len() {
+                                let row = rows[row_i]
+                                if row.section != last_section {
+                                    last_section = row.section.clone()
+                                    v.text("command-center-section-$row_i", row.section, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM), pad: ui.Insets.xy(10.0, 6.0) }))
+                                }
+                                let active = row_i == s.command_center_active
+                                let row_id = v.scope_id().child("command-center-row-$row_i")
+                                v.row("command-center-row-$row_i", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+                                    app_icon(mut v, "command-center-row-icon-$row_i", s, row.icon, 14.0)
+                                    v.text("command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                                    v.spacer("command-center-row-fill-$row_i", .Fill, .Fill)
+                                    if !row.meta.is_empty() {
+                                        if row.meta.starts_with("+") {
+                                            let stat_parts = std.text.split(row.meta, " ")
+                                            v.row("command-center-row-stats-$row_i", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+                                                if stat_parts.len() > 0u64 {
+                                                    v.text("command-center-row-stat-add-$row_i", stat_parts[0u64], v.style(ui.Style { color: .Some(diff_addition_bar(s.theme)), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                                }
+                                                if stat_parts.len() > 1u64 {
+                                                    v.text("command-center-row-stat-del-$row_i", stat_parts[1u64], v.style(ui.Style { color: .Some(diff_deletion_bar(s.theme)), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                                }
+                                            }
+                                        } else {
+                                            v.text("command-center-row-meta-$row_i", ui.tokens.fit(row.meta, 30u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                                        }
+                                    }
+                                    if !row.trailing.is_empty() {
+                                        v.text("command-center-row-trailing-$row_i", row.trailing, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                                    }
+                                    if !row.shortcut.is_empty() {
+                                        v.row("command-center-row-shortcut-$row_i", ui.Box { w: .Hug, h: .Fixed(16.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 2.0 }) }) { mut v =>
+                                            v.text("command-center-row-shortcut-text-$row_i", row.shortcut, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                        }
+                                    }
+                                }
+                                v.on_click(.CommandCenterPick { action: row.action.clone(), payload: row.payload.clone(), index: row.index })
+                            }
+                        }
+                    }
+                }
+                v.spacer("command-center-right-fill", .Fill, .Fixed(1.0))
+            }
+            v.spacer("command-center-bottom-fill", .Fixed(1.0), .Fill)
+        }
+    }
 }
 
 fn open_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, viewport_w: f32, review_w: f32) {
@@ -5423,7 +5719,7 @@ fn file_preview_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                 v.describe_dialog()
                 v.key(.Escape, ui.Mods {}, .CloseFilePreview)
                 v.row("file-preview-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                    app_icon(mut v, "file-preview-icon", s, ICON_FILE_CODE, 16.0)
+                    app_icon(mut v, "file-preview-icon", s, ICON_FILE, 16.0)
                     v.col("file-preview-title-wrap", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                         v.text("file-preview-name", path_basename(s.file_preview_path), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_SEMIBOLD), text_trim: .Cap }))
                         v.text("file-preview-path", s.file_preview_path, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
@@ -7878,6 +8174,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
 
     }
+    command_center_overlay(mut v, s)
     composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, terminal_h, empty_composer_w, active_composer_w)
     open_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
     session_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
@@ -7890,7 +8187,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     }
     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Send)
     v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
-    v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, Msg.ToggleSessionSearch)
+    v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, Msg.ToggleCommandCenter)
     v.key(ui.KeyIn.Char { ch: 'n' }, ui.Mods { cmd: true }, Msg.NewSession)
     v.key(ui.KeyIn.Char { ch: 'm' }, ui.Mods { cmd: true }, Msg.ToggleModelMenu)
     v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods { cmd: true }, Msg.ToggleSettings)
@@ -8993,8 +9290,8 @@ fn refresh_open_file_preview(mut s: DesktopState, paths: Vec<str>) needs { std.s
     }
 }
 
-fn service_terminal_file_preview(mut s: DesktopState) needs { std.sys.Fs } {
-    if s.terminal_file_request.is_empty() { return }
+fn service_terminal_file_preview(mut s: DesktopState) -> bool needs { std.sys.Fs } {
+    if s.terminal_file_request.is_empty() { return false }
     let path = s.terminal_file_request.clone()
     let line = s.terminal_file_line
     let col = s.terminal_file_col
@@ -9002,6 +9299,7 @@ fn service_terminal_file_preview(mut s: DesktopState) needs { std.sys.Fs } {
     s.terminal_file_line = 0u64
     s.terminal_file_col = 0u64
     load_file_preview(mut s, path, line, col)
+    true
 }
 
 fn feed_terminal_output(mut s: DesktopState, tab_id: u64, move data: Vec<u8>, terminal_req_sink: std.sync.Sink<TerminalRequest>) needs { std.sys.Clock } {
@@ -10125,6 +10423,105 @@ fn on(
         .TogglePromptMenu => {
             s.prompt_open = !s.prompt_open
             if s.prompt_open { s.model_open = false; s.permission_open = false; s.worktree_open = false }
+        }
+        .ToggleCommandCenter => {
+            s.command_center_open = !s.command_center_open
+            if s.command_center_open {
+                s.model_open = false
+                s.effort_open = false
+                s.prompt_open = false
+                s.permission_open = false
+                s.worktree_open = false
+                s.session_menu_open = false
+                s.open_menu_open = false
+                s.search_open = false
+                s.command_center_query.set("")
+                s.command_center_scope = "all"
+                s.command_center_active = 0u64
+                cmds.focus(command_center_input_id())
+            }
+        }
+        .CloseCommandCenter => {
+            s.command_center_open = false
+            s.command_center_query.set("")
+            s.command_center_active = 0u64
+        }
+        .CommandCenterSearch { change } => {
+            let _ = s.command_center_query.apply_change(change)
+            s.command_center_active = 0u64
+        }
+        .SetCommandCenterScope { scope } => {
+            let resolved = command_center_resolved_query(s.command_center_query.value, s.command_center_scope)
+            let trimmed = s.command_center_query.value.trim()
+            if !trimmed.is_empty() {
+                let first = trimmed.byte(0u64)
+                if first == 62u8 || first == 35u8 || first == 64u8 {
+                    s.command_center_query.set(resolved.0)
+                }
+            }
+            s.command_center_scope = scope.clone()
+            s.command_center_active = 0u64
+            cmds.focus(command_center_input_id())
+        }
+        .CommandCenterMove { forward } => {
+            let rows = command_center_rows(s)
+            let count = rows.len()
+            if count > 0u64 {
+                if forward {
+                    s.command_center_active = (s.command_center_active + 1u64) % count
+                } else if s.command_center_active == 0u64 {
+                    s.command_center_active = count - 1u64
+                } else {
+                    s.command_center_active = s.command_center_active - 1u64
+                }
+            }
+        }
+        .PickCommandCenterSelection => {
+            let rows = command_center_rows(s)
+            if s.command_center_active < rows.len() {
+                let row = rows[s.command_center_active]
+                cmds.send(.CommandCenterPick { action: row.action.clone(), payload: row.payload.clone(), index: row.index })
+            }
+        }
+        .CommandCenterPick { action, payload, index } => {
+            s.command_center_open = false
+            s.command_center_query.set("")
+            s.command_center_active = 0u64
+            if action == "session" {
+                cmds.send(.OpenSession { index })
+            } else if action == "file" {
+                if !payload.is_empty() { cmds.send(.OpenChangedFile { path: payload.clone() }) }
+            } else if action == "new-chat" {
+                cmds.send(.NewSession)
+            } else if action == "open-model-menu" {
+                cmds.send(.ToggleModelMenu)
+            } else if action == "open-files" {
+                s.side_pane_tab = "files"
+                s.side_pane_manual_open = true
+            } else if action == "open-review" {
+                s.side_pane_tab = "review"
+                s.side_pane_manual_open = true
+                s.review_visible = true
+            } else if action == "open-tasks" {
+                s.side_pane_tab = "tasks"
+                s.side_pane_manual_open = true
+                cmds.send(.RefreshBackgroundTasks)
+            } else if action == "toggle-terminal" {
+                cmds.send(.ToggleTerminal)
+            } else if action == "toggle-sidebar" {
+                cmds.send(.ToggleSidebar)
+            } else if action == "search-chats" {
+                s.show_sidebar = true
+                cmds.send(.ToggleSessionSearch)
+            } else if action == "refresh-review" {
+                cmds.send(.RefreshReview)
+            } else if action == "copy-workspace-path" {
+                cmds.send(.CopyWorkspacePath)
+            } else if action == "toggle-theme" {
+                cmds.send(.ToggleTheme)
+            } else if action == "open-settings" {
+                if !s.show_settings { cmds.send(.ToggleSettings) }
+            }
         }
         .ToggleSessionSearch => {
             s.search_open = !s.search_open
@@ -11644,6 +12041,7 @@ fn on(
             if s.skills_open { s.skills_open = false; s.extension_status = "" }
             if s.automations_open { s.automations_open = false; s.automation_status = "" }
             if s.search_open { s.search_open = false; s.session_search.set("") }
+            if s.command_center_open { s.command_center_open = false; s.command_center_query.set(""); s.command_center_active = 0u64 }
             if s.show_settings { s.show_settings = false }
             if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
             if s.commit_open { s.commit_open = false; s.commit_status = "" }
@@ -11914,6 +12312,11 @@ fn icon_stem(icon: u64) -> str {
         ICON_PLAY => "play",
         ICON_ATTACH => "paperclip",
         ICON_REFRESH => "refresh",
+        ICON_MESSAGE => "message_square",
+        ICON_ROCKET => "rocket",
+        ICON_LIST => "list",
+        ICON_FILE => "file",
+        ICON_MESSAGES => "messages_square",
         _ => "plus",
     }
 }
@@ -12038,7 +12441,7 @@ fn run_window(
         drained += drain_permission_requests(mut state, perm)
         if drained > 0u64 { scene.invalidate() }
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
-        service_terminal_file_preview(mut state)
+        if service_terminal_file_preview(mut state) { scene.invalidate() }
         state.now_ns = std.sys.Clock.wall().ns.to_u64()
         if service_automations(mut state) { scene.invalidate() }
         if open {
@@ -12579,6 +12982,32 @@ test "paired diff lines expose changed affixes for inline highlights" {
     assert added.0 && added.1 == "padding: 0.5rem;"
     assert changed_affixes("padding: 0.5rem;", "padding: calc(0.5rem - 1px);") == (9u64, 1u64)
     assert changed_affixes("line 2", "line 2 changed") == (6u64, 0u64)
+}
+
+test "command center rows include real commands and match case insensitively" {
+    assert command_center_matches("", "Open Files")
+    assert command_center_matches("open", "Open Files")
+    assert !command_center_matches("missing", "Open Files")
+    assert command_center_matches("open files", "Open Files")
+    let pref = command_center_resolved_query("> open", "all")
+    assert pref.0 == "open"
+    assert pref.1 == "commands"
+    let conv = command_center_resolved_query("# exercise", "all")
+    assert conv.0 == "exercise"
+    assert conv.1 == "conversations"
+    let file = command_center_resolved_query("@ app", "all")
+    assert file.0 == "app"
+    assert file.1 == "files"
+    let rows = command_center_rows(DesktopState {})
+    assert rows.len() >= 10u64
+    assert rows[0u64].action == "new-chat"
+    assert rows[1u64].action == "search-chats"
+    assert ICON_MESSAGE == 39u64
+    assert ICON_ROCKET == 40u64
+    assert ICON_LIST == 41u64
+    assert ICON_FILE == 42u64
+    assert ICON_MESSAGES == 43u64
+    assert ICON_COUNT == 44u64
 }
 
 test "git diff status detection classifies add modify and delete" {

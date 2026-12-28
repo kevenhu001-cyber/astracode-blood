@@ -19,7 +19,7 @@ if [ -d assets/fonts ]; then
 fi
 if [ -d assets/icons ]; then
   mkdir -p "$APPDIR/usr/bin/icons"
-  cp assets/icons/*.rgba assets/icons/APPS-SDK-UI-LICENSE.txt "$APPDIR/usr/bin/icons/"
+  cp assets/icons/*.rgba assets/icons/APPS-SDK-UI-LICENSE.txt assets/icons/LUCIDE-LICENSE.txt "$APPDIR/usr/bin/icons/"
 fi
 
 # Bundle the non-glibc runtime closure reported by the platform dynamic linker.
