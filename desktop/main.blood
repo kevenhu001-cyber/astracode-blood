@@ -17,6 +17,15 @@ struct BackgroundTaskItem {
     pid: u64 = 0
 }
 
+struct ToolMessageInfo {
+    valid: bool = false
+    id: str = ""
+    name: str = ""
+    status: str = ""
+    arguments_json: str = ""
+    output: str = ""
+}
+
 struct DesktopTerminalTab {
     id: u64 = 0
     workspace: str = ""
@@ -65,6 +74,7 @@ struct DesktopState {
     plan_feedback_active_line: u64 = 0
     pending_plan_feedback: str = ""
     messages: Vec<str> = []
+    expanded_tool_messages: Vec<str> = []
     running: bool = false
     show_settings: bool = false
     settings_section: str = "model"
@@ -375,6 +385,9 @@ enum Msg {
     WorkspaceWatchFailed { text: str }
     OpenChangedFile { path: str }
     ToggleSessionChangeFile { path: str }
+    ToggleToolMessage { id: str }
+    ToolStarted { id: str, name: str, arguments_json: str }
+    ToolFinished { id: str, name: str, arguments_json: str, output: str, is_error: bool }
     UndoSessionChanges
     CloseFilePreview
     CloseOverlays
@@ -1430,8 +1443,322 @@ fn strip_prefix(text: str, prefix: str) -> str {
     }
 }
 
+
+fn encode_tool_message(id: str, name: str, status: str, arguments_json: str, output: str) -> str {
+    let o = core.jobject()
+    core.jput_str(mut o, "id", id)
+    core.jput_str(mut o, "name", name)
+    core.jput_str(mut o, "status", status)
+    core.jput_str(mut o, "arguments", arguments_json)
+    core.jput_str(mut o, "output", output)
+    "@@ASTRA_TOOL_V1:${core.jencode(core.jdone(move o))}"
+}
+
+fn decode_tool_message(text: str) -> ToolMessageInfo {
+    let out = ToolMessageInfo {}
+    let prefix = "@@ASTRA_TOOL_V1:"
+    if !text.starts_with(prefix) { return out }
+    let payload = text[prefix.len()..text.len()].clone()
+    let parsed = std.json.Value.parse(payload) catch { std.json.Bad { .. } => return out }
+    out.valid = true
+    out.id = core.jget(parsed, "id") ?? ""
+    out.name = core.jget(parsed, "name") ?? ""
+    out.status = core.jget(parsed, "status") ?? ""
+    out.arguments_json = core.jget(parsed, "arguments") ?? ""
+    out.output = core.jget(parsed, "output") ?? ""
+    out
+}
+
+fn encoded_tool_message(text: str) -> bool {
+    text.starts_with("@@ASTRA_TOOL_V1:")
+}
+
+fn push_tool_started_message(mut s: DesktopState, id: str, name: str, arguments_json: str) {
+    s.messages.push(encode_tool_message(id, name, "running", arguments_json, ""))
+}
+
+fn push_tool_finished_message(mut s: DesktopState, id: str, name: str, arguments_json: str, output: str, is_error: bool) {
+    let status = if is_error { "failed" } else { "completed" }
+    let encoded = encode_tool_message(id, name, status, arguments_json, output)
+    let replaced = false
+    for step in 0..s.messages.len() {
+        if replaced { break }
+        let index = s.messages.len() - 1u64 - step
+        let info = decode_tool_message(s.messages[index])
+        if info.valid && info.id == id {
+            s.messages[index] = encoded.clone()
+            replaced = true
+        }
+    }
+    if !replaced {
+        s.messages.push(encoded)
+    }
+}
+
+fn tool_message_expanded(s: DesktopState, id: str) -> bool {
+    let found = false
+    for existing in s.expanded_tool_messages {
+        if existing == id { found = true }
+    }
+    found
+}
+
+fn toggle_tool_message(mut s: DesktopState, id: str) {
+    let found = false
+    let found_ix = 0u64
+    for i in 0..s.expanded_tool_messages.len() {
+        if s.expanded_tool_messages[i] == id {
+            found = true
+            found_ix = i
+        }
+    }
+    if found {
+        let _ = s.expanded_tool_messages.remove(found_ix) catch { std.NotFound {} => "" }
+    } else {
+        s.expanded_tool_messages.push(id.clone())
+    }
+}
+
+fn tool_is_read_family(name: str) -> bool {
+    name == "read_file" || name == "list_dir" || name == "search_files"
+}
+
+fn tool_is_edit_family(name: str) -> bool {
+    name == "write_file" || name == "replace_in_file" || name == "apply_patch"
+}
+
+fn tool_is_shell_family(name: str) -> bool {
+    name == "shell" || name == "background_start" || name == "git"
+}
+
+fn tool_is_agent_family(name: str) -> bool {
+    name == "spawn_agent" || name == "Agent" || name == "Task"
+}
+
+
+fn tool_group_category(info: ToolMessageInfo) -> str {
+    if tool_is_agent_family(info.name) { return "" }
+    if core.is_enter_plan_mode_tool_name(info.name) || core.is_exit_plan_mode_tool_name(info.name) { return "" }
+    if tool_is_read_family(info.name) { "explore" }
+    else if tool_is_shell_family(info.name) { "run" }
+    else if tool_is_edit_family(info.name) { "change" }
+    else { "" }
+}
+
+fn tool_group_count(messages: [str], index: u64) -> u64 {
+    if index >= messages.len() { return 0u64 }
+    let first = decode_tool_message(messages[index])
+    if !first.valid || tool_group_category(first).is_empty() { return 0u64 }
+    let count = 0u64
+    for j in index..messages.len() {
+        let info = decode_tool_message(messages[j])
+        if !info.valid || tool_group_category(info).is_empty() { break }
+        count += 1u64
+    }
+    count
+}
+
+fn tool_group_stats(messages: [str], index: u64, count: u64) -> (u64, u64, u64, bool) {
+    let explore_count = 0u64
+    let run_count = 0u64
+    let unknown_changes = 0u64
+    let any_running = false
+    let paths: Vec<str> = []
+    for offset in 0..count {
+        let info = decode_tool_message(messages[index + offset])
+        if info.status == "running" { any_running = true }
+        let category = tool_group_category(info)
+        if category == "explore" {
+            explore_count += 1u64
+        } else if category == "run" {
+            run_count += 1u64
+        } else if category == "change" {
+            let path = tool_primary_text(info)
+            if path.is_empty() {
+                unknown_changes += 1u64
+            } else {
+                let existing = false
+                for old in paths {
+                    if old == path { existing = true }
+                }
+                if !existing { paths.push(path.clone()) }
+            }
+        }
+    }
+    (explore_count, run_count, paths.len() + unknown_changes, any_running)
+}
+
+fn group_count_text(count: u64, singular: str, plural: str) -> str {
+    if count == 1u64 { "$count $singular" } else { "$count $plural" }
+}
+
+fn join_group_parts(parts: Vec<str>) -> str {
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0u64 { out.push(", ") }
+        out.push(parts[i])
+    }
+    out
+}
+
+fn tool_group_summary(messages: [str], index: u64, count: u64) -> str {
+    let stats = tool_group_stats(messages, index, count)
+    let parts: Vec<str> = []
+    if stats.0 > 0u64 {
+        parts.push("Explore ${group_count_text(stats.0, "item", "items")}")
+    }
+    if stats.1 > 0u64 {
+        parts.push("Run ${group_count_text(stats.1, "command", "commands")}")
+    }
+    if stats.2 > 0u64 {
+        parts.push("Change ${group_count_text(stats.2, "file", "files")}")
+    }
+    if parts.len() == 0u64 { "Tool activity" } else { join_group_parts(parts) }
+}
+
+fn tool_group_icon(messages: [str], index: u64, count: u64) -> u64 {
+    let saw_change = false
+    let saw_run = false
+    for offset in 0..count {
+        let category = tool_group_category(decode_tool_message(messages[index + offset]))
+        if category == "change" { saw_change = true }
+        if category == "run" { saw_run = true }
+    }
+    if saw_change { ICON_PENCIL } else if saw_run { ICON_TERMINAL } else { ICON_SEARCH }
+}
+
+fn tool_group_running(messages: [str], index: u64, count: u64) -> bool {
+    let stats = tool_group_stats(messages, index, count)
+    stats.3
+}
+
+fn tool_is_grouped_at(messages: [str], index: u64) -> bool {
+    tool_group_count(messages, index) >= 2u64
+}
+
+fn tool_group_id(messages: [str], index: u64) -> str {
+    let info = decode_tool_message(messages[index])
+    if info.id.is_empty() { "group-$index" } else { "group-${info.id}" }
+}
+
+fn tool_kind_label(name: str, running: bool) -> str {
+    if tool_is_agent_family(name) {
+        "SubAgent"
+    } else if name == "read_file" {
+        if running { "Reading" } else { "Read" }
+    } else if name == "list_dir" {
+        if running { "Listing" } else { "Listed" }
+    } else if name == "search_files" {
+        if running { "Searching" } else { "Searched" }
+    } else if tool_is_shell_family(name) {
+        if running { "Running" } else { "Ran" }
+    } else if tool_is_edit_family(name) {
+        if running { "Editing" } else { "Edited" }
+    } else {
+        if running { "Running" } else { "Completed" }
+    }
+}
+
+fn tool_message_icon(name: str, failed: bool) -> u64 {
+    if failed { return ICON_ERROR }
+    if tool_is_agent_family(name) { ICON_BRAIN }
+    else if tool_is_shell_family(name) { ICON_TERMINAL }
+    else if tool_is_edit_family(name) { ICON_PENCIL }
+    else if tool_is_read_family(name) { ICON_SEARCH }
+    else { ICON_CHECK }
+}
+
+fn tool_primary_text(info: ToolMessageInfo) -> str {
+    let args = info.arguments_json
+    if tool_is_edit_family(info.name) || info.name == "read_file" {
+        core.json_field_or_empty(args, "path")
+    } else if info.name == "search_files" {
+        core.json_field_or_empty(args, "query")
+    } else if info.name == "list_dir" {
+        core.json_field_or_empty(args, "path")
+    } else if tool_is_shell_family(info.name) {
+        let command = core.json_field_or_empty(args, "command")
+        if command.is_empty() { core.json_field_or_empty(args, "args") } else { command }
+    } else if tool_is_agent_family(info.name) {
+        core.json_field_or_empty(args, "prompt")
+    } else {
+        ""
+    }
+}
+
+fn tool_message_can_expand(info: ToolMessageInfo) -> bool {
+    if tool_is_read_family(info.name) || tool_is_agent_family(info.name) { return false }
+    !info.output.is_empty() || !info.arguments_json.is_empty()
+}
+
+fn tool_output_display(info: ToolMessageInfo) -> str {
+    if tool_is_shell_family(info.name) {
+        let stdout = core.json_field_or_empty(info.output, "stdout")
+        let stderr = core.json_field_or_empty(info.output, "stderr")
+        if !stdout.is_empty() && !stderr.is_empty() {
+            "$stdout\n$stderr"
+        } else if !stdout.is_empty() {
+            stdout
+        } else if !stderr.is_empty() {
+            stderr
+        } else if info.output.contains("exit_code") {
+            "No output"
+        } else {
+            info.output.clone()
+        }
+    } else if tool_is_agent_family(info.name) {
+        core.json_field_or_empty(info.output, "final_text")
+    } else {
+        info.output.clone()
+    }
+}
+
+fn bounded_output_text(text: str, max_lines: u64) -> str {
+    let lines = split_exact_lines(text)
+    if lines.len() <= max_lines { return text.clone() }
+    let keep: Vec<str> = []
+    for i in 0..max_lines {
+        keep.push(lines[i].clone())
+    }
+    let hidden = lines.len() - max_lines
+    keep.push("… $hidden more lines")
+    join_text_lines(keep)
+}
+
+fn agent_titlecase(raw: str) -> str {
+    let normalized = std.text.replace(if raw.is_empty() { "general-purpose" } else { raw }, "-", " ")
+    if normalized == "plan" { "Plan" }
+    else if normalized == "explore" { "Explore" }
+    else if normalized == "general purpose" { "General Purpose" }
+    else { normalized }
+}
+
+fn agent_identity_color(theme: ui.tokens.Theme, name: str) -> ui.Color {
+    let hash = 0u64
+    for i in 0..name.len() {
+        hash = (hash * 31u64 + name.byte(i).to_u64()) % 360u64
+    }
+    let index = hash % 9u64
+    if index == 0u64 { ui.Color.from_rgb(0x54b9a6u32, 1.0) }
+    else if index == 1u64 { ui.Color.from_rgb(0xf19d38u32, 1.0) }
+    else if index == 2u64 { ui.Color.from_rgb(0x6464efu32, 1.0) }
+    else if index == 3u64 { ui.Color.from_rgb(0x885cf5u32, 1.0) }
+    else if index == 4u64 { ui.Color.from_rgb(0x3c82f6u32, 1.0) }
+    else if index == 5u64 { ui.Color.from_rgb(0xed712eu32, 1.0) }
+    else if index == 6u64 { ui.Color.from_rgb(0xeb4699u32, 1.0) }
+    else if index == 7u64 { ui.Color.from_rgb(0x5bc67au32, 1.0) }
+    else { ui.Color.from_rgb(0xea4045u32, 1.0) }
+}
+
+fn tool_agent_display_name(info: ToolMessageInfo) -> str {
+    let agent_type = core.json_field_or_empty(info.arguments_json, "type")
+    agent_titlecase(agent_type)
+}
+
 fn message_parts(text: str) -> (str, str, str) {
-    if text.starts_with("You: ") {
+    if encoded_tool_message(text) {
+        ("tool-call", "Tool", text.clone())
+    } else if text.starts_with("You: ") {
         ("user", "You", strip_prefix(text, "You: "))
     } else if text.starts_with("Astracode error:") {
         ("error", "Error", strip_prefix(text, "Astracode error:"))
@@ -2277,7 +2604,295 @@ fn close_plan_pane_without_content(mut s: DesktopState) {
     }
 }
 
+
+fn path_leaf_display(path: str) -> str {
+    let normalized = std.text.replace(path, "\\", "/")
+    let slash = normalized.rfind("/") ?? std.u64.MAX
+    if slash != std.u64.MAX && slash + 1u64 < normalized.len() {
+        normalized[slash + 1u64..normalized.len()].clone()
+    } else {
+        normalized.clone()
+    }
+}
+
+fn tool_file_chip(mut v: ui.View<Msg>, key: str, path: str, theme: ui.tokens.Theme, s: DesktopState) {
+    let t = chrome_theme(theme)
+    v.row(key, ui.Box { h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_FILE_CODE, 16.0)
+        v.text("${key}-path", ui.tokens.fit(path_leaf_display(path), 36u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+    }
+}
+
+fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    let command = core.json_field_or_empty(info.arguments_json, "command")
+    let output = bounded_output_text(tool_output_display(info), 14u64)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(24.0, 6.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(theme)) }) }) { mut v =>
+            if !command.is_empty() {
+                v.text("${key}-command", "$ $command", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+            }
+            v.text("${key}-output", output, v.style(ui.Style { color: .Some(if output == "No output" { t.subtle } else { t.text }), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+        }
+    }
+}
+
+fn tool_diff_detail(mut v: ui.View<Msg>, key: str, diff: str, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    let bounded = bounded_output_text(diff, 18u64)
+    let lines = split_exact_lines(bounded)
+    let added = if theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
+    let removed = if theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+    let range = if theme is .Dark { ui.Color.from_rgb(0x93e9f6u32, 1.0) } else { ui.Color.from_rgb(0x0092a8u32, 1.0) }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(24.0, 6.0), gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 8.0, clip_children: true }) }) { mut v =>
+        for i in 0..lines.len() {
+            let line = lines[i]
+            if line.is_empty() && i + 1u64 == lines.len() { continue }
+            if line.starts_with("--- ") || line.starts_with("+++ ") || diff_metadata_line(line) { continue }
+            let is_add = diff_addition_marker(line)
+            let is_del = diff_deletion_marker(line)
+            let color = if is_add { added } else if is_del { removed } else if line.starts_with("@@") { range } else { t.muted }
+            let line_bg = if is_add { diff_addition_fill(theme) } else if is_del { diff_deletion_fill(theme) } else { ui.Color.clear() }
+            let bar = if is_add { diff_addition_bar(theme) } else if is_del { diff_deletion_bar(theme) } else { ui.Color.clear() }
+            v.row("${key}-line-$i", ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg) }) }) { mut v =>
+                v.rect("${key}-bar-$i", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(bar) }) })
+                v.spacer("${key}-pad-$i", .Fixed(8.0), .Fixed(1.0))
+                v.text("${key}-text-$i", line, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
+            }
+        }
+    }
+}
+
+fn tool_generic_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    let output = bounded_output_text(tool_output_display(info), 14u64)
+    if output.is_empty() { return }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(24.0, 6.0) }) { mut v =>
+        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(theme)) }) }) { mut v =>
+            v.text("${key}-output", output, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+        }
+    }
+}
+
+
+
+fn agent_face_eyes(mut v: ui.View<Msg>, key: str) {
+    let eye = ui.Color.from_rgb(0xffffffu32, 1.0)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(5.0), align: .Center, justify: .Center, gap: 2.0 }) { mut v =>
+        v.rect("${key}-left", ui.Box { w: .Fixed(3.0), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(eye), radius: 1.5, pad: ui.Insets.zero() }) })
+        v.rect("${key}-right", ui.Box { w: .Fixed(3.0), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(eye), radius: 1.5, pad: ui.Insets.zero() }) })
+    }
+}
+
+fn tool_agent_face(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme) {
+    let name = tool_agent_display_name(info)
+    let face_color = agent_identity_color(theme, name)
+    let completed = info.status == "completed"
+    let failed = info.status == "failed"
+    let face_st = v.style(ui.Style { radius: 6.0, bg: .Some(face_color), border_w: 0.0, border: .Some(ui.Color.clear()) })
+    if completed || failed {
+        v.row(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: face_st }) { mut v =>
+            v.col("${key}-face-inner", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(1.0, 1.0), gap: 1.0 }) { mut v =>
+                v.row("${key}-eye-row", ui.Box { w: .Fill, h: .Fixed(5.0), align: .Center, justify: .Center }) { mut v =>
+                    agent_face_eyes(mut v, "${key}-eyes")
+                }
+                v.spacer("${key}-face-gap", .Fixed(1.0), .Fill)
+                v.row("${key}-badge-row", ui.Box { w: .Fill, h: .Fixed(7.0), align: .Center }) { mut v =>
+                    let badge_color = if completed { ui.Color.from_rgb(0x22c55eu32, 1.0) } else { ui.Color.from_rgb(0xef4444u32, 1.0) }
+                    v.row("${key}-badge", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(badge_color), radius: 3.5, border_w: 1.0, border: .Some(chrome_theme(theme).surface), pad: ui.Insets.zero() }) }) { mut v =>
+                        v.text("${key}-badge-mark", if completed { "✓" } else { "!" }, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: ui.Font.aligned(5.0, FONT_SEMIBOLD, .Center) }))
+                    }
+                }
+            }
+        }
+    } else {
+        v.row(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: face_st }) { mut v =>
+            agent_face_eyes(mut v, "${key}-eyes")
+        }
+    }
+}
+
+fn tool_noop_detail(mut v: ui.View<Msg>, key: str, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(theme)) }) }) { mut v =>
+        v.text("${key}-empty", "No changes", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
+    }
+}
+
+fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.tokens.Theme, s: DesktopState) {
+    let info = decode_tool_message(encoded)
+    if !info.valid { return }
+    if core.is_enter_plan_mode_tool_name(info.name) || core.is_exit_plan_mode_tool_name(info.name) { return }
+    let t = chrome_theme(theme)
+    let running = info.status == "running"
+    let failed = info.status == "failed"
+    let can_expand = tool_message_can_expand(info)
+    let expand_id = if info.id.is_empty() { "$key-${info.name}" } else { info.id.clone() }
+    let expanded = can_expand && tool_message_expanded(s, expand_id)
+    let is_agent = tool_is_agent_family(info.name)
+    let is_file_tool = tool_is_edit_family(info.name) || info.name == "read_file" || info.name == "list_dir"
+    let primary = tool_primary_text(info)
+    let output_json = json_object_tail(info.output)
+    let diff_text = core.json_field_or_empty(output_json, "diff")
+    let stats = diff_stats(diff_text)
+    let add_color = if theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
+    let del_color = if theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+    let error_color = ui.Color.from_rgb(0xef4444u32, 1.0)
+    let label_color = if failed { error_color } else if running { interactive_accent(theme) } else { t.muted }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+        let row_id = v.scope_id().child("${key}-summary")
+        let row_st = v.style(ui.Style {
+            radius: 6.0
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(if can_expand { hero_hover_fill(theme) } else { ui.Color.clear() })
+            pressed_bg: .Some(if can_expand { hero_pressed_fill(theme) } else { ui.Color.clear() })
+            transition: .Curve(ui.motion.SNAP.enter)
+            focus_for: row_id
+        })
+        v.row("${key}-summary", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
+            if is_agent {
+                tool_agent_face(mut v, "${key}-agent-face", info, theme)
+            } else {
+                app_icon(mut v, "${key}-icon", s, tool_message_icon(info.name, failed), 16.0)
+            }
+            if !is_agent {
+                v.text("${key}-kind", tool_kind_label(info.name, running), v.style(ui.Style { color: .Some(label_color), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            }
+            if is_agent {
+                let agent_name = tool_agent_display_name(info)
+                v.text("${key}-agent-name", agent_name, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+                if running && primary.trim() == agent_name {
+                    v.text("${key}-agent-status", "Pending", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                } else if !primary.is_empty() {
+                    v.text("${key}-agent-primary", ui.tokens.fit(primary, 58u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                }
+                if failed {
+                    v.text("${key}-agent-failed", "Failed", v.style(ui.Style { color: .Some(error_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                }
+            } else {
+                if !primary.is_empty() {
+                    if is_file_tool {
+                        tool_file_chip(mut v, "${key}-file", primary, theme, s)
+                    } else {
+                        v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if tool_is_shell_family(info.name) { t.subtle } else { t.muted }), font: ui.Font.sized(14.0, if tool_is_shell_family(info.name) { ui.FACE_MONO } else { FONT_REGULAR }) }))
+                    }
+                }
+                if stats.0 > 0u64 || stats.1 > 0u64 {
+                    v.text("${key}-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                    v.text("${key}-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                }
+                if failed {
+                    v.text("${key}-failed", "Failed", v.style(ui.Style { color: .Some(error_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                }
+            }
+            v.spacer("${key}-fill", .Fill, .Fill)
+            if can_expand {
+                app_icon(mut v, "${key}-chevron", s, if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 16.0)
+            }
+        }
+        if can_expand {
+            v.on_click(.ToggleToolMessage { id: expand_id.clone() })
+        }
+        if expanded {
+            if tool_is_shell_family(info.name) {
+                tool_shell_detail(mut v, "${key}-detail", info, theme)
+            } else if !diff_text.is_empty() {
+                tool_diff_detail(mut v, "${key}-detail", diff_text, theme)
+            } else if tool_is_edit_family(info.name) && !failed {
+                tool_noop_detail(mut v, "${key}-detail", theme)
+            } else {
+                tool_generic_detail(mut v, "${key}-detail", info, theme)
+            }
+        }
+    }
+}
+
+
+fn tool_inline_summary(info: ToolMessageInfo) -> str {
+    let primary = tool_primary_text(info)
+    if tool_is_agent_family(info.name) {
+        if primary.is_empty() { tool_agent_display_name(info) } else { "${tool_agent_display_name(info)} $primary" }
+    } else {
+        let label = tool_kind_label(info.name, info.status == "running")
+        if primary.is_empty() { label } else { "$label $primary" }
+    }
+}
+
+
+fn tool_detail_estimated_height(info: ToolMessageInfo) -> f32 {
+    if tool_is_read_family(info.name) || tool_is_agent_family(info.name) { return 0.0 }
+    if tool_is_shell_family(info.name) {
+        let output_json = json_object_tail(info.output)
+        let stdout = core.json_field_or_empty(output_json, "stdout")
+        let stderr = core.json_field_or_empty(output_json, "stderr")
+        let out = if stderr.is_empty() { stdout } else if stdout.is_empty() { stderr } else { "$stdout\n$stderr" }
+        let line_count = split_exact_lines(out).len().to_f32()
+        return 44.0 + (line_count * 16.0)
+    }
+    let output_json = json_object_tail(info.output)
+    let diff_text = core.json_field_or_empty(output_json, "diff")
+    if !diff_text.is_empty() {
+        return split_exact_lines(diff_text).len().to_f32() * 18.0
+    }
+    let line_count = split_exact_lines(info.output).len().to_f32()
+    44.0 + (line_count * 16.0)
+}
+
+fn tool_group_estimated_height(messages: [str], start: u64, count: u64, s: DesktopState) -> f32 {
+    let total: f32 = 0.0
+    for offset in 0..count {
+        total = total + 24.0
+        if offset + 1u64 < count { total = total + 8.0 }
+        let info = decode_tool_message(messages[start + offset])
+        if info.valid && tool_message_expanded(s, info.id) { total = total + tool_detail_estimated_height(info) + 4.0 }
+    }
+    total + 8.0
+}
+
+fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, count: u64, open_tail: bool, theme: ui.tokens.Theme, s: DesktopState) {
+    let t = chrome_theme(theme)
+    let group_id = tool_group_id(messages, start)
+    let expanded = tool_message_expanded(s, group_id)
+    let running = tool_group_running(messages, start, count)
+    let last_info = decode_tool_message(messages[start + count - 1u64])
+    let live_summary = open_tail && !expanded && last_info.valid
+    let summary = if live_summary { tool_inline_summary(last_info) } else { tool_group_summary(messages, start, count) }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+        let row_id = v.scope_id().child("${key}-summary")
+        let row_st = v.style(ui.Style {
+            radius: 6.0
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(hero_hover_fill(theme))
+            pressed_bg: .Some(hero_pressed_fill(theme))
+            transition: .Curve(ui.motion.SNAP.enter)
+            focus_for: row_id
+        })
+        v.row("${key}-summary", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
+            app_icon(mut v, "${key}-icon", s, if live_summary { tool_message_icon(last_info.name, last_info.status == "failed") } else { tool_group_icon(messages, start, count) }, 16.0)
+            v.text("${key}-stats", summary, v.style(ui.Style { color: .Some(if open_tail || running { interactive_accent(theme) } else { t.muted }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            v.spacer("${key}-fill", .Fill, .Fill)
+            app_icon(mut v, "${key}-chevron", s, if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 16.0)
+        }
+        v.on_click(.ToggleToolMessage { id: group_id.clone() })
+        if expanded {
+            v.row("${key}-child-shell", ui.Box { w: .Fill, h: .Hug, align: .Start, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+                v.rect("${key}-guide", ui.Box { w: .Fixed(1.0), h: .Fixed(tool_group_estimated_height(messages, start, count, s)), style: v.style(ui.Style { bg: .Some(if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.16) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.14) }), pad: ui.Insets.zero() }) })
+                v.spacer("${key}-guide-gap", .Fixed(23.0), .Fixed(1.0))
+                v.col("${key}-children", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    for offset in 0..count {
+                        tool_message_card(mut v, "${key}-child-$offset", messages[start + offset], theme, s)
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme, s: DesktopState, content_width: f32) {
+    if encoded_tool_message(text) {
+        tool_message_card(mut v, key, text, theme, s)
+        return
+    }
     let t = chrome_theme(theme)
     let parts = message_parts(text)
     let kind = parts.0
@@ -6934,7 +7549,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 v.scroll("conversation", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.row("conversation-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("conversation-left", .Fill, .Fill)
-                        v.col("conversation-content", ui.Box { w: .Fixed(active_composer_w), h: .Hug, pad: ui.Insets.xy(0.0, 22.0), gap: 8.0 }) { mut v =>
+                        v.col("conversation-content", ui.Box { w: .Fixed(active_composer_w), h: .Hug, pad: ui.Insets.xy(0.0, 22.0), gap: 16.0 }) { mut v =>
                             let history_start = transcript_window_start(s.messages.len(), s.show_full_history)
                             if history_start > 0u64 {
                                 let row_id = v.scope_id().child("previous-messages")
@@ -6950,15 +7565,29 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 if expandable_transcript_step(s.messages.view_of(), i) { step_count += 1u64 }
                             }
                             let steps_rendered = false
-                            for i in history_start..s.messages.len() {
-                                let kind = message_parts(s.messages[i]).0
-                                if !steps_rendered && step_count > 0u64 && expandable_transcript_step(s.messages.view_of(), i) {
+                            let message_i = history_start
+                            while message_i < s.messages.len() {
+                                let kind = message_parts(s.messages[message_i]).0
+                                if !steps_rendered && step_count > 0u64 && expandable_transcript_step(s.messages.view_of(), message_i) {
                                     steps_toggle(mut v, s.show_steps, step_count, s.last_duration_ms, s.theme)
                                     steps_rendered = true
                                 }
-                                if is_transcript_step(kind) && !visible_transcript_step(s.messages.view_of(), i) { continue }
-                                if !s.show_steps && (kind == "tool" || kind == "step") { continue }
-                                message_card(mut v, "m$i", s.messages[i], s.theme, s, active_composer_w)
+                                if is_transcript_step(kind) && !visible_transcript_step(s.messages.view_of(), message_i) {
+                                    message_i += 1u64
+                                    continue
+                                }
+                                if !s.show_steps && (kind == "tool" || kind == "step") {
+                                    message_i += 1u64
+                                    continue
+                                }
+                                let group_count = tool_group_count(s.messages.view_of(), message_i)
+                                if group_count >= 2u64 {
+                                    tool_group_card(mut v, "g$message_i", s.messages.view_of(), message_i, group_count, s.running && message_i + group_count == s.messages.len(), s.theme, s)
+                                    message_i += group_count
+                                    continue
+                                }
+                                message_card(mut v, "m$message_i", s.messages[message_i], s.theme, s, active_composer_w)
+                                message_i += 1u64
                             }
                             session_changes_card(mut v, s)
                         }
@@ -7758,15 +8387,12 @@ fn desktop_agent_worker(
                             let _ = forward_sink.send(Msg.Reasoning { text: reasoning.clone() })
                         },
                         core.AgentEvent.ToolCallStarted { call } => {
-                            let _ = forward_sink.send(Msg.Line { text: "• tool ${call.name}".clone() })
+                            let _ = forward_sink.send(Msg.ToolStarted { id: call.id.clone(), name: call.name.clone(), arguments_json: call.arguments_json.clone() })
                         },
                         core.AgentEvent.ToolCallFinished { call, output, is_error } => {
-                            let mark = if is_error { "✗" } else { "✓" }
                             let diff_text = core.json_field_or_empty(output, "diff")
-                            if diff_text.is_empty() {
-                                let _ = forward_sink.send(Msg.Line { text: "$mark ${call.name}: $output".clone() })
-                            } else {
-                                let _ = forward_sink.send(Msg.Line { text: "$mark ${call.name}: $output".clone() })
+                            let _ = forward_sink.send(Msg.ToolFinished { id: call.id.clone(), name: call.name.clone(), arguments_json: call.arguments_json.clone(), output: output.clone(), is_error })
+                            if !diff_text.is_empty() {
                                 let _ = forward_sink.send(Msg.Diff { text: diff_text })
                             }
                         },
@@ -8312,6 +8938,12 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
                 s.messages.push(text)
             }
         },
+        .ToolStarted { id, name, arguments_json } => {
+            push_tool_started_message(mut s, id, name, arguments_json)
+        },
+        .ToolFinished { id, name, arguments_json, output, is_error } => {
+            push_tool_finished_message(mut s, id, name, arguments_json, output, is_error)
+        },
         .PlanModeEntered { previous_mode, mode } => {
             if mode == "plan" {
                 if !previous_mode.is_empty() && previous_mode != "plan" {
@@ -8488,36 +9120,65 @@ fn desktop_agent_error_text(e: core.AgentError) -> str {
     }
 }
 
+fn note_history_tool_diff(mut s: DesktopState, output: str) {
+    let diff = core.json_field_or_empty(output, "diff")
+    if !diff.is_empty() {
+        s.latest_diff = diff.clone()
+        s.review_visible = true
+    }
+}
+
 fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
     s.messages.clear()
-    for m in messages {
-        if m.role == "user" && m.name != "undo_changes" {
-            s.messages.push("You: ${m.content}")
-        } else if m.role == "assistant" {
-            if !m.reasoning.is_empty() {
-                s.messages.push("Thinking: ${m.reasoning}")
+    let used_tool_results: Vec<bool> = []
+    for fill_i in 0..messages.len() {
+        used_tool_results.push(false)
+    }
+    for mi in 0..messages.len() {
+        if used_tool_results[mi] { continue }
+        let role = messages[mi].role.clone()
+        let name = messages[mi].name.clone()
+        if role == "user" && name != "undo_changes" {
+            s.messages.push("You: ${messages[mi].content}")
+        } else if role == "assistant" {
+            if !messages[mi].reasoning.is_empty() {
+                s.messages.push("Thinking: ${messages[mi].reasoning}")
             }
-            if !m.content.is_empty() {
-                s.messages.push("Astracode: ${m.content}")
+            if !messages[mi].content.is_empty() {
+                s.messages.push("Astracode: ${messages[mi].content}")
             }
-            for call in m.tool_calls {
-                s.messages.push("• tool ${call.name}".clone())
+            for call in messages[mi].tool_calls.clone() {
+                let result_ix = std.u64.MAX
+                for rj in (mi + 1u64)..messages.len() {
+                    if used_tool_results[rj] { continue }
+                    if messages[rj].role != "tool" { continue }
+                    let id_matches = !call.id.is_empty() && messages[rj].tool_call_id == call.id
+                    let fallback_name_matches = messages[rj].tool_call_id.is_empty() && messages[rj].name == call.name
+                    if id_matches || fallback_name_matches {
+                        result_ix = rj
+                        break
+                    }
+                }
+                if result_ix != std.u64.MAX {
+                    used_tool_results[result_ix] = true
+                    let status = if messages[result_ix].error { "failed" } else { "completed" }
+                    s.messages.push(encode_tool_message(call.id, call.name, status, call.arguments_json, messages[result_ix].content.clone()))
+                    note_history_tool_diff(mut s, messages[result_ix].content.clone())
+                } else {
+                    s.messages.push(encode_tool_message(call.id, call.name, "running", call.arguments_json, ""))
+                }
             }
-        } else if m.role == "undo" || (m.role == "user" && m.name == "undo_changes") {
+        } else if role == "undo" || (role == "user" && name == "undo_changes") {
             let undo_count = 0u64
-            for undo_line in std.text.split(m.content, "\n") {
+            for undo_line in std.text.split(messages[mi].content.clone(), "\n") {
                 let clean = undo_line.trim()
                 if !clean.is_empty() && !clean.starts_with("Astracode undo marker") { undo_count += 1u64 }
             }
             s.messages.push(if undo_count == 1u64 { "Undo: restored 1 file".clone() } else { "Undo: restored $undo_count files".clone() })
-        } else if m.role == "tool" {
-            s.messages.push(if m.error { "✗ ${m.name}: ${m.content}" } else { "✓ ${m.name}: ${m.content}" })
-            let output_json = json_object_tail(m.content)
-            let diff = core.json_field_or_empty(output_json, "diff")
-            if !diff.is_empty() {
-                s.latest_diff = diff.clone()
-                s.review_visible = true
-            }
+        } else if role == "tool" {
+            let status = if messages[mi].error { "failed" } else { "completed" }
+            s.messages.push(encode_tool_message(messages[mi].tool_call_id.clone(), messages[mi].name.clone(), status, "", messages[mi].content.clone()))
+            note_history_tool_diff(mut s, messages[mi].content.clone())
         }
     }
     s.stream_open = false
@@ -9513,7 +10174,7 @@ fn on(
             }
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 || (tasks_pane_live && any_background_running) { cmds.after(std.time.millis(80i64), .Tick) }
         }
-        .Stream { .. } | .Reasoning { .. } | .Line { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } | .PlanModeEntered { .. } | .PlanModeExited { .. } => apply_agent_update(mut s, move msg),
+        .Stream { .. } | .Reasoning { .. } | .Line { .. } | .ToolStarted { .. } | .ToolFinished { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } | .PlanModeEntered { .. } | .PlanModeExited { .. } => apply_agent_update(mut s, move msg),
         .PermissionAllowOnce => {
             answer_permission(mut s, perm, core.PermissionDecision.Allow)
             cmds.after(std.time.millis(80i64), .Tick)
@@ -10824,6 +11485,9 @@ fn on(
         }
         .ToggleSessionChangeFile { path } => {
             toggle_session_change_file(mut s, path)
+        }
+        .ToggleToolMessage { id } => {
+            toggle_tool_message(mut s, id)
         }
         .OpenChangedFile { path } => {
             s.terminal_file_request = resolve_terminal_file_path(path, "", s.workspace)
@@ -12151,4 +12815,45 @@ test "side pane width clamp preserves usable conversation width" {
     assert clamp_side_pane_width(700.0, 1000.0) == 580.0
     assert clamp_side_pane_width(500.0, 1000.0) == 500.0
     assert clamp_side_pane_width(900.0, 1600.0) == 760.0
+}
+
+test "structured tool message roundtrip preserves arguments and output" {
+    let encoded = encode_tool_message("c1", "shell", "completed", "{\"command\":\"ls\"}", "{\"stdout\":\"ok\"}")
+    let info = decode_tool_message(encoded)
+    assert info.valid
+    assert info.id == "c1"
+    assert info.name == "shell"
+    assert info.status == "completed"
+    assert core.json_field_or_empty(info.arguments_json, "command") == "ls"
+    assert core.json_field_or_empty(info.output, "stdout") == "ok"
+}
+
+test "history view reconstructs structured tool rows with paired args and output" {
+    let calls: Vec<core.ToolCall> = [core.ToolCall { id: "read1", name: "read_file", arguments_json: "{\"path\":\"a.txt\"}" }]
+    let messages: Vec<core.ChatMessage> = [
+        core.ChatMessage.assistant("", calls),
+        core.ChatMessage.tool("read1", "read_file", "file contents"),
+    ]
+    let s = DesktopState {}
+    append_history_view(mut s, messages)
+    assert s.messages.len() == 1u64
+    let info = decode_tool_message(s.messages[0u64])
+    assert info.valid
+    assert info.status == "completed"
+    assert core.json_field_or_empty(info.arguments_json, "path") == "a.txt"
+    assert info.output == "file contents"
+}
+
+test "cross type tool groups count consecutive structured rows" {
+    let messages: Vec<str> = [
+        encode_tool_message("r1", "read_file", "completed", "{\"path\":\"a.txt\"}", "a"),
+        encode_tool_message("s1", "shell", "completed", "{\"command\":\"ls\"}", "{\"stdout\":\"ok\"}"),
+        encode_tool_message("w1", "write_file", "completed", "{\"path\":\"b.txt\"}", "{\"diff\":\"\"}"),
+    ]
+    assert tool_group_count(messages.view_of(), 0u64) == 3u64
+    let stats = tool_group_stats(messages.view_of(), 0u64, 3u64)
+    assert stats.0 == 1u64
+    assert stats.1 == 1u64
+    assert stats.2 == 1u64
+    assert tool_group_summary(messages.view_of(), 0u64, 3u64) == "Explore 1 item, Run 1 command, Change 1 file"
 }

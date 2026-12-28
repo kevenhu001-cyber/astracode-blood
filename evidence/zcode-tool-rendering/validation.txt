@@ -1,0 +1,44 @@
+ZCode-style conversation tool rendering validation
+Date: 2026-12-28
+Environment: Linux X11 desktop, Astracode Blood native desktop build `/tmp/astracode-ui-zui1`, workspace `/tmp/planpanel-repo`, mock OpenAI provider on 127.0.0.1:18231.
+
+Real interactions validated:
+1. Started the desktop app against the mock provider and selected Full access.
+2. Sent `exercise tools`. The mock emitted three parallel real tool calls: read_file(hello.txt), shell(sleep 1; printf ...), write_file(tool-demo.txt).
+3. While the shell command was still running, the cross-type collapsed group displayed the live rolling summary `Running sleep 1; printf ...` (`running-group.png`).
+4. After completion the collapsed group displayed `Explore 1 item, Run 1 command, Change 1 file` (`collapsed-group.png`).
+5. Expanded the group. Children appeared under a left guide line with the read row non-expandable, shell/edit rows expandable, file basename presentation, command text, and diff stats (`expanded-group.png`).
+6. Expanded the shell row. The detail panel showed the full `$ sleep 1; printf ...` command and real `tool-shell-ok` stdout (`shell-detail.png`).
+7. Expanded the edit row. The inline diff showed the real addition. An initial layout defect where the diff overlapped the following assistant text was reproduced, fixed by giving detail containers intrinsic Hug height, and revalidated; `edit-detail-fixed-layout.png` shows `hello done` correctly below the expanded diff.
+8. Restarted the application and reopened the session. Structured rows and groups were reconstructed from persisted assistant tool_calls plus tool result messages rather than relying on transient in-memory rows.
+9. Opened the light theme and repeated expansion (`light-expanded.png`).
+10. Reopened the existing failed read session. The read row remained a compact non-expandable failed row with red failure state (`failed-read.png`).
+11. Reopened the subagent session. The parent row shows a 16px ZCode WorkflowAgentFace-inspired colored rounded face with white eyes, completion badge/check, identity name `Plan`, and task description `plan child task` (`subagent-face.png`).
+12. An unchanged write result no longer dumps raw JSON when expanded; it shows a bounded `No changes` panel.
+
+Automated validation:
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop` passed: 64/64.
+- Prior full workspace run before the final visual-only face/layout edits passed: 169/169 (126 executed, 43 cached).
+
+Implemented ZCode-aligned behavior in this stage:
+- Cross-type consecutive grouping for Explore/Run/Change when at least two items are consecutive.
+- Collapsed aggregate counts and live rolling summary for a running tail group.
+- Expanded group guide line and child indentation.
+- ZCode-like single-line tool summaries, subdued typography, file icon + basename without chip background, failure label, and chevron only for expandable rows.
+- Execute detail panel with command plus bounded stdout/stderr/No output.
+- Edit detail with diff stats and inline colored diff lines.
+- Read rows intentionally non-expandable, matching the current ZCode read renderer boundary.
+- EnterPlanMode/ExitPlanMode rows hidden from the main conversation.
+- Agent rows use a deterministic ZCode nine-color face palette, rounded face/eyes, completion/failure badge, identity name, and task description; no fixed SubAgent category label.
+- Desktop restart reconstructs structured rows by pairing persisted assistant tool_calls with tool result messages.
+
+Honest boundaries:
+- Agent child transcripts do not open in a side pane yet; child tool rolling summaries are unavailable because spawn_agent currently returns only final output.
+- WorkflowAgentFace eyes are static; no animation/motion engine yet.
+- Tool expansion state is in-memory only and does not survive app restart.
+- Thinking items do not yet participate in cross-type grouping.
+- Long groups do not yet implement ZCode's 16-item internal scrolling/mask behavior.
+- Chevron visibility is always-on rather than hover-only.
+- File icons are still generic rather than type-specific.
+- The mock uses repeated tool ids across validation sessions, which can make expansion state appear shared in validation; real provider tool ids are unique.

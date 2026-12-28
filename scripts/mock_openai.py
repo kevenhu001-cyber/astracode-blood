@@ -67,6 +67,11 @@ class H(BaseHTTPRequestHandler):
         elif not saw_tool and 'read missing file' in latest_user_text:
             args='{"path":"missing-hook-target.txt"}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'exercise tools' in latest_user_text:
+            read_args=json.dumps({'path':'hello.txt','max_chars':200},separators=(',',':'))
+            shell_args=json.dumps({'command':'sleep 1; printf "tool-shell-ok\\n"'},separators=(',',':'))
+            write_args=json.dumps({'path':'tool-demo.txt','content':'tool demo content\n'},separators=(',',':'))
+            events=reasoning_events+[{"id":"multi1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"readtool1","type":"function","function":{"name":"read_file","arguments":read_args}},{"index":1,"id":"shelltool1","type":"function","function":{"name":"shell","arguments":shell_args}},{"index":2,"id":"writetool1","type":"function","function":{"name":"write_file","arguments":write_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":16,"completion_tokens":8}}]
         elif not saw_tool and 'start long background task' in latest_user_text:
             args=json.dumps({"command":"printf 'bg-long-ready\\n'; sleep 300"},separators=(',',':'))
             events=reasoning_events+[{"id":"bglong","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"bgcalllong","type":"function","function":{"name":"background_start","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
