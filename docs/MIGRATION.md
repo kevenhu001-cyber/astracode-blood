@@ -38,7 +38,7 @@
 - [x] done read_file / write_file / replace_in_file / list_dir / search_files
 - [x] done shell（超时、stdout、stderr、exit code）
 - [x] done git 参数执行
-- [x] partial 通用 patch/diff（write/replace/apply_patch 真实实现并有 unified diff；Desktop/TUI 彩色审查面板；逐 hunk 审批待实现）
+- [x] partial 通用 patch/diff（write/replace/apply_patch 真实实现并有 unified diff；Desktop/TUI 彩色审查面板；Desktop 会话变更卡可经 `git apply -R` 预检后真实 Undo 会话内文件编辑并持久化 undo marker，已在 Linux GUI 验证新建文件撤销后移除；逐 hunk 审批与完整 checkpoint/快照式 undo 待实现）
 - [x] partial LSP 集成（兼容 `.astra/lsp.json` 的 command/args/extensionToLanguage/startupTimeout 子集；真实 rust-analyzer hover 与 document_symbols 已验证；definition/references 已通过真实 rust-analyzer 验证；持久会话、诊断、socket transport、workspaceOpen、重启监管待实现）
 - [x] done Web search（Tavily API 与 keyless DuckDuckGo Lite 真实结果解析；真实公开 endpoint 已返回 blood-lang.org/GitHub 结果）
 - [x] partial Web fetch（http/https 正文提取与 JSON 输出已实现；HTML 清洗/robots/重定向策略待完善）

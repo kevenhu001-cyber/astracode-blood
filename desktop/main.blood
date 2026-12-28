@@ -306,6 +306,7 @@ enum Msg {
     WorkspaceWatchFailed { text: str }
     OpenChangedFile { path: str }
     ToggleSessionChangeFile { path: str }
+    UndoSessionChanges
     CloseFilePreview
     CloseOverlays
     NewSession
@@ -1250,6 +1251,8 @@ fn message_parts(text: str) -> (str, str, str) {
         ("tool-done", "Tool completed", strip_prefix(text, "✓ "))
     } else if text.starts_with("✗ ") {
         ("error", "Tool failed", strip_prefix(text, "✗ "))
+    } else if text.starts_with("Undo: ") {
+        ("system", "Undo", strip_prefix(text, "Undo: "))
     } else if text.starts_with("Tokens:") {
         ("system", "Usage", strip_prefix(strip_prefix(text, "Tokens:"), " "))
     } else if text.starts_with("user instruction added:") {
@@ -1954,16 +1957,12 @@ fn session_age_label(updated_at: str, now_ns: u64) -> str {
 }
 
 fn session_change_stats(session: core.Session) -> (u64, u64) {
+    let summaries = session_change_summaries(session.messages)
     let added = 0u64
     let removed = 0u64
-    for message in session.messages {
-        if message.role != "tool" { continue }
-        if !(message.name == "write_file" || message.name == "replace_in_file" || message.name == "apply_patch") { continue }
-        let diff = core.json_field_or_empty(message.content, "diff")
-        if diff.is_empty() { continue }
-        let stats = diff_stats(diff)
-        added += stats.0
-        removed += stats.1
+    for i in 0..summaries.1.len() {
+        added += summaries.1[i]
+        removed += summaries.2[i]
     }
     (added, removed)
 }
@@ -1974,6 +1973,24 @@ fn session_change_summaries(messages: Vec<core.ChatMessage>) -> (Vec<str>, Vec<u
     let removed: Vec<u64> = []
     let chunks: Vec<str> = []
     for message in messages {
+        if message.role == "undo" || (message.role == "assistant" && message.name == "undo_changes") {
+            for undo_path in std.text.split(message.content, "\n") {
+                let clean = undo_path.trim()
+                if clean.starts_with("Astracode undo marker") { continue }
+                if clean.is_empty() { continue }
+                let ix = std.u64.MAX
+                for pi in 0..paths.len() {
+                    if paths[pi] == clean { ix = pi }
+                }
+                if ix != std.u64.MAX {
+                    let _ = paths.remove(ix) catch { std.NotFound {} => "" }
+                    let _ = added.remove(ix) catch { std.NotFound {} => 0u64 }
+                    let _ = removed.remove(ix) catch { std.NotFound {} => 0u64 }
+                    let _ = chunks.remove(ix) catch { std.NotFound {} => "" }
+                }
+            }
+            continue
+        }
         if message.role != "tool" { continue }
         if !(message.name == "write_file" || message.name == "replace_in_file" || message.name == "apply_patch") { continue }
         let diff = core.json_field_or_empty(message.content, "diff")
@@ -3028,6 +3045,124 @@ fn desktop_plan_prompt() -> str {
     "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks.".clone()
 }
 
+fn session_edit_diff_chunks(messages: Vec<core.ChatMessage>) -> (Vec<str>, Vec<str>) {
+    let chunks: Vec<str> = []
+    let paths: Vec<str> = []
+    for message in messages {
+        if message.role != "tool" { continue }
+        if !(message.name == "write_file" || message.name == "replace_in_file" || message.name == "apply_patch") { continue }
+        let diff = core.json_field_or_empty(message.content, "diff")
+        if diff.is_empty() { continue }
+        for chunk in split_diff_file_chunks(diff) {
+            let path = diff_file_path(chunk)
+            if path.is_empty() { continue }
+            chunks.push(chunk.clone())
+            paths.push(path)
+        }
+    }
+    (chunks, paths)
+}
+
+fn diff_chunk_creates_file(chunk: str) -> bool {
+    for line in std.text.split(chunk, "\n") {
+        if line.starts_with("@@ -0,0") { return true }
+        if line.starts_with("@@") { return false }
+    }
+    false
+}
+
+fn undo_safe_target_path(workspace: str, rel_path: str) -> str {
+    if rel_path.is_empty() || rel_path.starts_with("/") || rel_path.starts_with("\\") { return "" }
+    if rel_path.len() >= 3u64 && rel_path.byte(1u64) == 58u8 { return "" }
+    let normalized = std.text.replace(rel_path, "\\", "/")
+    for part in std.text.split(normalized, "/") {
+        if part == ".." { return "" }
+    }
+    std.path.join(workspace, rel_path)
+}
+
+fn reverse_apply_diff_chunk(workspace: str, config_root: str, chunk: str, rel_path: str, index: u64, check_only: bool) -> (bool, str) needs { std.sys.Fs, std.sys.Process } {
+    let temp_dir = std.path.join(config_root, "tmp")
+    std.sys.Fs.make_dir_all(temp_dir) catch { _ => () }
+    let patch_path = std.path.join(temp_dir, "undo-$index.patch")
+    let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(patch_path, chunk)?) } catch { err => .Err(err) }
+    if wrote is .Err(err) { return (false, "could not write undo patch: $err".clone()) }
+    let args: Vec<str> = if check_only {
+        ["apply", "-R", "--check", "--whitespace=nowarn", patch_path.clone()]
+    } else {
+        ["apply", "-R", "--whitespace=nowarn", patch_path.clone()]
+    }
+    let result = run_workspace_git(workspace, args)
+    let _ = std.sys.Fs.remove(patch_path) catch { _ => () }
+    if result.0 != 0i64 {
+        let detail = if result.2.trim().is_empty() { result.1.trim().clone() } else { result.2.trim().clone() }
+        return (false, if detail.is_empty() { "git apply -R failed".clone() } else { detail })
+    }
+    if !check_only && diff_chunk_creates_file(chunk) {
+        let target = undo_safe_target_path(workspace, rel_path)
+        if !target.is_empty() {
+            let text = std.sys.Fs.read_text(target) catch { _ => return (true, "") }
+            if text.is_empty() {
+                let _ = std.sys.Fs.remove(target) catch { _ => () }
+            }
+        }
+    }
+    (true, "")
+}
+
+fn undo_session_file_changes(workspace: str, config_root: str, messages: Vec<core.ChatMessage>) -> (bool, str, str) needs { std.sys.Fs, std.sys.Process } {
+    let edit_data = session_edit_diff_chunks(messages)
+    let chunks = edit_data.0
+    let paths = edit_data.1
+    if chunks.len() == 0u64 { return (false, "there are no file edits to undo".clone(), "") }
+    let check_index = chunks.len()
+    while check_index > 0u64 {
+        check_index -= 1u64
+        let check = reverse_apply_diff_chunk(workspace, config_root, chunks[check_index], paths[check_index], check_index, true)
+        if !check.0 { return (false, "undo would not apply cleanly for ${paths[check_index]}: ${check.1}".clone(), "") }
+    }
+    let apply_index = chunks.len()
+    while apply_index > 0u64 {
+        apply_index -= 1u64
+        let applied = reverse_apply_diff_chunk(workspace, config_root, chunks[apply_index], paths[apply_index], apply_index, false)
+        if !applied.0 { return (false, "undo failed for ${paths[apply_index]}: ${applied.1}".clone(), "") }
+    }
+    let unique_paths: Vec<str> = []
+    for path in paths {
+        let seen = false
+        for existing in unique_paths {
+            if existing == path { seen = true }
+        }
+        if !seen { unique_paths.push(path.clone()) }
+    }
+    let marker = ""
+    for i in 0..unique_paths.len() {
+        if i > 0u64 { marker.push("\n") }
+        marker.push(unique_paths[i])
+    }
+    (true, "", marker)
+}
+
+fn persist_current_desktop_session(s: DesktopState) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let loaded: std.Result<core.Session, core.StoreError> = try {
+        .Ok(core.load_session_at(s.config_root, s.workspace, s.session_id)?)
+    } catch { err => .Err(err) }
+    let session = if loaded is .Ok(existing) {
+        existing.clone()
+    } else {
+        core.Session { id: s.session_id.clone(), workspace: s.workspace.clone() }
+    }
+    if session.title.is_empty() {
+        for message in s.history {
+            if session.title.is_empty() && message.role == "user" { session.title = session_title_text(message.content) }
+        }
+    }
+    if session.model.is_empty() { session.model = s.model_id.clone() }
+    session.messages = s.history.clone()
+    let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_session_at(s.config_root, session)?) } catch { err => .Err(err) }
+    saved is .Ok(_)
+}
+
 fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let summaries = session_change_summaries(s.history.clone())
@@ -3051,6 +3186,7 @@ fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
             v.text("session-changes-adds", "+${stats_added}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(13.0, FONT_MEDIUM) }))
             v.text("session-changes-dels", "−${stats_removed}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(13.0, FONT_MEDIUM) }))
             v.spacer("session-changes-head-fill", .Fill, .Fill)
+            review_text_action(mut v, "session-changes-undo", "Undo", false, s, .UndoSessionChanges)
             review_text_action(mut v, "session-changes-review", "Review", false, s, .ToggleReview)
         }
         let shown = if count < 5u64 { count } else { 5u64 }
@@ -6784,7 +6920,7 @@ fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
     for m in messages {
         if m.role == "user" {
             s.messages.push("You: ${m.content}")
-        } else if m.role == "assistant" {
+        } else if m.role == "assistant" && m.name != "undo_changes" {
             if !m.reasoning.is_empty() {
                 s.messages.push("Thinking: ${m.reasoning}")
             }
@@ -6794,6 +6930,13 @@ fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
             for call in m.tool_calls {
                 s.messages.push("• tool ${call.name}".clone())
             }
+        } else if m.role == "undo" || (m.role == "assistant" && m.name == "undo_changes") {
+            let undo_count = 0u64
+            for undo_line in std.text.split(m.content, "\n") {
+                let clean = undo_line.trim()
+                if !clean.is_empty() && !clean.starts_with("Astracode undo marker") { undo_count += 1u64 }
+            }
+            s.messages.push(if undo_count == 1u64 { "Undo: restored 1 file".clone() } else { "Undo: restored $undo_count files".clone() })
         } else if m.role == "tool" {
             s.messages.push(if m.error { "✗ ${m.name}: ${m.content}" } else { "✓ ${m.name}: ${m.content}" })
             let output_json = json_object_tail(m.content)
@@ -8682,6 +8825,26 @@ fn on(
             s.terminal_file_line = 0u64
             s.terminal_file_col = 0u64
         }
+        .UndoSessionChanges => {
+            if s.running {
+                s.messages.push("Finish or cancel the current run before undoing file changes.".clone())
+            } else {
+                let undo = undo_session_file_changes(s.workspace, s.config_root, s.history.clone())
+                if undo.0 {
+                    let undo_content = "Astracode undo marker; the user reverted changes to these files:\n${undo.2}"
+                    s.history.push(core.ChatMessage { role: "assistant".clone(), name: "undo_changes".clone(), content: undo_content })
+                    if persist_current_desktop_session(s) {
+                        refresh_sidebar_sessions(mut s)
+                    } else {
+                        s.messages.push("Astracode error: undo succeeded, but the session marker could not be saved".clone())
+                    }
+                    append_history_view(mut s, s.history.clone())
+                    refresh_workspace_review(mut s)
+                } else {
+                    s.messages.push("Astracode error: ${undo.1}".clone())
+                }
+            }
+        }
         .CloseFilePreview => {
             s.file_preview_open = false
             s.file_preview_error = ""
@@ -9728,6 +9891,17 @@ test "session change summaries aggregate historical file edits" {
     assert summaries.1[0u64] == 2u64
     assert summaries.2[0u64] == 1u64
     assert summaries.3[0u64].contains("+more")
+    let edits = session_edit_diff_chunks(messages)
+    assert edits.0.len() == 2u64
+    assert edits.1.len() == 2u64
+    messages.push(core.ChatMessage { role: "assistant".clone(), name: "undo_changes".clone(), content: "Astracode undo marker; the user reverted changes to these files:\na.txt".clone() })
+    let after_undo = session_change_summaries(messages)
+    assert after_undo.0.len() == 0u64
+    assert diff_chunk_creates_file("--- a/new.txt\n+++ b/new.txt\n@@ -0,0 +1 @@\n+new\n")
+    assert !diff_chunk_creates_file("--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n")
+    assert undo_safe_target_path("/repo", "src/a.txt") == "/repo/src/a.txt"
+    assert undo_safe_target_path("/repo", "../a.txt").is_empty()
+    assert undo_safe_target_path("/repo", "/tmp/a.txt").is_empty()
 }
 
 test "generated worktree names use sibling paths and unique branches" {

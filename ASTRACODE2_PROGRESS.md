@@ -937,3 +937,7 @@ Fixed the Codex-style session change card to derive files, +/- counts, and expan
 ## 2026-12-28 — Codex sidebar/composer proportions and effort control
 
 Realigned the sidebar to the Codex reference ratio, separated the dark sidebar into its blue-grey surface, narrowed and centered the active composer to the measured conversation-column ratio, and split reasoning effort into its own functional Codex-style control/menu. Linux GUI evidence: `evidence/codex-sidebar-composer-alignment/`.
+
+## 2026-12-28 — Real thread-level Undo
+
+Implemented Codex-style Undo on session change cards. Undo gathers the thread's own persisted write/replace/patch diffs, preflights every reverse patch with `git apply -R --check`, applies them in reverse order, removes newly created empty files, persists a provider-safe assistant undo marker, and recomputes thread/sidebar change state. Linux GUI validation in a fresh git repository confirmed `hello.txt` was removed, Review closed, and the hidden card state survived reopening. Evidence: `evidence/codex-undo/`. Boundary: this is reverse-patch undo, not yet a full checkpoint/snapshot system.

@@ -1,0 +1,13 @@
+Session Undo validation (Linux GUI, 2026-12-28)
+
+Validated in the real Blood native desktop app using a fresh git repository and the local OpenAI-compatible mock:
+1. CLI agent wrote `hello.txt` in `/tmp/undo-validation2-repo` through the real `write_file` tool.
+2. Desktop showed the thread-local `1 file changed +1 -0` card with Undo and Review actions.
+3. Clicking Undo reverse-applied the persisted tool diff after `git apply -R --check` preflight.
+4. The newly created `hello.txt` was removed, the workspace became clean, the Review panel closed, the change card disappeared, and sidebar +/- stats cleared.
+5. The undo marker persisted in the session; after reopening the thread, the transcript shows `restored 1 file` and the change card correctly remains hidden.
+
+Boundaries:
+- This is reverse-patch undo, not a full checkpoint/snapshot system. If files changed after the agent edit so the reverse patch no longer applies, Undo fails safely before mutation.
+- All chunks are preflighted before applying to avoid partial undo in ordinary failure cases, but this is not a transactional filesystem checkpoint.
+- Large/truncated diffs may not be undoable.
