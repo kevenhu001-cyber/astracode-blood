@@ -1573,15 +1573,84 @@ fn parse_inline_markdown(line: str) -> Vec<InlineMarkdownToken> {
     tokens
 }
 
+fn markdown_inline_font(kind: str) -> ui.Font {
+    if kind == "code" { ui.Font.sized(12.0, ui.FACE_MONO) } else if kind == "bold" { markdown_font(14.0, FONT_SEMIBOLD, 21.0) } else if kind == "link" { markdown_font(14.0, FONT_MEDIUM, 21.0) } else { markdown_font(14.0, FONT_REGULAR, 21.0) }
+}
+
+fn split_inline_markdown_unit(token: InlineMarkdownToken) -> Vec<InlineMarkdownToken> {
+    if token.kind == "code" || token.text.len() <= 1u64 { return [token.clone()] }
+    let units: Vec<InlineMarkdownToken> = []
+    let start = 0u64
+    let i = 0u64
+    let in_space = false
+    while i < token.text.len() {
+        let b = token.text.byte(i)
+        let space = b == 32u8 || b == 9u8
+        if i == 0u64 {
+            in_space = space
+        } else if space != in_space {
+            units.push(InlineMarkdownToken { text: token.text[start..i].clone(), kind: token.kind.clone(), target: token.target.clone() })
+            start = i
+            in_space = space
+        }
+        i += 1u64
+        while i < token.text.len() && (token.text.byte(i) & 0xc0u8) == 0x80u8 { i += 1u64 }
+    }
+    if start < token.text.len() {
+        units.push(InlineMarkdownToken { text: token.text[start..token.text.len()].clone(), kind: token.kind.clone(), target: token.target.clone() })
+    }
+    units
+}
+
+fn split_inline_markdown_units(tokens: Vec<InlineMarkdownToken>) -> Vec<InlineMarkdownToken> {
+    let units: Vec<InlineMarkdownToken> = []
+    for token in tokens {
+        for unit in split_inline_markdown_unit(token) {
+            units.push(unit.clone())
+        }
+    }
+    units
+}
+
+fn markdown_unit_is_space(unit: InlineMarkdownToken) -> bool {
+    if unit.text.is_empty() { return false }
+    let b = unit.text.byte(0u64)
+    b == 32u8 || b == 9u8
+}
+
+fn markdown_unit_width(mut v: ui.View<Msg>, unit: InlineMarkdownToken) -> f32 {
+    let extra = if unit.kind == "code" { 8.0 } else { 0.0 }
+    v.measure_text(unit.text, markdown_inline_font(unit.kind)) + extra
+}
+
 fn markdown_link_color(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x79b8ffu32, 1.0) } else { ui.Color.from_rgb(0x0969dau32, 1.0) }
+}
+
+fn markdown_inline_unit(mut v: ui.View<Msg>, key: str, token: InlineMarkdownToken, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    if token.kind == "bold" {
+        v.text(key, token.text, v.style(ui.Style { color: .Some(t.text), font: markdown_inline_font(token.kind) }))
+    } else if token.kind == "code" {
+        v.row(key, ui.Box { w: .Hug, align: .Center, pad: ui.Insets.xy(4.0, 1.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 5.0 }) }) { mut v =>
+            v.text("text", token.text, v.style(ui.Style { color: .Some(t.text), font: markdown_inline_font(token.kind) }))
+        }
+    } else if token.kind == "link" {
+        let link_id = v.scope_id().child(key)
+        v.text(key, token.text, v.style(ui.Style { color: .Some(markdown_link_color(theme)), font: markdown_inline_font(token.kind), focus_for: link_id, hover_color: .Some(markdown_link_color(theme)) }))
+        if token.target.starts_with("https://") || token.target.starts_with("http://") {
+            v.on_click(.OpenExternalLink { url: token.target.clone() })
+        }
+    } else {
+        v.text(key, token.text, v.style(ui.Style { color: .Some(t.text), font: markdown_inline_font(token.kind) }))
+    }
 }
 
 fn markdown_inline_rich(mut v: ui.View<Msg>, key: str, line: str, max_width: f32, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     let plain = markdown_plain_text(line)
     let font = markdown_font(14.0, FONT_REGULAR, 21.0)
-    if line == plain || v.measure_text(plain, font) > max_width {
+    if line == plain {
         v.text(key, plain, v.style(ui.Style { color: .Some(t.text), font }))
         return
     }
@@ -1590,23 +1659,38 @@ fn markdown_inline_rich(mut v: ui.View<Msg>, key: str, line: str, max_width: f32
         v.text(key, plain, v.style(ui.Style { color: .Some(t.text), font }))
         return
     }
-    v.row(key, ui.Box { w: .Fill, align: .Center, gap: 0.0 }) { mut v =>
-        for ti in 0..tokens.len() {
-            let token = tokens[ti]
-            if token.kind == "bold" {
-                v.text("part$ti", token.text, v.style(ui.Style { color: .Some(t.text), font: markdown_font(14.0, FONT_SEMIBOLD, 21.0) }))
-            } else if token.kind == "code" {
-                v.row("part$ti", ui.Box { w: .Hug, align: .Center, pad: ui.Insets.xy(4.0, 1.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 5.0 }) }) { mut v =>
-                    v.text("text", token.text, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+    let units = split_inline_markdown_units(tokens)
+    let lines: Vec<Vec<InlineMarkdownToken>> = []
+    let current: Vec<InlineMarkdownToken> = []
+    let current_w = 0.0
+    for unit in units {
+        let unit_w = markdown_unit_width(mut v, unit)
+        let leading_space = current.len() == 0u64 && markdown_unit_is_space(unit)
+        if !leading_space && current.len() > 0u64 && current_w + unit_w > max_width {
+            lines.push(current.clone())
+            current.clear()
+            current_w = 0.0
+        }
+        if !(current.len() == 0u64 && markdown_unit_is_space(unit)) {
+            current.push(unit.clone())
+            current_w += unit_w
+        }
+    }
+    if current.len() > 0u64 { lines.push(move current) }
+    if lines.len() <= 1u64 {
+        v.row(key, ui.Box { w: .Fill, align: .Center, gap: 0.0 }) { mut v =>
+            for ti in 0..units.len() {
+                markdown_inline_unit(mut v, "part$ti", units[ti], theme)
+            }
+        }
+        return
+    }
+    v.col(key, ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+        for li in 0..lines.len() {
+            v.row("line$li", ui.Box { w: .Fill, align: .Center, gap: 0.0 }) { mut v =>
+                for ti in 0..lines[li].len() {
+                    markdown_inline_unit(mut v, "part$ti", lines[li][ti], theme)
                 }
-            } else if token.kind == "link" {
-                let link_id = v.scope_id().child("part$ti")
-                v.text("part$ti", token.text, v.style(ui.Style { color: .Some(markdown_link_color(theme)), font: markdown_font(14.0, FONT_MEDIUM, 21.0), focus_for: link_id, hover_color: .Some(markdown_link_color(theme)) }))
-                if token.target.starts_with("https://") || token.target.starts_with("http://") {
-                    v.on_click(.OpenExternalLink { url: token.target.clone() })
-                }
-            } else {
-                v.text("part$ti", token.text, v.style(ui.Style { color: .Some(t.text), font }))
             }
         }
     }
@@ -1660,13 +1744,13 @@ fn markdown_list_item(mut v: ui.View<Msg>, key: str, marker_text: str, text: str
     }
 }
 
-fn markdown_rich_list_item(mut v: ui.View<Msg>, key: str, marker_text: str, line: str, marker_style: ui.StyleId, theme: ui.tokens.Theme) {
+fn markdown_rich_list_item(mut v: ui.View<Msg>, key: str, marker_text: str, line: str, marker_style: ui.StyleId, theme: ui.tokens.Theme, max_width: f32) {
     v.row(key, ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
         v.col("marker", ui.Box { w: .Fixed(18.0), align: .End }) { mut v =>
             v.text("marker-text", marker_text, marker_style)
         }
         v.col("content", ui.Box { w: .Fill }) { mut v =>
-            markdown_inline_rich(mut v, "text", line, 620.0, theme)
+            markdown_inline_rich(mut v, "text", line, max_width, theme)
         }
     }
 }
@@ -1694,7 +1778,7 @@ fn markdown_ordered_prefix(line: str) -> str {
     else { "" }
 }
 
-fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme, s: DesktopState) {
+fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme, s: DesktopState, max_width: f32) {
     let t = chrome_theme(theme)
     let in_code = false
     let code_language = ""
@@ -1742,13 +1826,13 @@ fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme, s: De
             if bi > 0u64 { v.spacer("h1space$bi", .Fixed(1.0), .Fixed(7.0)) }
             v.text("h1$bi", markdown_plain_text(line[2..line.len()].clone()), h1_st)
         } else if line.starts_with("- ") || line.starts_with("* ") {
-            markdown_rich_list_item(mut v, "bullet$bi", "•", line[2..line.len()].clone(), normal_st, theme)
+            markdown_rich_list_item(mut v, "bullet$bi", "•", line[2..line.len()].clone(), normal_st, theme, max_width - 24.0)
         } else if !ordered.is_empty() {
-            markdown_rich_list_item(mut v, "ordered$bi", ordered, line[3..line.len()].clone(), normal_st, theme)
+            markdown_rich_list_item(mut v, "ordered$bi", ordered, line[3..line.len()].clone(), normal_st, theme, max_width - 24.0)
         } else if line.starts_with("> ") {
             markdown_quote_item(mut v, "quote$bi", markdown_plain_text(line[2..line.len()].clone()), theme)
         } else {
-            markdown_inline_rich(mut v, "p$bi", line, 650.0, theme)
+            markdown_inline_rich(mut v, "p$bi", line, max_width, theme)
         }
     }
     if in_code {
@@ -1756,7 +1840,7 @@ fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme, s: De
     }
 }
 
-fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme, s: DesktopState) {
+fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme, s: DesktopState, content_width: f32) {
     let t = chrome_theme(theme)
     let parts = message_parts(text)
     let kind = parts.0
@@ -1842,7 +1926,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
                     v.text("text", result_text, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
                 }
             } else if kind == "assistant" {
-                markdown_blocks(mut v, parts.2, theme, s)
+                markdown_blocks(mut v, parts.2, theme, s, content_width - 8.0)
             } else if kind == "thinking" {
                 v.text("text", parts.2, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
             } else if kind != "tool" {
@@ -5693,7 +5777,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 }
                                 if is_transcript_step(kind) && !visible_transcript_step(s.messages.view_of(), i) { continue }
                                 if !s.show_steps && (kind == "tool" || kind == "step") { continue }
-                                message_card(mut v, "m$i", s.messages[i], s.theme, s)
+                                message_card(mut v, "m$i", s.messages[i], s.theme, s, active_composer_w)
                             }
                             session_changes_card(mut v, s)
                         }
@@ -9921,6 +10005,16 @@ test "inline markdown parser keeps bold code and link tokens" {
     assert tokens[1u64].kind == "code" && tokens[1u64].text == "code"
     assert tokens[3u64].kind == "bold" && tokens[3u64].text == "bold"
     assert tokens[5u64].kind == "link" && tokens[5u64].target == "https://example.com"
+    let units = split_inline_markdown_units(tokens)
+    assert units.len() > tokens.len()
+    let code_units = 0u64
+    let link_units = 0u64
+    for unit in units {
+        if unit.kind == "code" { code_units += 1u64 }
+        if unit.kind == "link" && !markdown_unit_is_space(unit) { link_units += 1u64 }
+    }
+    assert code_units == 1u64
+    assert link_units == 1u64
 }
 
 test "long transcripts collapse to the latest window" {

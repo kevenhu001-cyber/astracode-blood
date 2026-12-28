@@ -977,3 +977,7 @@ Added the Codex-style topbar play action as a real workspace runner. It detects 
 ## 2026-12-28 — Real composer attachment control
 
 Added the Codex-style paperclip control using the Apps SDK icon. It opens the real workspace file-mention picker and inserts a bounded `@file` attachment reference; Linux GUI validation selected `base.txt` successfully. External file picker/image upload and voice input remain honestly unimplemented rather than fake UI. Evidence: `evidence/codex-composer-attachments/`; desktop tests 46/46.
+
+## 2026-12-28 — Rich inline Markdown wrapping
+
+Implemented token-aware wrapping for long assistant paragraphs containing bold, inline code, and links. Rich markup no longer falls back to flattened plain text merely because the line is long, and the rendered right edge stays aligned with the measured conversation lane. Linux GUI validation used a real persisted session fixture. Extremely long unbroken words inside rich markup remain a documented boundary. Evidence: `evidence/codex-rich-markdown-wrap/`; desktop tests 46/46.
