@@ -248,6 +248,8 @@ struct DesktopState {
     workspace_untracked_files: Vec<str> = []
     file_tree_collapsed_dirs: Vec<str> = []
     file_tree_selected_dir: str = ""
+    file_tree_changed_only: bool = false
+    file_tree_menu_open: bool = false
     file_filter: ui.TextField = ui.TextField {}
     mention_open: bool = false
     mention_query: str = ""
@@ -460,6 +462,10 @@ enum Msg {
     SetFilePreviewMarkdownMode { mode: str }
     ToggleFileTreeDir { path: str }
     RevealFileTreeDir { path: str }
+    ClearFileTreeSearch
+    ToggleFileTreeChangedOnly
+    RefreshFileTree
+    ToggleFileTreeMenu
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
     ToolStarted { id: str, name: str, arguments_json: str }
@@ -7854,7 +7860,7 @@ fn file_preview_is_markdown(path: str) -> bool {
 fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
     let t = chrome_theme(s.theme)
     let row_id = v.scope_id().child(key)
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 16.0)
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
         v.spacer("${key}-fill", .Fill, .Fill)
@@ -7863,6 +7869,34 @@ fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, 
         }
     }
     v.on_click(move msg)
+}
+
+fn file_tree_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32) {
+    if !s.file_tree_menu_open { return }
+    let t = chrome_theme(s.theme)
+    let menu_w = 192.0
+    let menu_x = viewport_w - menu_w - 14.0
+    v.col("file-tree-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.spacer("file-tree-menu-top", .Fixed(1.0), .Fixed(156.0))
+        v.row("file-tree-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.spacer("file-tree-menu-left", .Fixed(menu_x), .Fixed(1.0))
+            v.col("file-tree-menu", ui.Box { w: .Fixed(menu_w), style: v.style(ui.Style {
+                pad: ui.Insets.all(4.0)
+                radius: 8.0
+                bg: .Some(t.surface)
+                border_w: 1.0
+                border: .Some(glass_control_border(s.theme))
+                shadow_alpha: if s.theme is .Dark { 0.38 } else { 0.14 }
+                shadow_blur: 18.0
+                shadow_dy: 8.0
+                glass_rim: .Some(subtle_glass_rim())
+            }) }) { mut v =>
+                file_preview_menu_item(mut v, "file-tree-open-manager", ICON_FOLDER, "Open in file manager", false, s, .RevealWorkspace)
+                file_preview_menu_item(mut v, "file-tree-copy-path", ICON_COPY, "Copy path", false, s, .CopyWorkspacePath)
+            }
+        }
+    }
+    v.on_click(.CloseOverlays)
 }
 
 fn file_preview_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32) {
@@ -8103,6 +8137,7 @@ fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, dep
         if shown >= 240u64 { return }
         let dir = dirs[i].clone()
         if path_parent_dir(dir) != prefix { continue }
+        if !file_tree_changed_visible(s, dir, true) { continue }
         file_tree_directory_row(mut v, "file-tree-dir-$dir", s, dir, depth, false)
         shown += 1u64
         if !file_tree_dir_collapsed(s, dir) {
@@ -8120,6 +8155,7 @@ fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, dep
         if shown >= 240u64 { return }
         let path = files[i].clone()
         if path_parent_dir(path) != prefix { continue }
+        if !file_tree_changed_visible(s, path, false) { continue }
         file_tree_file_row(mut v, "file-tree-row-$path", s, path, depth, false, wide)
         shown += 1u64
     }
@@ -8128,7 +8164,7 @@ fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, dep
 fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState, wide: bool) {
     let t = chrome_theme(s.theme)
     v.col("file-tree-panel", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 8.0 }, gap: 4.0, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)) }) }) { mut v =>
-        v.row("file-tree-filter-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(composer_surface_fill(s.theme)), radius: 16.0, border_w: 0.5, border: .Some(glass_control_border(s.theme)) }) }) { mut v =>
+        v.row("file-tree-filter-row", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 4.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 6.0, border_w: 1.0, border: .Some(hero_separator(s.theme)), hover_bg: .Some(hero_hover_fill(s.theme).with_alpha(0.35)), pressed_bg: .Some(hero_pressed_fill(s.theme).with_alpha(0.35)) }) }) { mut v =>
             app_icon(mut v, "file-tree-filter-icon", s, ICON_SEARCH, 14.0)
             let filter_st = v.style(ui.Style {
                 pad: ui.Insets.xy(0.0, 2.0)
@@ -8137,6 +8173,16 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState, wide: bool) {
                 font: ui.Font.sized(14.0, FONT_REGULAR)
             })
             v.text_field("file-filter", "Search files...", s.file_filter, .{ style: filter_st }, |move c| file_filter_changed(move c))
+            if !s.file_filter.value.is_empty() {
+                ghost_icon_button_tip(mut v, "file-tree-filter-clear", ICON_CLOSE, false, s, "Clear search", .ClearFileTreeSearch)
+            }
+        }
+        v.row("file-tree-title-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.text("file-tree-workspace-title", path_basename(s.workspace), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
+            v.spacer("file-tree-title-fill", .Fill, .Fill)
+            ghost_icon_button_tip(mut v, "file-tree-more", ICON_MORE, s.file_tree_menu_open, s, "More", .ToggleFileTreeMenu)
+            ghost_icon_button_tip(mut v, "file-tree-changed-only", ICON_COMMIT, s.file_tree_changed_only, s, if s.file_tree_changed_only { "Show all files" } else { "Show changed files" }, .ToggleFileTreeChangedOnly)
+            ghost_icon_button_tip(mut v, "file-tree-refresh", ICON_REFRESH, false, s, "Refresh", .RefreshFileTree)
         }
         v.scroll("file-tree-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
             let query = ascii_lower(s.file_filter.value.trim())
@@ -8150,6 +8196,7 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState, wide: bool) {
                     if shown >= 240u64 { break }
                     let dir = dirs[i].clone()
                     if !ascii_lower(dir).contains(query) { continue }
+                    if !file_tree_changed_visible(s, dir, true) { continue }
                     file_tree_directory_row(mut v, "file-tree-search-dir-$i", s, dir, 0u64, true)
                     shown += 1u64
                 }
@@ -8159,6 +8206,7 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState, wide: bool) {
                     if shown >= 240u64 { break }
                     let path = files[i].clone()
                     if !ascii_lower(path).contains(query) { continue }
+                    if !file_tree_changed_visible(s, path, false) { continue }
                     file_tree_file_row(mut v, "file-tree-row-$i", s, path, 0u64, true, wide)
                     shown += 1u64
                 }
@@ -9245,6 +9293,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     open_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
     session_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
     file_preview_menu_overlay(mut v, s, viewport_w)
+    file_tree_menu_overlay(mut v, s, viewport_w)
     plugins_dialog(mut v, s)
     skills_dialog(mut v, s)
     automations_dialog(mut v, s)
@@ -10949,6 +10998,15 @@ fn populate_provider_settings(mut s: DesktopState, config: core.AstraConfig) {
 
 fn run_desktop_session_end(s: DesktopState, session_id: str, reason: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     core.run_session_end_hooks(session_id, reason, s.permission_mode.clone(), s.workspace, s.config_root)
+}
+
+fn file_tree_changed_visible(s: DesktopState, path: str, directory: bool) -> bool {
+    if !s.file_tree_changed_only { return true }
+    if directory {
+        !workspace_dir_git_status(s, path).is_empty()
+    } else {
+        !workspace_file_git_status(s, path).is_empty()
+    }
 }
 
 fn reveal_file_tree_directory(mut s: DesktopState, dir: str) {
@@ -12743,11 +12801,13 @@ fn on(
                 s.messages.push("Astracode error: could not open the workspace in the system file manager")
             }
             s.open_menu_open = false
+            s.file_tree_menu_open = false
         }
         .CopyWorkspacePath => {
             s.clipboard_write_request = s.workspace.clone()
             push_desktop_toast(mut s, mut cmds, "Workspace path copied", "default", "top-center")
             s.open_menu_open = false
+            s.file_tree_menu_open = false
         }
         .CopyCodeBlock { text } => {
             s.clipboard_write_request = move text
@@ -13188,6 +13248,19 @@ fn on(
         .RevealFileTreeDir { path } => {
             reveal_file_tree_directory(mut s, path)
         }
+        .ClearFileTreeSearch => {
+            s.file_filter.set("")
+        }
+        .ToggleFileTreeChangedOnly => {
+            s.file_tree_changed_only = !s.file_tree_changed_only
+        }
+        .RefreshFileTree => {
+            refresh_workspace_files(mut s)
+            refresh_workspace_review(mut s)
+        }
+        .ToggleFileTreeMenu => {
+            s.file_tree_menu_open = !s.file_tree_menu_open
+        }
         .ToggleSessionChangeFile { path } => {
             toggle_session_change_file(mut s, path)
         }
@@ -13209,6 +13282,7 @@ fn on(
         .SetFilePreviewMarkdownMode { mode } => {
             s.file_preview_markdown_mode = mode.clone()
             s.file_preview_menu_open = false
+            s.file_tree_menu_open = false
         }
         .OpenChangedFile { path } => {
             s.file_preview_surface = "dialog"
@@ -14787,6 +14861,17 @@ test "file preview detects markdown extensions" {
     assert file_preview_is_markdown("docs/guide.markdown")
     assert !file_preview_is_markdown("demo.js")
     assert !file_preview_is_markdown("markdown.txt")
+}
+
+test "changed-only file tree filter keeps changed files and hides clean files" {
+    let s = DesktopState {}
+    s.file_tree_changed_only = true
+    s.workspace_untracked_files.push("src/changed.txt")
+    assert file_tree_changed_visible(s, "src/changed.txt", false)
+    assert file_tree_changed_visible(s, "src", true)
+    assert !file_tree_changed_visible(s, "README.md", false)
+    s.file_tree_changed_only = false
+    assert file_tree_changed_visible(s, "README.md", false)
 }
 
 test "revealing a searched directory expands ancestors and clears search" {
