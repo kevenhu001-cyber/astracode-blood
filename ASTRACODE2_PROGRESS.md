@@ -890,5 +890,5 @@ Corrected sidebar project-row icon alignment, separated the composer input card 
 
 ## 2026-12-28 — Codex Plugins/Skills sidebar surfaces
 
-Added real sidebar Plugins and Skills rows backed by core discovery rather than placeholders. The Plugins panel shows scope/components/trust state and can trust/untrust project plugins while correctly treating user plugins as always trusted; the Skills panel lists project/user/trusted-plugin skills and inserts user-invocable slash commands into the focused composer. Linux GUI evidence is in `evidence/codex-extensions/`; desktop regression remained 40/40.
+Added real sidebar Plugins and Skills rows backed by core discovery rather than placeholders. The Plugins panel shows scope/components/trust state and can trust/untrust project plugins while correctly treating user plugins as always trusted; the Skills panel lists project/user/trusted-plugin skills and inserts user-invocable slash commands into the focused composer. Linux GUI evidence is in `evidence/codex-extensions/`; desktop regression remained 40/40. A follow-up in the same increment switched both rows/dialog headers to the real OpenAI Apps SDK UI PluginPuzzle/ToolsSkills icons instead of generic glyphs.
 
