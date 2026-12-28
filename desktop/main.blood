@@ -4423,6 +4423,7 @@ fn slash_command_specs() -> Vec<SlashCommandSpec> {
     specs.push(SlashCommandSpec { command: "/memory", description: "List persistent memory" })
     specs.push(SlashCommandSpec { command: "/remember", description: "Remember a durable fact", insert_argument: true })
     specs.push(SlashCommandSpec { command: "/tasks", description: "List background tasks" })
+    specs.push(SlashCommandSpec { command: "/loop", description: "Run a prompt on a recurring interval", insert_argument: true })
     specs.push(SlashCommandSpec { command: "/skills", description: "List discovered skills" })
     specs.push(SlashCommandSpec { command: "/mcps", description: "List configured MCP servers" })
     specs.push(SlashCommandSpec { command: "/plugins", description: "List discovered plugins" })
@@ -4867,6 +4868,24 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
         s.messages.push("resumed session ${loaded.id}: $title".clone())
         return true
     }
+    if command == "/loop" {
+        if argument.is_empty() {
+            s.messages.push("Astracode error: usage: /loop <60s|Nm|Nh|Nd> <prompt>")
+            return true
+        }
+        let created: std.Result<(core.AutomationDef, str), core.ToolError> = try {
+            .Ok(core.create_loop_automation_at(root, s.workspace, argument, s.automation_cli_path)?)
+        } catch {
+            err => .Err(err),
+        }
+        if created is .Ok(pair) {
+            s.automation_defs = core.load_automations_at(root) catch { _ => [] }
+            s.messages.push("loop ${pair.0.id} created: ${core.automation_frequency_label(pair.0.frequency)} · started background task ${pair.1} · read-only")
+        } else if created is .Err(err) {
+            s.messages.push("Astracode error: could not create loop: ${err.message}".clone())
+        }
+        return true
+    }
     if command == "/memory" {
         let entries = core.load_memory_at(root)
         if entries.len() == 0u64 {
@@ -5198,7 +5217,7 @@ fn desktop_command_parts(text: str) -> (str, str) {
 }
 
 fn is_desktop_command(command: str) -> bool {
-    command == "/help" || command == "/effort" || command == "/new" || command == "/resume" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/plugins" || command == "/agents" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/copy" || command == "/theme" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
+    command == "/help" || command == "/effort" || command == "/loop" || command == "/new" || command == "/resume" || command == "/quit" || command == "/usage" || command == "/compact" || command == "/memory" || command == "/remember" || command == "/tasks" || command == "/skills" || command == "/mcps" || command == "/plugins" || command == "/agents" || command == "/hooks" || command == "/session-info" || command == "/history" || command == "/rewind" || command == "/copy" || command == "/theme" || command == "/doctor" || command == "/context" || command == "/export" || command == "/fork" || command == "/delete" || command == "/rename" || command == "/model" || command == "/plan" || command == "/ask" || command == "/auto" || command == "/always-approve"
 }
 
 fn desktop_help_text() -> str {
@@ -5212,6 +5231,7 @@ fn desktop_help_text() -> str {
 - `/compact` compact conversation context with the current model
 - `/memory`, `/remember <fact>` inspect or save persistent memory
 - `/tasks`, `/skills`, `/mcps`, `/agents`, `/hooks` inspect background tasks and extensions
+- `/loop <60s|Nm|Nh|Nd> <prompt>` create a recurring read-only loop that fires immediately
 - `/session-info`, `/history`, `/doctor`, `/context` inspect state
 - `/rewind <count>` rewind conversation history after saving a backup
 - `/copy [n] [path]` copy a response to the clipboard or a file
@@ -9937,7 +9957,7 @@ test "desktop theme command persists selected theme" {
 }
 
 test "desktop slash autocomplete filters command prefixes" {
-    assert slash_menu_matches("/", false).len() == 31u64
+    assert slash_menu_matches("/", false).len() == 32u64
     assert slash_menu_matches("/mod", false).len() == 1u64
     assert slash_menu_matches("/mod", false)[0u64].command == "/model"
     assert slash_menu_matches("/rename title", false).len() == 0u64

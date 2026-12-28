@@ -1,0 +1,22 @@
+# /loop validation (2026-12-28)
+
+Scope: Linux mock-provider validation of the first `/loop` migration slice.
+
+Validated in a real TUI process:
+
+1. `/loop 1m inspect repository status` created persistent automation `auto-b44aee0f6b` with frequency `every:1m`.
+2. The command immediately started read-only background task `15b27de65a0a`.
+3. The task's real CLI run completed with exit code 0. The mock model attempted `write_file`; read-only mode denied it, no `hello.txt` appeared in the repository, and the final assistant output was `hello done`.
+4. The persisted session for the background run contains the prompt, denied `write_file` tool exchange, final answer, and token totals.
+5. After forcing `last_run_at` into the past, the TUI's real scheduler worker started a second background task `909cf6be8503` within one scheduler tick and synchronized the automation to `last_status: completed`.
+6. A second real TUI run without `ASTRACODE_CLI_PATH` and without `/tmp/loopbin` in `PATH` resolved the sibling CLI executable and produced command `'/tmp/loopbin/astracode' -p ... --readonly`, validating packaged sibling discovery.
+
+Artifacts copied here from the validation home are trimmed to the two task records/logs and final automation state.
+
+Honest boundaries:
+
+- This is a deterministic persistent automation implementation, not the original model-mediated `scheduler_create` / detached-subagent architecture.
+- Recurrence currently runs while a Desktop or TUI client is open; it is not yet an independent daemon or OS service.
+- Concurrent Desktop+TUI clients sharing one `ASTRACODE_HOME` can both scan for due automations; cross-process scheduler exclusion is not implemented yet.
+- `/loop` tasks are read-only background CLI runs and do not expose the original monitor tool or interactive detached subagent transcript.
+- Expiry logic exists (7 days), but no real 7-day elapsed validation was performed.

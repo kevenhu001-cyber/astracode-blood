@@ -29,6 +29,7 @@ struct TuiState {
     next_run_id: u64 = 1
     current_run_id: u64 = 0
     session_seq: u64 = 0
+    automation_cli_path: str = ""
 }
 
 struct AgentRequest {
@@ -326,10 +327,66 @@ priv fn append_tui_history_view(mut s: TuiState, messages: Vec<core.ChatMessage>
     s.stream_open = false
 }
 
+priv extern service ExePathSys {
+    fn exe_path(mut out: [u8]) -> u64 = "blood_astracode_exe_path"
+}
+
+priv fn automation_cli_path() -> str needs { std.sys.Env } {
+    std.sys.Env.var("ASTRACODE_CLI_PATH") ?? "astracode".clone()
+}
+
+priv fn current_executable_path() -> str needs { ExePathSys } {
+    provide { std.mem.Arena } {
+        let buf: [u8] = std.slice.new<u8>(4096u64, 0u8)
+        let n = ExePathSys.exe_path(mut buf)
+        if n == 0u64 { "" } else { std.text.from_utf8_lossy(buf[0u64..n]) }
+    }
+}
+
+priv fn companion_automation_cli_path() -> str needs { ExePathSys, std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("ASTRACODE_CLI_PATH") is .Some(path) { return path }
+    let exe_path = current_executable_path()
+    if !exe_path.is_empty() {
+        let dir = std.path.parent(exe_path) catch { _ => "" }
+        if !dir.is_empty() {
+            let exe_name = if std.os.target_os() == 2u8 { "astracode.exe" } else { "astracode" }
+            let sibling = std.path.join(dir, exe_name)
+            if std.sys.Fs.exists(sibling) catch { _ => false } { return sibling }
+        }
+    }
+    "astracode".clone()
+}
+
+priv fn automation_worker(
+    control_ch: std.sync.Channel<u8>,
+    ui_sink: std.sync.Sink<Msg>,
+    waker: terminal.Waker,
+    config_root: str,
+    cli_path: str,
+) needs { terminal.TermWakeSys, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    loop {
+        let statuses_changed = core.sync_automation_statuses_at(config_root)
+        let started = core.run_due_automations_at(config_root, cli_path)
+        if statuses_changed {
+            let _ = ui_sink.send(Msg.Line { text: "automation status updated" })
+            let _ = waker.wake()
+        }
+        if started > 0u64 {
+            let _ = ui_sink.send(Msg.Line { text: "automation scheduler started $started task(s)" })
+            let _ = waker.wake()
+        }
+        match control_ch.recv_timeout(30000000000u64) {
+            .Ok(_) => break,
+            .Err(std.sync.RecvTimeoutError.Closed) => break,
+            .Err(std.sync.RecvTimeoutError.Timeout) => (),
+        }
+    }
+}
+
 /// Handles local slash commands that do not need a model turn. Returns true
 /// when the input was consumed. These operate on real config/session/memory
 /// state rather than rendering static help-only placeholders.
-priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     if !prompt.starts_with("/") { return false }
     let root = core.config_home()
     if prompt == "/new" {
@@ -415,6 +472,24 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
             }
         }
         s.messages.push("error: model not configured: $wanted".clone())
+        return true
+    }
+    if prompt == "/loop" || prompt.starts_with("/loop ") {
+        let argument = slash_tail(prompt, "/loop")
+        if argument.is_empty() {
+            s.messages.push("error: usage: /loop <60s|Nm|Nh|Nd> <prompt>".clone())
+            return true
+        }
+        let created: std.Result<(core.AutomationDef, str), core.ToolError> = try {
+            .Ok(core.create_loop_automation_at(root, s.workspace, argument, if s.automation_cli_path.is_empty() { automation_cli_path() } else { s.automation_cli_path.clone() })?)
+        } catch {
+            err => .Err(err),
+        }
+        if created is .Ok(pair) {
+            s.messages.push("loop ${pair.0.id} created: ${core.automation_frequency_label(pair.0.frequency)} · started background task ${pair.1} · read-only".clone())
+        } else if created is .Err(err) {
+            s.messages.push("error: could not create loop: ${err.message}".clone())
+        }
         return true
     }
     if prompt == "/memory" {
@@ -1037,6 +1112,11 @@ priv fn run_tui(mut state: TuiState, move perm: PermissionUi) -> u8
     let steer_ch = std.sync.Channel.unbounded<str>()
     let steer_sink = steer_ch.sink()
     let ui_sink = inbox.sink()
+    let automation_ui_sink = ui_sink.share()
+    let automation_control = std.sync.Channel.unbounded<u8>()
+    let automation_control_sink = automation_control.sink()
+    let automation_root = core.config_home()
+    let automation_cli = if state.automation_cli_path.is_empty() { automation_cli_path() } else { state.automation_cli_path.clone() }
     let PermissionUi { requests: perm_requests, response_sink: perm_response_sink } = move perm
     let status = scope {
         let worker = fork {
@@ -1044,6 +1124,9 @@ priv fn run_tui(mut state: TuiState, move perm: PermissionUi) -> u8
         }
         let permission_worker = fork {
             permission_bridge(perm_requests, ui_sink, waker)
+        }
+        let automation_task = fork {
+            automation_worker(automation_control, automation_ui_sink, waker, automation_root, automation_cli)
         }
         let rc = tui.run(
             mut rt, mut state, config, wake, inbox,
@@ -1054,7 +1137,12 @@ priv fn run_tui(mut state: TuiState, move perm: PermissionUi) -> u8
         std.sync.Sink.release(move req_sink)
         std.sync.Sink.release(move cancel_sink)
         std.sync.Sink.release(move steer_sink)
+        let _ = automation_control_sink.try_send(1u8)
+        std.sync.Sink.release(move automation_control_sink)
         std.sync.Channel.close(perm_requests)
+        std.sync.Channel.close(automation_control)
+        let _ = std.tasks.Task.join(move automation_task)
+        std.sync.Sink.release(move automation_ui_sink)
         let _ = std.tasks.Task.join(move permission_worker)
         let _ = std.tasks.Task.join(move worker)
         std.sync.Sink.release(move ui_sink)
@@ -1062,6 +1150,7 @@ priv fn run_tui(mut state: TuiState, move perm: PermissionUi) -> u8
         std.sync.Channel.close(req_ch)
         std.sync.Channel.close(cancel_ch)
         std.sync.Channel.close(steer_ch)
+        let _ = std.sync.Channel.into_vec(move automation_control)
         let _ = std.sync.Channel.into_vec(move req_ch)
         let _ = std.sync.Channel.into_vec(move cancel_ch)
         let _ = std.sync.Channel.into_vec(move steer_ch)
@@ -1098,8 +1187,9 @@ priv fn readonly_permission_ui() -> (PermissionUi, std.sync.Shared<std.sync.Mute
 
 pub fn main() -> u8 {
     let http_config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, ExePathSys } {
         let state = initial_state()
+        state.automation_cli_path = companion_automation_cli_path()
         let root = core.config_home()
         let config = core.load_config_at(root) catch { _ => core.default_config() }
         let selected: std.Result<(core.ProviderConfig, core.ModelConfig), core.ProviderError> = try {
@@ -1149,7 +1239,7 @@ test "tui draw includes brand and composer" {
 
 
 test "tui slash commands use real memory and session state" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
         std.sys.Env.Test.set("ASTRACODE_HOME", "/homeastra")
         let state = TuiState { model_id: "mock-model", workspace: "/repo", session_id: "s-test" }
         assert handle_slash_command(mut state, "/remember Blood slash test")
@@ -1161,6 +1251,8 @@ test "tui slash commands use real memory and session state" {
         assert state.messages[state.messages.len() - 1u64].contains("permission=default")
         assert handle_slash_command(mut state, "/usage")
         assert state.messages[state.messages.len() - 1u64].contains("input=0")
+        assert handle_slash_command(mut state, "/loop")
+        assert state.messages[state.messages.len() - 1u64].contains("usage: /loop")
         assert handle_slash_command(mut state, "/history")
         assert state.messages[state.messages.len() - 1u64].contains("hello")
         assert handle_slash_command(mut state, "/rename Renamed session")
@@ -1210,7 +1302,7 @@ test "tui slash commands use real memory and session state" {
 }
 
 test "tui slash invocation loads real skill instructions" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
         std.sys.Env.Test.set("ASTRACODE_HOME", "/homeastra")
         std.sys.Fs.make_dir_all("/repo/.astra/skills/review")?
         std.sys.write_text("/repo/.astra/skills/review/SKILL.md", "---\nname: review\ndescription: review code\nuser-invocable: true\n---\nReview carefully.")?

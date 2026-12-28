@@ -42,9 +42,27 @@ pub fn save_automations_at(root: str, automations: Vec<AutomationDef>) needs { s
     std.sys.write_text(path, std.json.encode_pretty(automations)) catch { e => fail StoreError.io(path, e) }
 }
 
+pub fn parse_loop_interval_seconds(text: str) -> u64 {
+    let spec = text.trim()
+    if spec.len() < 2u64 { return 0u64 }
+    let unit = spec[spec.len() - 1u64..spec.len()]
+    let digits = spec[0u64..spec.len() - 1u64]
+    let amount = std.num.parse_u64(digits) catch { _ => 0u64 }
+    if amount == 0u64 { return 0u64 }
+    let multiplier = if unit == "s" { 1u64 } else if unit == "m" { 60u64 } else if unit == "h" { 3600u64 } else if unit == "d" { 86400u64 } else { 0u64 }
+    if multiplier == 0u64 { return 0u64 }
+    let seconds = amount * multiplier
+    if seconds < 60u64 { 0u64 } else { seconds }
+}
+
+pub fn loop_frequency(spec: str) -> str {
+    if parse_loop_interval_seconds(spec) == 0u64 { "".clone() } else { "every:${spec.trim()}".clone() }
+}
+
 pub fn automation_frequency_label(frequency: str) -> str {
     if frequency == "daily" { "Daily" }
     else if frequency == "weekly" { "Weekly" }
+    else if frequency.starts_with("every:") { "Every ${frequency[6u64..frequency.len()]}" }
     else { "Manual" }
 }
 
@@ -55,9 +73,13 @@ pub fn next_automation_frequency(frequency: str) -> str {
 }
 
 fn automation_interval_ns(frequency: str) -> u64 {
-    if frequency == "daily" { 86400u64 * 1000000000u64 }
-    else if frequency == "weekly" { 604800u64 * 1000000000u64 }
-    else { 0u64 }
+    if frequency == "daily" { return 86400u64 * 1000000000u64 }
+    if frequency == "weekly" { return 604800u64 * 1000000000u64 }
+    if frequency.starts_with("every:") {
+        let seconds = parse_loop_interval_seconds(frequency[6u64..frequency.len()])
+        if seconds > 0u64 { return seconds * 1000000000u64 }
+    }
+    0u64
 }
 
 fn parse_timestamp_ns(text: str) -> u64 {
@@ -71,6 +93,53 @@ pub fn automation_due(automation: AutomationDef, now_ns: u64) -> bool {
     let last = parse_timestamp_ns(automation.last_run_at)
     if last == 0u64 { return true }
     now_ns >= last + interval
+}
+
+pub fn automation_expired(automation: AutomationDef, now_ns: u64) -> bool {
+    if !automation.frequency.starts_with("every:") { return false }
+    let created = parse_timestamp_ns(automation.created_at)
+    if created == 0u64 { return false }
+    now_ns >= created + (7u64 * 86400u64 * 1000000000u64)
+}
+
+/// Splits `/loop` arguments into a compact interval token and the prompt.
+/// Natural-language cadence is intentionally not guessed here; callers reject
+/// input without an explicit `60s`/`5m`/`2h`/`1d` token rather than inventing
+/// a schedule the user did not ask for.
+pub fn parse_loop_command(argument: str) -> (str, str) {
+    let trimmed = argument.trim()
+    if trimmed.is_empty() { return ("", "") }
+    let end = trimmed.find(" ") ?? trimmed.len
+    let first = trimmed[0u64..end].clone()
+    if parse_loop_interval_seconds(first) == 0u64 { return ("", trimmed.clone()) }
+    let rest = if end < trimmed.len { trimmed[end + 1u64..trimmed.len].trim().clone() } else { "".clone() }
+    (first, rest)
+}
+
+/// Creates a persistent read-only recurring automation for `/loop` and fires
+/// it once immediately. Unlike the desktop scheduler UI's manually created
+/// daily/weekly automations, this command intentionally starts right away,
+/// matching the original `/loop` contract.
+pub fn create_loop_automation_at(root: str, workspace: str, argument: str, cli_path: str) -> (AutomationDef, str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { ToolError }
+{
+    let parts = parse_loop_command(argument)
+    if parts.0.is_empty() || parts.1.is_empty() {
+        fail automation_error("usage: /loop <60s|Nm|Nh|Nd> <prompt>", "loop")
+    }
+    let existing = load_automations_at(root) catch { e => fail automation_error(e.message, "loop") }
+    let active_loops = 0u64
+    for item in existing {
+        if item.enabled && item.frequency.starts_with("every:") { active_loops += 1u64 }
+    }
+    if active_loops >= 50u64 {
+        fail automation_error("maximum 50 active loop tasks", "loop")
+    }
+    let frequency = loop_frequency(parts.0)
+    let automation = new_automation("", parts.1, workspace, frequency)
+    upsert_automation_at(root, automation.clone()) catch { e => fail automation_error(e.message, "loop") }
+    let task_id = run_automation_at(root, automation.id, cli_path)?
+    (automation, task_id)
 }
 
 pub fn upsert_automation_at(root: str, automation: AutomationDef) needs { std.sys.Fs, std.sys.Clock } fails { StoreError } {
@@ -103,7 +172,7 @@ pub fn new_automation(name: str, prompt: str, workspace: str, frequency: str) ->
     let now = std.sys.Clock.wall().ns.to_u64()
     let seed = "$name|$prompt|$workspace|${now}"
     let hexed = hex64(fnv1a64(seed))
-    let normalized_frequency = if frequency == "daily" || frequency == "weekly" { frequency.clone() } else { "manual".clone() }
+    let normalized_frequency = if frequency == "daily" || frequency == "weekly" || (frequency.starts_with("every:") && parse_loop_interval_seconds(frequency[6u64..frequency.len()]) > 0u64) { frequency.clone() } else { "manual".clone() }
     AutomationDef {
         id: "auto-${hexed[0u64..10u64]}".clone(),
         name: if name.trim().is_empty() { ui_free_automation_name(prompt) } else { name.trim().clone() },
@@ -222,6 +291,18 @@ pub fn run_due_automations_at(root: str, cli_path: str) -> u64 needs { std.sys.F
     let _ = sync_automation_statuses_at(root)
     let items = load_automations_at(root) catch { _ => return 0u64 }
     let now = std.sys.Clock.wall().ns.to_u64()
+    let changed = false
+    for i in 0..items.len() {
+        if items[i].enabled && automation_expired(items[i].clone(), now) {
+            items[i].enabled = false
+            items[i].last_status = "expired".clone()
+            items[i].updated_at = "$now".clone()
+            changed = true
+        }
+    }
+    if changed {
+        let _ = save_automations_at(root, items.clone()) catch { _ => () }
+    }
     let started = 0u64
     for automation in items {
         if automation_due(automation.clone(), now) {
@@ -244,11 +325,30 @@ test "automation persistence frequency and command quoting" {
         assert loaded.len() == 1u64
         assert loaded[0u64].name == "Weekly check"
         assert automation_frequency_label("weekly") == "Weekly"
+        assert parse_loop_interval_seconds("60s") == 60u64
+        assert parse_loop_interval_seconds("5m") == 300u64
+        assert parse_loop_interval_seconds("2h") == 7200u64
+        assert parse_loop_interval_seconds("1d") == 86400u64
+        assert parse_loop_interval_seconds("30s") == 0u64
+        assert parse_loop_interval_seconds("bogus") == 0u64
+        let loop_parts = parse_loop_command("5m check the deployment")
+        assert loop_parts.0 == "5m"
+        assert loop_parts.1 == "check the deployment"
+        assert parse_loop_command("check every five minutes").0.is_empty()
+        assert loop_frequency("5m") == "every:5m"
+        assert automation_frequency_label("every:5m") == "Every 5m"
         assert next_automation_frequency("manual") == "daily"
         let due_probe = loaded[0u64].clone()
         due_probe.last_run_at = "1000"
         assert !automation_due(due_probe.clone(), 1u64)
-        assert automation_due(due_probe, 604801u64 * 1000000000u64)
+        assert automation_due(due_probe.clone(), 604801u64 * 1000000000u64)
+        let loop_probe = new_automation("Loop check", "inspect", "/repo", loop_frequency("5m"))
+        loop_probe.last_run_at = "1000"
+        assert !automation_due(loop_probe.clone(), 1000u64 + 299u64 * 1000000000u64)
+        assert automation_due(loop_probe.clone(), 1000u64 + 300u64 * 1000000000u64)
+        loop_probe.created_at = "1000"
+        assert automation_expired(loop_probe.clone(), 1000u64 + 7u64 * 86400u64 * 1000000000u64)
+        assert !automation_expired(loop_probe, 1000u64 + 6u64 * 86400u64 * 1000000000u64)
         let command = automation_command(loaded[0u64].clone(), "/bin/astracode", "/homeastra")
         assert command.contains("--readonly")
         if std.os.target_os() == 2u8 {
