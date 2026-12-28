@@ -945,3 +945,7 @@ Implemented Codex-style Undo on session change cards. Undo gathers the thread's 
 ## 2026-12-28 — Codex sidebar/input lane alignment
 
 Corrected the conversation geometry using real Linux screenshots: the transcript column, change card, permission card, and composer now share the same width and edges instead of using separate nested widths; the conversation lane uses Codex-like narrow gutters beside Review. Removed the extra sidebar scroll gutter so selected rows have symmetrical insets. Evidence: `evidence/codex-sidebar-input-alignment/`; desktop tests 45/45.
+
+## 2026-12-28 — Codex dark surface parity
+
+Measured the user-supplied dark Codex reference and corrected Astracode's dark workspace/review base to exact `#111111`; added a real hairline separator so structure remains legible without using a lighter non-Codex panel color. Linux GUI screenshot evidence: `evidence/codex-dark-surface-alignment/`; desktop tests 45/45.
