@@ -897,3 +897,7 @@ Added real sidebar Plugins and Skills rows backed by core discovery rather than 
 ## 2026-12-28 — Persistent pinned sessions in the Codex sidebar
 
 Added a backward-compatible `pinned` field to stored sessions and a real Pin/Unpin action in the desktop session menu. The sidebar now keeps pinned sessions first, shows a quiet `Pinned` subsection and a small Apps SDK pin glyph, while unpinned sessions retain newest-first ordering. Older session JSON without the field was loaded successfully in the real Linux GUI. Desktop regression remained 40/40; evidence is in `evidence/codex-pinned-sessions/`.
+
+## 2026-12-28 — Correct empty-state geometry against the Codex reference
+
+Removed the always-on Files rail from clean empty workspaces. The right rail now opens only for a real visible diff/review, so the empty hero and composer are centered in the actual workspace area like the supplied Codex reference instead of being shifted by an unnecessary panel. Linux GUI evidence is in `evidence/codex-sidebar-composer/empty-clean-light-linux.png`; desktop regression remained 40/40.
