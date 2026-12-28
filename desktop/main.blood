@@ -22,6 +22,7 @@ struct DesktopState {
     theme_preference: str = "auto"
     workspace: str = "."
     workspace_branch: str = ""
+    run_command: str = ""
     worktree_open: bool = false
     worktree_paths: Vec<str> = []
     worktree_branches: Vec<str> = []
@@ -198,6 +199,7 @@ enum Msg {
     ToggleOpenMenu
     RevealWorkspace
     CopyWorkspacePath
+    RunProject
     CopyCodeBlock { text: str }
     OpenExternalLink { url: str }
     TogglePluginsPanel
@@ -417,7 +419,8 @@ priv const ICON_COMMIT: u64 = 32u64
 priv const ICON_CHEVRON_RIGHT: u64 = 33u64
 priv const ICON_CHEVRON_UP: u64 = 34u64
 priv const ICON_COPY: u64 = 35u64
-priv const ICON_COUNT: u64 = 36u64
+priv const ICON_PLAY: u64 = 36u64
+priv const ICON_COUNT: u64 = 37u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -727,8 +730,31 @@ fn normalize_review_group(mut s: DesktopState) {
     }
 }
 
+fn detect_run_command(package_json: str, cargo_exists: bool, makefile_text: str) -> str {
+    let missing = std.u64.MAX
+    let scripts_pos = package_json.find("\"scripts\"") ?? missing
+    let dev_pos = package_json.find("\"dev\"") ?? missing
+    if dev_pos != missing && (scripts_pos == missing || dev_pos > scripts_pos) { return "npm run dev".clone() }
+    let start_pos = package_json.find("\"start\"") ?? missing
+    if start_pos != missing && (scripts_pos == missing || start_pos > scripts_pos) { return "npm start".clone() }
+    if cargo_exists { return "cargo run".clone() }
+    for raw in std.text.split(makefile_text, "\n") {
+        let line = raw.trim()
+        if line == "dev:" || line.starts_with("dev: ") { return "make dev".clone() }
+    }
+    ""
+}
+
+fn workspace_run_command(workspace: str) -> str needs { std.sys.Fs } {
+    let package_json = std.sys.Fs.read_text(std.path.join(workspace, "package.json")) catch { _ => "" }
+    let cargo_exists = std.sys.Fs.exists(std.path.join(workspace, "Cargo.toml")) catch { _ => false }
+    let makefile_text = std.sys.Fs.read_text(std.path.join(workspace, "Makefile")) catch { _ => "" }
+    detect_run_command(package_json, cargo_exists, makefile_text)
+}
+
 fn refresh_workspace_review(mut s: DesktopState) needs { std.sys.Fs, std.sys.Process } {
     s.workspace_branch = workspace_git_branch(s.workspace)
+    s.run_command = workspace_run_command(s.workspace)
     let snapshot = workspace_git_snapshot(s.workspace)
     if snapshot.0 {
         s.latest_diff = snapshot.2.clone()
@@ -5576,6 +5602,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.text("top-session-project", ui.tokens.fit(project_label, project_cap, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
                     }
                     v.spacer("top-fill", .Fill, .Fill)
+                    if !s.run_command.is_empty() {
+                        ghost_icon_button(mut v, "top-run", ICON_PLAY, false, s, .RunProject)
+                    }
                     toolbar_icon_button(mut v, "open-menu-trigger", ICON_OPEN, "Open", s.open_menu_open, s, .ToggleOpenMenu)
                     if any_review_diff(s) {
                         toolbar_icon_button(mut v, "open-commit-dialog", ICON_COMMIT, "Commit", false, s, .ToggleCommitDialog)
@@ -7302,6 +7331,19 @@ fn on(
         .ProviderEditApiKey { change } => { let _ = s.provider_edit_api_key.apply_change(change) }
         .ProviderEditApiKeyEnv { change } => { let _ = s.provider_edit_api_key_env.apply_change(change) }
         .CatalogSearch { change } => { let _ = s.catalog_search.apply_change(change) }
+        .RunProject => {
+            if !s.run_command.is_empty() {
+                s.terminal_visible = true
+                if ensure_workspace_terminal(mut s, terminal_req_sink) {
+                    scroll_terminal_tab_into_view(mut s, s.active_terminal_tab)
+                    let command_line = "${s.run_command}\n"
+                    let bytes = std.bytes.of_str(command_line)
+                    let req = TerminalRequest { id: s.active_terminal_tab, operation: "write_raw".clone(), bytes: move bytes }
+                    let _ = terminal_req_sink.try_send(move req)
+                    cmds.after(std.time.millis(40i64), .Tick)
+                }
+            }
+        }
         .ToggleTerminal => {
             s.open_menu_open = false
             s.terminal_visible = !s.terminal_visible
@@ -9131,6 +9173,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_CHEVRON_RIGHT => "chevron_right",
         ICON_CHEVRON_UP => "chevron_up",
         ICON_COPY => "copy",
+        ICON_PLAY => "play",
         _ => "plus",
     }
 }
@@ -9954,4 +9997,12 @@ test "workspace branch reads linked worktree gitdir head" {
         std.sys.write_text("/repo-feature/.git", "gitdir: /repo/.git/worktrees/feature\n")?
         assert workspace_git_branch("/repo-feature") == "feature"
     }
+}
+
+test "run command detection prefers real project scripts" {
+    assert detect_run_command("{\"scripts\":{\"dev\":\"vite\"}}", false, "") == "npm run dev"
+    assert detect_run_command("{\"scripts\":{\"start\":\"node server.js\"}}", false, "") == "npm start"
+    assert detect_run_command("{\"devDependencies\":{\"vite\":\"latest\"}}", true, "") == "cargo run"
+    assert detect_run_command("", false, "build:\n\techo build\ndev:\n\techo dev\n") == "make dev"
+    assert detect_run_command("", false, "").is_empty()
 }

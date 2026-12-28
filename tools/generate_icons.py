@@ -52,6 +52,7 @@ ICONS = {
     'clock': 'Clock.tsx',
     'open_in_app': 'ArrowUpRight.tsx',
     'commit': 'Commit.tsx',
+    'play': 'Play.tsx',
 }
 
 VARIANTS = {

@@ -969,3 +969,7 @@ Remeasured the supplied Codex reference window and corrected the desktop geometr
 ## 2026-12-28 — Codex light surface color parity
 
 Pixel-measured the supplied light Codex reference and corrected the light theme: sidebar exactly `(217,217,217)`, main `(255,255,255)`, Review `(252,252,252)`. Sidebar hover/selected states now step darker from that base rather than brightening. Linux GUI evidence updated; desktop tests 45/45.
+
+## 2026-12-28 — Real Codex-style run action
+
+Added the Codex-style topbar play action as a real workspace runner. It detects npm `dev`/`start`, Cargo binary projects, or Makefile `dev` targets; clicking opens the persistent workspace PTY and executes the command. Linux GUI validation showed `npm run dev` printing `codex-run-ok`. The action remains hidden when no runnable command is detected. Evidence: `evidence/codex-run-action/`; desktop tests 46/46.
