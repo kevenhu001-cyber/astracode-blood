@@ -282,6 +282,7 @@ struct DesktopState {
     file_manager_nav_drag_container_w: f32 = 0.0
     file_preview_menu_open: bool = false
     file_preview_markdown_mode: str = "preview"
+    file_preview_wrap_long_lines: bool = false
 }
 
 enum Msg {
@@ -460,6 +461,7 @@ enum Msg {
     ToggleFileManagerNav
     ToggleFilePreviewMenu
     SetFilePreviewMarkdownMode { mode: str }
+    ToggleFilePreviewWrapLongLines
     ToggleFileTreeDir { path: str }
     RevealFileTreeDir { path: str }
     ClearFileTreeSearch
@@ -7927,6 +7929,10 @@ fn file_preview_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f
                     v.text("file-preview-menu-heading", "MARKDOWN", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
                     file_preview_menu_item(mut v, "markdown-preview", ICON_EYE, "Preview", s.file_preview_markdown_mode == "preview", s, .SetFilePreviewMarkdownMode { mode: "preview" })
                     file_preview_menu_item(mut v, "markdown-source", ICON_FILE_CODE, "Source", s.file_preview_markdown_mode == "code", s, .SetFilePreviewMarkdownMode { mode: "code" })
+                    if s.file_preview_markdown_mode == "code" {
+                        v.rect("file-preview-menu-wrap-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                        file_preview_menu_item(mut v, "markdown-wrap", ICON_FILE_CODE, "Wrap long lines", s.file_preview_wrap_long_lines, s, .ToggleFilePreviewWrapLongLines)
+                    }
                 }
                 v.spacer("file-preview-menu-right", .Fill, .Fixed(1.0))
             }
@@ -7959,15 +7965,39 @@ fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState, content_wi
         let raw_total = lines.len()
         let total = if raw_total > 1u64 && lines[raw_total - 1u64].is_empty() { raw_total - 1u64 } else { raw_total }
         let end = if total < 800u64 { total } else { 800u64 }
+        let mono_w = v.measure_text("0", ui.Font.sized(12.0, ui.FACE_MONO))
+        let usable_w = content_width - 52.0
+        let wrap_units = if mono_w > 0.1 { (usable_w / mono_w).to_u64() } else { 40u64 }
         for i in 0..end {
             let line_no = i + 1u64
-            v.row("file-manager-preview-line-$i", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
-                v.text("file-manager-preview-line-no-$i", file_line_number_label(line_no), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
-                v.row("file-manager-preview-line-syntax-$i", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
-                    if file_preview_syntax_enabled(s.file_preview_path) {
-                        syntax_highlighted_segment(mut v, "code", if lines[i].is_empty() { " " } else { lines[i].clone() }, t.text, s.theme, false, ui.Color.clear())
-                    } else {
-                        v.text("plain", if lines[i].is_empty() { " " } else { lines[i].clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+            if s.file_preview_wrap_long_lines {
+                let wrapped = wrap_syntax_line(lines[i], wrap_units)
+                for wrap_i in 0..wrapped.len() {
+                    v.row("file-manager-preview-line-$i-wrap$wrap_i", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+                        v.text("file-manager-preview-line-no-$i-wrap$wrap_i", if wrap_i == 0u64 { file_line_number_label(line_no) } else { " ".clone() }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+                        v.row("file-manager-preview-line-syntax-$i-wrap$wrap_i", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                            if file_preview_syntax_enabled(s.file_preview_path) {
+                                syntax_highlighted_parts(mut v, "code", wrapped[wrap_i].clone(), t.text, s.theme, false, ui.Color.clear())
+                            } else {
+                                let plain_text = ""
+                                for part in wrapped[wrap_i] {
+                                    let (piece, _) = part
+                                    plain_text.push(piece)
+                                }
+                                v.text("plain", plain_text, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+                            }
+                        }
+                    }
+                }
+            } else {
+                v.row("file-manager-preview-line-$i", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+                    v.text("file-manager-preview-line-no-$i", file_line_number_label(line_no), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+                    v.row("file-manager-preview-line-syntax-$i", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                        if file_preview_syntax_enabled(s.file_preview_path) {
+                            syntax_highlighted_segment(mut v, "code", if lines[i].is_empty() { " " } else { lines[i].clone() }, t.text, s.theme, false, ui.Color.clear())
+                        } else {
+                            v.text("plain", if lines[i].is_empty() { " " } else { lines[i].clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+                        }
                     }
                 }
             }
@@ -8341,6 +8371,63 @@ fn syntax_tokens(line: str) -> Vec<(str, u8)> {
     out
 }
 
+fn push_wrapped_piece(mut current: Vec<(str, u8)>, move piece: str, kind: u8) {
+    if !piece.is_empty() {
+        current.push((move piece, kind))
+    }
+}
+
+fn finish_wrapped_syntax_line(mut out: Vec<Vec<(str, u8)>>, move current: Vec<(str, u8)>) {
+    if current.len() > 0u64 {
+        out.push(move current)
+    }
+}
+
+fn wrap_syntax_line(line: str, max_units: u64) -> Vec<Vec<(str, u8)>> {
+    let out: Vec<Vec<(str, u8)>> = []
+    if line.is_empty() {
+        let current: Vec<(str, u8)> = []
+        current.push((" ".clone(), 0u8))
+        out.push(move current)
+        return out
+    }
+    let max = if max_units < 8u64 { 8u64 } else { max_units }
+    let current: Vec<(str, u8)> = []
+    let width = 0u64
+    for token in syntax_tokens(line) {
+        let (text, kind) = token
+        let piece = ""
+        for c in text.chars() {
+            let cw = ui.tokens.scalar_width(c)
+            let cell_w = if cw == 0u64 { 0u64 } else if cw == 1u64 { 1u64 } else { 2u64 }
+            if width + cell_w > max && width > 0u64 {
+                push_wrapped_piece(mut current, move piece, kind)
+                piece = ""
+                finish_wrapped_syntax_line(mut out, move current)
+                current = []
+                width = 0u64
+            }
+            piece.push_char(c)
+            width += cell_w
+            if width >= max {
+                push_wrapped_piece(mut current, move piece, kind)
+                piece = ""
+                finish_wrapped_syntax_line(mut out, move current)
+                current = []
+                width = 0u64
+            }
+        }
+        push_wrapped_piece(mut current, move piece, kind)
+    }
+    finish_wrapped_syntax_line(mut out, move current)
+    if out.len() == 0u64 {
+        let empty: Vec<(str, u8)> = []
+        empty.push((" ".clone(), 0u8))
+        out.push(move empty)
+    }
+    out
+}
+
 fn syntax_color(kind: u8, base: ui.Color, theme: ui.tokens.Theme) -> ui.Color {
     if kind == 1u8 {
         if theme is .Dark { ui.Color.from_rgb(0xff7b72u32, 1.0) } else { ui.Color.from_rgb(0xcf222eu32, 1.0) }
@@ -8357,18 +8444,26 @@ fn syntax_color(kind: u8, base: ui.Color, theme: ui.tokens.Theme) -> ui.Color {
     }
 }
 
-fn syntax_highlighted_segment(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color) {
-    let tokens = syntax_tokens(line)
+fn syntax_highlighted_parts(mut v: ui.View<Msg>, key: str, parts: Vec<(str, u8)>, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color) {
     let fill = if highlighted { highlight_fill } else { ui.Color.clear() }
-    v.row(key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { bg: .Some(fill), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
-        if tokens.len() == 0u64 {
+    let mono_font = ui.Font.sized(12.0, ui.FACE_MONO)
+    let natural_w = 0.0
+    for part in parts {
+        natural_w += v.measure_text(part.0, mono_font)
+    }
+    v.row(key, ui.Box { w: .Hug, h: .Fill, min_w: natural_w, align: .Center, gap: 0.0, style: v.style(ui.Style { bg: .Some(fill), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+        if parts.len() == 0u64 {
             v.text("part-empty", " ", v.style(ui.Style { color: .Some(base), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
         }
-        for j in 0..tokens.len() {
-            let (part, kind) = tokens[j]
+        for j in 0..parts.len() {
+            let (part, kind) = parts[j]
             v.text("part$j", part, v.style(ui.Style { color: .Some(syntax_color(kind, base, theme)), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
         }
     }
+}
+
+fn syntax_highlighted_segment(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color) {
+    syntax_highlighted_parts(mut v, key, syntax_tokens(line), base, theme, highlighted, highlight_fill)
 }
 
 fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlight_changed: bool, change_prefix: u64, change_suffix: u64, change_fill: ui.Color) {
@@ -10356,6 +10451,7 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
 fn load_file_preview(mut s: DesktopState, path: str, line: u64, col: u64) needs { std.sys.Fs } {
     if s.file_preview_path != path {
         s.file_preview_markdown_mode = "preview"
+        s.file_preview_wrap_long_lines = false
         s.file_preview_menu_open = false
     }
     let bytes_result: std.Result<Vec<u8>, std.sys.IoError> = try {
@@ -13284,6 +13380,10 @@ fn on(
             s.file_preview_menu_open = false
             s.file_tree_menu_open = false
         }
+        .ToggleFilePreviewWrapLongLines => {
+            s.file_preview_wrap_long_lines = !s.file_preview_wrap_long_lines
+            s.file_preview_menu_open = false
+        }
         .OpenChangedFile { path } => {
             s.file_preview_surface = "dialog"
             s.terminal_file_request = resolve_terminal_file_path(path, "", s.workspace)
@@ -14861,6 +14961,38 @@ test "file preview detects markdown extensions" {
     assert file_preview_is_markdown("docs/guide.markdown")
     assert !file_preview_is_markdown("demo.js")
     assert !file_preview_is_markdown("markdown.txt")
+}
+
+fn source_display_units(text: str) -> u64 {
+    let width = 0u64
+    for c in text.chars() {
+        let w = ui.tokens.scalar_width(c)
+        width += if w == 0u64 { 0u64 } else if w == 1u64 { 1u64 } else { 2u64 }
+    }
+    width
+}
+
+test "wrapping source lines preserves text and token kinds within cell budget" {
+    let line = "let x = \"abcdefghijklmnop\"; // tail"
+    let wrapped = wrap_syntax_line(line, 10u64)
+    assert wrapped.len() > 1u64
+    let reconstructed = ""
+    for visual in wrapped {
+        let visual_text = ""
+        for part in visual {
+            let (piece, _) = part
+            visual_text.push(piece)
+        }
+        assert source_display_units(visual_text) <= 10u64
+        reconstructed.push(visual_text)
+    }
+    assert reconstructed == line
+}
+
+test "wrapping source lines keeps empty lines renderable" {
+    let wrapped = wrap_syntax_line("", 10u64)
+    assert wrapped.len() == 1u64
+    assert wrapped[0].len() == 1u64
 }
 
 test "changed-only file tree filter keeps changed files and hides clean files" {

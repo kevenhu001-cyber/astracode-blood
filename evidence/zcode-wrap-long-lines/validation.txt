@@ -1,0 +1,35 @@
+ZCode wrap-long-lines validation (real Linux GUI)
+=================================================
+
+Environment
+- Binary: /tmp/astracode-wrap2 built from the working tree
+- Workspace: /tmp/planpanel-repo
+- ASTRACODE_HOME: /tmp/planpanel-home
+- Fixture: /tmp/planpanel-repo/wrap-demo.md
+
+Validated behavior
+- Opened the real Files tab in the Blood native desktop app and selected wrap-demo.md.
+- Markdown opened in ZCode-style Preview mode by default.
+- Used the preview header more menu to switch Markdown display to Source.
+- In Source mode with Wrap long lines off, the long line now clips as one continuous horizontal-overflowing line rather than compressing token text into unreadable first letters. This was fixed by preserving the measured natural width of syntax rows.
+- Reopened the menu and enabled "Wrap long lines". The menu closes after toggling, matching normal dropdown-menu selection behavior.
+- The long source line renders as multiple visual rows inside the narrow preview pane.
+- The original line number appears only on the first visual row; continuation rows use a blank gutter.
+- Syntax colors remain intact across wrapped fragments, including the orange Markdown heading/type-colored token and blue inline-code span.
+- Reopening the menu shows Source selected and "Wrap long lines" checked.
+
+Evidence
+- source-unwrapped.png: long source line before wrapping, clipped horizontally without token compression.
+- source-wrapped.png: long source line after enabling wrapping.
+- source-wrapped-zoom.png: full-resolution crop of wrapped source rows.
+- menu-checked.png: menu showing Source selected and Wrap long lines checked.
+
+Automated checks
+- blood test desktop: 78/78 passed after the implementation.
+- The two new wrap tests verify that reconstructed wrapped text exactly equals the original line and every visual row stays within the configured scalar-width budget.
+
+Honest boundaries
+- Astracode wraps at the measured cell boundary and can split words mid-word; ZCode/browser text layout generally prefers whitespace soft-wrap opportunities.
+- With wrapping off, Astracode still lacks horizontal scrolling because Blood's public Scroll implementation is vertical-only. The natural-width fix prevents distorted glyph compression, but hidden overflow still cannot be scrolled into view.
+- Syntax highlighting is still Astracode's lightweight tokenizer, not ZCode's Shiki/TextMate highlighter.
+- The wrap state is in-memory per opened preview, matching ZCode's documented in-memory override behavior; it is not persisted globally.
