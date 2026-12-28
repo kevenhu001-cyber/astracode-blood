@@ -877,3 +877,8 @@ Aligned the desktop workbench with the user-supplied Codex handbook and three re
 
 Added a real Codex-style commit workflow to the active-session top bar: a focused dialog with staged/unstaged counts, user-authored messages, commit-staged and explicit stage-all-and-commit actions. Linux GUI validation created a real commit in a temporary repository and refreshed Review to the clean state. Evidence is in `evidence/codex-commit/`; desktop regression remained 40/40.
 
+
+## 2026-12-28 — Codex Open workspace menu
+
+Added a real `Open` menu to the active-session top bar with workspace reveal, workspace-path clipboard copy, and integrated-terminal visibility actions. Linux GUI validation confirmed the terminal opens and the copied workspace path pastes exactly into the PTY. Evidence is in `evidence/codex-open-menu/`; desktop regression remained 40/40.
+

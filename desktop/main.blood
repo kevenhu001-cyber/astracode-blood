@@ -49,6 +49,7 @@ struct DesktopState {
     prompt_open: bool = false
     search_open: bool = false
     session_menu_open: bool = false
+    open_menu_open: bool = false
     session_menu_status: str = ""
     confirm_delete_session: bool = false
     renaming_session: bool = false
@@ -172,6 +173,9 @@ enum Msg {
     TogglePromptMenu
     ToggleSessionSearch
     ToggleSessionMenu
+    ToggleOpenMenu
+    RevealWorkspace
+    CopyWorkspacePath
     ExportSession
     ForkSession
     DeleteSession
@@ -2325,6 +2329,46 @@ fn session_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, dange
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(if danger { danger_color } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
     }
     v.on_click(move msg)
+}
+
+fn open_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_w: f32) {
+    if !s.open_menu_open { return }
+    let t = chrome_theme(s.theme)
+    let menu_w = 220.0
+    let right_space = review_w + 44.0
+    let desired_x = viewport_w - right_space - menu_w
+    let min_x = sidebar_w + 8.0
+    let menu_x = if desired_x < min_x { min_x } else { desired_x }
+    let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("open-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
+        v.rect("open-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseOverlays)
+        v.col("open-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("open-menu-top", .Fixed(1.0), .Fixed(42.0))
+            v.row("open-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("open-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("open-menu", ui.Box { w: .Fixed(220.0), style: v.style(ui.Style {
+                    pad: ui.Insets.all(4.0)
+                    radius: 8.0
+                    bg: .Some(t.surface)
+                    border_w: 0.0
+                    border: .Some(hero_separator(s.theme))
+                    shadow_blur: 15.0
+                    shadow_dy: 8.0
+                    shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                    fade_enter: true
+                    enter_dy: -4.0
+                    fade_exit: true
+                }), gap: 2.0 }) { mut v =>
+                    v.text("open-menu-heading", "OPEN", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                    session_menu_item(mut v, "open-reveal", ICON_FOLDER, "Reveal in file manager", false, s, .RevealWorkspace)
+                    session_menu_item(mut v, "open-copy-path", ICON_FILE_CODE, "Copy workspace path", false, s, .CopyWorkspacePath)
+                    session_menu_item(mut v, "open-terminal", ICON_TERMINAL, if s.terminal_visible { "Hide terminal" } else { "Open terminal" }, false, s, .ToggleTerminal)
+                }
+                v.spacer("open-menu-right", .Fill, .Fixed(1.0))
+            }
+        }
+    }
 }
 
 fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_w: f32) {
@@ -4680,6 +4724,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.text("top-session-project", ui.tokens.fit(project_label, 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
                     }
                     v.spacer("top-fill", .Fill, .Fill)
+                    toolbar_button(mut v, "open-menu-trigger", "Open", s.open_menu_open, s.theme, .ToggleOpenMenu)
                     if any_review_diff(s) {
                         toolbar_button(mut v, "open-commit-dialog", "Commit", false, s.theme, .ToggleCommitDialog)
                     }
@@ -4845,6 +4890,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 
     }
     composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, terminal_h, empty_composer_w, active_composer_w)
+    open_menu_overlay(mut v, s, sidebar_w, review_w, viewport_w)
     session_menu_overlay(mut v, s, sidebar_w, review_w, viewport_w)
     commit_dialog(mut v, s)
     file_preview_dialog(mut v, s)
@@ -6368,6 +6414,7 @@ fn on(
         .ProviderEditApiKeyEnv { change } => { let _ = s.provider_edit_api_key_env.apply_change(change) }
         .CatalogSearch { change } => { let _ = s.catalog_search.apply_change(change) }
         .ToggleTerminal => {
+            s.open_menu_open = false
             s.terminal_visible = !s.terminal_visible
             if s.terminal_visible {
                 let _ = ensure_workspace_terminal(mut s, terminal_req_sink)
@@ -7393,6 +7440,20 @@ fn on(
             apply_desktop_theme(mut s, theme)
         }
         .PickSettingsSection { section } => { s.settings_section = section.clone() }
+        .ToggleOpenMenu => {
+            s.open_menu_open = !s.open_menu_open
+            if s.open_menu_open { s.session_menu_open = false }
+        }
+        .RevealWorkspace => {
+            if !spawn_system_opener(s.workspace) {
+                s.messages.push("Astracode error: could not open the workspace in the system file manager")
+            }
+            s.open_menu_open = false
+        }
+        .CopyWorkspacePath => {
+            s.clipboard_write_request = s.workspace.clone()
+            s.open_menu_open = false
+        }
         .ToggleSessionMenu => {
             s.session_menu_open = !s.session_menu_open
             s.session_menu_status = ""
@@ -7667,6 +7728,7 @@ fn on(
             if s.permission_open { s.permission_open = false }
             if s.worktree_open { s.worktree_open = false }
             if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
+            if s.open_menu_open { s.open_menu_open = false }
             if s.search_open { s.search_open = false; s.session_search.set("") }
             if s.show_settings { s.show_settings = false }
             if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
