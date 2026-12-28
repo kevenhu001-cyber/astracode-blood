@@ -131,6 +131,7 @@ struct DesktopState {
     review_visible: bool = true
     slash_menu_dismissed: bool = false
     workspace_files: Vec<str> = []
+    file_filter: ui.TextField = ui.TextField {}
     mention_open: bool = false
     mention_query: str = ""
     mention_items: Vec<str> = []
@@ -176,6 +177,7 @@ enum Msg {
     SaveRenameSession
     SessionRename { change: ui.FieldChange }
     SessionSearch { change: ui.FieldChange }
+    FileFilter { change: ui.FieldChange }
     SettingsBaseUrl { change: ui.FieldChange }
     SettingsApiKey { change: ui.FieldChange }
     SettingsModel { change: ui.FieldChange }
@@ -222,6 +224,7 @@ enum Msg {
     ToggleReviewFile { path: str }
     ToggleReview
     CycleReviewGroup
+    PickReviewGroup { group: str }
     StageAllReview
     UnstageAllReview
     RevertAllReview
@@ -372,6 +375,10 @@ fn push_terminal_line(mut s: DesktopState, move text: str) {
 
 fn catalog_search_changed(move change: ui.FieldChange) -> Msg {
     .CatalogSearch { change: move change }
+}
+
+fn file_filter_changed(move change: ui.FieldChange) -> Msg {
+    .FileFilter { change: move change }
 }
 
 fn session_search_changed(move change: ui.FieldChange) -> Msg {
@@ -940,6 +947,16 @@ fn visible_transcript_step(messages: [str], index: u64) -> bool {
         }
     }
     true
+}
+
+fn expandable_transcript_step(messages: [str], index: u64) -> bool {
+    if !visible_transcript_step(messages, index) { return false }
+    let parts = message_parts(messages[index])
+    let kind = parts.0
+    if kind == "tool" || kind == "step" { return true }
+    if kind != "tool-done" { return false }
+    let output_json = json_object_tail(parts.2)
+    core.json_field_or_empty(output_json, "path").is_empty()
 }
 
 fn chrome_theme(theme: ui.tokens.Theme) -> ui.Theme {
@@ -1531,7 +1548,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
                     v.spacer("file-fill", .Fill, .Fill)
                     v.text("file-stats", "+${stats.0} -${stats.1}", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
                 }
-            } else if kind == "tool-done" {
+            } else if kind == "tool-done" && s.show_steps {
                 let result_text = if output_json.is_empty() { parts.2.clone() } else { output_json.clone() }
                 v.col("result-box", ui.Box { w: .Fill, pad: ui.Insets.xy(8.0, 7.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 8.0 }) }) { mut v =>
                     v.text("result-label", "Result", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD) }))
@@ -4175,6 +4192,64 @@ fn review_text_action(mut v: ui.View<Msg>, key: str, label: str, danger: bool, s
     v.on_click(move msg)
 }
 
+fn path_parent_dir(path: str) -> str {
+    let end = 0u64
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == 47u8 || b == 92u8 { end = i }
+    }
+    if end == 0u64 { return "" }
+    path[0u64..end].clone()
+}
+
+fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    v.col("file-tree-panel", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 10.0, top: 8.0, right: 8.0, bottom: 8.0 }, gap: 6.0, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)) }) }) { mut v =>
+        v.row("file-tree-filter-row", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 7.0 }) }) { mut v =>
+            app_icon(mut v, "file-tree-filter-icon", s, ICON_SEARCH, 12.0)
+            let filter_st = v.style(ui.Style {
+                pad: ui.Insets.xy(0.0, 2.0)
+                bg: .Some(ui.Color.clear())
+                color: .Some(if s.file_filter.value.is_empty() { t.subtle } else { t.text })
+                font: ui.Font.sized(11.0, FONT_REGULAR)
+            })
+            v.text_field("file-filter", "Filter files...", s.file_filter, .{ style: filter_st }, |move c| file_filter_changed(move c))
+        }
+        v.scroll("file-tree-scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+            let query = ascii_lower(s.file_filter.value.trim())
+            let shown = 0u64
+            let last_dir = ""
+            for i in 0..s.workspace_files.len() {
+                if shown >= 120u64 { break }
+                let path = s.workspace_files[i].clone()
+                let haystack = ascii_lower(path)
+                let pos = haystack.find(query) ?? haystack.len + 1u64
+                if !query.is_empty() && pos > haystack.len { continue }
+                let dir = path_parent_dir(path)
+                if dir != last_dir {
+                    last_dir = dir.clone()
+                    if !dir.is_empty() {
+                        v.row("file-tree-dir-$i", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+                            app_icon(mut v, "file-tree-dir-icon-$i", s, ICON_FOLDER, 12.0)
+                            v.text("file-tree-dir-label-$i", ui.tokens.fit(dir, 28u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+                        }
+                    }
+                }
+                let row_id = v.scope_id().child("file-tree-row-$i")
+                v.row("file-tree-row-$i", ui.Box { w: .Fill, h: .Fixed(25.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+                    app_icon(mut v, "file-tree-file-icon-$i", s, ICON_FILE_CODE, 12.0)
+                    v.text("file-tree-file-label-$i", ui.tokens.fit(path_basename(path), 28u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                }
+                v.on_click(.OpenChangedFile { path: path.clone() })
+                shown += 1u64
+            }
+            if shown == 0u64 {
+                v.text("file-tree-empty", if query.is_empty() { "No files indexed" } else { "No matching files" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 8.0) }))
+            }
+        }
+    }
+}
+
 fn review_actions_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
     v.col("review-actions-position", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(0.0, 16.0), style: overlay_st }) { mut v =>
@@ -4187,6 +4262,112 @@ fn review_actions_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                     review_text_action(mut v, "stage-all-review", "Stage all", false, s, .StageAllReview)
                 }
             }
+        }
+    }
+}
+
+fn syntax_ident_start(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b >= 128u8
+}
+
+fn syntax_ident_part(b: u8) -> bool {
+    syntax_ident_start(b) || (b >= 48u8 && b <= 57u8) || b == 45u8
+}
+
+fn syntax_keyword(word: str) -> bool {
+    word == "const" || word == "let" || word == "var" || word == "function" || word == "return" || word == "import" || word == "from" || word == "export" || word == "if" || word == "else" || word == "for" || word == "while" || word == "class" || word == "extends" || word == "new" || word == "async" || word == "await" || word == "fn" || word == "pub" || word == "struct" || word == "enum" || word == "match" || word == "type" || word == "interface" || word == "html" || word == "head" || word == "body" || word == "main" || word == "script" || word == "link" || word == "meta" || word == "title"
+}
+
+fn syntax_type_word(word: str) -> bool {
+    if word.is_empty() { return false }
+    let b = word.byte(0u64)
+    b >= 65u8 && b <= 90u8
+}
+
+fn syntax_tokens(line: str) -> Vec<(str, u8)> {
+    let out: Vec<(str, u8)> = []
+    let i = 0u64
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == 47u8 && i + 1u64 < line.len() && line.byte(i + 1u64) == 47u8 {
+            out.push((line[i..line.len()].clone(), 3u8))
+            break
+        }
+        if b == 34u8 || b == 39u8 || b == 96u8 {
+            let quote = b
+            let j = i + 1u64
+            while j < line.len() {
+                if line.byte(j) == 92u8 {
+                    j += 2u64
+                    continue
+                }
+                if line.byte(j) == quote {
+                    j += 1u64
+                    break
+                }
+                j += 1u64
+            }
+            if j > line.len() { j = line.len() }
+            out.push((line[i..j].clone(), 2u8))
+            i = j
+            continue
+        }
+        if syntax_ident_start(b) {
+            let j = i + 1u64
+            while j < line.len() && syntax_ident_part(line.byte(j)) { j += 1u64 }
+            let word = line[i..j].clone()
+            let kind = if syntax_keyword(word) { 1u8 } else if syntax_type_word(word) { 5u8 } else { 0u8 }
+            out.push((word, kind))
+            i = j
+            continue
+        }
+        if b >= 48u8 && b <= 57u8 {
+            let j = i + 1u64
+            while j < line.len() {
+                let c = line.byte(j)
+                if (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 70u8) || (c >= 97u8 && c <= 102u8) || c == 46u8 || c == 120u8 { j += 1u64 } else { break }
+            }
+            out.push((line[i..j].clone(), 4u8))
+            i = j
+            continue
+        }
+        let j = i + 1u64
+        while j < line.len() {
+            let c = line.byte(j)
+            if syntax_ident_start(c) || (c >= 48u8 && c <= 57u8) || c == 34u8 || c == 39u8 || c == 96u8 || (c == 47u8 && j + 1u64 < line.len() && line.byte(j + 1u64) == 47u8) { break }
+            j += 1u64
+        }
+        out.push((line[i..j].clone(), 0u8))
+        i = j
+    }
+    out
+}
+
+fn syntax_color(kind: u8, base: ui.Color, theme: ui.tokens.Theme) -> ui.Color {
+    if kind == 1u8 {
+        if theme is .Dark { ui.Color.from_rgb(0xd2a8ffu32, 1.0) } else { ui.Color.from_rgb(0x8250dfu32, 1.0) }
+    } else if kind == 2u8 {
+        if theme is .Dark { ui.Color.from_rgb(0xa5d6ffu32, 1.0) } else { ui.Color.from_rgb(0x0a3069u32, 1.0) }
+    } else if kind == 3u8 {
+        if theme is .Dark { ui.Color.from_rgb(0x8b949eu32, 1.0) } else { ui.Color.from_rgb(0x6e7781u32, 1.0) }
+    } else if kind == 4u8 {
+        if theme is .Dark { ui.Color.from_rgb(0x79c0ffu32, 1.0) } else { ui.Color.from_rgb(0x0550aeu32, 1.0) }
+    } else if kind == 5u8 {
+        if theme is .Dark { ui.Color.from_rgb(0xffa657u32, 1.0) } else { ui.Color.from_rgb(0x953800u32, 1.0) }
+    } else {
+        base
+    }
+}
+
+fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme) {
+    let tokens = syntax_tokens(line)
+    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+        if tokens.len() == 0u64 {
+            v.text("part-empty", " ", v.style(ui.Style { color: .Some(base), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+        }
+        for j in 0..tokens.len() {
+            let (part, kind) = tokens[j]
+            v.text("part$j", part, v.style(ui.Style { color: .Some(syntax_color(kind, base, theme)), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
         }
     }
 }
@@ -4260,9 +4441,32 @@ fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_in
             v.row("dlgutter-$file_index-$i", ui.Box { w: .Fixed(38.0), h: .Hug, align: .End, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                 v.text("dlno-$file_index-$i", display_no, v.style(ui.Style { color: .Some(if display_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
             }
-            v.text("dl-$file_index-$i", display_line, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+            syntax_highlighted_text(mut v, "dl-$file_index-$i", display_line, color, s.theme)
         }
     }
+}
+
+fn review_group_tab(mut v: ui.View<Msg>, key: str, label: str, count: u64, active: bool, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let tab_id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: 7.0
+        bg: .Some(if active { composer_surface_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { composer_surface_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+        shadow_blur: if active { 5.0 } else { 0.0 }
+        shadow_dy: 1.0
+        shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.08 }
+        focus_for: tab_id
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(9.0, 0.0), style: st }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        if count > 0u64 {
+            v.text("${key}-count", "$count", v.style(ui.Style { color: .Some(if active { t.text } else { t.subtle }), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+        }
+    }
+    v.on_click(.PickReviewGroup { group: ascii_lower(label) })
 }
 
 fn draw(s: DesktopState, mut v: ui.View<Msg>) {
@@ -4285,8 +4489,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 264.0 } else { 0.0 }, ui.motion.SETTLE)
     let show_review = any_review_diff(s) && s.review_visible
     let upper_w = viewport_w - sidebar_w
-    let review_auto_w = upper_w * 0.36
-    let review_panel_w = if review_auto_w < 320.0 { 320.0 } else if review_auto_w > 460.0 { 460.0 } else { review_auto_w }
+    let review_auto_w = upper_w * 0.44
+    let review_panel_w = if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
     let right_panel_available = upper_w >= 760.0
     let right_panel_target = if (show_review || !any_review_diff(s)) && right_panel_available { review_panel_w } else { 0.0 }
     let review_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
@@ -4397,7 +4601,21 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         ghost_icon_button(mut v, "top-sessions", ICON_SIDEBAR, false, s, .ToggleSidebar)
                         ghost_icon_button(mut v, "top-new", ICON_COMPOSE, false, s, .NewSession)
                     }
+                    v.row("top-session-heading", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                        v.text("top-session-title", ui.tokens.fit(session_display_title(s), 38u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                        let project_label = if s.workspace_branch.is_empty() { path_basename(s.workspace) } else { "${path_basename(s.workspace)} · ${s.workspace_branch}" }
+                        v.text("top-session-project", ui.tokens.fit(project_label, 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                    }
                     v.spacer("top-fill", .Fill, .Fill)
+                    if any_review_diff(s) {
+                        let top_stats = diff_stats(active_review_diff(s))
+                        let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
+                        let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+                        v.row("top-diff-stats", ui.Box { w: .Hug, h: .Fixed(27.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 7.0 }) }) { mut v =>
+                            v.text("top-diff-add", "+${top_stats.0}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                            v.text("top-diff-del", "−${top_stats.1}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                        }
+                    }
                     if any_review_diff(s) && (!s.review_visible || review_w <= 1.0) {
                         toolbar_button(mut v, "toggle-review-panel", "Review", s.review_visible, s.theme, .ToggleReview)
                     }
@@ -4446,17 +4664,17 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.col("conversation-content", ui.Box { w: .Fixed(content_w - 24.0), h: .Hug, pad: ui.Insets.xy(0.0, 22.0), gap: 8.0 }) { mut v =>
                             let step_count = 0u64
                             for i in 0..s.messages.len() {
-                                if visible_transcript_step(s.messages.view_of(), i) { step_count += 1u64 }
+                                if expandable_transcript_step(s.messages.view_of(), i) { step_count += 1u64 }
                             }
                             let steps_rendered = false
                             for i in 0..s.messages.len() {
                                 let kind = message_parts(s.messages[i]).0
-                                if !steps_rendered && is_transcript_step(kind) {
+                                if !steps_rendered && step_count > 0u64 && expandable_transcript_step(s.messages.view_of(), i) {
                                     steps_toggle(mut v, s.show_steps, step_count, s.last_duration_ms, s.theme)
                                     steps_rendered = true
                                 }
                                 if is_transcript_step(kind) && !visible_transcript_step(s.messages.view_of(), i) { continue }
-                                if !s.show_steps && is_transcript_step(kind) { continue }
+                                if !s.show_steps && (kind == "tool" || kind == "step") { continue }
                                 message_card(mut v, "m$i", s.messages[i], s.theme, s)
                             }
                             session_changes_card(mut v, s)
@@ -4491,7 +4709,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
             } else {
             v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
-            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                 let stats = diff_stats(active_diff)
                 let file_chunks = split_diff_file_chunks(active_diff)
                 let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
@@ -4503,13 +4721,13 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     v.spacer("review-panel-topbar-fill", .Fill, .Fill)
                 }
                 v.on_click(.ToggleReview)
-                v.row("review-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-                    let group_label = if s.review_group == "staged" { "Staged" } else { "Unstaged" }
-                    v.row("review-group-trigger", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter) }) }) { mut v =>
-                        v.text("review-title", "${group_label} ${file_chunks.len()}", title_st)
-                        app_icon(mut v, "review-group-chevron", s, ICON_CHEVRON_DOWN, 12.0)
+                v.row("review-head", ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    let unstaged_count = split_diff_file_chunks(s.latest_diff).len()
+                    let staged_count = split_diff_file_chunks(s.staged_diff).len()
+                    v.row("review-group-tabs", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 2.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 9.0 }) }) { mut v =>
+                        review_group_tab(mut v, "review-tab-unstaged", "Unstaged", unstaged_count, s.review_group != "staged", s)
+                        review_group_tab(mut v, "review-tab-staged", "Staged", staged_count, s.review_group == "staged", s)
                     }
-                    v.on_click(.CycleReviewGroup)
                     v.spacer("review-fill", .Fill, .Fill)
                     let stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
                     v.text("review-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: stat_st }))
@@ -4517,9 +4735,19 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
                 v.col("review-change-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                     v.stack("review-body-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                        v.scroll("diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-                            for file_index in 0..file_chunks.len() {
-                                review_file_section(mut v, s, file_chunks[file_index], file_index)
+                        v.row("review-split", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            v.col("review-diff-pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                v.scroll("diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                                    for file_index in 0..file_chunks.len() {
+                                        review_file_section(mut v, s, file_chunks[file_index], file_index)
+                                    }
+                                }
+                            }
+                            if review_w >= 520.0 {
+                                v.rect("review-file-tree-separator", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                                v.col("review-file-tree-pane", ui.Box { w: .Fixed(if review_w * 0.34 < 170.0 { 170.0 } else if review_w * 0.34 > 260.0 { 260.0 } else { review_w * 0.34 }), h: .Fill }) { mut v =>
+                                    file_tree_panel(mut v, s)
+                                }
                             }
                         }
                         review_actions_overlay(mut v, s)
@@ -6049,6 +6277,7 @@ fn on(
             }
         }
         .SessionSearch { change } => { let _ = s.session_search.apply_change(change) }
+        .FileFilter { change } => { let _ = s.file_filter.apply_change(change) }
         .WorkspacePath { change } => { let _ = s.workspace_path.apply_change(change) }
         .SettingsBaseUrl { change } => { let _ = s.settings_base_url.apply_change(change) }
         .SettingsApiKey { change } => { let _ = s.settings_api_key.apply_change(change) }
@@ -6569,6 +6798,7 @@ fn on(
                     s.staged_diff = ""
                     s.review_visible = false
                     append_history_view(mut s, loaded.messages.clone())
+                    refresh_workspace_review(mut s)
                     s.review_collapsed = false
                     s.running = false
                 }
@@ -7235,6 +7465,11 @@ fn on(
         .ToggleReview => { s.review_visible = !s.review_visible }
         .CycleReviewGroup => {
             s.review_group = if s.review_group == "staged" { "unstaged".clone() } else { "staged".clone() }
+            normalize_review_group(mut s)
+            s.confirm_revert_all = false
+        }
+        .PickReviewGroup { group } => {
+            s.review_group = group.clone()
             normalize_review_group(mut s)
             s.confirm_revert_all = false
         }
