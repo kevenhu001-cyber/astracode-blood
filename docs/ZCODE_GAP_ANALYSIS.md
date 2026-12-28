@@ -32,7 +32,7 @@ Zai Dark 核心值：
 - secondary/subtle 使用透明度层级，不增加新色相
 - border/hover 只用于结构，不靠大量边框分区
 
-Zai Light 核心值：background `#f8f8f8`，sidebar `#f0f0f0`，panel/card/input 白色系。Astracode 当前 Codex 灰阶接近但不完全相同；后续应以 Zai/Codex 的共同灰阶做一套稳定 token，不再每次凭感觉改色。
+Zai Light 核心值：background `#f8f8f8`，sidebar `#f0f0f0`，panel/card/input 白色系。Astracode 桌面端已完成第一阶段 token 迁移：深色/浅色背景、侧栏、结构面板、输入/弹出层、hover/selected/pressed、文本透明层级和边界色已按 Zai 精确值或近似透明值统一，后续只应在这个 token 体系内微调。
 
 ### 2.3 字体标尺
 
@@ -67,7 +67,7 @@ ZCode 的关键不是某个颜色，而是独立 frame：
 - 每个 frame 有自己的背景、边框/分隔和 radius；内容层再按圆角层级递减。
 - Side Pane 是 tab 系统，不是“只有 Review 或没有右栏”。
 
-Astracode 当前底部终端和右侧 Side Pane 都已可拖拽 resize，右侧也已形成统一的 Review / Files / Plan / Tasks tabbed Side Pane 第一阶段；Tasks tab 能列出后台任务、读取 stdout/stderr、在任务运行时自动刷新并取消 running 任务。Side Pane 宽度会持久化，仍缺 Artifacts、browser、插件页面和 workflow tab。
+Astracode 当前底部终端和右侧 Side Pane 都已可拖拽 resize，右侧也已形成统一的 Review / Files / Plan / Tasks tabbed Side Pane 第一阶段；Tasks tab 能列出后台任务、读取 stdout/stderr、在任务运行时自动刷新并取消 running 任务。Side Pane 宽度会持久化。2026-12-28 的 UI 迁移批次进一步把会话、底部终端、右侧 Side Pane 改成独立的 12px rounded/clipped frame 和 4px gap，session topbar 移入会话 frame 并做窄宽度 compact 响应，Side Pane tab 增加图标，Open/Session 菜单锚定在会话 frame 内；仍缺 Artifacts、browser、插件页面、workflow tab 和 ZCode 的多 pane split/full-view 系统。
 
 ## 3. 功能对照矩阵
 
@@ -81,7 +81,7 @@ Astracode 当前底部终端和右侧 Side Pane 都已可拖拽 resize，右侧�
 | Composer | 多行输入、输入历史、附件、图片/语音、编辑模式、slash/@ 建议 | ◐ slash/@、菜单、模型/effort、权限控件、多行编辑和持久化输入历史已有 | 无外部附件、图片/语音；多行仍是应用组合式第一阶段而非 upstream 完整编辑器 |
 | 消息/工具呈现 | 富 Markdown、工具块 renderer、ask-user、side question、selection copy | ◐ Markdown/reasoning 已有；正文工具块已按 ZCode 第一阶段重构：Read/Search/List 单行摘要、Execute/Change 可展开详情、跨类型连续 Explore/Run/Change 分组、运行中滚动摘要、失败状态、文件 basename+图标、编辑 diff 统计/内联 diff、Plan 工具隐藏、Subagent 使用 16px 彩色 WorkflowAgentFace 风格头像和身份/任务单行摘要，重启后可从会话历史重建 | 仍缺 ask-user/side-question/选择复制体系；Subagent 还不能打开 child transcript side pane，WorkflowAgentFace 无动画眼珠/完整结果描边；工具展开状态不跨重启持久化；Thinking 尚未参与跨类型分组；长组内部 16 项滚动/遮罩和 hover-only chevron 未完成 |
 | 终端 | 完整终端、tab、后台输出 side pane、profile/font/shell 设置、keepalive | ◐ 真 PTY、多 tab、剪贴板、文件链接、cwd 跟踪、跨 workspace 保活 | 无 font/palette 继承、完整 profile 编辑 UI、bell/更多 OSC；登录 shell 环境继承已有第一阶段；后台输出 Tasks side-pane tab 已完成第一阶段（列表、输出、运行时自动刷新、取消） |
-| Side Pane | tabbed files/diff/plans/artifacts/browser/background/plugins | ◐ Review/Files/Plan/Tasks 已在统一、可拖拽 resize 且宽度持久化的 Side Pane frame 中运行，Tasks 可查看/自动刷新/取消后台任务输出；Plan 可保存/恢复 Markdown artifact；已有 UI 驱动 Approve/Implement/Revise，并有模型调用 `enter_plan_mode` / `exit_plan_mode` 的第一阶段协议（主动进入只读规划、required `plan` 参数、审批卡、动态工具面、同 run 继续实现、恢复进入 Plan 前的模式） | 仍缺 artifacts、browser、插件页面和 workflow tabs；Plan 的 `allowedPrompts` 已完成第一阶段（schema 约束、输出/事件保留、CLI/Desktop 审批投影），但仍不自动写入权限规则；已完成拒绝即结束当前 turn 的第一阶段；Desktop 审批卡已有内嵌反馈输入，拒绝后会把反馈自动提交为真实下一用户消息，空反馈仍会预填 `Revise the plan:`；已完成多行反馈第一阶段；仍缺审批状态元数据和富 artifact 系统；Plan 工具已切换为 ZCode 风格 `EnterPlanMode`/`ExitPlanMode` 并保留 snake_case 旧会话兼容，`plan` 非空/长度也在审批前校验；已批准 Plan 已写入 workspace `.astracode/plans`，手动 `/compact` 会把路径和完整内容重新注入压缩历史；CLI/Desktop/TUI 已持久化/恢复 per-session Plan mode 和 return mode；自动阈值 compact 也会注入已保存或同一 run 刚批准的 Plan 路径/内容 |
+| Side Pane | tabbed files/diff/plans/artifacts/browser/background/plugins | ◐ Review/Files/Plan/Tasks 已在统一、可拖拽 resize 且宽度持久化的独立 Side Pane frame 中运行，会话/终端/Side Pane 已按 ZCode 形成 4px gap 的独立 rounded frames；Side Pane tab 有紧凑图标；Files/Review 文件列表已有真实 git status 颜色；Tasks 可查看/自动刷新/取消后台任务输出；Plan 可保存/恢复 Markdown artifact；已有 UI 驱动 Approve/Implement/Revise，并有模型调用 `enter_plan_mode` / `exit_plan_mode` 的第一阶段协议（主动进入只读规划、required `plan` 参数、审批卡、动态工具面、同 run 继续实现、恢复进入 Plan 前的模式） | 仍缺 artifacts、browser、插件页面和 workflow tabs；Plan 的 `allowedPrompts` 已完成第一阶段（schema 约束、输出/事件保留、CLI/Desktop 审批投影），但仍不自动写入权限规则；已完成拒绝即结束当前 turn 的第一阶段；Desktop 审批卡已有内嵌反馈输入，拒绝后会把反馈自动提交为真实下一用户消息，空反馈仍会预填 `Revise the plan:`；已完成多行反馈第一阶段；仍缺审批状态元数据和富 artifact 系统；Plan 工具已切换为 ZCode 风格 `EnterPlanMode`/`ExitPlanMode` 并保留 snake_case 旧会话兼容，`plan` 非空/长度也在审批前校验；已批准 Plan 已写入 workspace `.astracode/plans`，手动 `/compact` 会把路径和完整内容重新注入压缩历史；CLI/Desktop/TUI 已持久化/恢复 per-session Plan mode 和 return mode；自动阈值 compact 也会注入已保存或同一 run 刚批准的 Plan 路径/内容 |
 | Git | Git pane、review、上下文菜单、作者统计 | ◐ diff/stage/unstage/revert/copy/open/file preview | 无完整 Git pane、提交历史、文件上下文菜单、blame/author stats |
 | Workflow | workflow mode、artifacts、todo、expert workflow、workflow linking | —/◐ typed subagent 已有 | 核心大型缺口；需实现任务分解、artifact、后台完成通知和 UI |
 | Subagent | typed agent、后台运行、完成通知、目录/会话 side pane | ◐ typed profile、只读 explore/plan；父会话已有 ZCode 风格头像、身份名和任务单行摘要 | 无后台完成通知、subagent transcript/artifact side pane、child tool 滚动摘要 |
@@ -129,5 +129,6 @@ P2/边界：
 - 布局保持 Codex 参考图的侧栏 + 会话列 + Review/Side Pane 结构。
 - 密度、字体、控件高、图标尺寸、间距采用 ZCode 标尺：14px 基准、4px grid、16px 图标基线、24/28/32/36 控件高。
 - 圆角采用 ZCode 层级：输入壳 16px；普通面板 12/8/6/4；菜单 8/6。
-- 深色向 Zai Dark 靠拢：背景/侧栏 `#161616`，结构面板 `#202020`，输入/卡片 `#2b2b2b`；浅色向 Zai Light 靠拢。
+- 深色已对齐 Zai Dark：背景/侧栏 `#161616`，结构面板 `#202020`，输入/卡片 `#2b2b2b`；浅色已对齐 Zai Light 的 `#f8f8f8/#f0f0f0/#ffffff` 体系。
 - 右栏已是可拖拽 resize 且宽度持久化的 Side Pane tab 框架；无 diff 时 Files 可用，Plan mode 或已保存 plan artifact 时 Plan tab 可用。
+- 已完成第一批 frame/topbar/menu/composer/file-status 迁移；下一批 UI 重点是 command center/quickpick、tooltip/toast、Artifacts/browser/plugin surfaces、workflow/subagent detail side pane，以及 ZCode 多 pane split/full-view 的取舍。
