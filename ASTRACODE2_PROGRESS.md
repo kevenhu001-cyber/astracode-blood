@@ -2,6 +2,11 @@
 
 
 
+## 2026-12-28 — ZCode file-tree auto-refresh
+
+- Files side pane now automatically re-scans the workspace every 2 seconds while visible and refreshes tree/git metadata only when the file or directory snapshot changes; polling stops when the pane closes or switches away.
+- Real Linux GUI validated external create/delete without pressing Refresh: file count changed 17→18→17 and untracked status appeared automatically. Evidence: `evidence/zcode-file-tree-watch/`; desktop tests pass 86/86. Boundary: bounded polling, not OS-native instant watching.
+
 ## 2026-12-28 — ZCode Open-in-browser context action
 
 - HTML/HTM file-tree context menus now include ZCode's `Open in browser` row with the exact Lucide globe icon; selecting it opens the file through the platform system opener.

@@ -258,6 +258,7 @@ struct DesktopState {
     file_tree_context_wide: bool = true
     file_tree_context_x: f32 = 0.0
     file_tree_context_y: f32 = 0.0
+    file_tree_watch_armed: bool = false
     file_filter: ui.TextField = ui.TextField {}
     mention_open: bool = false
     mention_query: str = ""
@@ -480,6 +481,7 @@ enum Msg {
     ClearFileTreeSearch
     ToggleFileTreeChangedOnly
     RefreshFileTree
+    FileTreeWatchTick
     ToggleFileTreeMenu
     OpenFileTreeContext { path: str, directory: bool, deleted: bool, search_mode: bool, wide: bool, x: f32, y: f32 }
     CloseFileTreeContext
@@ -2028,6 +2030,21 @@ fn refresh_workspace_files(mut s: DesktopState) needs { std.sys.Fs } {
     let scanned = scan_workspace_tree(s.workspace)
     s.workspace_files = scanned.0
     s.workspace_dirs = scanned.1
+}
+
+
+fn string_vecs_equal(left: Vec<str>, right: Vec<str>) -> bool {
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() {
+        if left[i] != right[i] { return false }
+    }
+    true
+}
+
+fn arm_file_tree_watch(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) {
+    if s.file_tree_watch_armed { return }
+    s.file_tree_watch_armed = true
+    cmds.after(std.time.millis(2000i64), .FileTreeWatchTick)
 }
 
 fn trailing_mention_token(text: str) -> (bool, u64, str) {
@@ -12063,6 +12080,7 @@ fn on(
             } else if action == "open-files" {
                 s.side_pane_tab = "files"
                 s.side_pane_manual_open = true
+                arm_file_tree_watch(mut s, mut cmds)
             } else if action == "open-review" {
                 s.side_pane_tab = "review"
                 s.side_pane_manual_open = true
@@ -13428,6 +13446,7 @@ fn on(
         .PickSidePaneTab { tab } => {
             s.side_pane_tab = tab.clone()
             if tab == "files" || tab == "plan" || tab == "tasks" { s.side_pane_manual_open = true }
+            if tab == "files" { arm_file_tree_watch(mut s, mut cmds) }
             if tab == "tasks" { refresh_background_tasks(mut s) }
         }
         .ApprovePlan => {
@@ -13459,6 +13478,7 @@ fn on(
             } else {
                 s.side_pane_tab = "files".clone()
                 s.side_pane_manual_open = true
+                arm_file_tree_watch(mut s, mut cmds)
             }
         }
         .ToggleTasksPane => {
@@ -13628,6 +13648,21 @@ fn on(
         .RefreshFileTree => {
             refresh_workspace_files(mut s)
             refresh_workspace_review(mut s)
+        }
+        .FileTreeWatchTick => {
+            s.file_tree_watch_armed = false
+            if s.side_pane_tab == "files" && s.side_pane_manual_open {
+                let old_files = s.workspace_files.clone()
+                let old_dirs = s.workspace_dirs.clone()
+                let scanned = scan_workspace_tree(s.workspace)
+                let files_changed = !string_vecs_equal(old_files, scanned.0.clone()) || !string_vecs_equal(old_dirs, scanned.1.clone())
+                if files_changed {
+                    s.workspace_files = scanned.0
+                    s.workspace_dirs = scanned.1
+                    refresh_workspace_review(mut s)
+                }
+                arm_file_tree_watch(mut s, mut cmds)
+            }
         }
         .ToggleFileTreeMenu => {
             s.file_tree_menu_open = !s.file_tree_menu_open
@@ -15475,4 +15510,13 @@ test "file tree context menu uses zcode lucide icon stems" {
     assert file_tree_is_html_file("src/page.htm", false)
     assert !file_tree_is_html_file("src/page.htm", true)
     assert !file_tree_is_html_file("src/page.htmlx", false)
+}
+
+
+test "file tree watch detects changed scan snapshots" {
+    let left: Vec<str> = ["src/a.txt", "src/b.txt"]
+    let same: Vec<str> = ["src/a.txt", "src/b.txt"]
+    let different: Vec<str> = ["src/a.txt", "src/c.txt"]
+    assert string_vecs_equal(left, same)
+    assert !string_vecs_equal(left, different)
 }
