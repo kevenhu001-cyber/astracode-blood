@@ -22,6 +22,7 @@ struct DesktopState {
     theme_preference: str = "auto"
     workspace: str = "."
     workspace_branch: str = ""
+    workspace_upstream: str = ""
     run_command: str = ""
     worktree_open: bool = false
     worktree_paths: Vec<str> = []
@@ -275,6 +276,7 @@ enum Msg {
     ToggleReviewCollapse
     ToggleReviewFile { path: str }
     ToggleReview
+    RefreshReview
     CycleReviewGroup
     PickReviewGroup { group: str }
     StageAllReview
@@ -423,7 +425,8 @@ priv const ICON_CHEVRON_UP: u64 = 34u64
 priv const ICON_COPY: u64 = 35u64
 priv const ICON_PLAY: u64 = 36u64
 priv const ICON_ATTACH: u64 = 37u64
-priv const ICON_COUNT: u64 = 38u64
+priv const ICON_REFRESH: u64 = 38u64
+priv const ICON_COUNT: u64 = 39u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -650,6 +653,12 @@ fn create_workspace_worktree(workspace: str, now_ns: u64) -> (bool, str, str) ne
     (true, chosen_path, chosen_branch)
 }
 
+fn workspace_git_upstream(workspace: str) -> str needs { std.sys.Process } {
+    let args: Vec<str> = ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]
+    let result = run_workspace_git(workspace, args)
+    if result.0 == 0i64 { result.1.trim().clone() } else { "".clone() }
+}
+
 fn refresh_workspace_worktrees(mut s: DesktopState) needs { std.sys.Fs, std.sys.Process } {
     let discovered = discover_workspace_worktrees(s.workspace)
     s.worktree_paths = discovered.0
@@ -757,6 +766,7 @@ fn workspace_run_command(workspace: str) -> str needs { std.sys.Fs } {
 
 fn refresh_workspace_review(mut s: DesktopState) needs { std.sys.Fs, std.sys.Process } {
     s.workspace_branch = workspace_git_branch(s.workspace)
+    s.workspace_upstream = workspace_git_upstream(s.workspace)
     s.run_command = workspace_run_command(s.workspace)
     let snapshot = workspace_git_snapshot(s.workspace)
     if snapshot.0 {
@@ -850,6 +860,7 @@ fn toggle_review_file_collapse(mut s: DesktopState, path: str) {
     }
     if found {
         let _ = s.collapsed_review_files.remove(found_ix) catch { std.NotFound {} => "" }
+        s.review_collapsed = false
     } else {
         s.collapsed_review_files.push(path.clone())
     }
@@ -1155,6 +1166,10 @@ fn hero_separator(theme: ui.tokens.Theme) -> ui.Color {
 
 fn composer_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x323231u32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
+}
+
+fn review_pill_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x323231u32, 1.0) } else { ui.Color.from_rgb(0xf1f1f1u32, 1.0) }
 }
 
 fn main_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
@@ -2194,7 +2209,7 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
         clip_children: true
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
         let has_session = index < s.session_cache.len()
         let stats = if has_session { session_change_stats(s.session_cache[index]) } else { (0u64, 0u64) }
         let has_stats = stats.0 > 0u64 || stats.1 > 0u64
@@ -2211,7 +2226,7 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
             v.text("age", session_age_label(s.session_cache[index].updated_at, s.now_ns), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
         }
         if running {
-            v.rect("status-dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x22c55eu32, 1.0)), radius: 3.5, pad: ui.Insets.zero() }) })
+            v.rect("status-ring", ui.Box { w: .Fixed(13.0), h: .Fixed(13.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 1.0, border: .Some(t.subtle), radius: 6.5, pad: ui.Insets.zero() }) })
         } else if pinned {
             app_icon(mut v, "pin-slot", s, ICON_PIN, 11.0)
         }
@@ -2256,7 +2271,7 @@ fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s:
         transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
         v.row("project-icon-slot-$index", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, pad: ui.Insets.zero() }) { mut v =>
             app_icon(mut v, "project-icon-$index", s, ICON_FOLDER, 17.0)
         }
@@ -2337,6 +2352,7 @@ fn icon_fallback(icon: u64) -> str {
         ICON_CHEVRON_RIGHT => "›",
         ICON_CHEVRON_UP => "⌃",
         ICON_COPY => "⧉",
+        ICON_REFRESH => "⟳",
         _ => "•",
     }
 }
@@ -2425,7 +2441,7 @@ fn nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, active: bool, 
         pressed_bg: .Some(sidebar_pressed_fill(s.theme))
         transition: .Curve(ui.motion.SNAP.enter)
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
         v.row("${key}-icon-slot", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, pad: ui.Insets.zero() }) { mut v =>
             app_icon(mut v, "${key}-icon", s, icon, 17.0)
         }
@@ -2639,14 +2655,14 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
 
 fn sidebar_round_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: DesktopState, move msg: Msg) {
     let st = v.style(ui.Style {
-        radius: 14.0
+        radius: 13.0
         bg: .Some(if active { sidebar_selected_fill(s.theme) } else { hero_segment(s.theme) })
         hover_bg: .Some(if active { sidebar_selected_hover_fill(s.theme) } else { active_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         transition: .Curve(ui.motion.SNAP.enter)
     })
-    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
-        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+    v.row(key, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 15.0)
     }
     v.on_click(move msg)
 }
@@ -3423,10 +3439,18 @@ fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn composer_shell_height(width: f32) -> f32 {
+    if width < 640.0 { 104.0 } else { 112.0 }
+}
+
+fn composer_card_height(width: f32) -> f32 {
+    composer_shell_height(width) + 40.0
+}
+
 fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let shell_st = v.style(ui.Style {
-        radius: 24.0
+        radius: 20.0
         bg: .Some(composer_surface_fill(s.theme))
         border_w: 0.0
         border: .Some(ui.Color.clear())
@@ -3438,14 +3462,14 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     })
     let shell_id = v.scope_id().child("composer-shell")
     let empty_draft = s.messages.len() == 0u64
-    let shell_h = if width < 640.0 { 128.0 } else { 136.0 }
-    let shell_pad_y = if empty_draft { 12.0 } else { 10.0 }
+    let shell_h = composer_shell_height(width)
+    let shell_pad_y = if empty_draft { 8.0 } else { 7.0 }
     v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets { left: 0.0, top: shell_pad_y, right: 0.0, bottom: 0.0 }, gap: 0.0 }) { mut v =>
-        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(58.0), align: .Start, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Start, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
             composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything, @ to mention files" } else { "Ask for follow-up changes" }, s.mention_open, slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed).len() > 0u64)
         }
         v.spacer("composer-input-toolbar-space", .Fixed(1.0), .Fill)
-        v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+        v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
             ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
             composer_permission_select(mut v, s, width)
             v.spacer("composer-toolbar-fill", .Fill, .Fill)
@@ -3508,9 +3532,10 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
     let worktree_extent = if raw_worktree_extent > 320.0 { 320.0 } else { raw_worktree_extent }
     let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.effort_open { 206.0 } else if s.permission_open { 164.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
+    let card_h = composer_card_height(composer_w)
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
-    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - 186.0 }
-    let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else if s.messages.len() == 0u64 { composer_top + 184.0 } else { composer_top - menu_extent - 8.0 }
+    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - card_h - 10.0 }
+    let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else if s.messages.len() == 0u64 { composer_top + card_h + 8.0 } else { composer_top - menu_extent - 8.0 }
     let menu_top = if raw_menu_top < 8.0 { 8.0 } else { raw_menu_top }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
     v.stack("composer-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
@@ -5496,6 +5521,17 @@ fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Co
     }
 }
 
+fn review_file_extension_label(path: str) -> str {
+    let dot = path.rfind(".") ?? std.u64.MAX
+    if dot == std.u64.MAX { return "" }
+    let slash = path.rfind("/") ?? 0u64
+    if dot > slash && dot + 1u64 < path.len {
+        let ext = ascii_lower(path[dot + 1u64..path.len])
+        if ext.len() <= 5u64 { return ext }
+    }
+    ""
+}
+
 fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_index: u64) {
     let t = chrome_theme(s.theme)
     let path = diff_file_path(chunk)
@@ -5504,12 +5540,18 @@ fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_in
     let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
     let collapsed = collapsed_review_file(s, path)
     v.row("review-file-row-$file_index", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)) }) }) { mut v =>
+        let ext = review_file_extension_label(path)
+        if !ext.is_empty() {
+            v.row("review-file-ext-$file_index", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 4.0 }) }) { mut v =>
+                v.text("review-file-ext-label-$file_index", ext, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_MEDIUM) }))
+            }
+        }
         v.text("review-file-path-$file_index", ui.tokens.fit(path, 30u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_REGULAR) }))
         v.spacer("review-file-fill-$file_index", .Fill, .Fill)
         let file_stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
         v.text("review-file-stats-add-$file_index", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: file_stat_st }))
         v.text("review-file-stats-del-$file_index", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: file_stat_st }))
-        app_icon(mut v, "review-file-chevron-$file_index", s, ICON_CHEVRON_DOWN, 14.0)
+        app_icon(mut v, "review-file-chevron-$file_index", s, if collapsed { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN }, 14.0)
     }
     v.on_click(.ToggleReviewFile { path: path.clone() })
     if collapsed { return }
@@ -5569,7 +5611,7 @@ fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_in
         v.row("dlrow-$file_index-$i", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.xy(0.0, 0.0), radius: 0.0 }) }) { mut v =>
             v.rect("dlbar-$file_index-$i", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(change_bar), pad: ui.Insets.zero() }) })
             let display_no = if is_add { new_no.clone() } else { old_no.clone() }
-            v.row("dlgutter-$file_index-$i", ui.Box { w: .Fixed(38.0), h: .Fill, align: .End, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { bg: .Some(gutter_bg), pad: ui.Insets.xy(4.0, 0.0) }) }) { mut v =>
+            v.row("dlgutter-$file_index-$i", ui.Box { w: .Fixed(46.0), h: .Fill, align: .End, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { bg: .Some(gutter_bg), pad: ui.Insets.xy(4.0, 0.0) }) }) { mut v =>
                 v.text("dlno-$file_index-$i", display_no, v.style(ui.Style { color: .Some(if display_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
             }
             syntax_highlighted_text(mut v, "dl-$file_index-$i", display_line, color, s.theme)
@@ -5631,9 +5673,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     v.stack("root-stack", ui.Box.fill()) { mut v =>
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
         if sidebar_w > 1.0 {
-            v.col("session-sidebar", ui.Box { w: .Fixed(sidebar_w), h: .Fill, pad: ui.Insets.xy(8.0, 8.0), gap: 4.0, style: panel_bg }) { mut v =>
-                v.row("sidebar-window-controls", ui.Box { h: .Fixed(36.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                    v.text("sidebar-brand", "Astracode", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(16.0, FONT_SEMIBOLD) }))
+            v.col("session-sidebar", ui.Box { w: .Fixed(sidebar_w), h: .Fill, pad: ui.Insets.xy(8.0, 8.0), gap: 2.0, style: panel_bg }) { mut v =>
+                v.row("sidebar-window-controls", ui.Box { h: .Fixed(36.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    v.text("sidebar-brand", "Astracode", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, FONT_BOLD) }))
                     v.spacer("sidebar-window-fill", .Fill, .Fill)
                     ghost_icon_button(mut v, "collapse-sidebar", ICON_SIDEBAR, false, s, .ToggleSidebar)
                     ghost_icon_button(mut v, "sidebar-search-action", ICON_SEARCH, s.search_open, s, .ToggleSessionSearch)
@@ -5772,8 +5814,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-                v.row("sidebar-profile", ui.Box { h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                    v.row("sidebar-avatar", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x10a37fu32, 1.0)), radius: 14.0, pad: ui.Insets.zero() }) }) { mut v =>
+                v.row("sidebar-profile", ui.Box { h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    v.row("sidebar-avatar", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x1abc9cu32, 1.0)), radius: 12.0, pad: ui.Insets.zero() }) }) { mut v =>
                         v.text("sidebar-avatar-initial", user_initial(s.user_name), v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
                     }
                     v.text("sidebar-user-name", ui.tokens.fit(s.user_name, 18u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
@@ -5943,25 +5985,46 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 let file_chunks = split_diff_file_chunks(active_diff)
                 let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
                 let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+                let unstaged_count = split_diff_file_chunks(s.latest_diff).len()
+                let staged_count = split_diff_file_chunks(s.staged_diff).len()
                 let review_header_id = v.scope_id().child("review-panel-topbar")
                 v.row("review-panel-topbar", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { border_w: 0.0, border: .Some(hero_separator(s.theme)), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: review_header_id }) }) { mut v =>
                     app_icon(mut v, "review-panel-icon", s, ICON_FILE_CODE, 15.0)
                     v.text("review-panel-title", "Review", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
                     v.spacer("review-panel-topbar-fill", .Fill, .Fill)
-                }
-                v.on_click(.ToggleReview)
-                v.row("review-head", ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    let unstaged_count = split_diff_file_chunks(s.latest_diff).len()
-                    let staged_count = split_diff_file_chunks(s.staged_diff).len()
-                    v.row("review-group-tabs", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(2.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.row("review-group-tabs", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(2.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                         review_group_tab(mut v, "review-tab-unstaged", "Unstaged", unstaged_count, s.review_group != "staged", s)
                         review_group_tab(mut v, "review-tab-staged", "Staged", staged_count, s.review_group == "staged", s)
                     }
-                    v.spacer("review-fill", .Fill, .Fill)
-                    let stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
-                    v.text("review-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: stat_st }))
-                    v.text("review-stats-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: stat_st }))
                 }
+                v.on_click(.ToggleReview)
+                v.rect("review-topbar-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                v.row("review-branch-strip", ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    let pill_st = v.style(ui.Style { bg: .Some(review_pill_fill(s.theme)), radius: 15.0, pad: ui.Insets.xy(10.0, 0.0) })
+                    v.row("review-branch-summary", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 7.0, style: pill_st }) { mut v =>
+                        v.text("review-branch-label", "Branch", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                        v.text("review-branch-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                        v.text("review-branch-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                    }
+                    if !s.workspace_branch.is_empty() {
+                        v.row("review-branch-compare", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 7.0, style: pill_st }) { mut v =>
+                            app_icon(mut v, "review-branch-icon", s, ICON_BRANCH, 13.0)
+                            v.text("review-branch-name", ui.tokens.fit(s.workspace_branch, 18u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                            if !s.workspace_upstream.is_empty() {
+                                v.text("review-branch-arrow", "→", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                                v.text("review-branch-upstream", ui.tokens.fit(s.workspace_upstream, 24u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                            }
+                        }
+                    }
+                    v.spacer("review-branch-fill", .Fill, .Fill)
+                }
+                v.rect("review-branch-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                v.row("review-action-strip", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    ghost_icon_button(mut v, "review-refresh", ICON_REFRESH, false, s, .RefreshReview)
+                    ghost_icon_button(mut v, "review-collapse-all", if s.review_collapsed { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_UP }, s.review_collapsed, s, .ToggleReviewCollapse)
+                    v.spacer("review-action-fill", .Fill, .Fill)
+                }
+                v.rect("review-action-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                 v.col("review-change-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                     v.stack("review-body-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         v.row("review-split", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -8975,9 +9038,22 @@ fn on(
         .ToggleSidebar => { s.show_sidebar = !s.show_sidebar }
         .ToggleSteps => { s.show_steps = !s.show_steps }
         .ShowFullHistory => { s.show_full_history = true }
-        .ToggleReviewCollapse => { s.review_collapsed = !s.review_collapsed }
+        .ToggleReviewCollapse => {
+            if s.review_collapsed {
+                s.collapsed_review_files.clear()
+                s.review_collapsed = false
+            } else {
+                s.collapsed_review_files.clear()
+                for chunk in split_diff_file_chunks(active_review_diff(s)) {
+                    let path = diff_file_path(chunk)
+                    if !path.is_empty() { s.collapsed_review_files.push(path) }
+                }
+                s.review_collapsed = true
+            }
+        }
         .ToggleReviewFile { path } => { toggle_review_file_collapse(mut s, path.clone()) }
         .ToggleReview => { s.review_visible = !s.review_visible }
+        .RefreshReview => { refresh_workspace_review(mut s) }
         .CycleReviewGroup => {
             s.review_group = if s.review_group == "staged" { "unstaged".clone() } else { "staged".clone() }
             normalize_review_group(mut s)
@@ -9271,7 +9347,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let now_ns = std.sys.Clock.wall().ns.to_u64()
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, now_ns, user_name }
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
     refresh_workspace_worktrees(mut state)
@@ -9383,6 +9459,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_COPY => "copy",
         ICON_PLAY => "play",
         ICON_ATTACH => "paperclip",
+        ICON_REFRESH => "refresh",
         _ => "plus",
     }
 }

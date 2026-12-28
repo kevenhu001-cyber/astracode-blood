@@ -54,6 +54,7 @@ ICONS = {
     'commit': 'Commit.tsx',
     'play': 'Play.tsx',
     'paperclip': 'Paperclip.tsx',
+    'refresh': 'ArrowRotateCw.tsx',
 }
 
 VARIANTS = {
