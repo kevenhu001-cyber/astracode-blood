@@ -10209,6 +10209,13 @@ fn current_session_pinned(s: DesktopState) -> bool {
     false
 }
 
+fn desktop_workspace_argument() -> str needs { std.sys.Env } {
+    for arg in std.os.args() {
+        if !arg.starts_with("-") { return arg.clone() }
+    }
+    ""
+}
+
 fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client } {
     let root = core.config_home()
     let config = core.load_config_at(root) catch { _ => core.default_config() }
@@ -10228,7 +10235,8 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
             model_context_windows.push(m.context_window)
         }
     }
-    let workspace = std.path.resolve(".") catch { _ => "." }
+    let workspace_arg = desktop_workspace_argument()
+    let workspace = std.path.resolve(if workspace_arg.is_empty() { ".".clone() } else { workspace_arg }) catch { _ => "." }
     let startup_config = core.remember_workspace_in_config(config.clone(), workspace.clone())
     if startup_config.workspaces.len() != config.workspaces.len() {
         core.save_config_at(root, startup_config) catch { _ => () }
