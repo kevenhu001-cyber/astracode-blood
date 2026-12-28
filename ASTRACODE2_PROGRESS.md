@@ -901,3 +901,7 @@ Added a backward-compatible `pinned` field to stored sessions and a real Pin/Unp
 ## 2026-12-28 — Correct empty-state geometry against the Codex reference
 
 Removed the always-on Files rail from clean empty workspaces. The right rail now opens only for a real visible diff/review, so the empty hero and composer are centered in the actual workspace area like the supplied Codex reference instead of being shifted by an unnecessary panel. Linux GUI evidence is in `evidence/codex-sidebar-composer/empty-clean-light-linux.png`; desktop regression remained 40/40.
+
+## 2026-12-28 — Codex flat sidebar structure
+
+Reworked the sidebar from project-nested chats into the flat Codex structure shown in the supplied references: Pinned first, then a flat Projects list, then a separate Chats section. Session rows no longer use artificial project indentation, and empty unpinned state matches the reference's quiet `No chats` shape. Linux GUI evidence is in `evidence/codex-sidebar-structure/`; desktop regression remained 40/40. Chats still aggregate only the active project's sessions.

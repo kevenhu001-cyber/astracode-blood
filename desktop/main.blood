@@ -4819,70 +4819,90 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     }
                 }
                 v.spacer("sidebar-nav-gap", .Fixed(1.0), .Fixed(10.0))
-                v.row("projects-header", ui.Box { h: .Fixed(25.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                    v.text("projects-label", "Projects", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
-                    v.spacer("projects-header-fill", .Fill, .Fill)
-                    ghost_icon_button(mut v, "add-workspace-toggle", ICON_PLUS, s.adding_workspace, s, .ToggleAddWorkspace)
-                }
-                if s.adding_workspace {
-                    v.col("workspace-add", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
-                        v.row("workspace-add-row", ui.Box { h: .Fixed(32.0), align: .Center, gap: 4.0 }) { mut v =>
-                            v.text_field("workspace-path", "/path/to/project", s.workspace_path, .{ style: settings_input_style(mut v, s.theme, s.workspace_path.value.is_empty()) }, |move c| workspace_path_changed(move c))
-                        }
-                        v.row("workspace-add-actions", ui.Box { h: .Fixed(30.0), align: .Center, justify: .End, gap: 4.0 }) { mut v =>
-                            secondary_button(mut v, "workspace-browse", "Browse", false, s.theme, .BrowseWorkspace)
-                            solid_button(mut v, "workspace-add-submit", "Add", 50.0, s.theme, .AddWorkspace)
-                        }
-                        if !s.workspace_error.is_empty() {
-                            v.text("workspace-add-error", s.workspace_error, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xef4444u32, 1.0)), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                v.scroll("projects-and-sessions", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+                    let query = ascii_lower(s.session_search.value.trim())
+                    let any_session_matches = false
+                    let any_pinned_matches = false
+                    let any_unpinned_matches = false
+                    for i in 0..s.sessions.len() {
+                        let session_title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
+                        let haystack = ascii_lower(session_title)
+                        let query_pos = haystack.find(query) ?? haystack.len + 1u64
+                        let matches = query.is_empty() || query_pos <= haystack.len
+                        if matches {
+                            any_session_matches = true
+                            if i < s.session_cache.len() && s.session_cache[i].pinned { any_pinned_matches = true } else { any_unpinned_matches = true }
                         }
                     }
-                }
-                v.scroll("projects-and-sessions", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+
+                    if any_pinned_matches {
+                        v.row("pinned-header", ui.Box { h: .Fixed(25.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                            v.text("pinned-label", "Pinned", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                        }
+                        for i in 0..s.sessions.len() {
+                            let pinned = i < s.session_cache.len() && s.session_cache[i].pinned
+                            if pinned {
+                                let session_title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
+                                let haystack = ascii_lower(session_title)
+                                let query_pos = haystack.find(query) ?? haystack.len + 1u64
+                                let matches = query.is_empty() || query_pos <= haystack.len
+                                if matches {
+                                    let current = s.session_cache.len() > i && s.session_cache[i].id == s.session_id
+                                    session_row(mut v, i, session_title, current, current && s.running, true, s)
+                                }
+                            }
+                        }
+                        v.spacer("pinned-section-gap", .Fixed(1.0), .Fixed(8.0))
+                    }
+
+                    v.row("projects-header", ui.Box { h: .Fixed(25.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                        v.text("projects-label", "Projects", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                        v.spacer("projects-header-fill", .Fill, .Fill)
+                        ghost_icon_button(mut v, "add-workspace-toggle", ICON_PLUS, s.adding_workspace, s, .ToggleAddWorkspace)
+                    }
+                    if s.adding_workspace {
+                        v.col("workspace-add", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 2.0) }) { mut v =>
+                            v.row("workspace-add-row", ui.Box { h: .Fixed(32.0), align: .Center, gap: 4.0 }) { mut v =>
+                                v.text_field("workspace-path", "/path/to/project", s.workspace_path, .{ style: settings_input_style(mut v, s.theme, s.workspace_path.value.is_empty()) }, |move c| workspace_path_changed(move c))
+                            }
+                            v.row("workspace-add-actions", ui.Box { h: .Fixed(30.0), align: .Center, justify: .End, gap: 4.0 }) { mut v =>
+                                secondary_button(mut v, "workspace-browse", "Browse", false, s.theme, .BrowseWorkspace)
+                                solid_button(mut v, "workspace-add-submit", "Add", 50.0, s.theme, .AddWorkspace)
+                            }
+                            if !s.workspace_error.is_empty() {
+                                v.text("workspace-add-error", s.workspace_error, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xef4444u32, 1.0)), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                            }
+                        }
+                    }
                     for wi in 0..s.workspaces.len() {
                         let workspace_active = s.workspaces[wi] == s.workspace
                         project_row(mut v, wi, s.workspaces[wi], workspace_active, s)
-                        if workspace_active {
-                            if s.sessions.len() == 0u64 {
-                                v.text("empty-chats", "No chats yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(27.0, 8.0) }))
-                            } else {
-                                let any_session_matches = false
-                                let any_pinned_sessions = false
-                                for i in 0..s.sessions.len() {
-                                    if i < s.session_cache.len() && s.session_cache[i].pinned { any_pinned_sessions = true }
-                                }
-                                let pinned_heading_done = false
-                                let chats_heading_done = false
-                                for i in 0..s.sessions.len() {
-                                    let session_title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
+                    }
+
+                    v.spacer("projects-section-gap", .Fixed(1.0), .Fixed(8.0))
+                    v.row("chats-header", ui.Box { h: .Fixed(25.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                        v.text("chats-label", "Chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                    }
+                    if s.sessions.len() == 0u64 {
+                        v.text("empty-chats", "No chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
+                    } else {
+                        for i in 0..s.sessions.len() {
+                            let pinned = i < s.session_cache.len() && s.session_cache[i].pinned
+                            if !pinned {
+                                let session_title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
+                                let haystack = ascii_lower(session_title)
+                                let query_pos = haystack.find(query) ?? haystack.len + 1u64
+                                let matches = query.is_empty() || query_pos <= haystack.len
+                                if matches {
                                     let current = s.session_cache.len() > i && s.session_cache[i].id == s.session_id
-                                    let pinned = i < s.session_cache.len() && s.session_cache[i].pinned
-                                    let query = ascii_lower(s.session_search.value.trim())
-                                    let haystack = ascii_lower(session_title)
-                                    let query_pos = haystack.find(query) ?? haystack.len + 1u64
-                                    let matches = query.is_empty() || query_pos <= haystack.len
-                                    if matches {
-                                    any_session_matches = true
-                                    if any_pinned_sessions && pinned && !pinned_heading_done {
-                                        pinned_heading_done = true
-                                        v.text("pinned-heading", "Pinned", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM), pad: ui.Insets.xy(27.0, 6.0) }))
-                                    }
-                                    if any_pinned_sessions && !pinned && !chats_heading_done {
-                                        chats_heading_done = true
-                                        v.text("chats-heading", "Chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM), pad: ui.Insets.xy(27.0, 6.0) }))
-                                    }
-                                    v.row("session-indent$i", ui.Box { w: .Fill }) { mut v =>
-                                        v.spacer("session-indent-space$i", .Fixed(28.0), .Fixed(1.0))
-                                        v.col("session-row-wrap$i", ui.Box { w: .Fill }) { mut v =>
-                                            session_row(mut v, i, session_title, current, current && s.running, pinned, s)
-                                        }
-                                    }
-                                    }
-                                }
-                                if !any_session_matches && !s.session_search.value.trim().is_empty() {
-                                    v.text("no-matching-chats", "No matching chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(27.0, 8.0) }))
+                                    session_row(mut v, i, session_title, current, current && s.running, false, s)
                                 }
                             }
+                        }
+                        if !any_session_matches && !query.is_empty() {
+                            v.text("no-matching-chats", "No matching chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
+                        } else if any_pinned_matches && !any_unpinned_matches && query.is_empty() {
+                            v.text("no-unpinned-chats", "No chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
                         }
                     }
                 }
