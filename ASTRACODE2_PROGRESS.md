@@ -953,3 +953,7 @@ Measured the user-supplied dark Codex reference and corrected Astracode's dark w
 ## 2026-12-28 — Codex global workspace topbar
 
 Restructured the desktop chrome so the session topbar spans the full workspace above both conversation and Review, matching the supplied Codex references. Review now starts below the global bar; Open/Commit/diff stats overflow are compact right-aligned controls; Open/session menus were re-anchored after the move. Linux GUI evidence: `evidence/codex-global-topbar/`; desktop tests 45/45.
+
+## 2026-12-28 — Quiet Codex review grouping
+
+Simplified Review Unstaged/Staged grouping into quiet Codex-style text controls instead of an extra pill surface, reducing visual nesting while preserving real staged/unstaged switching. Validated in the Linux GUI and desktop tests 45/45.
