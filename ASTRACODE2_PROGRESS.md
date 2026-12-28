@@ -821,3 +821,11 @@
 - CLI, TUI, and Desktop now evaluate trusted global/project/plugin `UserPromptSubmit` hooks before a user prompt enters history or reaches the provider. Exit 2, JSON `decision:block`, and HTTP `decision:block` all reject the prompt; blocked prompts remain editable in the composer/input and are not persisted.
 - Real validation covered command exit-2, command JSON decision, HTTP JSON decision, hook-file-relative `capture.sh`, exact prompt/session/permission payload fields, an allowed mock-provider `write hello` run, and absence of blocked prompts from the session store. Evidence: `evidence/prompt-hooks/`.
 - Honest boundaries: GUI/TUI hook execution is synchronous in the input handler in this slice; no progress row, hard-modal block UI, prompt queue semantics, typed-vs-auto origin enforcement, subagent observe-only behavior, or hook telemetry yet. Other lifecycle events share payload/matcher groundwork but are not wired.
+
+## 2026-12-28 — Codex workspace column refinement
+
+- Restored Codex's persistent right workspace column in sufficiently wide windows, including the empty "Nothing here yet" state.
+- Added a dedicated Review title row, simplified diff gutters to one effective line number, removed duplicate central Review controls while the pane is open, and changed pending-permission status from "Working" to amber "Waiting".
+- Linux GUI evidence: `evidence/codex-workspace-layout/` (empty, active, and collapsed Review states).
+- Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
+- Honest boundary: composer remains single-line and this is not full Codex parity.

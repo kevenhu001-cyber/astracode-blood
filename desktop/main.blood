@@ -4264,9 +4264,9 @@ fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_in
         let change_bar = if is_add { added.with_alpha(0.55) } else if is_del { removed.with_alpha(0.55) } else { ui.Color.clear() }
         v.row("dlrow-$file_index-$i", ui.Box { w: .Fill, h: .Hug, align: .Start, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.xy(0.0, 1.0), radius: 0.0 }) }) { mut v =>
             v.rect("dlbar-$file_index-$i", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(change_bar), pad: ui.Insets.zero() }) })
-            v.row("dlgutter-$file_index-$i", ui.Box { w: .Fixed(62.0), h: .Hug, align: .End, pad: ui.Insets.xy(4.0, 0.0), gap: 10.0 }) { mut v =>
-                v.text("dlno-old-$file_index-$i", old_no, v.style(ui.Style { color: .Some(if old_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
-                v.text("dlno-new-$file_index-$i", new_no, v.style(ui.Style { color: .Some(if new_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+            let display_no = if is_add { new_no.clone() } else { old_no.clone() }
+            v.row("dlgutter-$file_index-$i", ui.Box { w: .Fixed(38.0), h: .Hug, align: .End, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                v.text("dlno-$file_index-$i", display_no, v.style(ui.Style { color: .Some(if display_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
             }
             v.text("dl-$file_index-$i", display_line, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
         }
@@ -4295,7 +4295,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.36
     let review_panel_w = if review_auto_w < 320.0 { 320.0 } else if review_auto_w > 460.0 { 460.0 } else { review_auto_w }
-    let right_panel_target = if show_review { review_panel_w } else { 0.0 }
+    let right_panel_available = upper_w >= 760.0
+    let right_panel_target = if (show_review || !any_review_diff(s)) && right_panel_available { review_panel_w } else { 0.0 }
     let review_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 40.0)
     let empty_composer_w = if content_w < 720.0 { content_w } else { 720.0 }
@@ -4407,14 +4408,17 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     }
                     v.text("top-task-title", session_display_title(s), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_SEMIBOLD), pad: ui.Insets.xy(4.0, 6.0), text_trim: .Cap }))
                     v.spacer("top-fill", .Fill, .Fill)
-                    if any_review_diff(s) {
+                    if any_review_diff(s) && (!s.review_visible || review_w <= 1.0) {
                         toolbar_button(mut v, "toggle-review-panel", "Review", s.review_visible, s.theme, .ToggleReview)
                     }
                     if s.running {
-                        let success = if s.theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
-                        v.row("top-working", ui.Box { w: .Hug, pad: ui.Insets.xy(8.0, 3.0), align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(success.with_alpha(0.16)), radius: 999.0 }) }) { mut v =>
-                            ui.kit.spinner(mut v, "top-working-spinner", 12.0, success)
-                            v.text("top-working-label", "Working", v.style(ui.Style { color: .Some(success), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                        let waiting = s.pending_permissions.len() > 0u64
+                        let status_color = if waiting {
+                            if s.theme is .Dark { ui.Color.from_rgb(0xd7a642u32, 1.0) } else { ui.Color.from_rgb(0x9a6a00u32, 1.0) }
+                        } else if s.theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
+                        v.row("top-working", ui.Box { w: .Hug, pad: ui.Insets.xy(8.0, 3.0), align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(status_color.with_alpha(0.16)), radius: 999.0 }) }) { mut v =>
+                            ui.kit.spinner(mut v, "top-working-spinner", 12.0, status_color)
+                            v.text("top-working-label", if waiting { "Waiting" } else { "Working" }, v.style(ui.Style { color: .Some(status_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                         }
                     }
                     ghost_icon_button(mut v, "top-session-menu", ICON_MORE, s.session_menu_open, s, .ToggleSessionMenu)
@@ -4502,6 +4506,12 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 let file_chunks = split_diff_file_chunks(active_diff)
                 let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
                 let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+                v.row("review-panel-topbar", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { border_w: 0.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
+                    app_icon(mut v, "review-panel-icon", s, ICON_FILE_CODE, 15.0)
+                    v.text("review-panel-title", "Review", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                    v.spacer("review-panel-topbar-fill", .Fill, .Fill)
+                    ghost_icon_button(mut v, "close-review", ICON_CLOSE, false, s, .ToggleReview)
+                }
                 v.row("review-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
                     let group_label = if s.review_group == "staged" { "Staged" } else { "Unstaged" }
                     v.row("review-group-trigger", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter) }) }) { mut v =>
@@ -4513,7 +4523,6 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     let stat_st = ui.Font.sized(12.0, FONT_MEDIUM)
                     v.text("review-stats-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: stat_st }))
                     v.text("review-stats-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: stat_st }))
-                    ghost_icon_button(mut v, "close-review", ICON_CLOSE, false, s, .ToggleReview)
                 }
                 v.col("review-change-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                     v.stack("review-body-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
