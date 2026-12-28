@@ -1,0 +1,42 @@
+ZCode consecutive-tool group internal scrolling validation
+
+Source facts copied from ZCode:
+- packages/ui/src/ToolCallBlocks/ToolSummaryRow.tsx renders expanded grouped children inside
+  `mt-2 max-h-[calc(16lh+30*var(--spacing))] overflow-y-auto text-ui-base`.
+- The child container is `relative ml-2 flex flex-col gap-2 pl-4` with a 1px left border guide.
+  The source comment states that the 8px left margin plus 16px child padding aligns child text
+  with the group-header text.
+- ZCode border color is white at 10% alpha in Zai Dark and neutral-950 at 10% alpha in Zai Light.
+
+Astracode implementation:
+- Expanded tool groups estimate child content height from real 20px rows, 8px child gaps, and
+  expanded tool-detail height.
+- Groups taller than 456px use a real nested vertical `ui.Scroll` region capped at 456px.
+- The child guide uses the exact 8px indent, 1px border-colored line, 15px remaining gap before
+  child rows, and 8px spacing between rows; the expanded content has an 8px top gap.
+- Short groups still render inline without the nested scroll viewport.
+
+Validation performed:
+- Built the real Linux desktop binary with Blood 0.0.24 and ran it against the existing mock-model
+  validation home/workspace.
+- Loaded the validation-only `long grouped reads` session containing 20 consecutive structured
+  read_file results, expanded earlier history, and clicked the `Explore 20 items` group.
+- `group-top.png` shows rows alpha-01 through approximately alpha-17 clipped inside the capped
+  internal group viewport rather than letting the group consume the full conversation.
+- Scrolled inside the group itself. `group-scrolled.png` shows alpha-05 through alpha-20, with
+  alpha-20 visible and the following assistant text `long group done` after the group. This proves
+  the nested group viewport scrolls independently and reaches the end.
+- During diagnosis, an instrumented debug build confirmed that early failed clicks were aimed in
+  the 16px gap above the 20px row, not at the row; clicking the actual row fired `group-readgroup1`.
+  The instrumentation was removed before the final build.
+- `blood check desktop`: passed.
+- `blood test desktop`: 94/94 passed.
+
+Boundaries:
+- The 456px ceiling is copied from ZCode's CSS expression using Tailwind's usual 14px/1.5 line
+  box (16lh + 30*4px). It was not browser-measured.
+- The 24px top/bottom scroll masks and bottom-following behavior from ZCode's scroll hook are not
+  implemented yet.
+- Height estimation is exact for collapsed rows but remains approximate for expanded detail rows.
+- The validation session is synthetic and validation-only; it exercises real rendering, hit testing,
+  scrolling, and state transitions but is not a model-generated transcript.

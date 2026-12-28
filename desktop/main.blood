@@ -3362,12 +3362,29 @@ fn tool_detail_estimated_height(info: ToolMessageInfo) -> f32 {
 fn tool_group_estimated_height(messages: [str], start: u64, count: u64, s: DesktopState) -> f32 {
     let total: f32 = 0.0
     for offset in 0..count {
-        total = total + 24.0
+        total = total + 20.0
         if offset + 1u64 < count { total = total + 8.0 }
         let info = decode_tool_message(messages[start + offset])
         if info.valid && tool_message_expanded(s, info.id) { total = total + tool_detail_estimated_height(info) + 4.0 }
     }
-    total + 8.0
+    total
+}
+
+fn tool_group_scroll_max_height() -> f32 {
+    456.0
+}
+
+fn tool_group_child_rows(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, count: u64, content_h: f32, theme: ui.tokens.Theme, s: DesktopState) {
+    v.row("${key}-child-shell", ui.Box { w: .Fill, h: .Hug, align: .Start }) { mut v =>
+        v.spacer("${key}-guide-indent", .Fixed(8.0), .Fixed(1.0))
+        v.rect("${key}-guide", ui.Box { w: .Fixed(1.0), h: .Fixed(content_h), style: v.style(ui.Style { bg: .Some(if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) } else { ui.Color.srgb(13u8, 13u8, 13u8, 0.10) }), pad: ui.Insets.zero() }) })
+        v.spacer("${key}-guide-gap", .Fixed(15.0), .Fixed(1.0))
+        v.col("${key}-children", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            for offset in 0..count {
+                tool_message_card(mut v, "${key}-child-$offset", messages[start + offset], theme, s)
+            }
+        }
+    }
 }
 
 fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, count: u64, open_tail: bool, theme: ui.tokens.Theme, s: DesktopState) {
@@ -3398,15 +3415,14 @@ fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, c
         }
         v.on_click(.ToggleToolMessage { id: group_id.clone() })
         if expanded {
-            v.row("${key}-child-shell", ui.Box { w: .Fill, h: .Hug, align: .Start, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
-                v.spacer("${key}-guide-indent", .Fixed(8.0), .Fixed(1.0))
-                v.rect("${key}-guide", ui.Box { w: .Fixed(1.0), h: .Fixed(tool_group_estimated_height(messages, start, count, s)), style: v.style(ui.Style { bg: .Some(if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.16) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.14) }), pad: ui.Insets.zero() }) })
-                v.spacer("${key}-guide-gap", .Fixed(15.0), .Fixed(1.0))
-                v.col("${key}-children", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-                    for offset in 0..count {
-                        tool_message_card(mut v, "${key}-child-$offset", messages[start + offset], theme, s)
-                    }
+            let content_h = tool_group_estimated_height(messages, start, count, s)
+            v.spacer("${key}-children-top", .Fixed(1.0), .Fixed(8.0))
+            if content_h > tool_group_scroll_max_height() {
+                v.scroll("${key}-children-scroll", ui.Box { w: .Fill, h: .Fixed(tool_group_scroll_max_height()) }) { mut v =>
+                    tool_group_child_rows(mut v, key, messages, start, count, content_h, theme, s)
                 }
+            } else {
+                tool_group_child_rows(mut v, key, messages, start, count, content_h, theme, s)
             }
         }
     }
@@ -16164,6 +16180,16 @@ test "history view reconstructs structured tool rows with paired args and output
     assert info.status == "completed"
     assert core.json_field_or_empty(info.arguments_json, "path") == "a.txt"
     assert info.output == "file contents"
+}
+
+test "tool group estimate crosses the zcode scroll ceiling" {
+    let messages: Vec<str> = []
+    for i in 0..20u64 {
+        messages.push(encode_tool_message("r$i", "read_file", "completed", "{\"path\":\"a.txt\"}", "a"))
+    }
+    let height = tool_group_estimated_height(messages.view_of(), 0u64, 20u64, DesktopState {})
+    assert height == 552.0
+    assert height > tool_group_scroll_max_height()
 }
 
 test "cross type tool groups count consecutive structured rows" {
