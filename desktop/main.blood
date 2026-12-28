@@ -51,6 +51,8 @@ struct DesktopState {
     input_history: Vec<str> = []
     input_history_index: u64 = 0
     input_history_draft: str = ""
+    plan_feedback: ui.TextField = ui.TextField {}
+    pending_plan_feedback: str = ""
     messages: Vec<str> = []
     running: bool = false
     show_settings: bool = false
@@ -201,6 +203,7 @@ struct DesktopState {
 enum Msg {
     Composer { change: ui.FieldChange }
     ComposerLine { line: u64, change: ui.FieldChange }
+    PlanFeedback { change: ui.FieldChange }
     InsertComposerNewline { line: u64, target: ui.Id }
     MergeComposerLine { line: u64, forward: bool, target: ui.Id }
     MoveComposerLine { line: u64, forward: bool, target: ui.Id }
@@ -471,6 +474,10 @@ priv const ICON_PX: u64 = 48u64
 
 fn composer_changed(move change: ui.FieldChange) -> Msg {
     .Composer { change: move change }
+}
+
+fn plan_feedback_changed(move change: ui.FieldChange) -> Msg {
+    .PlanFeedback { change: move change }
 }
 
 fn composer_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
@@ -2289,7 +2296,7 @@ fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: u
 
 fn permission_card_target_height(s: DesktopState) -> f32 {
     if s.pending_permissions.len() == 0u64 { return 0.0 }
-    if s.pending_permissions[0].call.name == "exit_plan_mode" { 204.0 } else { 136.0 }
+    if s.pending_permissions[0].call.name == "exit_plan_mode" { 246.0 } else { 136.0 }
 }
 
 fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
@@ -2337,6 +2344,11 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
                     v.text("permission-allowed-prompts-title", "Requested command permissions", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
                     v.text("permission-allowed-prompts-body", allowed_prompts, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_REGULAR) }))
                 }
+            }
+        }
+        if is_exit_plan {
+            v.row("permission-feedback-row", ui.Box { w: .Fill }) { mut v =>
+                v.text_field("permission-feedback-input", "What should change? (optional)", s.plan_feedback, .{ style: settings_input_style(mut v, theme, s.plan_feedback.value.is_empty()) }, |move c| plan_feedback_changed(move c))
             }
         }
         v.row("permission-actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
@@ -8025,6 +8037,7 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
         },
         .Failed { text } => {
             s.messages.push("Astracode error: $text")
+            s.pending_plan_feedback = ""
             s.running = false
             s.stream_open = false
             refresh_workspace_review(mut s)
@@ -8419,6 +8432,9 @@ fn on(
                 s.slash_index = 0u64
                 update_mention_state(mut s)
             }
+        }
+        .PlanFeedback { change } => {
+            let _ = s.plan_feedback.apply_change(change)
         }
         .InsertComposerNewline { line, target } => {
             if s.composer_multiline {
@@ -8976,6 +8992,13 @@ fn on(
             drain_agent_updates(mut s, ui_ch, terminal_req_sink)
             drain_catalog_updates(mut s, catalog_ch, perm)
             drain_permission_requests(mut s, perm)
+            if !s.running && !s.pending_plan_feedback.trim().is_empty() {
+                let feedback = s.pending_plan_feedback.trim().clone()
+                s.pending_plan_feedback = ""
+                set_composer_text(mut s, feedback)
+                move_composer_caret_end(mut s)
+                cmds.send(.Send)
+            }
             for i in 0..s.terminal_tabs.len() {
                 let pane_actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
                 s.terminal_tabs[i].pane.tick(std.sys.Clock.now(), mut pane_actions)
@@ -8994,8 +9017,13 @@ fn on(
         }
         .PermissionReject => {
             let rejected_exit_plan = s.pending_permissions.len() > 0u64 && s.pending_permissions[0].call.name == "exit_plan_mode"
-            answer_permission(mut s, perm, core.PermissionDecision.Deny { reason: "rejected by user".clone() })
+            let plan_feedback = if rejected_exit_plan { s.plan_feedback.value.trim().clone() } else { "" }
             if rejected_exit_plan {
+                s.pending_plan_feedback = plan_feedback.clone()
+                s.plan_feedback.set("")
+            }
+            answer_permission(mut s, perm, core.PermissionDecision.Deny { reason: "rejected by user".clone() })
+            if rejected_exit_plan && plan_feedback.is_empty() {
                 if s.composer_text.trim().is_empty() {
                     set_composer_text(mut s, "Revise the plan: ")
                     move_composer_caret_end(mut s)

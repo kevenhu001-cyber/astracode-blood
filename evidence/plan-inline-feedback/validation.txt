@@ -1,0 +1,29 @@
+# Plan inline rejection feedback validation
+
+Binary: /tmp/astracode-ui-planfeedback2
+Workspace: /tmp/fb3-repo
+ASTRACODE_HOME: /tmp/fb3-home
+Provider: local mock OpenAI-compatible provider at 127.0.0.1:18231 (no real key)
+
+Validated in the real Linux GUI:
+
+1. Started in Default mode and submitted `complex implementation task`.
+2. The mock model called `enter_plan_mode`, then `exit_plan_mode` with an implementation plan.
+3. The approval card rendered an inline single-line feedback field (`What should change? (optional)`) plus Reject/Approve actions; see `inline-feedback-input.png`.
+4. Typed exact feedback `keep it smaller` in that field and clicked Reject.
+5. The current turn ended with `plan_rejected`; the feedback then appeared automatically as a real next user message in the transcript, without requiring the user to retype or manually press send.
+6. The mock model produced `## Revised implementation plan`; the right Plan pane updated and a fresh approval card appeared.
+7. Approved the revised exit-plan call, approved the separate `write_file` permission, and verified implementation completed; see `revised-plan-implemented.png`.
+8. Verified on disk that `/tmp/fb3-repo/hello.txt` contains `hello from integration`, `git status --short` shows `?? hello.txt`, and the saved Plan artifact contains the revised plan.
+
+Regression:
+
+- `blood test desktop`: 57/57 passed.
+- Full workspace `blood test` before the final duplicate-code cleanup: 155/155 passed. After that cleanup, `blood check desktop` and `blood test desktop` passed again (57/57).
+
+Honest boundaries:
+
+- The feedback field is single-line. Multi-line feedback is not yet supported.
+- Feedback is submitted automatically only after the rejected run reaches its terminal `Done` state; failure paths clear the pending feedback instead of submitting it later.
+- If the user edits the normal composer during the short rejection-to-Done window, the automatic submission can overwrite that draft. This concurrency edge is not yet solved by a queued-message system.
+- The implementation is Astracode-native `enter_plan_mode`/`exit_plan_mode`, not byte-compatible ZCode PascalCase tool protocol.

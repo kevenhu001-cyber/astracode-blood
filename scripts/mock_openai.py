@@ -69,7 +69,7 @@ class H(BaseHTTPRequestHandler):
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool and 'complex implementation task' in latest_user_text:
             events=reasoning_events+[{"id":"e1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"enterplan1","type":"function","function":{"name":"enter_plan_mode","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":4}}]
-        elif body.get('messages') and body.get('messages')[-1].get('role') == 'user' and 'revise the plan' in latest_user_text.lower():
+        elif body.get('messages') and body.get('messages')[-1].get('role') == 'user' and ('revise the plan' in latest_user_text.lower() or 'keep it smaller' in latest_user_text.lower()):
             plan_text='## Revised implementation plan\n\n1. Keep the safe workspace inspection step.\n2. Make the smallest implementation change requested by the feedback.\n3. Run focused verification before committing.'
             args='{"plan":"## Revised implementation plan\\n\\n1. Keep the safe workspace inspection step.\\n2. Make the smallest implementation change requested by the feedback.\\n3. Run focused verification before committing."}'
             events=reasoning_events+[
