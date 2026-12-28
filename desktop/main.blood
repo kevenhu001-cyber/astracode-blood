@@ -99,6 +99,7 @@ struct DesktopState {
     history: Vec<core.ChatMessage> = []
     pending_permissions: Vec<core.PermissionRequest> = []
     permission_mode: str = "default"
+    plan_return_mode: str = "default"
     session_cache: Vec<core.Session> = []
     session_workspaces: Vec<str> = []
     pending_session_open_id: str = ""
@@ -302,6 +303,8 @@ enum Msg {
     CycleReviewGroup
     PickReviewGroup { group: str }
     PickSidePaneTab { tab: str }
+    ApprovePlan
+    RevisePlan
     ToggleFilesPane
     CloseSidePane
     StageAllReview
@@ -5855,6 +5858,12 @@ fn plan_side_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                     markdown_blocks(mut v, plan, s.theme, s, width - 30.0)
                 }
             }
+            v.spacer("plan-actions-top-space", .Fixed(1.0), .Fixed(10.0))
+            v.row("plan-actions", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0 }) { mut v =>
+                solid_button(mut v, "approve-plan", if s.permission_mode == "plan" { "Approve" } else { "Implement" }, 92.0, s.theme, .ApprovePlan)
+                secondary_button(mut v, "revise-plan", "Revise", false, s.theme, .RevisePlan)
+                v.spacer("plan-actions-fill", .Fill, .Fill)
+            }
         }
     }
 }
@@ -9958,6 +9967,7 @@ fn on(
             }
         }
         .SetPermissionMode { mode } => {
+            if mode == "plan" && s.permission_mode != "plan" { s.plan_return_mode = s.permission_mode.clone() }
             s.permission_mode = mode.clone()
             s.permission_open = false
             core.permission_channel_set_mode(perm.ends, mode)
@@ -10012,6 +10022,29 @@ fn on(
         .PickSidePaneTab { tab } => {
             s.side_pane_tab = tab.clone()
             if tab == "files" || tab == "plan" { s.side_pane_manual_open = true }
+        }
+        .ApprovePlan => {
+            if s.running {
+                s.messages.push("Finish or cancel the current run before implementing the plan.".clone())
+            } else if current_plan_markdown(s).trim().is_empty() {
+                s.messages.push("No saved or live plan is available to implement.".clone())
+            } else {
+                let return_mode = if s.plan_return_mode.is_empty() || s.plan_return_mode == "plan" { "default".clone() } else { s.plan_return_mode.clone() }
+                cmds.send(.SetPermissionMode { mode: return_mode })
+                set_composer_text(mut s, "Implement the approved plan. Follow the plan above, then run focused verification.")
+                move_composer_caret_end(mut s)
+                cmds.send(.Send)
+            }
+        }
+        .RevisePlan => {
+            if s.running {
+                s.messages.push("Finish or cancel the current run before revising the plan.".clone())
+            } else {
+                if s.permission_mode != "plan" { cmds.send(.SetPermissionMode { mode: "plan" }) }
+                set_composer_text(mut s, "Revise the plan: ")
+                move_composer_caret_end(mut s)
+                cmds.focus(composer_focus_id(s))
+            }
         }
         .ToggleFilesPane => {
             if s.side_pane_tab == "files" && s.side_pane_manual_open {

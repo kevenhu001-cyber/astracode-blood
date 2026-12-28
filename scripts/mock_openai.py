@@ -12,6 +12,8 @@ class H(BaseHTTPRequestHandler):
         body=json.loads(self.rfile.read(n))
         system_text='\n'.join(m.get('content','') for m in body.get('messages',[]) if m.get('role')=='system')
         user_text='\n'.join(m.get('content','') for m in body.get('messages',[]) if m.get('role')=='user')
+        user_parts=[m.get('content','') for m in body.get('messages',[]) if m.get('role')=='user']
+        latest_user_text=user_parts[-1] if user_parts else ''
         tool_names=[t.get('function',{}).get('name','') for t in body.get('tools',[]) if isinstance(t,dict)]
         log_path=os.environ.get('MOCK_OPENAI_LOG')
         if log_path:
@@ -57,13 +59,13 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
-        if not saw_tool and 'delegate to plan agent' in user_text:
+        if not saw_tool and 'delegate to plan agent' in latest_user_text:
             args='{"type":"plan","prompt":"plan child task","max_turns":1}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"spawn_agent","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
-        elif not saw_tool and 'read missing file' in user_text:
+        elif not saw_tool and 'read missing file' in latest_user_text:
             args='{"path":"missing-hook-target.txt"}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
-        elif not saw_tool and 'draft implementation plan' in user_text:
+        elif not saw_tool and 'draft implementation plan' in latest_user_text:
             events=reasoning_events+final_events('## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.')
         elif not saw_tool:
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
