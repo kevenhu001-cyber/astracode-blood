@@ -1,0 +1,32 @@
+ZCode execute/tool-summary validation (2026-12-28)
+
+Source facts copied from ZCode:
+- `ToolSummaryRow` is inline/fit-width rather than full-width, uses 14px UI text and an 8px gap, has no hover background, and only reveals the 16px chevron on hover or while expanded.
+- Hovering a summary intensifies muted summary text instead of painting a row background.
+- Consecutive-group children use an 8px left margin, a 1px border-color guide, 16px left padding, 8px vertical gaps, and an 8px top gap.
+- `ExecuteToolCallBlock` hides the collapsed command summary while the detail is open when there is no separate description.
+- Execute detail content is a rounded-xl bordered `bg-panel` card with `px-4 py-3` (16px horizontal, 12px vertical), 12px section spacing, mono command/output text, `$` prompt, a collapsed three-line command preview, `Show full command`/`Collapse`, expanded ten-line command viewport, and a five-line output viewport.
+
+Astracode implementation:
+- Tool and group summary rows now use fit-width 20px rows with no hover/pressed fill, hidden chevrons until hover/expansion, and ZCode-like text intensification on hover.
+- Shell summary command text is sans/subtle in the collapsed row and hidden while expanded.
+- Group guide geometry moved to the ZCode x=8px alignment and child rows now retain the 24px total text indent.
+- Execute detail uses the copied panel radius/border/padding/gaps, `$` + command layout, 3-line collapsed command preview, real `Show full command`/`Collapse` inner toggle, a 10-line expanded command viewport, and a real nested 5-line output viewport.
+- Output is no longer truncated with a synthetic hidden-line count; it remains scrollable content.
+
+Real Linux validation:
+- Opened the persisted real `exercise tools` session. The collapsed group hid chevrons until hover, expanded into aligned child rows, and the shell row hid its command summary when opened.
+- Opened the validation-only long-shell transcript fixture. The collapsed detail showed exactly three clipped command lines without a partial fourth line, `Show full command` expanded the complete command without collapsing the outer tool, and `Collapse` appeared afterward.
+- Mouse-wheel scrolling inside the five-line output viewport moved real output from lines 1/2 to lines 3/4/5 while the surrounding conversation remained stable.
+- `blood check desktop`: pass.
+- `blood test desktop`: 92/92 passed.
+
+Files:
+- execute-collapsed.png: collapsed three-line command and five-line output viewport.
+- execute-expanded.png: expanded command with `Collapse` and scrolled output viewport.
+
+Honest boundaries:
+- Linux Blood/wgpu currently ignores custom TextRun baseline pitch in wrapped text; the implementation therefore clips using the host's natural mono line pitch rather than ZCode's exact CSS 20px leading. This avoids partial-line clipping but is slightly denser than ZCode.
+- Line counts are measurement-based estimates because Blood does not expose a laid-out node's actual wrapped line count. They matched the real validation fixture, but extremely unusual fonts/Unicode widths may differ.
+- The output viewport does not yet draw ZCode's scroll fade masks or implement its follow/unfollow streaming behavior.
+- Keyboard focus-visible chevron behavior is not separately replicated beyond Blood's built-in focus handling.

@@ -1974,7 +1974,7 @@ fn tool_output_display(info: ToolMessageInfo) -> str {
         } else if !stderr.is_empty() {
             stderr
         } else if info.output.contains("exit_code") {
-            "No output"
+            "No output."
         } else {
             info.output.clone()
         }
@@ -1983,6 +1983,28 @@ fn tool_output_display(info: ToolMessageInfo) -> str {
     } else {
         info.output.clone()
     }
+}
+
+fn estimated_visual_lines(mut v: ui.View<Msg>, text: str, avail_width: f32, font: ui.Font) -> u64 {
+    if avail_width <= 1.0 { return 1u64 }
+    let lines = split_exact_lines(text)
+    let total = 0u64
+    for line in lines {
+        if line.is_empty() {
+            total += 1u64
+            continue
+        }
+        let width = v.measure_text(line, font)
+        let wraps = 1u64
+        let remaining = width
+        while remaining > avail_width && wraps < 24u64 {
+            wraps += 1u64
+            remaining -= avail_width
+        }
+        total += wraps
+        if total >= 240u64 { return total }
+    }
+    if total == 0u64 { 1u64 } else { total }
 }
 
 fn bounded_output_text(text: str, max_lines: u64) -> str {
@@ -2964,16 +2986,63 @@ fn tool_file_chip(mut v: ui.View<Msg>, key: str, path: str, clickable: bool, the
     }
 }
 
-fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme) {
+fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState, expand_id: str) {
     let t = chrome_theme(theme)
     let command = core.json_field_or_empty(info.arguments_json, "command")
-    let output = bounded_output_text(tool_output_display(info), 14u64)
-    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(24.0, 6.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(theme)) }) }) { mut v =>
+    let output = tool_output_display(info)
+    let mono = ui.Font.sized(14.0, ui.FACE_MONO)
+    let line_pitch = 17.0
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let sidebar_w = if s.show_sidebar { 272.0 } else { 0.0 }
+    let upper_w = viewport_w - sidebar_w
+    let review_auto_w = upper_w * 0.49
+    let review_panel_w = if s.side_pane_width > 0.0 { clamp_side_pane_width(s.side_pane_width, upper_w) } else if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
+    let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab == "review"
+    let review_w = if (show_review || s.side_pane_manual_open) && upper_w >= 760.0 { review_panel_w } else { 0.0 }
+    let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
+    let output_text_w = if content_w > 120.0 { content_w - 34.0 } else { content_w }
+    let command_text_w = if content_w > 136.0 { content_w - 50.0 } else { content_w }
+    let command_key = "${expand_id}-command"
+    let command_expanded = tool_message_expanded(s, command_key)
+    let command_lines = if command.is_empty() { 0u64 } else { estimated_visual_lines(mut v, command, command_text_w, mono) }
+    let output_lines = if output.is_empty() { 0u64 } else { estimated_visual_lines(mut v, output, output_text_w, mono) }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 8.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(hero_surface_secondary(theme)), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(theme)) }) }) { mut v =>
             if !command.is_empty() {
-                v.text("${key}-command", "$ $command", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+                let shown_lines = if command_expanded { if command_lines > 10u64 { 10u64 } else { command_lines } } else if command_lines > 3u64 { 3u64 } else { command_lines }
+                let command_h = shown_lines.to_f32() * line_pitch
+                if command_expanded && command_lines > 10u64 {
+                    v.scroll("${key}-command-scroll", ui.Box { w: .Fill, h: .Fixed(command_h) }) { mut v =>
+                        v.row("${key}-command-row", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0 }) { mut v =>
+                            v.text("${key}-prompt", "$", v.style(ui.Style { color: .Some(t.subtle), font: mono }))
+                            v.text("${key}-command", command, v.style(ui.Style { color: .Some(t.text), font: mono }))
+                        }
+                    }
+                } else {
+                    v.col("${key}-command-clip", ui.Box { w: .Fill, h: .Fixed(command_h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        v.row("${key}-command-row", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0 }) { mut v =>
+                            v.text("${key}-prompt", "$", v.style(ui.Style { color: .Some(t.subtle), font: mono }))
+                            v.text("${key}-command", command, v.style(ui.Style { color: .Some(t.text), font: mono }))
+                        }
+                    }
+                }
+                if command_lines > 3u64 || command_expanded {
+                    v.row("${key}-command-toggle", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 3.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.text("${key}-command-toggle-label", if command_expanded { "Collapse" } else { "Show full command" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(13.0, FONT_REGULAR) }))
+                        app_icon(mut v, "${key}-command-toggle-icon", s, if command_expanded { ICON_CHEVRON_UP } else { ICON_CHEVRON_DOWN }, 12.0)
+                    }
+                    v.on_click(.ToggleToolMessage { id: command_key.clone() })
+                }
             }
-            v.text("${key}-output", output, v.style(ui.Style { color: .Some(if output == "No output" { t.subtle } else { t.text }), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+            if !output.is_empty() {
+                if output_lines > 5u64 {
+                    v.scroll("${key}-output-scroll", ui.Box { w: .Fill, h: .Fixed(line_pitch * 5.0) }) { mut v =>
+                        v.text("${key}-output", output, v.style(ui.Style { color: .Some(t.subtle), font: mono }))
+                    }
+                } else {
+                    v.text("${key}-output", output, v.style(ui.Style { color: .Some(t.subtle), font: mono }))
+                }
+            }
         }
     }
 }
@@ -3137,22 +3206,21 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
     let label_color = if failed { error_color } else if running { interactive_accent(theme) } else { t.muted }
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
         let row_id = v.scope_id().child("${key}-summary")
+        let row_hovered = row_actionable && v.hovered() == row_id
         let row_st = v.style(ui.Style {
             radius: 6.0
             bg: .Some(ui.Color.clear())
-            hover_bg: .Some(if row_actionable { hero_hover_fill(theme) } else { ui.Color.clear() })
-            pressed_bg: .Some(if row_actionable { hero_pressed_fill(theme) } else { ui.Color.clear() })
             transition: .Curve(motion.SNAP.enter)
             focus_for: row_id
         })
-        v.row("${key}-summary", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
+        v.row("${key}-summary", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 8.0, pad: ui.Insets.zero(), style: row_st }) { mut v =>
             if is_agent {
                 tool_agent_face(mut v, "${key}-agent-face", info, theme)
             } else {
                 app_icon(mut v, "${key}-icon", s, tool_message_icon(info.name, failed), 16.0)
             }
             if !is_agent {
-                v.text("${key}-kind", tool_kind_label(info.name, running), v.style(ui.Style { color: .Some(label_color), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                v.text("${key}-kind", tool_kind_label(info.name, running), v.style(ui.Style { color: .Some(if row_hovered && !failed { t.text } else { label_color }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
             }
             if is_agent {
                 let agent_name = tool_agent_display_name(info)
@@ -3166,11 +3234,11 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                     v.text("${key}-agent-failed", "Failed", v.style(ui.Style { color: .Some(error_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                 }
             } else {
-                if !primary.is_empty() {
+                if !primary.is_empty() && !(expanded && tool_is_shell_family(info.name)) {
                     if is_file_tool {
                         tool_file_chip(mut v, "${key}-file", primary, info.name != "list_dir", theme, s)
                     } else {
-                        v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if tool_is_shell_family(info.name) { t.subtle } else { t.muted }), font: ui.Font.sized(14.0, if tool_is_shell_family(info.name) { ui.FACE_MONO } else { FONT_REGULAR }) }))
+                        v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else if tool_is_shell_family(info.name) { t.subtle } else { t.muted }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                     }
                 }
                 if stats.0 > 0u64 || stats.1 > 0u64 {
@@ -3181,9 +3249,12 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                     v.text("${key}-failed", "Failed", v.style(ui.Style { color: .Some(error_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                 }
             }
-            v.spacer("${key}-fill", .Fill, .Fill)
             if can_expand {
-                app_icon(mut v, "${key}-chevron", s, if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 16.0)
+                if expanded || row_hovered {
+                    app_icon(mut v, "${key}-chevron", s, if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 16.0)
+                } else {
+                    v.spacer("${key}-chevron-space", .Fixed(16.0), .Fixed(16.0))
+                }
             }
         }
         if is_agent {
@@ -3196,7 +3267,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
         }
         if expanded {
             if tool_is_shell_family(info.name) {
-                tool_shell_detail(mut v, "${key}-detail", info, theme)
+                tool_shell_detail(mut v, "${key}-detail", info, theme, s, expand_id)
             } else if !diff_text.is_empty() {
                 tool_diff_detail(mut v, "${key}-detail", diff_text, theme)
             } else if tool_is_edit_family(info.name) && !failed {
@@ -3260,25 +3331,28 @@ fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, c
     let summary = if live_summary { tool_inline_summary(last_info) } else { tool_group_summary(messages, start, count) }
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
         let row_id = v.scope_id().child("${key}-summary")
+        let row_hovered = v.hovered() == row_id
         let row_st = v.style(ui.Style {
             radius: 6.0
             bg: .Some(ui.Color.clear())
-            hover_bg: .Some(hero_hover_fill(theme))
-            pressed_bg: .Some(hero_pressed_fill(theme))
             transition: .Curve(motion.SNAP.enter)
             focus_for: row_id
         })
-        v.row("${key}-summary", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
+        v.row("${key}-summary", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 8.0, pad: ui.Insets.zero(), style: row_st }) { mut v =>
             app_icon(mut v, "${key}-icon", s, if live_summary { tool_message_icon(last_info.name, last_info.status == "failed") } else { tool_group_icon(messages, start, count) }, 16.0)
-            v.text("${key}-stats", summary, v.style(ui.Style { color: .Some(if open_tail || running { interactive_accent(theme) } else { t.muted }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
-            v.spacer("${key}-fill", .Fill, .Fill)
-            app_icon(mut v, "${key}-chevron", s, if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 16.0)
+            v.text("${key}-stats", summary, v.style(ui.Style { color: .Some(if open_tail || running { interactive_accent(theme) } else if row_hovered { t.text } else { t.muted }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            if expanded || row_hovered {
+                app_icon(mut v, "${key}-chevron", s, if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 16.0)
+            } else {
+                v.spacer("${key}-chevron-space", .Fixed(16.0), .Fixed(16.0))
+            }
         }
         v.on_click(.ToggleToolMessage { id: group_id.clone() })
         if expanded {
-            v.row("${key}-child-shell", ui.Box { w: .Fill, h: .Hug, align: .Start, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+            v.row("${key}-child-shell", ui.Box { w: .Fill, h: .Hug, align: .Start, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                v.spacer("${key}-guide-indent", .Fixed(8.0), .Fixed(1.0))
                 v.rect("${key}-guide", ui.Box { w: .Fixed(1.0), h: .Fixed(tool_group_estimated_height(messages, start, count, s)), style: v.style(ui.Style { bg: .Some(if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.16) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.14) }), pad: ui.Insets.zero() }) })
-                v.spacer("${key}-guide-gap", .Fixed(23.0), .Fixed(1.0))
+                v.spacer("${key}-guide-gap", .Fixed(15.0), .Fixed(1.0))
                 v.col("${key}-children", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                     for offset in 0..count {
                         tool_message_card(mut v, "${key}-child-$offset", messages[start + offset], theme, s)
