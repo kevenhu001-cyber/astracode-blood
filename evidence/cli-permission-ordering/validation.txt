@@ -1,0 +1,41 @@
+# CLI permission/stream ordering validation (2026-12-28)
+
+Scope: CLI interactive permission prompts must not overtake already emitted stream output.
+
+## Implementation mechanism
+
+- The CLI renderer now acknowledges each rendered `PermissionRequested` event back to the interactive permission layer using the tool-call id.
+- Before printing an interactive prompt, the permission layer waits until the renderer has consumed that exact permission event. Because the event channel is FIFO, all prior streamed text/tool output has already been written.
+- Stale acknowledgements from statically approved/denied calls are discarded while scanning for the requested call id; if the renderer channel closes, the permission layer fails open to prompting rather than deadlocking.
+
+## Automated checks
+
+- `BLOOD_CC="$HOME/wgpu-cc" blood check cli` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build cli -o /tmp/astracode-cli-sync` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test` passed: 154/154, 0 refused.
+
+## Real repeated CLI validation
+
+Environment: local mock OpenAI provider at `127.0.0.1:18231`, `/tmp/planpanel-repo`, no real API key.
+
+Command shape: `printf 'y\ny\n' | astracode -p 'complex implementation task' --cwd /tmp/planpanel-repo`.
+
+The command was run three times. In all three runs:
+
+- exit status was 0;
+- `## Implementation plan` appeared before `[permission] Review this implementation plan.`;
+- the plan was approved, `write_file` was separately approved, and `hello.txt` was written.
+
+Observed positions in each output:
+
+- run 1: plan at byte 69, permission prompt at byte 342;
+- run 2: plan at byte 69, permission prompt at byte 342;
+- run 3: plan at byte 69, permission prompt at byte 342.
+
+Raw outputs are preserved as `run1.out`, `run2.out`, `run3.out` and `run1.err`.
+
+## Honest boundaries
+
+- This validates the CLI ordering under the local mock provider and repeated same-process runs; it is not a formal stress test under slow terminals or very large streamed output.
+- Desktop and TUI use UI-owned permission queues rather than this direct synchronous stdout prompt path and were not changed.
+- The mechanism is internal to CLI output ordering; it does not make interactive permission requests machine-readable JSON.

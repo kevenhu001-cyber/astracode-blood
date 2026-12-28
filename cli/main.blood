@@ -312,9 +312,14 @@ fn interactive_policy_state(move policy: core.PermissionPolicy) -> std.sync.Mute
     std.sync.Mutex.new<core.PermissionPolicy>(move policy)
 }
 
-pub layer InteractivePermissions(move policy: core.PermissionPolicy): core.PermissionBroker needs { std.sys.Stdio } {
+fn release_permission_ready(move ready: std.sync.Channel<str>) {
+    std.sync.Channel.release(move ready)
+}
+
+pub layer InteractivePermissions(move policy: core.PermissionPolicy, move permission_ready: std.sync.Channel<str>): core.PermissionBroker needs { std.sys.Stdio } {
     let policy_state: std.sync.Mutex<core.PermissionPolicy> = interactive_policy_state(move policy)
     let session_allowed: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    defer release_permission_ready(move permission_ready)
     fn authorize(call: core.ToolCall, workspace: str) -> core.PermissionDecision {
         let already = std.sync.Mutex.with<Vec<str>, bool>(session_allowed, |mut names: Vec<str>| -> bool {
             let found = false
@@ -328,6 +333,12 @@ pub layer InteractivePermissions(move policy: core.PermissionPolicy): core.Permi
         let base = current_policy.decision(call)
         if base != core.PermissionDecision.Ask {
             return base
+        }
+        while true {
+            let rendered_call_id = permission_ready.recv() catch {
+                std.sync.ChannelClosed { .. } => break,
+            }
+            if rendered_call_id == call.id { break }
         }
         let shown = if call.name == "exit_plan_mode" {
             "\n[permission] Review this implementation plan.\nApprove and start implementation? [y]es / [n]o: ".clone()
@@ -356,7 +367,7 @@ pub layer InteractivePermissions(move policy: core.PermissionPolicy): core.Permi
     }
 }
 
-fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, reasoning_effort: str, output_format: str, session_id: str, agent_permission_mode: str, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
+fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, reasoning_effort: str, output_format: str, session_id: str, agent_permission_mode: str, move permission_ready_sink: std.sync.Sink<str>, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
     needs { std.sys.Stdio, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
 {
     let ch = std.sync.Channel.unbounded<core.AgentEvent>()
@@ -368,10 +379,17 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
                 let event = ch.recv() catch {
                     std.sync.ChannelClosed { .. } => break,
                 }
+                let permission_call_id = "".clone()
+                if event is core.AgentEvent.PermissionRequested { call } {
+                    permission_call_id = call.id.clone()
+                }
                 if output_format == "text" {
                     out_ignore(render_event_with_reasoning(event, mut reasoning_open))
                 } else if output_format == "stream-json" {
                     out_ignore(agent_event_json(event, session_id.clone()))
+                }
+                if !permission_call_id.is_empty() {
+                    let _ = permission_ready_sink.try_send(permission_call_id.clone())
                 }
             }
         }
@@ -385,6 +403,7 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
         let _ = std.tasks.Task.join(move renderer)
         result
     }
+    std.sync.Sink.release(move permission_ready_sink)
     std.sync.Channel.close(ch)
     let _ = std.sync.Channel.into_vec(move ch)
     outcome
@@ -480,9 +499,11 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
         resumed_created = resumed.created_at.clone()
     }
     let agent_permission_mode = if plan_mode { "plan".clone() } else { "".clone() }
+    let permission_ready = std.sync.Channel.unbounded<str>()
+    let permission_ready_sink = permission_ready.sink()
     let outcome: std.Result<core.AgentRunResult, core.AgentError> =
-        provide { core.ConfiguredHostTools(root, 0u64), InteractivePermissions(move policy), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(resolved_config)) } {
-            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), output_format.clone(), session_id.clone(), agent_permission_mode.clone(), move prior_messages, prior_usage)
+        provide { core.ConfiguredHostTools(root, 0u64), InteractivePermissions(move policy, move permission_ready), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(resolved_config)) } {
+            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), output_format.clone(), session_id.clone(), agent_permission_mode.clone(), move permission_ready_sink, move prior_messages, prior_usage)
         }
     let rc = match outcome {
         .Ok(result) => {
