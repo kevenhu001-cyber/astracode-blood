@@ -150,6 +150,7 @@ struct DesktopState {
     automation_output_lines: Vec<str> = []
     automation_cli_path: str = ""
     last_automation_check_ns: u64 = 0
+    now_ns: u64 = 0
     extension_status: str = ""
     slash_menu_dismissed: bool = false
     workspace_files: Vec<str> = []
@@ -1559,7 +1560,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
                 color: .Some(t.text)
                 fade_enter: true
                 enter_dy: 4.0
-                fade_exit: true
+                fade_exit: false
             })
             v.col("bubble", ui.Box { style: st, w: .Hug, h: .Hug, max_w: 576.0, gap: 4.0 }) { mut v =>
                 v.text("text", parts.2, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
@@ -1586,7 +1587,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
             animate: true
             fade_enter: true
             enter_dy: 5.0
-            fade_exit: true
+            fade_exit: false
         })
         v.col(key, ui.Box { style: st, w: .Fill, h: .Hug, max_w: 696.0, gap: 4.0 }) { mut v =>
             if kind != "assistant" && kind != "system" && kind != "step" {
@@ -1760,6 +1761,33 @@ fn section_label(mut v: ui.View<Msg>, key: str, label: str, theme: ui.tokens.The
     v.text(key, label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(22.0, FONT_SEMIBOLD), pad: ui.Insets.xy(0.0, 5.0) }))
 }
 
+fn session_age_label(updated_at: str, now_ns: u64) -> str {
+    let updated = std.num.parse_u64(updated_at) catch { _ => 0u64 }
+    if updated == 0u64 || now_ns <= updated { return "now".clone() }
+    let elapsed = (now_ns - updated) / 1000000000u64
+    if elapsed < 60u64 { "now".clone() }
+    else if elapsed < 3600u64 { "${elapsed / 60u64}m".clone() }
+    else if elapsed < 86400u64 { "${elapsed / 3600u64}h".clone() }
+    else if elapsed < 604800u64 { "${elapsed / 86400u64}d".clone() }
+    else if elapsed < 2592000u64 { "${elapsed / 604800u64}w".clone() }
+    else { "${elapsed / 2592000u64}mo".clone() }
+}
+
+fn session_change_stats(session: core.Session) -> (u64, u64) {
+    let added = 0u64
+    let removed = 0u64
+    for message in session.messages {
+        if message.role != "tool" { continue }
+        if !(message.name == "write_file" || message.name == "replace_in_file" || message.name == "apply_patch") { continue }
+        let diff = core.json_field_or_empty(message.content, "diff")
+        if diff.is_empty() { continue }
+        let stats = diff_stats(diff)
+        added += stats.0
+        removed += stats.1
+    }
+    (added, removed)
+}
+
 fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, running: bool, pinned: bool, s: DesktopState) {
     let theme = s.theme
     let t = chrome_theme(theme)
@@ -1779,12 +1807,24 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
         v.row("status-slot", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, pad: ui.Insets.zero() }) { mut v =>
             if running {
                 v.rect("status-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x22c55eu32, 1.0)), radius: 3.0, pad: ui.Insets.zero() }) })
+            } else if pinned {
+                app_icon(mut v, "pin-slot", s, ICON_PIN, 11.0)
             }
         }
-        v.text("title", title, v.style(ui.Style { color: .Some(if current { t.text } else { t.muted }), font: ui.Font.sized(14.0, if current { FONT_MEDIUM } else { FONT_REGULAR }), text_trim: .Cap }))
+        let has_session = index < s.session_cache.len()
+        let stats = if has_session { session_change_stats(s.session_cache[index]) } else { (0u64, 0u64) }
+        let has_stats = stats.0 > 0u64 || stats.1 > 0u64
+        let title_cap = if has_stats { 21u64 } else { 28u64 }
+        v.text("title", ui.tokens.fit(title, title_cap, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if current { t.text } else { t.muted }), font: ui.Font.sized(14.0, if current { FONT_MEDIUM } else { FONT_REGULAR }), text_trim: .Cap }))
         v.spacer("fill", .Fill, .Fill)
-        if pinned {
-            app_icon(mut v, "pin", s, ICON_PIN, 11.0)
+        if has_stats {
+            let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
+            let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
+            v.text("stat-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+            v.text("stat-del", "-${stats.1}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+        }
+        if has_session {
+            v.text("age", session_age_label(s.session_cache[index].updated_at, s.now_ns), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
         }
     }
     v.on_click(.OpenSession { index })
@@ -8434,9 +8474,10 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
         model_context_windows.push(0u64)
     }
     let now = std.sys.Clock.now()
+    let now_ns = std.sys.Clock.wall().ns.to_u64()
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, now_ns, user_name }
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
     refresh_workspace_worktrees(mut state)
@@ -8666,6 +8707,7 @@ fn run_window(
         if drained > 0u64 { scene.invalidate() }
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
         service_terminal_file_preview(mut state)
+        state.now_ns = std.sys.Clock.wall().ns.to_u64()
         if service_automations(mut state) { scene.invalidate() }
         if open {
             let kind = scene.step_host_with(state, mut sh, draw)
@@ -9268,6 +9310,20 @@ test "message parts identify streaming reasoning blocks" {
     assert parts.0 == "thinking"
     assert parts.1 == "Thinking"
     assert parts.2 == "compare options"
+}
+
+test "session sidebar metadata derives age and real diff counts" {
+    assert session_age_label("100000000000", 100000000000u64) == "now"
+    assert session_age_label("100000000000", 100000000000u64 + 120u64 * 1000000000u64) == "2m"
+    assert session_age_label("100000000000", 100000000000u64 + 7200u64 * 1000000000u64) == "2h"
+    let messages: Vec<core.ChatMessage> = []
+    let args = core.jobject()
+    core.jput_str(mut args, "diff", "--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+hello")
+    let tool = core.ChatMessage { role: "tool", content: core.jencode(core.jdone(move args)), name: "write_file" }
+    messages.push(tool)
+    let session = core.Session { id: "s", workspace: "/repo", title: "t", model: "m", messages: move messages }
+    let stats = session_change_stats(session)
+    assert stats.0 == 1u64 && stats.1 == 0u64
 }
 
 test "generated worktree names use sibling paths and unique branches" {

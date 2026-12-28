@@ -913,3 +913,7 @@ The flat Codex sidebar now aggregates persisted sessions across all remembered p
 ## 2026-12-28 — Codex-style desktop Automations first slice
 
 Added persistent desktop Automations with a real sidebar entry, creation dialog, Manual/Daily/Weekly frequency, enable/disable/delete, Run now, detached CLI execution, output inspection, and automatic due scheduling on app startup/periodic service. Scheduled runs use the sibling CLI with `--readonly`; Linux GUI validation proved that a mock model write attempt was denied while the automation still completed, and an overdue daily automation started without manual intervention. Evidence: `evidence/automations/`. Honest boundaries: no exact time-of-day/cron UI, write-capable unattended mode, dedicated worktree picker, rich run history, or CLI automation management yet.
+
+## 2026-12-28 — Codex sidebar metadata and composer alignment detail
+
+Added real per-session sidebar metadata (aggregated persisted diff counts and relative age), aligned pin/status affordances into the fixed leading icon slot, and validated active/empty composer centerlines in the Linux GUI. Also removed transcript exit fading that briefly overlapped old messages with the New chat empty state. Evidence: `evidence/codex-sidebar-composer-metadata/`.
