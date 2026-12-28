@@ -88,6 +88,9 @@ struct DesktopState {
     pending_permissions: Vec<core.PermissionRequest> = []
     permission_mode: str = "default"
     session_cache: Vec<core.Session> = []
+    session_workspaces: Vec<str> = []
+    pending_session_open_id: str = ""
+    pending_session_workspace: str = ""
     session_seq: u64 = 0
     latest_diff: str = ""
     staged_diff: str = ""
@@ -4042,9 +4045,7 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
             return true
         }
         let loaded = sessions[selected]
-        let (next_sessions, next_cache) = load_workspace_sessions(root, s.workspace)
-        s.sessions = move next_sessions
-        s.session_cache = move next_cache
+        refresh_sidebar_sessions(mut s)
         s.session_id = loaded.id.clone()
         if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
         s.history = loaded.messages.clone()
@@ -4322,6 +4323,7 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
                 if existing_id == backup_id { already_listed = true }
             }
             if !already_listed {
+                s.session_workspaces.push(backup.workspace.clone())
                 s.sessions.push(backup_id.clone())
                 s.session_cache.push(backup)
             }
@@ -6195,6 +6197,7 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
             if !existing {
                 s.sessions.push(s.session_id.clone())
                 s.session_cache.push(cached)
+                s.session_workspaces.push(s.workspace.clone())
             }
             s.last_duration_ms = duration_ms
             s.running = false
@@ -6225,6 +6228,7 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
             if !existing {
                 s.sessions.push(s.session_id.clone())
                 s.session_cache.push(cached)
+                s.session_workspaces.push(s.workspace.clone())
             }
             s.messages.push("Astracode: context compacted: $before_tokens → $after_tokens tokens".clone())
             s.last_duration_ms = duration_ms
@@ -7133,8 +7137,23 @@ fn on(
         }
         .OpenSession { index } => {
             s.prompt_open = false
-            if index < s.sessions.len() {
-                if index < s.session_cache.len() {
+            if index < s.sessions.len() && index < s.session_cache.len() {
+                let target_workspace = if index < s.session_workspaces.len() { s.session_workspaces[index].clone() } else { s.workspace.clone() }
+                if target_workspace != s.workspace {
+                    if s.running {
+                        s.messages.push("Finish or cancel the current run before switching projects.".clone())
+                    } else {
+                        let workspace_index = std.u64.MAX
+                        for wi in 0..s.workspaces.len() {
+                            if s.workspaces[wi] == target_workspace { workspace_index = wi }
+                        }
+                        if workspace_index != std.u64.MAX {
+                            s.pending_session_open_id = s.session_cache[index].id.clone()
+                            s.pending_session_workspace = target_workspace.clone()
+                            cmds.send(.SelectWorkspace { index: workspace_index })
+                        }
+                    }
+                } else {
                     let loaded = s.session_cache[index]
                     s.session_id = loaded.id.clone()
                     if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
@@ -7249,9 +7268,7 @@ fn on(
                         }
                         s.workspace_branch = workspace_git_branch(next_workspace)
                         refresh_workspace_files(mut s)
-                        let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
-                        s.sessions = move next_sessions
-                        s.session_cache = move next_cache
+                        refresh_sidebar_sessions(mut s)
                         s.messages.clear()
                         s.composer.set("")
                         s.history.clear()
@@ -7270,6 +7287,17 @@ fn on(
                         s.last_duration_ms = 0u64
                         s.session_seq += 1u64
                         s.session_id = "workspace-${s.session_seq}".clone()
+                        if !s.pending_session_open_id.is_empty() && s.pending_session_workspace == next_workspace {
+                            let open_index = std.u64.MAX
+                            for si in 0..s.session_cache.len() {
+                                if s.session_cache[si].id == s.pending_session_open_id { open_index = si }
+                            }
+                            s.pending_session_open_id = ""
+                            s.pending_session_workspace = ""
+                            if open_index != std.u64.MAX {
+                                cmds.send(.OpenSession { index: open_index })
+                            }
+                        }
                     }
                 }
             }
@@ -7774,9 +7802,7 @@ fn on(
                 if s.history.len() > 0u64 { session.messages = s.history.clone() }
                 let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_session_at(s.config_root, session)?) } catch { err => .Err(err) }
                 if saved is .Ok(_) {
-                    let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
-                    s.sessions = move next_sessions
-                    s.session_cache = move next_cache
+                    refresh_sidebar_sessions(mut s)
                     s.renaming_session = false
                     s.session_rename.set("")
                     s.session_menu_status = "Renamed".clone()
@@ -7804,9 +7830,7 @@ fn on(
             }
             let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_session_at(s.config_root, forked)?) } catch { err => .Err(err) }
             if saved is .Ok(_) {
-                let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
-                s.sessions = move next_sessions
-                s.session_cache = move next_cache
+                refresh_sidebar_sessions(mut s)
                 s.session_menu_status = "Fork saved".clone()
             } else {
                 s.session_menu_status = "Could not fork session".clone()
@@ -7830,9 +7854,7 @@ fn on(
             let pinned_now = session.pinned
             let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_session_at(s.config_root, session)?) } catch { err => .Err(err) }
             if saved is .Ok(_) {
-                let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
-                s.sessions = move next_sessions
-                s.session_cache = move next_cache
+                refresh_sidebar_sessions(mut s)
                 s.session_menu_status = if pinned_now { "Pinned".clone() } else { "Unpinned".clone() }
             } else {
                 s.session_menu_status = "Could not update pin".clone()
@@ -7852,9 +7874,7 @@ fn on(
                     if remove_result is .Err(_) { removed = false }
                 }
                 if removed {
-                    let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
-                    s.sessions = move next_sessions
-                    s.session_cache = move next_cache
+                    refresh_sidebar_sessions(mut s)
                     s.messages.clear()
                     s.history.clear()
                     s.total_input_tokens = 0u64
@@ -8071,22 +8091,54 @@ fn on(
     move cmds
 }
 
-fn load_workspace_sessions(root: str, workspace: str) -> (Vec<str>, Vec<core.Session>) needs { std.sys.Fs } {
+struct SidebarSessionEntry {
+    workspace: str
+    session: core.Session
+    updated_ns: u64
+}
+
+fn sidebar_session_timestamp(session: core.Session) -> u64 {
+    std.num.parse_u64(session.updated_at) catch { _ => 0u64 }
+}
+
+fn load_sidebar_sessions(root: str, workspaces: Vec<str>) -> (Vec<str>, Vec<core.Session>, Vec<str>) needs { std.sys.Fs } {
+    let entries: Vec<SidebarSessionEntry> = []
+    for workspace in workspaces {
+        for session in core.list_workspace_sessions_at(root, workspace) {
+            entries.push(SidebarSessionEntry {
+                workspace: workspace.clone(),
+                updated_ns: sidebar_session_timestamp(session.clone()),
+                session: session.clone(),
+            })
+        }
+    }
+    entries.sort_by(|a: SidebarSessionEntry, b: SidebarSessionEntry| -> std.Ordering {
+        if a.session.pinned && !b.session.pinned { .Less }
+        else if !a.session.pinned && b.session.pinned { .Greater }
+        else if a.updated_ns > b.updated_ns { .Less }
+        else if a.updated_ns < b.updated_ns { .Greater }
+        else { a.session.id.cmp(b.session.id) }
+    })
     let sessions: Vec<str> = []
     let session_cache: Vec<core.Session> = []
-    let unordered = core.list_workspace_sessions_at(root, workspace)
-    for session in unordered {
-        if session.pinned {
-            sessions.push(session.id.clone())
-            session_cache.push(session.clone())
-        }
+    let session_workspaces: Vec<str> = []
+    for entry in entries {
+        sessions.push(entry.session.id.clone())
+        session_cache.push(entry.session.clone())
+        session_workspaces.push(entry.workspace.clone())
     }
-    for session in unordered {
-        if !session.pinned {
-            sessions.push(session.id.clone())
-            session_cache.push(session.clone())
-        }
-    }
+    (sessions, session_cache, session_workspaces)
+}
+
+fn refresh_sidebar_sessions(mut s: DesktopState) needs { std.sys.Fs } {
+    let (next_sessions, next_cache, next_workspaces) = load_sidebar_sessions(s.config_root, s.workspaces.clone())
+    s.sessions = move next_sessions
+    s.session_cache = move next_cache
+    s.session_workspaces = move next_workspaces
+}
+
+fn load_workspace_sessions(root: str, workspace: str) -> (Vec<str>, Vec<core.Session>) needs { std.sys.Fs } {
+    let (sessions, session_cache, _workspaces) = load_sidebar_sessions(root, [workspace.clone()])
     (sessions, session_cache)
 }
 
@@ -8117,7 +8169,6 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
         }
     }
     let workspace = std.path.resolve(".") catch { _ => "." }
-    let (sessions, session_cache) = load_workspace_sessions(root, workspace)
     let startup_config = core.remember_workspace_in_config(config.clone(), workspace.clone())
     if startup_config.workspaces.len() != config.workspaces.len() {
         core.save_config_at(root, startup_config) catch { _ => () }
@@ -8129,6 +8180,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
             workspaces.push(known.clone())
         }
     }
+    let (sessions, session_cache, session_workspaces) = load_sidebar_sessions(root, workspaces.clone())
     if models.len() == 0u64 {
         models.push("No model configured".clone())
         model_config_ids.push("".clone())
@@ -8140,7 +8192,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let now = std.sys.Clock.now()
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, user_name }
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
     refresh_workspace_worktrees(mut state)
@@ -8590,6 +8642,12 @@ test "workspace sessions sort newest file changes first" {
         let second = core.Session { id: "second", workspace: "/repo", title: "second", model: "m", messages: [] }
         core.save_session_at("/homeastra", first)?
         core.save_session_at("/homeastra", second)?
+        let first_stored = core.load_session_at("/homeastra", "/repo", "first")?
+        first_stored.updated_at = "1000"
+        std.sys.write_text(core.session_path_at("/homeastra", "/repo", "first"), std.json.encode_pretty(first_stored))?
+        let second_stored = core.load_session_at("/homeastra", "/repo", "second")?
+        second_stored.updated_at = "2000"
+        std.sys.write_text(core.session_path_at("/homeastra", "/repo", "second"), std.json.encode_pretty(second_stored))?
         std.sys.Fs.set_times(core.session_path_at("/homeastra", "/repo", "first"), .Omit, .At { value: std.time.Timestamp { ns: 1000i64 } })?
         std.sys.Fs.set_times(core.session_path_at("/homeastra", "/repo", "second"), .Omit, .At { value: std.time.Timestamp { ns: 2000i64 } })?
         let loaded = load_workspace_sessions("/homeastra", "/repo")
@@ -8603,6 +8661,20 @@ test "workspace sessions sort newest file changes first" {
         assert pinned_loaded.0[0u64] == "first"
         assert pinned_loaded.0[1u64] == "second"
         assert pinned_loaded.1[0u64].pinned
+
+        let other = core.Session { id: "other", workspace: "/other", title: "other", model: "m", messages: [] }
+        core.save_session_at("/homeastra", other)?
+        let (ids, cache, workspaces) = load_sidebar_sessions("/homeastra", ["/repo", "/other"])
+        assert ids.len() == 3u64 && cache.len() == 3u64 && workspaces.len() == 3u64
+        let found_other = false
+        for i in 0..ids.len() {
+            if ids[i] == "other" {
+                found_other = true
+                assert workspaces[i] == "/other"
+                assert cache[i].workspace == "/other"
+            }
+        }
+        assert found_other
     }
 }
 

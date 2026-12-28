@@ -905,3 +905,7 @@ Removed the always-on Files rail from clean empty workspaces. The right rail now
 ## 2026-12-28 — Codex flat sidebar structure
 
 Reworked the sidebar from project-nested chats into the flat Codex structure shown in the supplied references: Pinned first, then a flat Projects list, then a separate Chats section. Session rows no longer use artificial project indentation, and empty unpinned state matches the reference's quiet `No chats` shape. Linux GUI evidence is in `evidence/codex-sidebar-structure/`; desktop regression remained 40/40. Chats still aggregate only the active project's sessions.
+
+## 2026-12-28 — Cross-project thread aggregation
+
+The flat Codex sidebar now aggregates persisted sessions across all remembered projects with parallel workspace metadata, pinned-first/recency ordering, and safe cross-project opening: clicking a chat from another project switches the active project and restores that session by stable ID rather than positional state. Linux GUI evidence is in `evidence/codex-cross-project-chats/`; desktop regression remained 40/40.
