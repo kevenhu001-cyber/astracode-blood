@@ -1,0 +1,44 @@
+ZCode running-tool shimmer validation
+
+Source facts copied from ZCode:
+- packages/ui/src/ToolCallBlocks/ToolLayout.tsx applies
+  `animated-gradient-text animated-gradient-text-foreground` to a running tool kind label.
+- packages/ui/src/styles.css defines the effect as a monochrome foreground gradient:
+  strong foreground at 0-34% and 66-100%, the same foreground at about 22% alpha near 50%,
+  background-size 300%, and `gradient-flow` running for 4s linear infinite.
+- The keyframes move the gradient during the first half of the 4s cycle and hold during the
+  second half.
+- In a running consecutive-tool group, ToolSummaryRow preview mode applies that shimmer to the
+  original row's kind label; the command/detail text remains normal foreground-subtle rather than
+  joining the shimmer.
+
+Astracode implementation:
+- Running ungrouped tool kind labels and running live group kind labels now use a monochrome
+  alpha sweep driven by the desktop tick loop.
+- The sweep uses the same 4s cycle, 2s movement plus 2s rest, and 22% minimum alpha as the ZCode
+  visual rule.
+- Only the kind label shimmers. The primary command remains the normal subdued foreground color.
+- Spaces are measured explicitly so phrases keep their normal spacing.
+
+Validation performed:
+- Built and ran the real Linux desktop binary with Blood 0.0.24 against the mock-provider
+  validation home/workspace.
+- Sent `exercise tools` in a real session. The mock validation server copy was temporarily adjusted
+  outside the repository so a repeated follow-up could emit the same three tools and so the shell
+  command slept for 5 seconds instead of 1 second.
+- `running-frame-a.png` and `running-frame-b.png` are two real frames 0.45s apart while the shell
+  tool was still running. `running-shimmer-zoom.png` stacks enlarged crops: `Running` changes
+  brightness between frames while `sleep 5; printf ...` stays subdued and constant.
+- A pixel comparison over the `Running` word produced a real nonzero diff localized to glyph pixels,
+  confirming the animation advanced between frames.
+- `blood check desktop`: passed.
+- `blood test desktop`: 95/95 passed.
+
+Boundaries:
+- Blood has no direct equivalent of CSS `background-clip: text`; the implementation approximates the
+  same monochrome sweep per character using text alpha rather than clipping a continuous GPU gradient.
+- The phase is driven by Astracode's 80ms UI tick counter rather than a wall-clock CSS animation clock.
+- Per-character rendering does not preserve exact font kerning across character boundaries. Labels are
+  short ASCII words, so the practical effect is small.
+- The validation server behavior was a validation-only copy under /tmp; repository mock semantics were
+  not changed.

@@ -3224,6 +3224,38 @@ fn tool_agent_face(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: 
     }
 }
 
+fn running_shimmer_softness(position: f32, tick: u64) -> f32 {
+    let phase = (tick * 80u64) % 4000u64
+    if phase >= 2000u64 { return 0.0 }
+    let progress = phase.to_f32() / 2000.0
+    let center = 1.25 - (progress * 1.5)
+    let width = 0.34
+    let distance = std.f32.abs(position - center)
+    if distance >= width { return 0.0 }
+    (width - distance) / width
+}
+
+fn running_shimmer_text(mut v: ui.View<Msg>, key: str, text: str, tick: u64, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    let strong = t.text
+    let font = ui.Font.sized(14.0, FONT_REGULAR)
+    let len = if text.len() == 0u64 { 1u64 } else { text.len() }
+    v.row(key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        for i in 0..text.len() {
+            let position = (i.to_f32() + 0.5) / len.to_f32()
+            let softness = running_shimmer_softness(position, tick)
+            let color = ui.Color.with_alpha(strong, 1.0 - (softness * 0.78))
+            let ch = text[i..i+1u64].clone()
+            if ch == " " {
+                let space_w = v.measure_text(" ", font)
+                v.spacer("${key}-space-$i", .Fixed(space_w), .Fixed(1.0))
+            } else {
+                v.text("${key}-ch-$i", ch, v.style(ui.Style { color: .Some(color), font }))
+            }
+        }
+    }
+}
+
 fn tool_noop_detail(mut v: ui.View<Msg>, key: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(theme)) }) }) { mut v =>
@@ -3269,7 +3301,12 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 app_icon(mut v, "${key}-icon", s, tool_message_icon(info.name, failed), 16.0)
             }
             if !is_agent {
-                v.text("${key}-kind", tool_kind_label(info.name, running), v.style(ui.Style { color: .Some(if row_hovered && !failed { t.text } else { label_color }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                let kind_label = tool_kind_label(info.name, running)
+                if running {
+                    running_shimmer_text(mut v, "${key}-kind-shimmer", kind_label, s.tick, theme)
+                } else {
+                    v.text("${key}-kind", kind_label, v.style(ui.Style { color: .Some(if row_hovered && !failed { t.text } else { label_color }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                }
             }
             if is_agent {
                 let agent_name = tool_agent_display_name(info)
@@ -3406,7 +3443,18 @@ fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, c
         })
         v.row("${key}-summary", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 8.0, pad: ui.Insets.zero(), style: row_st }) { mut v =>
             app_icon(mut v, "${key}-icon", s, if live_summary { tool_message_icon(last_info.name, last_info.status == "failed") } else { tool_group_icon(messages, start, count) }, 16.0)
-            v.text("${key}-stats", summary, v.style(ui.Style { color: .Some(if open_tail || running { interactive_accent(theme) } else if row_hovered { t.text } else { t.muted }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            if live_summary && !tool_is_agent_family(last_info.name) {
+                let live_kind = tool_kind_label(last_info.name, last_info.status == "running")
+                running_shimmer_text(mut v, "${key}-kind-shimmer", live_kind, s.tick, theme)
+                let live_primary = tool_primary_text(last_info)
+                if !live_primary.is_empty() {
+                    v.text("${key}-live-primary", ui.tokens.fit(live_primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                }
+            } else if open_tail || running {
+                running_shimmer_text(mut v, "${key}-stats-shimmer", summary, s.tick, theme)
+            } else {
+                v.text("${key}-stats", summary, v.style(ui.Style { color: .Some(if row_hovered { t.text } else { t.muted }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            }
             if expanded || row_hovered {
                 app_icon(mut v, "${key}-chevron", s, if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 16.0)
             } else {
@@ -16180,6 +16228,13 @@ test "history view reconstructs structured tool rows with paired args and output
     assert info.status == "completed"
     assert core.json_field_or_empty(info.arguments_json, "path") == "a.txt"
     assert info.output == "file contents"
+}
+
+test "running shimmer sweep softens then rests" {
+    assert running_shimmer_softness(0.5, 0u64) == 0.0
+    let swept = running_shimmer_softness(0.5, 13u64)
+    assert swept > 0.0
+    assert running_shimmer_softness(0.5, 25u64) == 0.0
 }
 
 test "tool group estimate crosses the zcode scroll ceiling" {
