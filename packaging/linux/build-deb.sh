@@ -15,7 +15,7 @@ if [ -d assets/fonts ]; then
   cp assets/fonts/*.otf assets/fonts/INTER-LICENSE.txt "$ROOT/pkg/opt/astracode/fonts/"
 fi
 if [ -d assets/icons ]; then
-  cp assets/icons/*.rgba assets/icons/APPS-SDK-UI-LICENSE.txt assets/icons/LUCIDE-LICENSE.txt "$ROOT/pkg/opt/astracode/icons/"
+  cp assets/icons/*.rgba assets/icons/APPS-SDK-UI-LICENSE.txt assets/icons/LUCIDE-LICENSE.txt assets/icons/MATERIAL-ICONS-LICENSE.txt "$ROOT/pkg/opt/astracode/icons/"
 fi
 if [ -f /usr/local/lib/libwgpu_native.so ]; then
   cp /usr/local/lib/libwgpu_native.so "$ROOT/pkg/opt/astracode/lib/libwgpu_native.so"

@@ -14,7 +14,7 @@ if [ -d assets/fonts ]; then
   cp assets/fonts/*.otf assets/fonts/INTER-LICENSE.txt "$APP/Contents/Resources/fonts/"
 fi
 if [ -d assets/icons ]; then
-  cp assets/icons/*.rgba assets/icons/APPS-SDK-UI-LICENSE.txt assets/icons/LUCIDE-LICENSE.txt "$APP/Contents/Resources/icons/"
+  cp assets/icons/*.rgba assets/icons/APPS-SDK-UI-LICENSE.txt assets/icons/LUCIDE-LICENSE.txt assets/icons/MATERIAL-ICONS-LICENSE.txt "$APP/Contents/Resources/icons/"
 fi
 chmod 755 "$APP/Contents/MacOS/astracode-desktop" "$APP/Contents/MacOS/astracode" "$APP/Contents/MacOS/astracode-tui"
 cat > "$APP/Contents/Info.plist" <<PLIST

@@ -17,14 +17,16 @@ Implemented and validated in real Linux X11 GUI (/tmp/planpanel-repo, mock OpenA
 6. Recent changes rows show real green/red `+add -del` metadata. Recent task rows show workspace and relative time, and the active task is excluded from the default Recent tasks context section as in ZCode.
 7. Keyboard validation: Ctrl+K focus, typing without clicking, `@app` search, Enter opened the real file preview; reopening and Down/Down/Enter opened a real saved conversation; Escape closed the overlay. Mouse wheel scrolling through the result list was also validated.
 8. Dark and light themes were both inspected in the running Linux GUI.
+8c. Highlight/material-icon follow-up validated in the real Linux GUI: query matches in row titles are segmented with ZCode's semibold foreground treatment and exact Zai accent fills (`#001d3d` dark / `#ebf4ff` light); file results now use rasterized ZCode material file icons with extension/filename resolution. `.txt` alpha files showed blue document icons, while `app.js` showed the yellow JavaScript icon. Screenshots: highlight-material-document.png, highlight-material-javascript.png.
 8b. Search-history follow-up validated in the real Linux GUI: selecting an `@alpha` file result persisted a scoped history entry; reopening the empty command center showed a ZCode-style bottom History section with a rounded `@ alpha` chip and trash action; clicking the chip restored `@alpha`, activated Files scope, and showed the scoped file results; clicking trash cleared persisted history. Screenshots: search-history-chip.png, search-history-picked.png, search-history-cleared.png.
 8a. More-results follow-up validated in the real Linux GUI with five alpha-* files: all-scope search initially showed three file rows plus a 28px "More results" row; clicking it expanded the section in place up to the ZCode 80-result cap; a controlled keyboard pass also expanded it with Down/Down/Down/Enter. Expansion resets when the query or scope changes or the dialog closes.
 9. Fixed a real scene invalidation bug discovered during validation: keyboard file-open previously loaded the preview state but did not repaint it. `service_terminal_file_preview` now reports a load and invalidates the scene, so keyboard-opened previews appear reliably.
 10. Windows packaging had a pre-existing asset gap: only 60 of 172 icon files were listed in the WiX installer. The icon component was regenerated to include all current icon assets and licenses, so the newly added Lucide assets and older missing icons are actually packaged. Linux/macOS packaging scripts also include the Lucide license.
 
 Automated checks:
-- `blood test desktop`: 69/69 passed after More-results and search-history regression tests.
-- Full workspace `blood test`: 174/174 passed (131 executed, 43 cached) after More-results and search-history regression tests.
+- `blood test desktop`: 70/70 passed after More-results, search-history, match-highlight, and material-icon regression tests.
+- Full workspace `blood test`: 175/175 passed (132 executed, 43 cached) after More-results, search-history, match-highlight, and material-icon regression tests.
+- Full workspace `blood check`: passed after the highlight/material-icon batch.
 - Full workspace `blood check`: passed.
 - `blood lint desktop` still reports the repository's pre-existing warning backlog; no command-center-specific warning remains after hoisting the overlay style.
 
@@ -40,12 +42,14 @@ Evidence screenshots:
 - search-history-chip.png: bottom ZCode-style History section with scoped `@alpha` chip.
 - search-history-picked.png: clicking the chip restored `@alpha` and Files scope.
 - search-history-cleared.png: trash action cleared the persisted history section.
+- highlight-material-document.png: highlighted alpha matches beside ZCode material document icons.
+- highlight-material-javascript.png: `app` search highlighted in `app.js` beside the ZCode material JavaScript icon.
 
 Honest remaining gaps:
 1. Search history chips/history persistence are implemented per workspace with a 20-entry cap, dedupe, scoped prefixes, collapsed/expanded chip rows, picker restore, and clear action. Layout wrapping is manually estimated because Blood has no flex-wrap primitive.
-2. HighlightedMatchText-style inline match highlighting is not implemented.
+2. HighlightedMatchText-style inline match highlighting is implemented for row titles and file-directory metadata using ASCII-case-insensitive byte matching; Unicode case folding and true locale collation are not identical to JavaScript `toLocaleLowerCase`.
 3. More results/expanded-section rows are implemented for conversation/file search sections. Recent changes/tasks intentionally do not show More rows in default context mode, matching ZCode.
-4. File rows use the exact generic Lucide File icon, not ZCode's type-specific material file-icon set.
+4. File rows now use a common subset of ZCode's type-specific material file-icon set (30+ extensions/names). Less common ZCode material icons are not yet bundled, and Files Side Pane/tool rows still use Astracode's older generic file treatment.
 5. Conversation search does not yet include message-content snippets or multi-line snippet rows.
 6. Keyboard Up/Down changes the active row but does not yet force the row into view when the list is scrolled; Blood's public Scroll API does not expose an obvious offset setter. Manual wheel scrolling works.
 7. Command contents are real Astracode actions, not a literal clone of ZCode cloud/login/docs/community commands that conflict with Astracode's BYOK/no-login product boundary.
