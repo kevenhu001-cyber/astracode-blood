@@ -1200,12 +1200,24 @@ fn composer_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x323231u32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
 }
 
+fn composer_surface_bottom(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x2b2c31u32, 1.0) } else { ui.Color.from_rgb(0xf5f7fbu32, 1.0) }
+}
+
 fn review_pill_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x323231u32, 1.0) } else { ui.Color.from_rgb(0xf1f1f1u32, 1.0) }
 }
 
 fn main_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x191919u32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
+}
+
+fn main_surface_bottom(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x15161au32, 1.0) } else { ui.Color.from_rgb(0xf6f8fbu32, 1.0) }
+}
+
+fn panel_surface_bottom(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x17191eu32, 1.0) } else { ui.Color.from_rgb(0xf3f5f8u32, 1.0) }
 }
 
 fn sidebar_fill(theme: ui.tokens.Theme) -> ui.Color {
@@ -1258,6 +1270,26 @@ fn diff_addition_bar(theme: ui.tokens.Theme) -> ui.Color {
 
 fn diff_deletion_bar(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0xfa423eu32, 1.0) } else { ui.Color.from_rgb(0xd73a31u32, 1.0) }
+}
+
+fn cool_accent_teal(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x4ec9b0u32, 1.0) } else { ui.Color.from_rgb(0x0f766eu32, 1.0) }
+}
+
+fn cool_accent_blue(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x79a7ffu32, 1.0) } else { ui.Color.from_rgb(0x2563ebu32, 1.0) }
+}
+
+fn cool_accent_violet(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xa78bfau32, 1.0) } else { ui.Color.from_rgb(0x6d5df6u32, 1.0) }
+}
+
+fn user_bubble_top(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x2c2d31u32, 1.0) } else { ui.Color.from_rgb(0xf0f0f1u32, 1.0) }
+}
+
+fn user_bubble_bottom(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x262a32u32, 1.0) } else { ui.Color.from_rgb(0xe8edf4u32, 1.0) }
 }
 
 fn user_initial(name: str) -> str {
@@ -2103,7 +2135,11 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
             let st = v.style(ui.Style {
                 pad: ui.Insets.xy(16.0, 12.0)
                 radius: 12.0
-                bg: .Some(if theme is .Dark { ui.Color.from_rgb(0x2a2b2eu32, 1.0) } else { ui.Color.from_rgb(0xefeff0u32, 1.0) })
+                bg: .Some(user_bubble_top(theme))
+                gradient: .Some(ui.Gradient { from: user_bubble_top(theme), to: user_bubble_bottom(theme), vertical: true })
+                shadow_blur: 6.0
+                shadow_dy: 2.0
+                shadow_alpha: if theme is .Dark { 0.10 } else { 0.07 }
                 border_w: 0.0
                 border: .Some(ui.Color.clear())
                 color: .Some(t.text)
@@ -2121,13 +2157,19 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
             ui.Color.clear()
         } else if kind == "error" {
             ui.Color.over_srgb(t.surface, red, 0.055)
+        } else if kind == "thinking" {
+            ui.Color.over_srgb(t.surface, cool_accent_violet(theme), 0.065)
+        } else if kind == "tool" {
+            ui.Color.over_srgb(t.surface, amber, 0.045)
+        } else if kind == "tool-done" {
+            ui.Color.over_srgb(t.surface, cool_accent_teal(theme), 0.04)
         } else if kind == "system" || kind == "step" {
             ui.Color.clear()
         } else {
             ui.Color.clear()
         }
         let st = v.style(ui.Style {
-            pad: if bare || kind == "system" || kind == "step" { ui.Insets.all(0.0) } else { ui.Insets.xy(0.0, 4.0) }
+            pad: if bare || kind == "system" || kind == "step" { ui.Insets.all(0.0) } else { ui.Insets.xy(10.0, 8.0) }
             radius: 12.0
             bg: .Some(bg)
             border_w: 0.0
@@ -2424,23 +2466,30 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
     v.on_click(.OpenSession { index })
 }
 
-fn suggestion_card(mut v: ui.View<Msg>, key: str, title: str, body: str, prompt: str, theme: ui.tokens.Theme) {
+fn suggestion_card(mut v: ui.View<Msg>, key: str, glyph: str, accent: ui.Color, title: str, body: str, prompt: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         pad: ui.Insets.xy(14.0, 12.0)
         radius: 16.0
         squircle: true
-        bg: .Some(t.surface)
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.045))
-        pressed_bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.08))
+        bg: .Some(composer_surface_fill(theme))
+        hover_bg: .Some(ui.Color.over_srgb(composer_surface_fill(theme), accent, 0.12))
+        pressed_bg: .Some(ui.Color.over_srgb(composer_surface_fill(theme), accent, 0.17))
         border_w: 0.0
         border: .Some(ui.Color.clear())
+        shadow_blur: 8.0
+        shadow_dy: 2.0
+        shadow_alpha: if theme is .Dark { 0.08 } else { 0.07 }
+        fade_enter: true
+        transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
     })
     v.col(key, ui.Box { style: st, w: .Fill, h: .Fixed(88.0), gap: 8.0 }) { mut v =>
         v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            v.text("glyph", "→", v.style(ui.Style { color: .Some(t.accent), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
+            v.row("glyph-badge", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 7.0, bg: .Some(accent.with_alpha(0.12)) }) }) { mut v =>
+                v.text("glyph", glyph, v.style(ui.Style { color: .Some(accent), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
+            }
             v.text("title", title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
         }
         v.text("body", body, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
@@ -2605,6 +2654,9 @@ fn send_button(mut v: ui.View<Msg>, s: DesktopState) {
         bg: .Some(face)
         hover_bg: .Some(if ready { strong_action_hover(s.theme) } else { hero_primary_solid_hover(s.theme) })
         pressed_bg: .Some(if ready { strong_action_active(s.theme) } else { hero_primary_solid_active(s.theme) })
+        shadow_blur: if ready { 7.0 } else { 0.0 }
+        shadow_dy: 2.0
+        shadow_alpha: if ready { if s.theme is .Dark { 0.20 } else { 0.16 } } else { 0.0 }
         transition: .Curve(ui.motion.SNAP.enter)
     })
     v.row("send", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: st }) { mut v =>
@@ -3413,6 +3465,7 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     v.col("terminal-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style {
         bg: .Some(t.bg)
+        gradient: .Some(ui.Gradient { from: t.bg, to: panel_surface_bottom(s.theme), vertical: true })
         radii: .Some(ui.CornerRadii { tl: 12.0, tr: 12.0, br: 0.0, bl: 0.0 })
         border_w: 0.0
         border: .Some(ui.Color.clear())
@@ -3729,6 +3782,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let shell_st = v.style(ui.Style {
         radius: 20.0
         bg: .Some(composer_surface_fill(s.theme))
+        gradient: .Some(ui.Gradient { from: composer_surface_fill(s.theme), to: composer_surface_bottom(s.theme), vertical: true })
         border_w: 0.0
         border: .Some(ui.Color.clear())
         shadow_blur: if s.theme is .Dark { 18.0 } else { 16.0 }
@@ -6351,7 +6405,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 
             v.row("workspace-upper", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("main-inset", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
-        v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)) }) }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), gradient: .Some(ui.Gradient { from: main_surface_fill(s.theme), to: main_surface_bottom(s.theme), vertical: true }) }) }) { mut v =>
             if s.messages.len() == 0u64 {
                 let empty_terminal_h = terminal_h
                 v.row("empty-center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -6360,12 +6414,27 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         let terminal_extra = if empty_terminal_h > 220.0 { empty_terminal_h - 220.0 } else { 0.0 }
                         let empty_top_space = (viewport_h - empty_terminal_h) * 0.27 - terminal_extra
                         v.spacer("empty-top-space", .Fixed(1.0), .Fixed(if empty_top_space < 24.0 { 24.0 } else { empty_top_space }))
+                        let teal = cool_accent_teal(s.theme)
+                        let violet = cool_accent_violet(s.theme)
+                        v.row("welcome-eyebrow", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 999.0, bg: .Some(teal.with_alpha(0.08)), gradient: .Some(ui.Gradient { from: teal.with_alpha(0.14), to: violet.with_alpha(0.10), vertical: false }) }) }) { mut v =>
+                            v.text("welcome-eyebrow-label", "● BLOOD NATIVE AGENT", v.style(ui.Style { color: .Some(teal), font: ui.Font.sized(10.0, FONT_SEMIBOLD) }))
+                        }
+                        v.spacer("empty-eyebrow-title-space", .Fixed(1.0), .Fixed(12.0))
                         v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
                             v.text("welcome-title", "What should we work on?", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, FONT_MEDIUM) }))
                         }
-                        v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(58.0))
+                        v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(42.0))
                         composer_with_menus(mut v, s, empty_composer_w)
                         v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
+                        v.row("empty-suggestions", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(82.0), gap: 10.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+                            suggestion_card(mut v, "suggest-review", "↗", cool_accent_teal(s.theme), "Review changes", "Inspect the working tree and summarize what changed.", "Review the current working tree and summarize what changed.", s.theme)
+                            suggestion_card(mut v, "suggest-fix", "✦", cool_accent_violet(s.theme), "Fix a bug", "Describe a failure and let Astracode trace and patch it.", "Investigate and fix a bug in this workspace. Start by asking what failure to reproduce.", s.theme)
+                            suggestion_card(mut v, "suggest-test", "✓", cool_accent_blue(s.theme), "Run checks", "Run relevant tests or checks and report the results.", "Run the relevant tests or checks for this workspace and report the results.", s.theme)
+                        }
+                        v.spacer("empty-suggestions-hint-space", .Fixed(1.0), .Fixed(10.0))
+                        v.row("empty-input-hint", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
+                            v.text("empty-input-hint-label", "Enter to send  ·  Shift+Enter for a new line  ·  @ to mention files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                        }
                         let empty_perm_h = v.spring("empty-permission-height", if s.pending_permissions.len() > 0u64 { 136.0 } else { 0.0 }, ui.motion.SETTLE)
                         if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                             v.spacer("empty-composer-permission-space", .Fixed(1.0), .Fixed(12.0))
@@ -6435,7 +6504,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             let active_diff = active_review_diff(s)
             if s.side_pane_tab == "files" {
                 v.col("workspace-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
-                    v.col("workspace-files-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.col("workspace-files-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), gradient: .Some(ui.Gradient { from: hero_surface_secondary(s.theme), to: panel_surface_bottom(s.theme), vertical: true }), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
                         v.row("workspace-files-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                             v.row("side-pane-tabs-files", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 8.0 }) }) { mut v =>
                                 side_pane_tab_button(mut v, "side-tab-review-files", "Review", false, s, .PickSidePaneTab { tab: "review" })
@@ -6451,7 +6520,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
             } else {
             v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
-            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), gradient: .Some(ui.Gradient { from: hero_surface_secondary(s.theme), to: panel_surface_bottom(s.theme), vertical: true }), border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                 let stats = diff_stats(active_diff)
                 let file_chunks = split_diff_file_chunks(active_diff)
                 let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
