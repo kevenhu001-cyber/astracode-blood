@@ -829,3 +829,11 @@
 - Linux GUI evidence: `evidence/codex-workspace-layout/` (empty, active, and collapsed Review states).
 - Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
 - Honest boundary: composer remains single-line and this is not full Codex parity.
+
+## 2026-12-28 — Codex grouped composer refinement
+
+- Reworked the composer into Codex's grouped visual unit: rounded input card plus full-width gray Work locally/branch strip, with toolbar alignment and corrected active-menu anchoring.
+- Compacted the permission menu, added distinct mode icons, removed redundant file icons in changed-file/Review rows, and made the Review header itself the collapse control.
+- Linux GUI evidence: `evidence/codex-composer-group/`.
+- Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
+- Honest boundary: true multiline input remains blocked upstream; no nonfunctional microphone placeholder was added.
