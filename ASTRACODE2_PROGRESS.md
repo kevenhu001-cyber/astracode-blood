@@ -844,3 +844,9 @@
 - Kept the drag-resize handle but made its hairline separator visible for structure.
 - Linux GUI evidence: `evidence/codex-terminal-clean/`.
 - Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
+
+## 2026-12-28 — Codex transcript chrome cleanup
+
+- Removed the redundant conversation top-bar title and replaced the filled changed-files Review pill with Codex-style quiet text action.
+- Linux GUI evidence: `evidence/codex-transcript-clean/`.
+- Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
