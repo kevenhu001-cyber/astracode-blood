@@ -989,3 +989,7 @@ Recorded and inspected a real 29.7-second Linux graphical desktop end-to-end MP4
 ## 2026-12-28 — Real Linux CLI/TUI E2E MP4
 
 Recorded and inspected a 45.7-second Linux graphical-terminal MP4 covering CLI version/model inventory, a real autonomous coding run, file-output verification, persisted session listing, interactive TUI launch, prompt execution, keyboard permission approval, token usage, and clean quit. The deterministic recorder is `tools/record-linux-cli-tui-e2e.sh`; artifact and boundaries are documented in `evidence/e2e/cli-tui-validation.txt`. This extends but does not complete the final acceptance matrix.
+
+## 2026-12-28 — Real Linux AppImage E2E MP4
+
+Rebuilt the Linux AppImage from the current release binaries and recorded a 31.15-second graphical MP4 showing the artifact checksum, direct execution without a Blood development environment, clean first launch, real prompt execution, permission approval, file creation, and Review diff. The deterministic recorder is `tools/record-linux-appimage-e2e.sh`; artifact and boundaries are documented in `evidence/e2e/appimage-validation.txt`. AppImage is portable execution evidence, not DEB/desktop-menu installation evidence.
