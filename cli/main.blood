@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [list|search QUERY|show ID] [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode permissions list|allow RULE|deny RULE|remove RULE\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n  -c, --continue             Continue the most recently modified session\n      --resume <id>          Resume a specific session\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n      --allow RULE[,RULE]    Allow compact permission rule (repeatable)\n      --deny RULE[,RULE]     Deny compact permission rule (repeatable)\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [list|search QUERY|show ID] [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode permissions list|allow RULE|deny RULE|remove RULE\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n  -c, --continue             Continue the most recently modified session\n      --resume <id>          Resume a specific session\n      --output-format text|json|stream-json\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n      --allow RULE[,RULE]    Allow compact permission rule (repeatable)\n      --deny RULE[,RULE]     Deny compact permission rule (repeatable)\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -53,7 +53,7 @@ fn positional_prompt(args: Vec<str>) -> str {
             continue
         }
         let a = args[i]
-        if a == "-p" || a == "--print" || a == "-m" || a == "--model" || a == "--cwd" || a == "--resume" || a == "--effort" || a == "--allow" || a == "--deny" || a == "--allowedTools" || a == "--disallowedTools" {
+        if a == "-p" || a == "--print" || a == "-m" || a == "--model" || a == "--cwd" || a == "--resume" || a == "--effort" || a == "--output-format" || a == "--allow" || a == "--deny" || a == "--allowedTools" || a == "--disallowedTools" {
             skip = true
             continue
         }
@@ -149,6 +149,144 @@ fn render_event_with_reasoning(event: core.AgentEvent, mut reasoning_open: bool)
     }
 }
 
+fn put_json_text_or_string(mut o: std.json.ObjectBuilder, key: str, raw: str) {
+    let parsed: std.Result<std.json.Value, std.json.Bad> = try {
+        .Ok(std.json.Value.parse(raw)?)
+    } catch {
+        err => .Err(err),
+    }
+    if parsed is .Ok(value) {
+        core.jput_value(mut o, key, value)
+    } else {
+        core.jput_str(mut o, key, raw)
+    }
+}
+
+fn put_tool_call_json(mut o: std.json.ObjectBuilder, call: core.ToolCall) {
+    core.jput_str(mut o, "id", call.id)
+    core.jput_str(mut o, "name", call.name)
+    put_json_text_or_string(mut o, "arguments", call.arguments_json)
+}
+
+fn put_usage_json(mut o: std.json.ObjectBuilder, usage: core.Usage) {
+    core.jput_u64(mut o, "input_tokens", usage.input_tokens)
+    core.jput_u64(mut o, "output_tokens", usage.output_tokens)
+    core.jput_u64(mut o, "reasoning_tokens", usage.reasoning_tokens)
+    core.jput_u64(mut o, "cached_input_tokens", usage.cached_input_tokens)
+    core.jput_value(mut o, "cost_usd", core.jf64(usage.cost_usd))
+}
+
+fn agent_event_json(event: core.AgentEvent, session_id: str) -> str {
+    let o = core.jobject()
+    core.jput_str(mut o, "session_id", session_id)
+    match event {
+        core.AgentEvent.TextDelta { text } => {
+            core.jput_str(mut o, "type", "text_delta")
+            core.jput_str(mut o, "text", text)
+        },
+        core.AgentEvent.ReasoningDelta { text } => {
+            core.jput_str(mut o, "type", "reasoning_delta")
+            core.jput_str(mut o, "text", text)
+        },
+        core.AgentEvent.ToolCallStarted { call } => {
+            core.jput_str(mut o, "type", "tool_call_started")
+            let tool = core.jobject()
+            put_tool_call_json(mut tool, call)
+            core.jput_value(mut o, "tool_call", core.jdone(move tool))
+        },
+        core.AgentEvent.ToolCallFinished { call, output, is_error } => {
+            core.jput_str(mut o, "type", "tool_call_finished")
+            let tool = core.jobject()
+            put_tool_call_json(mut tool, call)
+            core.jput_value(mut o, "tool_call", core.jdone(move tool))
+            core.jput_str(mut o, "output", output)
+            core.jput_bool(mut o, "is_error", is_error)
+        },
+        core.AgentEvent.PermissionRequested { call } => {
+            core.jput_str(mut o, "type", "permission_requested")
+            let tool = core.jobject()
+            put_tool_call_json(mut tool, call)
+            core.jput_value(mut o, "tool_call", core.jdone(move tool))
+        },
+        core.AgentEvent.UsageUpdated { usage } => {
+            core.jput_str(mut o, "type", "usage_updated")
+            let u = core.jobject()
+            put_usage_json(mut u, usage)
+            core.jput_value(mut o, "usage", core.jdone(move u))
+        },
+        core.AgentEvent.TurnStarted { turn } => {
+            core.jput_str(mut o, "type", "turn_started")
+            core.jput_u64(mut o, "turn", turn)
+        },
+        core.AgentEvent.TurnFinished { turn } => {
+            core.jput_str(mut o, "type", "turn_finished")
+            core.jput_u64(mut o, "turn", turn)
+        },
+        core.AgentEvent.Retrying { attempt, message } => {
+            core.jput_str(mut o, "type", "retrying")
+            core.jput_u64(mut o, "attempt", attempt)
+            core.jput_str(mut o, "message", message)
+        },
+        core.AgentEvent.UserSteered { text } => {
+            core.jput_str(mut o, "type", "user_steered")
+            core.jput_str(mut o, "text", text)
+        },
+        core.AgentEvent.ContextCompacted { before_tokens, after_tokens } => {
+            core.jput_str(mut o, "type", "context_compacted")
+            core.jput_u64(mut o, "before_tokens", before_tokens)
+            core.jput_u64(mut o, "after_tokens", after_tokens)
+        },
+        core.AgentEvent.Done => {
+            core.jput_str(mut o, "type", "done")
+        },
+        core.AgentEvent.Error { message } => {
+            core.jput_str(mut o, "type", "error")
+            core.jput_str(mut o, "message", message)
+        },
+    }
+    let encoded = core.jencode(core.jdone(move o))
+    encoded.push("\n")
+    encoded
+}
+
+fn final_assistant_text(messages: Vec<core.ChatMessage>) -> str {
+    let out = ""
+    for message in messages {
+        if message.role == "assistant" && !message.content.is_empty() {
+            out = message.content.clone()
+        }
+    }
+    out
+}
+
+fn result_json(session_id: str, messages: Vec<core.ChatMessage>, usage: core.Usage) -> str {
+    let o = core.jobject()
+    core.jput_str(mut o, "type", "result")
+    core.jput_str(mut o, "session_id", session_id)
+    core.jput_str(mut o, "response", final_assistant_text(messages.clone()))
+    core.jput_u64(mut o, "message_count", messages.len())
+    let u = core.jobject()
+    put_usage_json(mut u, usage)
+    core.jput_value(mut o, "usage", core.jdone(move u))
+    let encoded = core.jencode(core.jdone(move o))
+    encoded.push("\n")
+    encoded
+}
+
+fn error_result_json(session_id: str, message: str) -> str {
+    let o = core.jobject()
+    core.jput_str(mut o, "type", "error")
+    core.jput_str(mut o, "session_id", session_id)
+    core.jput_str(mut o, "message", message)
+    let encoded = core.jencode(core.jdone(move o))
+    encoded.push("\n")
+    encoded
+}
+
+fn valid_output_format(format: str) -> bool {
+    format == "text" || format == "json" || format == "stream-json"
+}
+
 fn agent_error_text(e: core.AgentError) -> str {
     match e {
         core.AgentError.Provider { error } => error.message.clone(),
@@ -191,7 +329,7 @@ pub layer InteractivePermissions(policy: core.PermissionPolicy): core.Permission
     }
 }
 
-fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, reasoning_effort: str, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
+fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, reasoning_effort: str, output_format: str, session_id: str, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
     needs { std.sys.Stdio, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
 {
     let ch = std.sync.Channel.unbounded<core.AgentEvent>()
@@ -203,7 +341,11 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
                 let event = ch.recv() catch {
                     std.sync.ChannelClosed { .. } => break,
                 }
-                out_ignore(render_event_with_reasoning(event, mut reasoning_open))
+                if output_format == "text" {
+                    out_ignore(render_event_with_reasoning(event, mut reasoning_open))
+                } else if output_format == "stream-json" {
+                    out_ignore(agent_event_json(event, session_id.clone()))
+                }
             }
         }
         let result: std.Result<core.AgentRunResult, core.AgentError> = try {
@@ -221,7 +363,7 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
     outcome
 }
 
-fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: bool, readonly: bool, plan_mode: bool, resume_id: str, effort_override: str, allow_rules: Vec<str>, deny_rules: Vec<str>) -> u8
+fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: bool, readonly: bool, plan_mode: bool, resume_id: str, effort_override: str, output_format: str, allow_rules: Vec<str>, deny_rules: Vec<str>) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, http.Client }
 {
     let root = core.config_home()
@@ -229,6 +371,10 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
     let reasoning_effort = if effort_override.is_empty() { config.reasoning_effort.clone() } else { effort_override.clone() }
     if !reasoning_effort.is_empty() && !core.valid_reasoning_effort(reasoning_effort) {
         std.sys.Stdio.eprintln("astracode: reasoning effort must be low, medium, high, or xhigh")
+        return 2u8
+    }
+    if !valid_output_format(output_format) {
+        std.sys.Stdio.eprintln("astracode: output format must be text, json, or stream-json")
         return 2u8
     }
     let selected: std.Result<(core.ProviderConfig, core.ModelConfig), core.ProviderError> = try {
@@ -308,7 +454,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
     }
     let outcome: std.Result<core.AgentRunResult, core.AgentError> =
         provide { core.ConfiguredHostTools(root, 0u64), InteractivePermissions(policy), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(resolved_config)) } {
-            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), move prior_messages, prior_usage)
+            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), output_format.clone(), session_id.clone(), move prior_messages, prior_usage)
         }
     let rc = match outcome {
         .Ok(result) => {
@@ -323,17 +469,26 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
                 total_usage: core.Usage.add(prior_usage, result.usage),
             }
             core.save_session_at(root, session) catch { _ => () }
-            if result.usage.input_tokens + result.usage.output_tokens > 0u64 {
-                if result.usage.cost_usd > 0.0 {
-                    std.sys.Stdio.eprintln("tokens: input=${result.usage.input_tokens} output=${result.usage.output_tokens} cost_usd=${result.usage.cost_usd}")
-                } else {
-                    std.sys.Stdio.eprintln("tokens: input=${result.usage.input_tokens} output=${result.usage.output_tokens}")
+            if output_format == "text" {
+                if result.usage.input_tokens + result.usage.output_tokens > 0u64 {
+                    if result.usage.cost_usd > 0.0 {
+                        std.sys.Stdio.eprintln("tokens: input=${result.usage.input_tokens} output=${result.usage.output_tokens} cost_usd=${result.usage.cost_usd}")
+                    } else {
+                        std.sys.Stdio.eprintln("tokens: input=${result.usage.input_tokens} output=${result.usage.output_tokens}")
+                    }
                 }
+            } else {
+                out_ignore(result_json(session_id.clone(), result.messages.clone(), result.usage))
             }
             0u8
         },
         .Err(err) => {
-            std.sys.Stdio.eprintln("astracode: ${agent_error_text(err)}")
+            let message = agent_error_text(err)
+            if output_format == "text" {
+                std.sys.Stdio.eprintln("astracode: $message")
+            } else {
+                out_ignore(error_result_json(session_id.clone(), message))
+            }
             1u8
         },
     }
@@ -1457,6 +1612,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
         has_flag(args, "--plan"),
         resume_id,
         arg_value(args, "--effort"),
+        if arg_value(args, "--output-format").is_empty() { "text".clone() } else { arg_value(args, "--output-format") },
         rule_values(args, "--allow", "--allowedTools"),
         rule_values(args, "--deny", "--disallowedTools"),
     )
@@ -1494,4 +1650,17 @@ test "cli permission rule arguments support repetition aliases and commas" {
     assert deny.len() == 1u64
     assert deny[0u64] == "Write(**)"
     assert positional_prompt(args) == "fix bug"
+}
+
+test "cli json renderers emit structured valid json" {
+    let line = agent_event_json(core.AgentEvent.ToolCallStarted { call: core.ToolCall { id: "call1", name: "write_file", arguments_json: "{\"path\":\"a.txt\"}" } }, "s1")
+    let event = std.json.Value.parse(line)?
+    assert core.jget(event, "type") == .Some("tool_call_started")
+    assert line.contains("\"arguments\":{\"path\":\"a.txt\"}")
+    let final_line = result_json("s1", [core.ChatMessage.assistant("hello done", [])], core.Usage { input_tokens: 3u64, output_tokens: 2u64 })
+    let result = std.json.Value.parse(final_line)?
+    assert core.jget(result, "type") == .Some("result")
+    assert core.jget(result, "response") == .Some("hello done")
+    assert valid_output_format("stream-json")
+    assert !valid_output_format("yaml")
 }
