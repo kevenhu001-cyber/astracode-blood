@@ -273,6 +273,10 @@ struct DesktopState {
     file_preview_truncated: bool = false
     file_preview_surface: str = "dialog"
     file_manager_nav_open: bool = true
+    file_manager_nav_width: f32 = 192.0
+    file_manager_nav_dragging: bool = false
+    file_manager_nav_drag_width: f32 = 0.0
+    file_manager_nav_drag_container_w: f32 = 0.0
 }
 
 enum Msg {
@@ -427,6 +431,9 @@ enum Msg {
     SidePaneDragStart { width: f32, upper_w: f32 }
     SidePaneDragMove { dx: f32 }
     SidePaneDragEnd
+    FileNavDragStart { width: f32, container_w: f32 }
+    FileNavDragMove { dx: f32 }
+    FileNavDragEnd
     TerminalDragStart
     TerminalDragMove { dy: f32, width: f32 }
     TerminalDragEnd { width: f32 }
@@ -444,7 +451,7 @@ enum Msg {
     WorkspaceFilesChanged { paths: Vec<str>, count: u64, overflow: bool }
     WorkspaceWatchFailed { text: str }
     OpenChangedFile { path: str }
-    OpenWorkspaceFile { path: str }
+    OpenWorkspaceFile { path: str, wide: bool }
     ToggleFileManagerNav
     ToggleFileTreeDir { path: str }
     ToggleSessionChangeFile { path: str }
@@ -7785,7 +7792,7 @@ fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: 
     })
 }
 
-fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str, depth: u64, search_mode: bool) {
+fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str, depth: u64, search_mode: bool, wide: bool) {
     let t = chrome_theme(s.theme)
     let row_id = v.scope_id().child(key)
     let file_status = workspace_file_git_status(s, path)
@@ -7803,10 +7810,10 @@ fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str,
         }
     }
     if file_status != "deleted" {
-        v.on_click(.OpenWorkspaceFile { path: path.clone() })
+        v.on_click(.OpenWorkspaceFile { path: path.clone(), wide })
         let key_path = path.clone()
         v.on_input(|move e| match move e {
-            ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.OpenWorkspaceFile { path: key_path.clone() }),
+            ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.OpenWorkspaceFile { path: key_path.clone(), wide }),
             _ => .Pass,
         })
     }
@@ -7863,9 +7870,38 @@ fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
-fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState) {
+fn clamp_file_nav_width(width: f32, container_w: f32) -> f32 {
+    let max_by_ratio = container_w * 0.60
+    let max_by_preview = container_w - 164.0
+    let max_w = if max_by_ratio < max_by_preview { max_by_ratio } else { max_by_preview }
+    if max_w <= 160.0 { return 160.0 }
+    if width < 160.0 { return 160.0 }
+    if width > max_w { return max_w }
+    width
+}
+
+fn file_nav_resize_handle(mut v: ui.View<Msg>, s: DesktopState, current_width: f32, container_w: f32) {
+    v.row("file-nav-resize", ui.Box { w: .Fixed(4.0), h: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(chrome_theme(s.theme).text.with_alpha(0.08)), pressed_bg: .Some(interactive_accent(s.theme).with_alpha(0.28)), pad: ui.Insets.zero() }) }) { mut v =>
+        v.rect("indicator", ui.Box { w: .Fixed(if s.file_manager_nav_dragging { 2.0 } else { 1.0 }), h: .Fill, style: v.style(ui.Style { bg: .Some(if s.file_manager_nav_dragging { interactive_accent(s.theme).with_alpha(0.55) } else { hero_separator(s.theme).with_alpha(0.5) }), pad: ui.Insets.zero() }) })
+    }
+    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+        if ev.kind is .Start {
+            .Some(Msg.FileNavDragStart { width: current_width, container_w })
+        } else if ev.kind is .Move {
+            .Some(Msg.FileNavDragMove { dx: ev.dx })
+        } else if ev.kind is .End || ev.kind is .Cancel {
+            .Some(Msg.FileNavDragEnd)
+        } else {
+            .None
+        }
+    })
+}
+
+fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let side_preview = s.file_preview_open && s.file_preview_surface == "side"
+    let compact_layout = width < 384.0
+    let wide_layout = !compact_layout
     v.col("file-manager-body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
         v.row("file-manager-header", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_hover_fill(s.theme).with_alpha(0.35)) }) }) { mut v =>
             ghost_icon_button(mut v, "file-manager-nav-toggle", ICON_FOLDER, s.file_manager_nav_open, s, .ToggleFileManagerNav)
@@ -7879,14 +7915,36 @@ fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState) {
             }
         }
         v.rect("file-manager-header-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme).with_alpha(0.5)), pad: ui.Insets.zero() }) })
-        if s.file_manager_nav_open {
-            file_tree_panel(mut v, s)
-        } else if side_preview {
-            file_manager_preview_content(mut v, s)
+        if compact_layout {
+            if s.file_manager_nav_open {
+                file_tree_panel(mut v, s, wide_layout)
+            } else if side_preview {
+                file_manager_preview_content(mut v, s)
+            } else {
+                v.col("file-manager-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 16.0) }) { mut v =>
+                    app_icon(mut v, "file-manager-empty-icon", s, ICON_FOLDER, 24.0)
+                    v.text("file-manager-empty-text", "Select a file to preview", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                }
+            }
         } else {
-            v.col("file-manager-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 16.0) }) { mut v =>
-                app_icon(mut v, "file-manager-empty-icon", s, ICON_FOLDER, 24.0)
-                v.text("file-manager-empty-text", "Select a file to preview", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            v.row("file-manager-wide-split", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                if s.file_manager_nav_open {
+                    let nav_w = clamp_file_nav_width(s.file_manager_nav_width, width)
+                    v.col("file-manager-wide-nav", ui.Box { w: .Fixed(nav_w), h: .Fill }) { mut v =>
+                        file_tree_panel(mut v, s, wide_layout)
+                    }
+                    file_nav_resize_handle(mut v, s, nav_w, width)
+                }
+                v.col("file-manager-wide-preview", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if side_preview {
+                        file_manager_preview_content(mut v, s)
+                    } else {
+                        v.col("file-manager-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 16.0) }) { mut v =>
+                            app_icon(mut v, "file-manager-empty-icon", s, ICON_FOLDER, 24.0)
+                            v.text("file-manager-empty-text", "Select a file to preview", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                        }
+                    }
+                }
             }
         }
     }
@@ -7923,7 +7981,7 @@ fn file_tree_all_dirs(s: DesktopState) -> Vec<str> {
     dirs
 }
 
-fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, depth: u64, mut shown: u64) {
+fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, depth: u64, mut shown: u64, wide: bool) {
     if shown >= 240u64 { return }
     let dirs = file_tree_all_dirs(s)
     dirs.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
@@ -7934,7 +7992,7 @@ fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, dep
         file_tree_directory_row(mut v, "file-tree-dir-$dir", s, dir, depth)
         shown += 1u64
         if !file_tree_dir_collapsed(s, dir) {
-            file_tree_render_level(mut v, s, dir, depth + 1u64, mut shown)
+            file_tree_render_level(mut v, s, dir, depth + 1u64, mut shown, wide)
         }
     }
     let files = s.workspace_files.clone()
@@ -7948,12 +8006,12 @@ fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, dep
         if shown >= 240u64 { return }
         let path = files[i].clone()
         if path_parent_dir(path) != prefix { continue }
-        file_tree_file_row(mut v, "file-tree-row-$path", s, path, depth, false)
+        file_tree_file_row(mut v, "file-tree-row-$path", s, path, depth, false, wide)
         shown += 1u64
     }
 }
 
-fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState) {
+fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState, wide: bool) {
     let t = chrome_theme(s.theme)
     v.col("file-tree-panel", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 8.0 }, gap: 4.0, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)) }) }) { mut v =>
         v.row("file-tree-filter-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(composer_surface_fill(s.theme)), radius: 16.0, border_w: 0.5, border: .Some(glass_control_border(s.theme)) }) }) { mut v =>
@@ -7970,7 +8028,7 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState) {
             let query = ascii_lower(s.file_filter.value.trim())
             let shown = 0u64
             if query.is_empty() {
-                file_tree_render_level(mut v, s, "", 0u64, mut shown)
+                file_tree_render_level(mut v, s, "", 0u64, mut shown, wide)
             } else {
                 let files = s.workspace_files.clone()
                 files.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
@@ -7978,7 +8036,7 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState) {
                     if shown >= 240u64 { break }
                     let path = files[i].clone()
                     if !ascii_lower(path).contains(query) { continue }
-                    file_tree_file_row(mut v, "file-tree-row-$i", s, path, 0u64, true)
+                    file_tree_file_row(mut v, "file-tree-row-$i", s, path, 0u64, true, wide)
                     shown += 1u64
                 }
             }
@@ -8927,7 +8985,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             ghost_icon_button_tip(mut v, "side-pane-close-files", ICON_CLOSE, false, s, "Close panel", .CloseSidePane)
                         }
                         v.rect("workspace-files-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
-                        file_manager_body(mut v, s)
+                        file_manager_body(mut v, s, review_w)
                     }
                 }
             } else if s.side_pane_tab == "plan" {
@@ -9037,7 +9095,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             if review_w >= 520.0 {
                                 v.rect("review-file-tree-separator", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                                 v.col("review-file-tree-pane", ui.Box { w: .Fixed(if review_w * 0.34 < 170.0 { 170.0 } else if review_w * 0.34 > 260.0 { 260.0 } else { review_w * 0.34 }), h: .Fill }) { mut v =>
-                                    file_tree_panel(mut v, s)
+                                    file_tree_panel(mut v, s, false)
                                 }
                             }
                         }
@@ -11124,6 +11182,26 @@ fn on(
                 }
             }
         }
+        .FileNavDragStart { width, container_w } => {
+            s.file_manager_nav_dragging = true
+            s.file_manager_nav_drag_width = width
+            s.file_manager_nav_drag_container_w = container_w
+        }
+        .FileNavDragMove { dx } => {
+            if s.file_manager_nav_dragging {
+                s.file_manager_nav_width = clamp_file_nav_width(s.file_manager_nav_drag_width + dx, s.file_manager_nav_drag_container_w)
+            }
+        }
+        .FileNavDragEnd => {
+            if s.file_manager_nav_dragging {
+                s.file_manager_nav_dragging = false
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                updated.file_nav_width = s.file_manager_nav_width.to_f64()
+                core.save_config_at(s.config_root, updated) catch { err =>
+                    s.messages.push("Astracode error: could not save file navigation width: ${err.message}".clone())
+                }
+            }
+        }
         .TerminalDragStart => {
             s.terminal_dragging = true
             s.terminal_drag_height = s.terminal_height
@@ -12968,11 +13046,11 @@ fn on(
         .ToggleToolMessage { id } => {
             toggle_tool_message(mut s, id)
         }
-        .OpenWorkspaceFile { path } => {
+        .OpenWorkspaceFile { path, wide } => {
             let resolved = resolve_terminal_file_path(path, "", s.workspace)
             load_file_preview(mut s, resolved, 0u64, 0u64)
             s.file_preview_surface = "side"
-            s.file_manager_nav_open = false
+            if !wide { s.file_manager_nav_open = false }
         }
         .ToggleFileManagerNav => {
             s.file_manager_nav_open = !s.file_manager_nav_open
@@ -13175,7 +13253,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, side_pane_width: config.side_pane_width.to_f32(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
@@ -14545,6 +14623,13 @@ test "side pane width clamp preserves usable conversation width" {
     assert clamp_side_pane_width(700.0, 1000.0) == 580.0
     assert clamp_side_pane_width(500.0, 1000.0) == 500.0
     assert clamp_side_pane_width(900.0, 1600.0) == 760.0
+}
+
+test "file manager navigation width follows zcode split constraints" {
+    assert clamp_file_nav_width(100.0, 500.0) == 160.0
+    assert clamp_file_nav_width(192.0, 500.0) == 192.0
+    assert clamp_file_nav_width(400.0, 500.0) == 300.0
+    assert clamp_file_nav_width(400.0, 340.0) == 176.0
 }
 
 test "structured tool message roundtrip preserves arguments and output" {

@@ -1,0 +1,37 @@
+ZCode FileManagerPane wide/narrow split validation
+Date: 2026-12-28
+Environment: real Linux GUI on DISPLAY=:0, Astracode desktop built from the working tree, workspace /tmp/planpanel-repo, mock home /tmp/planpanel-home.
+
+Source constants copied from /home/ubuntu/repos/zcode/packages/ui/src/WorkspaceFileTree.tsx:
+- narrow/compact threshold: width < 384
+- file-manager header height: 40px
+- directory/navigation default width: 192px
+- navigation minimum width: 160px
+- navigation maximum width: 60% while preserving a 160px preview minimum
+- 4px resize hit area with a subtle center indicator
+
+Validated wide layout:
+1. With the Side Pane forced wider than the compact threshold, the Files tab shows navigation and preview side-by-side.
+   Screenshot: wide-empty-split.png
+2. Clicking demo.js in the navigation opens the syntax-highlighted preview without hiding the navigation tree.
+   Screenshot: wide-preview-split.png
+3. Dragging the internal navigation/preview divider widened the navigation live. After mouse-up, config.json contained file_nav_width=262.625, proving the width is persisted.
+   Screenshot: wide-resized-split.png
+
+Validated compact layout:
+1. With side_pane_width forced to 320, the Files tab shows navigation-only compact mode.
+   Screenshot: compact-navigation.png
+2. Clicking demo.js replaces navigation with the file preview, matching the compact navigation behavior.
+   Screenshot: compact-preview.png
+3. Clicking the navigation toggle returns to the tree while retaining the selection.
+   Screenshot: compact-navigation-return.png
+
+Automated checks:
+- blood check: pass
+- blood test (full workspace): 178/178 pass, 39 cached
+- Added unit coverage for navigation-width clamping and config roundtrip/defaulting of file_nav_width.
+
+Honest boundaries:
+- The navigation width is global per ASTRACODE_HOME config, not yet per-workspace like ZCode's workspace-scoped preference.
+- ZCode uses its resizable panel infrastructure and mobile overlay semantics; Astracode copies the desktop wide/narrow behavior but does not implement mobile overlay behavior.
+- Compact navigation/preview is difficult to reach with very narrow native windows because the outer Side Pane itself hides below the app-level workspace-width threshold; it was validated by explicitly using the supported minimum Side Pane width.
