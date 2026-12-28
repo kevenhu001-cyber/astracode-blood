@@ -26,6 +26,12 @@ struct ToolMessageInfo {
     output: str = ""
 }
 
+struct CommandCenterHistoryEntry {
+    query: str = ""
+    scope: str = "all"
+    updated_at: u64 = 0
+}
+
 struct CommandCenterRow {
     id: str = ""
     section: str = ""
@@ -106,6 +112,8 @@ struct DesktopState {
     command_center_scope: str = "all"
     command_center_active: u64 = 0
     command_center_expanded: Vec<str> = []
+    command_center_history: Vec<CommandCenterHistoryEntry> = []
+    command_center_history_expanded: bool = false
     settings_base_url: ui.TextField = ui.TextField {}
     settings_api_key: ui.TextField = ui.TextField {}
     settings_model: ui.TextField = ui.TextField {}
@@ -281,6 +289,9 @@ enum Msg {
     CommandCenterMove { forward: bool }
     PickCommandCenterSelection
     CommandCenterPick { action: str, payload: str, index: u64 }
+    PickCommandCenterHistory { index: u64 }
+    ToggleCommandCenterHistoryExpanded
+    ClearCommandCenterHistory
     ToggleSessionMenu
     ToggleOpenMenu
     RevealWorkspace
@@ -4155,6 +4166,92 @@ fn command_center_input_id() -> ui.Id {
     ui.key("root-stack").child("command-center-overlay").child("command-center-positioner").child("command-center-center").child("command-center-dialog").child("command-center-header").child("command-center-input-row").child("command-center-search")
 }
 
+fn history_hex_digit(nibble: u8) -> u8 {
+    if nibble < 10u8 { '0' + nibble } else { 'A' + (nibble - 10u8) }
+}
+
+fn percent_encode_component(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let out = std.bytes.Bytes.with_capacity(text.len() * 2u64)
+    for byte in bytes {
+        let unreserved = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') || byte == '-' || byte == '_' || byte == '.' || byte == '~'
+        if unreserved {
+            out.push_byte(byte)
+        } else {
+            out.push_byte('%')
+            out.push_byte(history_hex_digit(byte / 16u8))
+            out.push_byte(history_hex_digit(byte % 16u8))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn command_center_history_path(config_root: str) -> str {
+    std.path.join(config_root, "command-center-history.txt")
+}
+
+fn load_command_center_history(mut s: DesktopState) needs { std.sys.Fs } {
+    s.command_center_history.clear()
+    let text = std.sys.Fs.read_text(command_center_history_path(s.config_root)) catch { _ => return }
+    let workspace_key = percent_encode_component(s.workspace)
+    for line in std.text.split(text, "\n") {
+        if line.trim().is_empty() { continue }
+        let parts = std.text.split(line, "\t")
+        if parts.len() < 4u64 || parts[0u64] != workspace_key { continue }
+        let scope = parts[1u64].clone()
+        if scope != "all" && scope != "commands" && scope != "conversations" && scope != "files" { continue }
+        let updated_at = std.num.parse_u64(parts[3u64]) catch { _ => 0u64 }
+        s.command_center_history.push(CommandCenterHistoryEntry { query: percent_decode_path(parts[2u64]), scope, updated_at })
+        if s.command_center_history.len() >= 20u64 { break }
+    }
+}
+
+fn write_command_center_history(s: DesktopState) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(s.config_root) catch { _ => return }
+    let path = command_center_history_path(s.config_root)
+    let workspace_key = percent_encode_component(s.workspace)
+    let out = ""
+    let existing = std.sys.Fs.read_text(path) catch { _ => "" }
+    for line in std.text.split(existing, "\n") {
+        if line.trim().is_empty() { continue }
+        let parts = std.text.split(line, "\t")
+        if parts.len() > 0u64 && parts[0u64] == workspace_key { continue }
+        out.push(line)
+        out.push("\n")
+    }
+    for entry in s.command_center_history {
+        out.push("$workspace_key\t${entry.scope}\t${percent_encode_component(entry.query)}\t${entry.updated_at}\n")
+    }
+    std.sys.write_text(path, out) catch { _ => return }
+}
+
+fn remember_command_center_search(mut s: DesktopState, forced_scope: str) needs { std.sys.Fs } {
+    let resolved = command_center_resolved_query(s.command_center_query.value, s.command_center_scope)
+    let query = resolved.0.trim()
+    if query.is_empty() { return }
+    let scope = if forced_scope.is_empty() { resolved.1.clone() } else { forced_scope.clone() }
+    let next_entries: Vec<CommandCenterHistoryEntry> = []
+    next_entries.push(CommandCenterHistoryEntry { query: query.clone(), scope, updated_at: s.now_ns })
+    let dedupe = ascii_lower(query)
+    for entry in s.command_center_history {
+        if next_entries.len() >= 20u64 { break }
+        if ascii_lower(entry.query) != dedupe {
+            next_entries.push(entry.clone())
+        }
+    }
+    s.command_center_history = next_entries
+    write_command_center_history(s)
+}
+
+fn clear_command_center_history(mut s: DesktopState) needs { std.sys.Fs } {
+    s.command_center_history.clear()
+    write_command_center_history(s)
+}
+
+fn command_center_scope_prefix(scope: str) -> str {
+    if scope == "commands" { ">" } else if scope == "conversations" { "#" } else if scope == "files" { "@" } else { "" }
+}
+
 fn command_center_section_is_expanded(s: DesktopState, section: str) -> bool {
     for i in 0..s.command_center_expanded.len() {
         if s.command_center_expanded[i] == section { return true }
@@ -4314,6 +4411,58 @@ fn command_center_list_height(rows: Vec<CommandCenterRow>) -> f32 {
     if total > 440.0 { 440.0 } else { total }
 }
 
+fn command_center_history_visible(s: DesktopState) -> bool {
+    let resolved = command_center_resolved_query(s.command_center_query.value, s.command_center_scope)
+    resolved.0.trim().is_empty() && s.command_center_history.len() > 0u64
+}
+
+fn command_center_history_chip_width(entry: CommandCenterHistoryEntry) -> f32 {
+    let prefix_w = if command_center_scope_prefix(entry.scope).is_empty() { 0.0 } else { 14.0 }
+    let text_w = entry.query.len().to_f32() * 7.0
+    let raw = 20.0 + prefix_w + text_w
+    if raw > 176.0 { 176.0 } else if raw < 36.0 { 36.0 } else { raw }
+}
+
+fn command_center_history_entry_line(entries: Vec<CommandCenterHistoryEntry>, index: u64, width_limit: f32) -> u64 {
+    let line = 0u64
+    let used: f32 = 0.0
+    let last = index + 1u64
+    for i in 0..last {
+        let chip_w = command_center_history_chip_width(entries[i])
+        if used > 0.0 && used + chip_w > width_limit {
+            line += 1u64
+            used = 0.0
+        }
+        if i == index { return line }
+        used += chip_w + 6.0
+    }
+    0u64
+}
+
+fn command_center_history_line_count(entries: Vec<CommandCenterHistoryEntry>, width_limit: f32) -> u64 {
+    if entries.len() == 0u64 { return 0u64 }
+    command_center_history_entry_line(entries, entries.len() - 1u64, width_limit) + 1u64
+}
+
+fn command_center_history_height(s: DesktopState, width_limit: f32) -> f32 {
+    if !command_center_history_visible(s) { return 0.0 }
+    let lines = if s.command_center_history_expanded { command_center_history_line_count(s.command_center_history, width_limit) } else { 1u64 }
+    30.0 + (lines.to_f32() * 26.0)
+}
+
+fn command_center_history_chip(mut v: ui.View<Msg>, key: str, entry: CommandCenterHistoryEntry, index: u64, width: f32, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let prefix = command_center_scope_prefix(entry.scope)
+    let chip_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(20.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), border_w: 0.5, border: .Some(t.border), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: chip_id }) }) { mut v =>
+        if !prefix.is_empty() {
+            v.text("${key}-prefix", prefix, v.style(ui.Style { color: .Some(interactive_accent(s.theme)), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+        }
+        v.text("${key}-query", ui.tokens.fit(entry.query, 22u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+    }
+    v.on_click(.PickCommandCenterHistory { index })
+}
+
 fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.command_center_open { return }
     let t = chrome_theme(s.theme)
@@ -4325,7 +4474,9 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     let viewport_h = v.height()
     let available_w = viewport_w - 32.0
     let dialog_w = if available_w < 512.0 { available_w } else { 512.0 }
-    let desired_h = 81.0 + command_center_list_height(rows)
+    let history_width_limit = dialog_w - 68.0
+    let history_h = command_center_history_height(s, history_width_limit)
+    let desired_h = 81.0 + command_center_list_height(rows) + history_h
     let max_dialog_h = viewport_h - 96.0
     let dialog_h = if desired_h > max_dialog_h && max_dialog_h > 180.0 { max_dialog_h } else { desired_h }
     let top_inset = if viewport_w < 640.0 { 64.0 } else { 80.0 }
@@ -4428,6 +4579,48 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                     }
                                 }
                                 v.on_click(.CommandCenterPick { action: row.action.clone(), payload: row.payload.clone(), index: row.index })
+                            }
+                        }
+                    }
+                    if command_center_history_visible(s) {
+                        let line_count = if s.command_center_history_expanded { command_center_history_line_count(s.command_center_history, history_width_limit) } else { 1u64 }
+                        v.col("command-center-history", ui.Box { w: .Fill, h: .Fixed(history_h) }) { mut v =>
+                            v.row("command-center-history-header", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+                                v.text("command-center-history-title", "History", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                                v.spacer("command-center-history-title-fill", .Fill, .Fill)
+                                let clear_id = v.scope_id().child("command-center-history-clear")
+                                v.row("command-center-history-clear", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: clear_id }) }) { mut v =>
+                                    app_icon(mut v, "command-center-history-clear-icon", s, ICON_TRASH, 14.0)
+                                }
+                                v.on_click(.ClearCommandCenterHistory)
+                            }
+                            v.stack("command-center-history-chip-region", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                v.col("command-center-history-chip-lines", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 44.0, bottom: 8.0 }, gap: 6.0 }) { mut v =>
+                                    for line_i in 0..6u64 {
+                                        if line_i < line_count {
+                                            v.row("command-center-history-line-$line_i", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
+                                                for entry_i in 0..s.command_center_history.len() {
+                                                    if command_center_history_entry_line(s.command_center_history, entry_i, history_width_limit) == line_i {
+                                                        let entry = s.command_center_history[entry_i]
+                                                        command_center_history_chip(mut v, "command-center-history-chip-$entry_i", entry, entry_i, command_center_history_chip_width(entry), s)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if s.command_center_history.len() > 6u64 {
+                                    v.row("command-center-history-expand-position", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                        v.spacer("command-center-history-expand-left", .Fill, .Fill)
+                                        v.col("command-center-history-expand-column", ui.Box { w: .Fixed(36.0), h: .Fill, pad: ui.Insets { left: 0.0, top: 4.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+                                            let expand_id = v.scope_id().child("command-center-history-expand")
+                                            v.row("command-center-history-expand", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: expand_id }) }) { mut v =>
+                                                app_icon(mut v, "command-center-history-expand-icon", s, if s.command_center_history_expanded { ICON_CHEVRON_UP } else { ICON_CHEVRON_DOWN }, 14.0)
+                                            }
+                                            v.on_click(.ToggleCommandCenterHistoryExpanded)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -10471,6 +10664,8 @@ fn on(
                 s.command_center_scope = "all"
                 s.command_center_active = 0u64
                 s.command_center_expanded.clear()
+                s.command_center_history_expanded = false
+                load_command_center_history(mut s)
                 cmds.focus(command_center_input_id())
             } else {
                 s.command_center_expanded.clear()
@@ -10481,6 +10676,7 @@ fn on(
             s.command_center_query.set("")
             s.command_center_active = 0u64
             s.command_center_expanded.clear()
+            s.command_center_history_expanded = false
         }
         .CommandCenterSearch { change } => {
             let _ = s.command_center_query.apply_change(change)
@@ -10522,6 +10718,13 @@ fn on(
             }
         }
         .CommandCenterPick { action, payload, index } => {
+            if action == "session" {
+                remember_command_center_search(mut s, "conversations")
+            } else if action == "file" {
+                remember_command_center_search(mut s, "files")
+            } else if action != "expand-section" {
+                remember_command_center_search(mut s, "commands")
+            }
             if action == "expand-section" {
                 let already_expanded = false
                 for i in 0..s.command_center_expanded.len() {
@@ -10569,6 +10772,28 @@ fn on(
             } else if action == "open-settings" {
                 if !s.show_settings { cmds.send(.ToggleSettings) }
             }
+        }
+        .PickCommandCenterHistory { index } => {
+            if index < s.command_center_history.len() {
+                let query = s.command_center_history[index].query.clone()
+                let scope = s.command_center_history[index].scope.clone()
+                let prefix = command_center_scope_prefix(scope)
+                s.command_center_scope = scope
+                if prefix.is_empty() {
+                    s.command_center_query.set(query)
+                } else {
+                    s.command_center_query.set("$prefix$query")
+                }
+                s.command_center_active = 0u64
+                s.command_center_expanded.clear()
+                cmds.focus(command_center_input_id())
+            }
+        }
+        .ToggleCommandCenterHistoryExpanded => {
+            s.command_center_history_expanded = !s.command_center_history_expanded
+        }
+        .ClearCommandCenterHistory => {
+            clear_command_center_history(mut s)
         }
         .ToggleSessionSearch => {
             s.search_open = !s.search_open
@@ -13055,6 +13280,45 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
     assert ICON_COUNT == 44u64
+}
+
+test "command center search history persists dedupes and clears per workspace" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
+        let s = DesktopState { config_root: "/homeastra", workspace: "/repo", now_ns: 123u64 }
+        s.command_center_query.set("@alpha")
+        remember_command_center_search(mut s, "files")
+        assert s.command_center_history.len() == 1u64
+        assert s.command_center_history[0u64].query == "alpha"
+        assert s.command_center_history[0u64].scope == "files"
+        s.command_center_query.set("beta")
+        remember_command_center_search(mut s, "commands")
+        s.command_center_query.set("alpha")
+        remember_command_center_search(mut s, "conversations")
+        assert s.command_center_history.len() == 2u64
+        assert s.command_center_history[0u64].query == "alpha"
+        assert s.command_center_history[0u64].scope == "conversations"
+        assert s.command_center_history[1u64].query == "beta"
+        let loaded = DesktopState { config_root: "/homeastra", workspace: "/repo" }
+        load_command_center_history(mut loaded)
+        assert loaded.command_center_history.len() == 2u64
+        assert loaded.command_center_history[0u64].query == "alpha"
+        assert loaded.command_center_history[0u64].scope == "conversations"
+        clear_command_center_history(mut loaded)
+        let cleared = DesktopState { config_root: "/homeastra", workspace: "/repo" }
+        load_command_center_history(mut cleared)
+        assert cleared.command_center_history.len() == 0u64
+    }
+}
+
+test "command center history chips wrap into zcode style rows" {
+    let entries: Vec<CommandCenterHistoryEntry> = []
+    entries.push(CommandCenterHistoryEntry { query: "alpha", scope: "all" })
+    entries.push(CommandCenterHistoryEntry { query: "beta", scope: "files" })
+    entries.push(CommandCenterHistoryEntry { query: "a very long search query that wraps", scope: "commands" })
+    assert command_center_history_chip_width(entries[0u64]) < 176.0
+    assert command_center_history_chip_width(entries[2u64]) == 176.0
+    let line_count = command_center_history_line_count(entries, 260.0)
+    assert line_count >= 2u64
 }
 
 test "command center file section offers and applies more results expansion" {
