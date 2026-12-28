@@ -259,6 +259,12 @@ struct DesktopState {
     file_tree_context_x: f32 = 0.0
     file_tree_context_y: f32 = 0.0
     file_tree_watch_armed: bool = false
+    file_drag_active: bool = false
+    file_drag_path: str = ""
+    file_drag_x: f32 = 0.0
+    file_drag_y: f32 = 0.0
+    viewport_w: f32 = 0.0
+    viewport_h: f32 = 0.0
     file_filter: ui.TextField = ui.TextField {}
     mention_open: bool = false
     mention_query: str = ""
@@ -491,6 +497,7 @@ enum Msg {
     FileTreeContextCopyAbsolute
     FileTreeContextCopyRelative
     FileTreeContextAddToChat
+    FileTreeDrag { path: str, kind: ui.DragKind, x: f32, y: f32 }
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
     ToolStarted { id: str, name: str, arguments_json: str }
@@ -5727,7 +5734,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         glass: .Surface
         glass_rim: .Some(subtle_glass_rim())
         border_w: 0.5
-        border: .Some(glass_control_border(s.theme))
+        border: .Some(if file_drag_over_composer(s, s.file_drag_x, s.file_drag_y) { interactive_accent(s.theme) } else { glass_control_border(s.theme) })
         shadow_blur: if s.theme is .Dark { 22.0 } else { 18.0 }
         shadow_dy: 3.0
         shadow_alpha: if s.theme is .Dark { 0.10 } else { 0.12 }
@@ -7850,6 +7857,41 @@ fn file_tree_hierarchy_guides(mut v: ui.View<Msg>, key: str, depth: u64, theme: 
     }
 }
 
+fn composer_drop_rect(s: DesktopState) -> (f32, f32, f32, f32) {
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let viewport_h = if s.viewport_h > 1.0 { s.viewport_h } else { 800.0 }
+    let sidebar_w = if s.show_sidebar { 272.0 } else { 0.0 }
+    let upper_w = viewport_w - sidebar_w
+    let review_auto_w = upper_w * 0.49
+    let review_panel_w = if s.side_pane_width > 0.0 { clamp_side_pane_width(s.side_pane_width, upper_w) } else if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
+    let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab == "review"
+    let review_w = if (show_review || s.side_pane_manual_open) && upper_w >= 760.0 { review_panel_w } else { 0.0 }
+    let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
+    let composer_w = if s.messages.len() == 0u64 {
+        if content_w < 680.0 { content_w } else { 680.0 }
+    } else if content_w < 520.0 {
+        content_w
+    } else if content_w > 680.0 {
+        680.0
+    } else {
+        content_w
+    }
+    let terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
+    let card_h = composer_card_height(composer_w, composer_visible_line_count(s))
+    let top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, terminal_h) } else { viewport_h - terminal_h - card_h - 10.0 }
+    let main_x = sidebar_w + 4.0
+    let main_w = viewport_w - sidebar_w - review_w - 12.0
+    let center_x = main_x + (main_w / 2.0)
+    let left = center_x - (composer_w / 2.0)
+    (left, top, composer_w, card_h)
+}
+
+fn file_drag_over_composer(s: DesktopState, x: f32, y: f32) -> bool {
+    if !s.file_drag_active { return false }
+    let rect = composer_drop_rect(s)
+    x >= rect.0 && x <= rect.0 + rect.2 && y >= rect.1 && y <= rect.1 + rect.3
+}
+
 fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: str, depth: u64, search_mode: bool) {
     let t = chrome_theme(s.theme)
     let collapsed = file_tree_dir_collapsed(s, dir)
@@ -7878,6 +7920,10 @@ fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: 
         ui.InputEvent { kind: .Key { key: .Right, .. }, .. } => if collapsed || search_mode { if search_mode { .Send(Msg.RevealFileTreeDir { path: key_dir.clone() }) } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) } } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Left, .. }, .. } => if collapsed || search_mode { .Pass } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) },
         _ => .Pass,
+    })
+    let drag_dir = dir.clone()
+    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+        .Some(Msg.FileTreeDrag { path: drag_dir.clone(), kind: ev.kind, x: ev.x, y: ev.y })
     })
 }
 
@@ -7908,6 +7954,12 @@ fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str,
         ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if deleted { .Pass } else { .Send(Msg.OpenWorkspaceFile { path: key_path.clone(), wide }) },
         _ => .Pass,
     })
+    if !deleted {
+        let drag_path = path.clone()
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+            .Some(Msg.FileTreeDrag { path: drag_path.clone(), kind: ev.kind, x: ev.x, y: ev.y })
+        })
+    }
 }
 
 fn workspace_relative_display_path(workspace: str, path: str) -> str {
@@ -8065,6 +8117,31 @@ fn file_tree_context_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f
                     file_tree_context_item(mut v, "file-tree-context-copy-relative", ICON_COPY, "Copy relative path", true, s, .FileTreeContextCopyRelative)
                     file_tree_context_separator(mut v, "file-tree-context-separator-chat", s)
                     file_tree_context_item(mut v, "file-tree-context-add-chat", ICON_MESSAGE_PLUS, "Add to chat", true, s, .FileTreeContextAddToChat)
+                }
+            }
+        }
+    }
+}
+
+fn file_drag_overlay(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.file_drag_active { return }
+    let t = chrome_theme(s.theme)
+    let chip_w = 220.0
+    let chip_h = 30.0
+    let max_x = if s.viewport_w > chip_w + 8.0 { s.viewport_w - chip_w - 8.0 } else { 8.0 }
+    let max_y = if s.viewport_h > chip_h + 8.0 { s.viewport_h - chip_h - 8.0 } else { 8.0 }
+    let raw_x = s.file_drag_x + 14.0
+    let raw_y = s.file_drag_y + 14.0
+    let chip_x = if raw_x > max_x { max_x } else { raw_x }
+    let chip_y = if raw_y > max_y { max_y } else { raw_y }
+    v.stack("file-drag-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.col("file-drag-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("file-drag-top", .Fixed(1.0), .Fixed(chip_y))
+            v.row("file-drag-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("file-drag-left", .Fixed(chip_x), .Fixed(1.0))
+                v.row("file-drag-chip", ui.Box { w: .Fixed(chip_w), h: .Fixed(chip_h), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(t.surface.with_alpha(0.96)), radius: 8.0, border_w: 1.0, border: .Some(interactive_accent(s.theme).with_alpha(0.65)), shadow_alpha: 0.22, shadow_blur: 14.0, shadow_dy: 5.0 }) }) { mut v =>
+                    app_icon(mut v, "file-drag-icon", s, ICON_FILE, 15.0)
+                    v.text("file-drag-label", ui.tokens.fit(path_basename(s.file_drag_path), 25u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_MEDIUM), text_trim: .Cap }))
                 }
             }
         }
@@ -9610,6 +9687,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     file_preview_menu_overlay(mut v, s, viewport_w)
     file_tree_menu_overlay(mut v, s, viewport_w)
     file_tree_context_overlay(mut v, s, viewport_w, viewport_h)
+    file_drag_overlay(mut v, s)
     plugins_dialog(mut v, s)
     skills_dialog(mut v, s)
     automations_dialog(mut v, s)
@@ -13734,6 +13812,25 @@ fn on(
             s.file_tree_context_open = false
             cmds.focus(composer_focus_id(s))
         }
+        .FileTreeDrag { path, kind, x, y } => {
+            if kind is .Start || kind is .Move {
+                s.file_drag_active = true
+                s.file_drag_path = path.clone()
+                s.file_drag_x = x
+                s.file_drag_y = y
+            } else if kind is .End {
+                let drop = file_drag_over_composer(s, x, y)
+                if drop {
+                    append_file_mention_to_composer(mut s, path.clone())
+                    cmds.focus(composer_focus_id(s))
+                }
+                s.file_drag_active = false
+                s.file_drag_path = ""
+            } else if kind is .Cancel {
+                s.file_drag_active = false
+                s.file_drag_path = ""
+            }
+        }
         .ToggleSessionChangeFile { path } => {
             toggle_session_change_file(mut s, path)
         }
@@ -14229,6 +14326,9 @@ fn run_window(
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
             sh.poll_inputs_with(16u64, mut into, mut scene, mut state, text, draw, on)
         }
+        let viewport = scene.vp()
+        state.viewport_w = viewport.w
+        state.viewport_h = viewport.h
         let drained = drain_agent_updates(mut state, ui_ch, terminal_req_sink)
         drained += drain_catalog_updates(mut state, catalog_ch, perm)
         drained += drain_permission_requests(mut state, perm)
@@ -15519,4 +15619,17 @@ test "file tree watch detects changed scan snapshots" {
     let different: Vec<str> = ["src/a.txt", "src/c.txt"]
     assert string_vecs_equal(left, same)
     assert !string_vecs_equal(left, different)
+}
+
+
+test "composer drop rect accepts points inside the composer card" {
+    let s = DesktopState {}
+    s.viewport_w = 1280.0
+    s.viewport_h = 800.0
+    s.file_drag_active = true
+    let rect = composer_drop_rect(s)
+    assert rect.2 > 100.0
+    assert rect.3 > 40.0
+    assert file_drag_over_composer(s, rect.0 + 10.0, rect.1 + 10.0)
+    assert !file_drag_over_composer(s, rect.0 - 20.0, rect.1 + 10.0)
 }
