@@ -44,6 +44,10 @@ struct DesktopState {
     effort_open: bool = false
     permission_open: bool = false
     composer: ui.TextField = ui.TextField {}
+    composer_text: str = ""
+    composer_multiline: bool = false
+    composer_lines: Vec<ui.TextField> = []
+    composer_active_line: u64 = 0
     input_history: Vec<str> = []
     input_history_index: u64 = 0
     input_history_draft: str = ""
@@ -174,6 +178,8 @@ struct DesktopState {
     slash_index: u64 = 0
     clipboard_write_request: str = ""
     clipboard_paste_requested: bool = false
+    clipboard_paste_target: str = "terminal"
+    clipboard_composer_line: u64 = 0
     terminal_link_request: str = ""
     terminal_inherit_profile: bool = true
     terminal_file_request: str = ""
@@ -192,6 +198,13 @@ struct DesktopState {
 
 enum Msg {
     Composer { change: ui.FieldChange }
+    ComposerLine { line: u64, change: ui.FieldChange }
+    InsertComposerNewline { line: u64, target: ui.Id }
+    MergeComposerLine { line: u64, forward: bool, target: ui.Id }
+    MoveComposerLine { line: u64, forward: bool, target: ui.Id }
+    FocusComposerLine { line: u64, target: ui.Id }
+    PasteComposer { line: u64, lines_parent: ui.Id }
+    RefocusComposer { lines_parent: ui.Id }
     InputHistoryMove { forward: bool }
     PromptPreset { text: str }
     InsertSlashCommand { command: str, insert_argument: bool }
@@ -451,6 +464,10 @@ priv const ICON_PX: u64 = 48u64
 
 fn composer_changed(move change: ui.FieldChange) -> Msg {
     .Composer { change: move change }
+}
+
+fn composer_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
+    .ComposerLine { line, change: move change }
 }
 
 fn push_terminal_line(mut s: DesktopState, move text: str) {
@@ -1454,8 +1471,135 @@ fn trailing_mention_token(text: str) -> (bool, u64, str) {
     (true, start, text[start + 1u64..text.len()].clone())
 }
 
+fn split_exact_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start = 0u64
+    for i in 0..text.len() {
+        if text.byte(i) == 10u8 {
+            out.push(text[start..i].clone())
+            start = i + 1u64
+        }
+    }
+    out.push(text[start..text.len()].clone())
+    out
+}
+
+fn join_composer_lines(lines: Vec<ui.TextField>) -> str {
+    let out: str = ""
+    for i in 0..lines.len() {
+        if i > 0u64 { out.push("\n") }
+        out.push(lines[i].value)
+    }
+    out
+}
+
+fn rebuild_composer_lines(mut s: DesktopState) {
+    s.composer_lines.clear()
+    if !s.composer_multiline { return }
+    for line in split_exact_lines(s.composer_text) {
+        let field = ui.TextField {}
+        field.set(line)
+        s.composer_lines.push(field)
+    }
+    if s.composer_lines.len() == 0u64 {
+        let field = ui.TextField {}
+        s.composer_lines.push(field)
+    }
+    if s.composer_active_line >= s.composer_lines.len() { s.composer_active_line = s.composer_lines.len() - 1u64 }
+}
+
+fn set_composer_text(mut s: DesktopState, text: str) {
+    s.composer_text = text.clone()
+    s.composer_multiline = text.contains("\n")
+    if s.composer_multiline {
+        s.composer.set("")
+    } else {
+        s.composer.set(text)
+    }
+    rebuild_composer_lines(mut s)
+}
+
+fn join_text_lines(lines: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..lines.len() {
+        if i > 0u64 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+fn recompute_composer_from_lines(mut s: DesktopState) {
+    let text = join_composer_lines(s.composer_lines.clone())
+    s.composer_text = text.clone()
+    if s.composer_lines.len() <= 1u64 {
+        s.composer_multiline = false
+        s.composer.set(text)
+        s.composer_lines.clear()
+        s.composer_active_line = 0u64
+    }
+}
+
+fn paste_text_into_composer(mut s: DesktopState, paste: str, line: u64) {
+    let normalized = std.text.replace(paste, "\r\n", "\n")
+    normalized = std.text.replace(normalized, "\r", "\n")
+    if normalized.is_empty() { return }
+    if !normalized.contains("\n") {
+        if s.composer_multiline && line < s.composer_lines.len() {
+            let _ = s.composer_lines[line].paste(normalized)
+            s.composer_active_line = line
+            recompute_composer_from_lines(mut s)
+        } else if !s.composer_multiline {
+            let _ = s.composer.paste(normalized)
+            s.composer_text = s.composer.value.clone()
+        }
+        update_mention_state(mut s)
+        return
+    }
+
+    let source_lines: Vec<str> = []
+    let line_index = if s.composer_multiline && line < s.composer_lines.len() { line } else { 0u64 }
+    let current = if s.composer_multiline && line_index < s.composer_lines.len() {
+        for f in s.composer_lines { source_lines.push(f.value.clone()) }
+        s.composer_lines[line_index].clone()
+    } else {
+        source_lines.push(s.composer_text.clone())
+        s.composer.clone()
+    }
+    let start = current.selection.start()
+    let end = current.selection.end()
+    let before = current.value[0u64..start].clone()
+    let after = current.value[end..current.value.len()].clone()
+    let paste_lines = split_exact_lines(normalized)
+    let replacement: Vec<str> = []
+    replacement.push("$before${paste_lines[0u64]}")
+    if paste_lines.len() > 2u64 {
+        for mid in 1..(paste_lines.len() - 1u64) {
+            replacement.push(paste_lines[mid].clone())
+        }
+    }
+    let last_index = paste_lines.len() - 1u64
+    replacement.push("${paste_lines[last_index]}$after")
+    let parts: Vec<str> = []
+    for i in 0..source_lines.len() {
+        if i == line_index {
+            for part in replacement { parts.push(part.clone()) }
+        } else {
+            parts.push(source_lines[i].clone())
+        }
+    }
+    let target_line = line_index + last_index
+    let target_caret = paste_lines[last_index].len()
+    s.composer_active_line = target_line
+    set_composer_text(mut s, join_text_lines(parts))
+    if target_line < s.composer_lines.len() {
+        s.composer_lines[target_line].select(target_caret, target_caret)
+    }
+    s.slash_menu_dismissed = false
+    update_mention_state(mut s)
+}
+
 fn update_mention_state(mut s: DesktopState) {
-    let token = trailing_mention_token(s.composer.value)
+    let token = trailing_mention_token(s.composer_text)
     s.mention_items.clear()
     if !token.0 {
         s.mention_open = false
@@ -1540,11 +1684,42 @@ fn expand_file_mentions(prompt: str, workspace: str, candidates: Vec<str>) -> st
     expanded
 }
 
-fn composer_prompt_id(empty: bool) -> ui.Id {
+fn composer_prompt_parent_id(empty: bool) -> ui.Id {
     if empty {
-        ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
+        ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row")
     } else {
-        ui.key("root-stack").child("root").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row").child("prompt")
+        ui.key("root-stack").child("root").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row")
+    }
+}
+
+fn composer_prompt_id(empty: bool) -> ui.Id {
+    composer_prompt_parent_id(empty).child("prompt")
+}
+
+fn composer_line_id_in(lines_parent: ui.Id, line: u64) -> ui.Id {
+    lines_parent.child("prompt-line-row-$line").child("prompt-line-$line")
+}
+
+fn composer_line_prompt_id(empty: bool, line: u64) -> ui.Id {
+    composer_prompt_parent_id(empty).child("prompt-lines").child("prompt-line-row-$line").child("prompt-line-$line")
+}
+
+fn composer_focus_id(s: DesktopState) -> ui.Id {
+    if s.composer_multiline && s.composer_active_line < s.composer_lines.len() {
+        composer_line_prompt_id(s.messages.len() == 0u64, s.composer_active_line)
+    } else {
+        composer_prompt_id(s.messages.len() == 0u64)
+    }
+}
+
+fn move_composer_caret_end(mut s: DesktopState) {
+    if s.composer_multiline && s.composer_lines.len() > 0u64 {
+        s.composer_active_line = s.composer_lines.len() - 1u64
+        let end = s.composer_lines[s.composer_active_line].value.len()
+        s.composer_lines[s.composer_active_line].select(end, end)
+    } else {
+        let end = s.composer.value.len()
+        s.composer.select(end, end)
     }
 }
 
@@ -2295,7 +2470,7 @@ fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s:
     v.on_click(.SelectWorkspace { index })
 }
 
-fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool, slash_open: bool) {
+fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool, slash_open: bool, newline_target: ui.Id, lines_parent: ui.Id) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child("prompt")
     let st = v.style(ui.Style {
@@ -2312,9 +2487,39 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
     })
     v.text_field("prompt", placeholder, f, .{ style: st }, |move c| composer_changed(move c))
     v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteComposer { line: 0u64, lines_parent }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else { .Send(Msg.InputHistoryMove { forward: true }) },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else { .Send(Msg.InputHistoryMove { forward: false }) },
-        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Send(Msg.Send) },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, mods, .. } => if mods.shift { .Send(Msg.InsertComposerNewline { line: 0u64, target: newline_target }) } else if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Send(Msg.Send) },
+        ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else if slash_open { .Send(Msg.DismissSlashMenu) } else { .Pass },
+        _ => .Pass,
+    })
+}
+
+fn composer_line_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool, slash_open: bool, line: u64, line_count: u64, at_start: bool, at_end: bool, draft_blank: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id, lines_parent: ui.Id) {
+    let t = chrome_theme(theme)
+    let key = "prompt-line-$line"
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(0.0, 2.0)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
+        color: .Some(if f.value.is_empty() { t.subtle } else { t.text })
+        font: ui.Font.sized(15.0, FONT_REGULAR)
+        focus_for: focus_owner
+    })
+    v.text_field(key, placeholder, f, .{ style: st }, |move c| composer_line_changed(line, move c))
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteComposer { line, lines_parent }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else if line + 1u64 < line_count { .Send(Msg.MoveComposerLine { line, forward: true, target: down_id }) } else if draft_blank { .Send(Msg.InputHistoryMove { forward: true }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else if line > 0u64 { .Send(Msg.MoveComposerLine { line, forward: false, target: up_id }) } else if draft_blank { .Send(Msg.InputHistoryMove { forward: false }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergeComposerLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergeComposerLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, mods, .. } => if mods.shift { .Send(Msg.InsertComposerNewline { line, target: newline_target }) } else if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Send(Msg.Send) },
         ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else if slash_open { .Send(Msg.DismissSlashMenu) } else { .Pass },
         _ => .Pass,
     })
@@ -2393,7 +2598,7 @@ fn app_icon_inverted(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, 
 }
 
 fn send_button(mut v: ui.View<Msg>, s: DesktopState) {
-    let ready = s.running || !s.composer.value.trim().is_empty()
+    let ready = s.running || !s.composer_text.trim().is_empty()
     let face = if ready { strong_action_fill(s.theme) } else { hero_primary_solid(s.theme) }
     let st = v.style(ui.Style {
         radius: 17.0
@@ -3491,12 +3696,32 @@ fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
-fn composer_shell_height(width: f32) -> f32 {
-    if width < 640.0 { 104.0 } else { 112.0 }
+fn composer_line_count(s: DesktopState) -> u64 {
+    if s.composer_multiline && s.composer_lines.len() > 0u64 { s.composer_lines.len() } else { 1u64 }
 }
 
-fn composer_card_height(width: f32) -> f32 {
-    composer_shell_height(width) + 40.0
+fn composer_visible_line_count(s: DesktopState) -> u64 {
+    let count = composer_line_count(s)
+    if count > 5u64 { 5u64 } else { count }
+}
+
+fn composer_first_visible_line(s: DesktopState) -> u64 {
+    let count = composer_line_count(s)
+    let visible = composer_visible_line_count(s)
+    if count <= visible { return 0u64 }
+    let half = visible / 2u64
+    let first = if s.composer_active_line > half { s.composer_active_line - half } else { 0u64 }
+    let most = count - visible
+    if first > most { most } else { first }
+}
+
+fn composer_shell_height(width: f32, line_count: u64) -> f32 {
+    let base = if width < 640.0 { 104.0 } else { 112.0 }
+    base + ((line_count - 1u64).to_f32() * 24.0)
+}
+
+fn composer_card_height(width: f32, line_count: u64) -> f32 {
+    composer_shell_height(width, line_count) + 40.0
 }
 
 fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
@@ -3514,16 +3739,51 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     })
     let shell_id = v.scope_id().child("composer-shell")
     let empty_draft = s.messages.len() == 0u64
-    let shell_h = composer_shell_height(width)
+    let line_count = composer_line_count(s)
+    let visible_line_count = composer_visible_line_count(s)
+    let first_visible_line = composer_first_visible_line(s)
+    let last_visible_line = if first_visible_line + visible_line_count > line_count { line_count } else { first_visible_line + visible_line_count }
+    let shell_h = composer_shell_height(width, visible_line_count)
+    let input_h = 48.0 + ((visible_line_count - 1u64).to_f32() * 24.0)
     let shell_pad_y = if empty_draft { 8.0 } else { 7.0 }
     v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets { left: 0.0, top: shell_pad_y, right: 0.0, bottom: 7.0 }, gap: 0.0 }) { mut v =>
-        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Start, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
-            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything, @ to mention files" } else { "Ask for follow-up changes" }, s.mention_open, slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed).len() > 0u64)
+        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(input_h), align: .Start, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            let slash_open = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed).len() > 0u64
+            let input_row_id = v.scope_id()
+            let lines_id = input_row_id.child("prompt-lines")
+            let first_newline_id = lines_id.child("prompt-line-row-1").child("prompt-line-1")
+            if s.composer_multiline {
+                v.col("prompt-lines", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                    let first_line = composer_first_visible_line(s)
+                    let last_line = if first_line + visible_line_count > s.composer_lines.len() { s.composer_lines.len() } else { first_line + visible_line_count }
+                    for line_i in first_line..last_line {
+                        let field = s.composer_lines[line_i].clone()
+                        let at_start = field.selection.empty() && field.selection.caret == 0u64
+                        let at_end = field.selection.empty() && field.selection.caret == field.value.len()
+                        let self_id = lines_id.child("prompt-line-row-$line_i").child("prompt-line-$line_i")
+                        let up_line = if line_i > 0u64 { line_i - 1u64 } else { 0u64 }
+                        let down_line = if line_i + 1u64 < line_count { line_i + 1u64 } else { line_i }
+                        let next_line = line_i + 1u64
+                        let up_id = lines_id.child("prompt-line-row-$up_line").child("prompt-line-$up_line")
+                        let down_id = lines_id.child("prompt-line-row-$down_line").child("prompt-line-$down_line")
+                        let newline_id = lines_id.child("prompt-line-row-$next_line").child("prompt-line-$next_line")
+                        v.row("prompt-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
+                            composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { "Ask Astracode anything, @ to mention files" } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id)
+                        }
+                    }
+                }
+            } else {
+                composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything, @ to mention files" } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id)
+            }
         }
         v.spacer("composer-input-toolbar-space", .Fixed(1.0), .Fill)
         v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, gap: 5.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
             ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
             composer_permission_select(mut v, s, width)
+            if line_count > visible_line_count {
+                let shown_first = first_visible_line + 1u64
+                v.text("composer-line-window", "$shown_first–$last_visible_line/$line_count", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_MEDIUM) }))
+            }
             v.spacer("composer-toolbar-fill", .Fill, .Fill)
             ghost_icon_button(mut v, "composer-attach", ICON_ATTACH, s.mention_open, s, .InsertMentionToken)
             composer_model_select(mut v, s)
@@ -3572,7 +3832,7 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
 }
 
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, terminal_h: f32, empty_composer_w: f32, active_composer_w: f32) {
-    let slash_matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
+    let slash_matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
     let slash_open = !s.prompt_open && !s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && slash_matches.len() > 0u64
     if !s.prompt_open && !s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && !slash_open { return }
     let model_menu_extent = 104.0 + (30.0 * s.models.len().to_f32()) + 152.0
@@ -3584,7 +3844,7 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
     let worktree_extent = if raw_worktree_extent > 320.0 { 320.0 } else { raw_worktree_extent }
     let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.effort_open { 206.0 } else if s.permission_open { 164.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
-    let card_h = composer_card_height(composer_w)
+    let card_h = composer_card_height(composer_w, composer_visible_line_count(s))
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
     let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - card_h - 10.0 }
     let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else if s.messages.len() == 0u64 { composer_top + card_h + 8.0 } else { composer_top - menu_extent - 8.0 }
@@ -4716,7 +4976,7 @@ fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, acti
 }
 
 fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
-    let matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
+    let matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
     if matches.len() == 0u64 { return }
     let t = chrome_theme(s.theme)
     v.row("slash-menu-center", ui.Box { w: .Fill }) { mut v =>
@@ -7277,6 +7537,7 @@ fn drain_terminal_pane_actions(mut s: DesktopState, tab_id: u64, mut actions: Ve
                 s.clipboard_write_request = move text
             },
             .RequestPaste => {
+                s.clipboard_paste_target = "terminal"
                 s.clipboard_paste_requested = true
             },
             _ => (),
@@ -7295,13 +7556,19 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
     }
     if s.clipboard_paste_requested {
         s.clipboard_paste_requested = false
+        let paste_target = s.clipboard_paste_target.clone()
+        s.clipboard_paste_target = "terminal"
         match sh.clipboard_read() {
             .Some(text) => {
-                let ix = terminal_tab_index(s, s.active_terminal_tab)
-                if ix < s.terminal_tabs.len() {
-                    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-                    s.terminal_tabs[ix].pane.handle_input(ui.terminal.PaneInput.Paste(move text), std.sys.Clock.now(), mut actions)
-                    drain_terminal_pane_actions(mut s, s.active_terminal_tab, mut actions, terminal_req_sink)
+                if paste_target == "composer" {
+                    paste_text_into_composer(mut s, text, s.clipboard_composer_line)
+                } else {
+                    let ix = terminal_tab_index(s, s.active_terminal_tab)
+                    if ix < s.terminal_tabs.len() {
+                        let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+                        s.terminal_tabs[ix].pane.handle_input(ui.terminal.PaneInput.Paste(move text), std.sys.Clock.now(), mut actions)
+                        drain_terminal_pane_actions(mut s, s.active_terminal_tab, mut actions, terminal_req_sink)
+                    }
                 }
             },
             .None => (),
@@ -7881,33 +8148,136 @@ fn on(
     match msg {
         .Composer { change } => {
             let _ = s.composer.apply_change(change)
+            s.composer_text = s.composer.value.clone()
             s.slash_menu_dismissed = false
             s.slash_index = 0u64
             update_mention_state(mut s)
         }
+        .ComposerLine { line, change } => {
+            if line < s.composer_lines.len() {
+                let _ = s.composer_lines[line].apply_change(change)
+                s.composer_active_line = line
+                recompute_composer_from_lines(mut s)
+                s.slash_menu_dismissed = false
+                s.slash_index = 0u64
+                update_mention_state(mut s)
+            }
+        }
+        .InsertComposerNewline { line, target } => {
+            if s.composer_multiline {
+                if line < s.composer_lines.len() {
+                    let field = s.composer_lines[line].clone()
+                    let start = field.selection.start()
+                    let end = field.selection.end()
+                    let before = field.value[0u64..start].clone()
+                    let after = field.value[end..field.value.len()].clone()
+                    let parts: Vec<str> = []
+                    for i in 0..s.composer_lines.len() {
+                        if i == line {
+                            parts.push(before.clone())
+                            parts.push(after.clone())
+                        } else {
+                            parts.push(s.composer_lines[i].value.clone())
+                        }
+                    }
+                    s.composer_active_line = line + 1u64
+                    set_composer_text(mut s, join_text_lines(parts))
+                    s.composer_lines[s.composer_active_line].select(0u64, 0u64)
+                    cmds.focus(target)
+                    cmds.after(std.time.millis(30i64), .FocusComposerLine { line: s.composer_active_line, target })
+                }
+            } else {
+                let start = s.composer.selection.start()
+                let end = s.composer.selection.end()
+                let before = s.composer_text[0u64..start].clone()
+                let after = s.composer_text[end..s.composer_text.len()].clone()
+                s.composer_active_line = 1u64
+                set_composer_text(mut s, "$before\n$after")
+                if s.composer_lines.len() > 1u64 { s.composer_lines[1u64].select(0u64, 0u64) }
+                cmds.focus(target)
+                cmds.after(std.time.millis(30i64), .FocusComposerLine { line: 1u64, target })
+            }
+            s.slash_menu_dismissed = false
+            update_mention_state(mut s)
+        }
+        .MergeComposerLine { line, forward, target } => {
+            if s.composer_multiline && line < s.composer_lines.len() {
+                let parts: Vec<str> = []
+                for f in s.composer_lines { parts.push(f.value.clone()) }
+                let target_line = if forward { line } else { line - 1u64 }
+                let remove_at = if forward { line + 1u64 } else { line }
+                if target_line < parts.len() && remove_at < parts.len() && target_line != remove_at {
+                    let caret = parts[target_line].len()
+                    parts[target_line] = "${parts[target_line]}${parts[remove_at]}"
+                    let _removed = parts.remove(remove_at) catch { std.NotFound {} => "" }
+                    s.composer_active_line = target_line
+                    set_composer_text(mut s, join_text_lines(parts))
+                    if target_line < s.composer_lines.len() {
+                        s.composer_lines[target_line].select(caret, caret)
+                        cmds.focus(target)
+                        cmds.after(std.time.millis(30i64), .FocusComposerLine { line: target_line, target })
+                    } else {
+                        s.composer.select(caret, caret)
+                        cmds.focus(composer_focus_id(s))
+                    }
+                }
+            }
+        }
+        .PasteComposer { line, lines_parent } => {
+            s.clipboard_paste_target = "composer"
+            s.clipboard_composer_line = line
+            s.clipboard_paste_requested = true
+            cmds.after(std.time.millis(60i64), .RefocusComposer { lines_parent })
+        }
+        .RefocusComposer { lines_parent } => {
+            if s.composer_multiline && s.composer_active_line < s.composer_lines.len() {
+                cmds.focus(composer_line_id_in(lines_parent, s.composer_active_line))
+            } else if !s.composer_multiline {
+                cmds.focus(composer_focus_id(s))
+            }
+        }
+        .FocusComposerLine { line, target } => {
+            if s.composer_multiline && line < s.composer_lines.len() {
+                cmds.focus(target)
+            } else if !s.composer_multiline {
+                cmds.focus(composer_focus_id(s))
+            }
+        }
+        .MoveComposerLine { line, forward, target } => {
+            if s.composer_multiline && line < s.composer_lines.len() {
+                let target_line = if forward { line + 1u64 } else if line > 0u64 { line - 1u64 } else { line }
+                if target_line < s.composer_lines.len() && target_line != line {
+                    let column = s.composer_lines[line].selection.caret
+                    let bounded = if column > s.composer_lines[target_line].value.len() { s.composer_lines[target_line].value.len() } else { column }
+                    s.composer_lines[target_line].select(bounded, bounded)
+                    s.composer_active_line = target_line
+                    cmds.focus(target)
+                }
+            }
+        }
         .InputHistoryMove { forward } => {
             let len = s.input_history.len()
             let navigating = s.input_history_index < len
-            let can_start = s.composer.value.is_empty()
+            let can_start = s.composer_text.trim().is_empty()
             if len > 0u64 && (forward || navigating || can_start) {
                 if forward {
                     if s.input_history_index < len {
                         s.input_history_index += 1u64
                         if s.input_history_index >= len {
-                            s.composer.set(s.input_history_draft.clone())
+                            set_composer_text(mut s, s.input_history_draft.clone())
                             s.input_history_draft = ""
                         } else {
-                            s.composer.set(s.input_history[s.input_history_index].clone())
+                            set_composer_text(mut s, s.input_history[s.input_history_index].clone())
                         }
                     }
                 } else {
                     if s.input_history_index >= len {
-                        s.input_history_draft = s.composer.value.clone()
+                        s.input_history_draft = s.composer_text.clone()
                         s.input_history_index = len - 1u64
                     } else if s.input_history_index > 0u64 {
                         s.input_history_index -= 1u64
                     }
-                    s.composer.set(s.input_history[s.input_history_index].clone())
+                    set_composer_text(mut s, s.input_history[s.input_history_index].clone())
                 }
                 s.slash_menu_dismissed = true
                 update_mention_state(mut s)
@@ -7916,7 +8286,7 @@ fn on(
         }
         .InsertSlashCommand { command, insert_argument } => {
             if insert_argument {
-                s.composer.set("$command ")
+                set_composer_text(mut s, "$command ")
                 s.slash_menu_dismissed = false
                 let prompt_id = if s.messages.len() == 0u64 {
                     ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
@@ -7925,7 +8295,7 @@ fn on(
                 }
                 cmds.focus(prompt_id)
             } else {
-                s.composer.set(command)
+                set_composer_text(mut s, command)
                 s.slash_menu_dismissed = true
                 cmds.send(.Send)
             }
@@ -8151,22 +8521,24 @@ fn on(
             s.settings_status = ""
         }
         .InsertMentionToken => {
-            let current = s.composer.value.clone()
+            let current = s.composer_text.clone()
             if current.is_empty() {
-                s.composer.set("@")
+                set_composer_text(mut s, "@")
             } else if current.ends_with(" ") || current.ends_with("\n") {
-                s.composer.set("$current@")
+                set_composer_text(mut s, "$current@")
             } else {
-                s.composer.set("$current @")
+                set_composer_text(mut s, "$current @")
             }
+            move_composer_caret_end(mut s)
             s.prompt_open = false
             update_mention_state(mut s)
-            cmds.focus(composer_prompt_id(s.messages.len() == 0u64))
+            cmds.focus(composer_focus_id(s))
         }
         .PickMentionFile { path } => {
-            s.composer.set(replace_trailing_mention(s.composer.value, path))
+            set_composer_text(mut s, replace_trailing_mention(s.composer_text, path))
+            move_composer_caret_end(mut s)
             update_mention_state(mut s)
-            cmds.focus(composer_prompt_id(s.messages.len() == 0u64))
+            cmds.focus(composer_focus_id(s))
         }
         .MentionMove { forward } => {
             s.mention_index = moved_mention_index(s.mention_index, s.mention_items.len(), forward)
@@ -8181,11 +8553,11 @@ fn on(
             s.mention_open = false
         }
         .SlashMove { forward } => {
-            let matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
+            let matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
             s.slash_index = moved_mention_index(s.slash_index, matches.len(), forward)
         }
         .PickSlashSelection => {
-            let matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
+            let matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
             if s.slash_index < matches.len() {
                 let spec = matches[s.slash_index].clone()
                 cmds.send(.InsertSlashCommand { command: spec.command, insert_argument: spec.insert_argument })
@@ -8195,7 +8567,8 @@ fn on(
             s.slash_menu_dismissed = true
         }
         .PromptPreset { text } => {
-            s.composer.set(text)
+            set_composer_text(mut s, text)
+            move_composer_caret_end(mut s)
             s.prompt_open = false
             if s.messages.len() == 0u64 {
                 cmds.focus(ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt"))
@@ -8214,7 +8587,7 @@ fn on(
             }
         }
         .Send => {
-            let text = s.composer.value.trim()
+            let text = s.composer_text.trim()
             if !text.is_empty() {
                 s.input_history = core.record_input_history_at(s.config_root, text.clone())
                 s.input_history_index = s.input_history.len()
@@ -8223,10 +8596,10 @@ fn on(
             if !text.is_empty() && s.running {
                 if text == "/compact" {
                     s.messages.push("Astracode error: wait for the current run before compacting")
-                    s.composer.set("")
+                    set_composer_text(mut s, "")
                 } else if steer_sink.try_send(text.clone()) is .Ok(_) {
                     s.messages.push("You: $text")
-                    s.composer.set("")
+                    set_composer_text(mut s, "")
                     cmds.after(std.time.millis(80i64), .Tick)
                 } else {
                     s.messages.push("Astracode error: steering queue is unavailable".clone())
@@ -8234,7 +8607,7 @@ fn on(
             } else if !text.is_empty() {
                 let command_parts = desktop_command_parts(text)
                 if is_desktop_command(command_parts.0) {
-                    s.composer.set("")
+                    set_composer_text(mut s, "")
                     if desktop_lookup_command(mut s, command_parts.0, command_parts.1) {
                     } else if command_parts.0 == "/help" {
                         s.messages.push("Astracode: ${desktop_help_text()}")
@@ -8331,7 +8704,7 @@ fn on(
                     s.show_steps = false
                     s.run_start_tick = s.tick
                     s.messages.push("You: $text")
-                    s.composer.set("")
+                    set_composer_text(mut s, "")
                     cmds.after(std.time.millis(80i64), .Tick)
                 } else {
                     let _ = try { s.history.pop()? } catch { std.NotFound {} => core.ChatMessage.user("") }
@@ -8620,7 +8993,7 @@ fn on(
                         refresh_workspace_files(mut s)
                         refresh_sidebar_sessions(mut s)
                         s.messages.clear()
-                        s.composer.set("")
+                        set_composer_text(mut s, "")
                         s.history.clear()
                         s.total_input_tokens = 0u64
                         s.total_output_tokens = 0u64
@@ -9206,7 +9579,8 @@ fn on(
         .InsertSkillCommand { index } => {
             if index < s.skill_defs.len() {
                 let name = s.skill_defs[index].name.clone()
-                s.composer.set("/$name ")
+                set_composer_text(mut s, "/$name ")
+                move_composer_caret_end(mut s)
                 s.skills_open = false
                 let prompt_id = if s.messages.len() == 0u64 {
                     ui.key("root-stack").child("root").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
@@ -9357,7 +9731,7 @@ fn on(
                     s.total_input_tokens = 0u64
                     s.total_output_tokens = 0u64
                     s.total_cost_usd = 0.0
-                    s.composer.set("")
+                    set_composer_text(mut s, "")
                     s.latest_diff = ""
                     s.staged_diff = ""
                     s.review_visible = false
@@ -9613,7 +9987,7 @@ fn on(
         .NewSession => {
             run_desktop_session_end(s, s.session_id.clone(), "clear")
             s.messages.clear()
-            s.composer.set("")
+            set_composer_text(mut s, "")
             s.history.clear()
             s.total_input_tokens = 0u64
             s.total_output_tokens = 0u64
@@ -10773,4 +11147,28 @@ test "terminal start requests carry the profile inheritance choice" {
     assert req.id == 7u64 && !req.inherit_profile
     let default_req = TerminalRequest { id: 8u64, operation: "start" }
     assert default_req.inherit_profile
+}
+
+test "multiline composer paste inserts real lines at the selection" {
+    let s = DesktopState {}
+    set_composer_text(mut s, "alpha beta")
+    s.composer.select(6u64, 6u64)
+    paste_text_into_composer(mut s, "one\ntwo\nthree", 0u64)
+    assert s.composer_multiline
+    assert s.composer_text == "alpha one\ntwo\nthreebeta"
+    assert s.composer_lines.len() == 3u64
+    assert s.composer_active_line == 2u64
+    assert s.composer_lines[2u64].selection.caret == 5u64
+    assert composer_visible_line_count(s) == 3u64
+}
+
+test "multiline composer helpers preserve empty lines and cap visible height" {
+    let lines = split_exact_lines("one\n\nthree\n")
+    assert lines.len() == 4u64
+    assert lines[1u64].is_empty() && lines[3u64].is_empty()
+    assert join_text_lines(lines) == "one\n\nthree\n"
+    let s = DesktopState {}
+    set_composer_text(mut s, "1\n2\n3\n4\n5\n6\n7")
+    assert composer_line_count(s) == 7u64
+    assert composer_visible_line_count(s) == 5u64
 }

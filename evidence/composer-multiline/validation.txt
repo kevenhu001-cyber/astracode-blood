@@ -1,0 +1,18 @@
+Composer multiline validation (2026-12-28)
+
+Build/test gate:
+- BLOOD_CC="$HOME/wgpu-cc" blood check desktop: pass
+- BLOOD_CC="$HOME/wgpu-cc" blood test desktop: 53/53 passed
+- BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-ui-multiline-final: pass
+
+Real Linux GUI validation (X11 desktop, mock provider, ASTRACODE_UI_SCALE=1300):
+- Ctrl+V pasted host clipboard text containing real newlines into the composer. The draft became separate editable lines, not flattened spaces, and typing ` END` immediately afterwards appended to the pasted final line without another click (`paste-focus-light.png`).
+- Shift+Enter repeatedly inserted new lines while preserving keyboard focus. After seven lines the composer kept a bounded five-line visible window, kept the active line visible, and displayed the real `3–7/7` line-window indicator (`windowed-draft-light.png`).
+- Up arrow navigation moved through the multiline draft; typing `X` edited the target middle line rather than triggering input history or losing focus (`arrow-navigation-light.png`).
+- Earlier interactive validation in the same implementation also verified Down/Up caret movement, Backspace merge at line start, Enter submission of a multiline prompt, transcript newline preservation, permission approval, file write, and Review diff completion.
+
+Implementation boundary, honestly stated:
+- This is an application-composed multiline composer made from multiple Blood single-line TextFields. It is not Blood upstream's SharedDocument/platform multiline editor, because Blood's automatic desktop editing path is still single-line and Scene.edit_document is not exposed through the app's normal Cmds handler path.
+- The visible window is application-managed and keeps the keyboard-active line visible. It is not yet a pixel-perfect scrollable textarea with mouse wheel scrolling/scrollbar.
+- Structural newline/merge/paste operations rebuild per-line fields, so cross-line undo is not a true document undo; ordinary single-line editing keeps normal field behavior.
+- Caret movement and paste offsets are byte-column based rather than grapheme/visual-column aware. IME, complex emoji clusters, and non-ASCII multiline caret behavior need dedicated validation.
