@@ -198,6 +198,7 @@ enum Msg {
     RevealWorkspace
     CopyWorkspacePath
     CopyCodeBlock { text: str }
+    OpenExternalLink { url: str }
     TogglePluginsPanel
     ToggleSkillsPanel
     ToggleAutomationsPanel
@@ -1458,6 +1459,107 @@ fn markdown_font(size: f32, face: u8, line_height: f32) -> ui.Font {
     f
 }
 
+struct InlineMarkdownToken {
+    text: str
+    kind: str = "normal"
+    target: str = ""
+}
+
+fn push_inline_markdown_segment(mut tokens: Vec<InlineMarkdownToken>, text: str, kind: str) {
+    if !text.is_empty() {
+        tokens.push(InlineMarkdownToken { text: text.clone(), kind: kind.clone(), target: "" })
+    }
+}
+
+fn parse_inline_markdown(line: str) -> Vec<InlineMarkdownToken> {
+    let tokens: Vec<InlineMarkdownToken> = []
+    let start = 0u64
+    let i = 0u64
+    let kind = "normal"
+    let missing = std.u64.MAX
+    while i < line.len() {
+        let b = line.byte(i)
+        if kind == "normal" && b == 91u8 {
+            let tail = line[i..line.len()]
+            let close_rel = tail.find("](") ?? missing
+            if close_rel != missing && close_rel > 0u64 {
+                let target_start = i + close_rel + 2u64
+                if target_start < line.len() {
+                    let target_tail = line[target_start..line.len()]
+                    let end_rel = target_tail.find(")") ?? missing
+                    if end_rel != missing && end_rel > 0u64 {
+                        push_inline_markdown_segment(mut tokens, line[start..i].clone(), kind)
+                        let label = line[i + 1u64..i + close_rel].clone()
+                        let target = line[target_start..target_start + end_rel].clone()
+                        if !label.is_empty() {
+                            tokens.push(InlineMarkdownToken { text: label.clone(), kind: "link".clone(), target: target.clone() })
+                        }
+                        i = target_start + end_rel + 1u64
+                        start = i
+                        continue
+                    }
+                }
+            }
+        }
+        if (kind == "normal" || kind == "code") && b == 96u8 {
+            push_inline_markdown_segment(mut tokens, line[start..i].clone(), kind)
+            kind = if kind == "code" { "normal".clone() } else { "code".clone() }
+            i += 1u64
+            start = i
+            continue
+        }
+        if (kind == "normal" || kind == "bold") && b == 42u8 && i + 1u64 < line.len() && line.byte(i + 1u64) == 42u8 {
+            push_inline_markdown_segment(mut tokens, line[start..i].clone(), kind)
+            kind = if kind == "bold" { "normal".clone() } else { "bold".clone() }
+            i += 2u64
+            start = i
+            continue
+        }
+        i += 1u64
+    }
+    push_inline_markdown_segment(mut tokens, line[start..line.len()].clone(), kind)
+    tokens
+}
+
+fn markdown_link_color(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x79b8ffu32, 1.0) } else { ui.Color.from_rgb(0x0969dau32, 1.0) }
+}
+
+fn markdown_inline_rich(mut v: ui.View<Msg>, key: str, line: str, max_width: f32, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    let plain = markdown_plain_text(line)
+    let font = markdown_font(14.0, FONT_REGULAR, 21.0)
+    if line == plain || v.measure_text(plain, font) > max_width {
+        v.text(key, plain, v.style(ui.Style { color: .Some(t.text), font }))
+        return
+    }
+    let tokens = parse_inline_markdown(line)
+    if tokens.len() <= 1u64 {
+        v.text(key, plain, v.style(ui.Style { color: .Some(t.text), font }))
+        return
+    }
+    v.row(key, ui.Box { w: .Fill, align: .Center, gap: 0.0 }) { mut v =>
+        for ti in 0..tokens.len() {
+            let token = tokens[ti]
+            if token.kind == "bold" {
+                v.text("part$ti", token.text, v.style(ui.Style { color: .Some(t.text), font: markdown_font(14.0, FONT_SEMIBOLD, 21.0) }))
+            } else if token.kind == "code" {
+                v.row("part$ti", ui.Box { w: .Hug, align: .Center, pad: ui.Insets.xy(4.0, 1.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 5.0 }) }) { mut v =>
+                    v.text("text", token.text, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+                }
+            } else if token.kind == "link" {
+                let link_id = v.scope_id().child("part$ti")
+                v.text("part$ti", token.text, v.style(ui.Style { color: .Some(markdown_link_color(theme)), font: markdown_font(14.0, FONT_MEDIUM, 21.0), focus_for: link_id, hover_color: .Some(markdown_link_color(theme)) }))
+                if token.target.starts_with("https://") || token.target.starts_with("http://") {
+                    v.on_click(.OpenExternalLink { url: token.target.clone() })
+                }
+            } else {
+                v.text("part$ti", token.text, v.style(ui.Style { color: .Some(t.text), font }))
+            }
+        }
+    }
+}
+
 fn markdown_plain_text(line: str) -> str {
     let out = line.clone()
     out = std.text.replace(out, "**", "")
@@ -1502,6 +1604,17 @@ fn markdown_list_item(mut v: ui.View<Msg>, key: str, marker_text: str, text: str
         }
         v.col("content", ui.Box { w: .Fill }) { mut v =>
             v.text("text", text, style)
+        }
+    }
+}
+
+fn markdown_rich_list_item(mut v: ui.View<Msg>, key: str, marker_text: str, line: str, marker_style: ui.StyleId, theme: ui.tokens.Theme) {
+    v.row(key, ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        v.col("marker", ui.Box { w: .Fixed(18.0), align: .End }) { mut v =>
+            v.text("marker-text", marker_text, marker_style)
+        }
+        v.col("content", ui.Box { w: .Fill }) { mut v =>
+            markdown_inline_rich(mut v, "text", line, 620.0, theme)
         }
     }
 }
@@ -1577,13 +1690,13 @@ fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme, s: De
             if bi > 0u64 { v.spacer("h1space$bi", .Fixed(1.0), .Fixed(7.0)) }
             v.text("h1$bi", markdown_plain_text(line[2..line.len()].clone()), h1_st)
         } else if line.starts_with("- ") || line.starts_with("* ") {
-            markdown_list_item(mut v, "bullet$bi", "•", markdown_plain_text(line[2..line.len()].clone()), normal_st)
+            markdown_rich_list_item(mut v, "bullet$bi", "•", line[2..line.len()].clone(), normal_st, theme)
         } else if !ordered.is_empty() {
-            markdown_list_item(mut v, "ordered$bi", ordered, markdown_plain_text(line[3..line.len()].clone()), normal_st)
+            markdown_rich_list_item(mut v, "ordered$bi", ordered, line[3..line.len()].clone(), normal_st, theme)
         } else if line.starts_with("> ") {
             markdown_quote_item(mut v, "quote$bi", markdown_plain_text(line[2..line.len()].clone()), theme)
         } else {
-            v.text("p$bi", markdown_plain_text(line), normal_st)
+            markdown_inline_rich(mut v, "p$bi", line, 650.0, theme)
         }
     }
     if in_code {
@@ -5059,7 +5172,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let small_st = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) })
     let viewport_w = v.width()
     let viewport_h = v.height()
-    let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 264.0 } else { 0.0 }, ui.motion.SETTLE)
+    let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 320.0 } else { 0.0 }, ui.motion.SETTLE)
     let show_review = any_review_diff(s) && s.review_visible
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.44
@@ -5068,8 +5181,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let right_panel_target = if show_review && right_panel_available { review_panel_w } else { 0.0 }
     let review_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 40.0)
-    let empty_composer_w = if content_w < 720.0 { content_w } else { 720.0 }
-    let active_composer_w = if content_w < 720.0 { content_w } else { 720.0 }
+    let empty_composer_w = if content_w < 680.0 { content_w } else { 680.0 }
+    let active_composer_w = if content_w < 680.0 { content_w } else { 680.0 }
     let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, ui.motion.SETTLE)
 
     v.stack("root-stack", ui.Box.fill()) { mut v =>
@@ -5213,9 +5326,12 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         ghost_icon_button(mut v, "top-new", ICON_COMPOSE, false, s, .NewSession)
                     }
                     v.row("top-session-heading", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
-                        v.text("top-session-title", ui.tokens.fit(session_display_title(s), 38u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                        let compact_topbar = content_w < 700.0
+                        let title_cap = if compact_topbar { 22u64 } else { 38u64 }
+                        let project_cap = if compact_topbar { 16u64 } else { 30u64 }
+                        v.text("top-session-title", ui.tokens.fit(session_display_title(s), title_cap, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
                         let project_label = if s.workspace_branch.is_empty() { path_basename(s.workspace) } else { "${path_basename(s.workspace)} · ${s.workspace_branch}" }
-                        v.text("top-session-project", ui.tokens.fit(project_label, 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                        v.text("top-session-project", ui.tokens.fit(project_label, project_cap, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
                     }
                     v.spacer("top-fill", .Fill, .Fill)
                     toolbar_icon_button(mut v, "open-menu-trigger", ICON_OPEN, "Open", s.open_menu_open, s, .ToggleOpenMenu)
@@ -7444,7 +7560,10 @@ fn on(
                         }
                     }
                 } else {
-                    let loaded = s.session_cache[index]
+                    let fresh_load: std.Result<core.Session, core.StoreError> = try {
+                        .Ok(core.load_session_at(s.config_root, target_workspace, s.session_cache[index].id)?)
+                    } catch { err => .Err(err) }
+                    let loaded = if fresh_load is .Ok(fresh) { fresh.clone() } else { s.session_cache[index].clone() }
                     s.session_id = loaded.id.clone()
                     if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
                     s.history = loaded.messages.clone()
@@ -8174,6 +8293,11 @@ fn on(
         }
         .CopyCodeBlock { text } => {
             s.clipboard_write_request = move text
+        }
+        .OpenExternalLink { url } => {
+            if !spawn_system_opener(url) {
+                s.messages.push("Astracode error: could not open link".clone())
+            }
         }
         .ToggleSessionMenu => {
             s.session_menu_open = !s.session_menu_open
@@ -9460,6 +9584,14 @@ test "message parts identify streaming reasoning blocks" {
     assert parts.0 == "thinking"
     assert parts.1 == "Thinking"
     assert parts.2 == "compare options"
+}
+
+test "inline markdown parser keeps bold code and link tokens" {
+    let tokens = parse_inline_markdown("use `code` and **bold** plus [site](https://example.com)")
+    assert tokens.len() == 6u64
+    assert tokens[1u64].kind == "code" && tokens[1u64].text == "code"
+    assert tokens[3u64].kind == "bold" && tokens[3u64].text == "bold"
+    assert tokens[5u64].kind == "link" && tokens[5u64].target == "https://example.com"
 }
 
 test "long transcripts collapse to the latest window" {

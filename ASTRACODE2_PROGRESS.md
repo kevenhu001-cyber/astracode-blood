@@ -925,3 +925,7 @@ Added real long-transcript collapsing (`N previous messages ›` reveals the ful
 ## 2026-12-28 — Codex review affordances and markdown code blocks
 
 Added Apps SDK Open/Commit topbar icons, expandable per-file session diff rows with disclosure chevrons, language-labeled Markdown code blocks, and real host-clipboard copying for code blocks. Linux GUI validated the copy action by pasting the copied CSS back into the composer. Evidence: `evidence/codex-review-markdown/`. Inline rich Markdown styling remains an honest gap.
+
+## 2026-12-28 — Codex layout proportions and inline Markdown
+
+Adjusted the desktop workbench toward the supplied Codex references: wider sidebar, narrower Codex-proportioned composer, compact topbar truncation when Review is open, fresh session loading on open, and real inline bold/code/link rendering for short Markdown lines. Linux GUI evidence: `evidence/codex-layout-inline-markdown/`. Rich wrapping for long inline-markup lines remains an honest gap.
