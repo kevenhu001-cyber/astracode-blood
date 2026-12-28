@@ -1509,19 +1509,19 @@ fn subtle_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
 }
 
 fn diff_addition_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x273833u32, 1.0) } else { ui.Color.from_rgb(0xe6f4ecu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 0.14) } else { ui.Color.from_rgb(0x1e8a3eu32, 0.14) }
 }
 
 fn diff_addition_gutter_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x14201du32, 1.0) } else { ui.Color.from_rgb(0xd3ead9u32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x304638u32, 1.0) } else { ui.Color.from_rgb(0xd6eadcu32, 1.0) }
 }
 
 fn diff_deletion_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x422520u32, 1.0) } else { ui.Color.from_rgb(0xfbeae8u32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0xff5c5cu32, 0.14) } else { ui.Color.from_rgb(0xe03131u32, 0.14) }
 }
 
 fn diff_deletion_gutter_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x28130eu32, 1.0) } else { ui.Color.from_rgb(0xf3d5d1u32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x513434u32, 1.0) } else { ui.Color.from_rgb(0xf9dadau32, 1.0) }
 }
 
 fn diff_addition_bar(theme: ui.tokens.Theme) -> ui.Color {
@@ -3047,27 +3047,76 @@ fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme
     }
 }
 
-fn tool_diff_detail(mut v: ui.View<Msg>, key: str, diff: str, theme: ui.tokens.Theme) {
+fn plain_diff_preview_lines(diff: str) -> Vec<str> {
+    let lines = split_exact_lines(diff)
+    let out: Vec<str> = []
+    let in_hunk = false
+    for line in lines {
+        if line == "@@" || line.starts_with("@@ ") {
+            in_hunk = true
+            continue
+        }
+        if !in_hunk { continue }
+        out.push(line.clone())
+    }
+    while out.len() > 0u64 && out[out.len() - 1u64].is_empty() {
+        let _ = out.remove(out.len() - 1u64) catch { std.NotFound {} => "" }
+    }
+    if out.len() == 0u64 { out.push("".clone()) }
+    out
+}
+
+fn plain_diff_line_content(line: str) -> str {
+    if line.len() > 0u64 && (line.starts_with("+") || line.starts_with("-") || line.starts_with(" ")) {
+        line[1u64..line.len()].clone()
+    } else {
+        line.clone()
+    }
+}
+
+fn tool_diff_rows(mut v: ui.View<Msg>, key: str, lines: [str], path: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
-    let bounded = bounded_output_text(diff, 18u64)
-    let lines = split_exact_lines(bounded)
-    let added = if theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
-    let removed = if theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
-    let range = if theme is .Dark { ui.Color.from_rgb(0x93e9f6u32, 1.0) } else { ui.Color.from_rgb(0x0092a8u32, 1.0) }
-    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(24.0, 6.0), gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 8.0, clip_children: true }) }) { mut v =>
-        for i in 0..lines.len() {
-            let line = lines[i]
-            if line.is_empty() && i + 1u64 == lines.len() { continue }
-            if line.starts_with("--- ") || line.starts_with("+++ ") || diff_metadata_line(line) { continue }
-            let is_add = diff_addition_marker(line)
-            let is_del = diff_deletion_marker(line)
-            let color = if is_add { added } else if is_del { removed } else if line.starts_with("@@") { range } else { t.muted }
-            let line_bg = if is_add { diff_addition_fill(theme) } else if is_del { diff_deletion_fill(theme) } else { ui.Color.clear() }
-            let bar = if is_add { diff_addition_bar(theme) } else if is_del { diff_deletion_bar(theme) } else { ui.Color.clear() }
-            v.row("${key}-line-$i", ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg) }) }) { mut v =>
-                v.rect("${key}-bar-$i", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(bar) }) })
-                v.spacer("${key}-pad-$i", .Fixed(8.0), .Fixed(1.0))
-                v.text("${key}-text-$i", line, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
+    let added = if theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
+    let removed = if theme is .Dark { ui.Color.from_rgb(0xff5c5cu32, 1.0) } else { ui.Color.from_rgb(0xe03131u32, 1.0) }
+    for i in 0..lines.len() {
+        let raw = lines[i]
+        let is_add = raw.starts_with("+") && !raw.starts_with("+++")
+        let is_del = raw.starts_with("-") && !raw.starts_with("---")
+        let content = plain_diff_line_content(raw)
+        let line_bg = if is_add { diff_addition_fill(theme) } else if is_del { diff_deletion_fill(theme) } else { ui.Color.clear() }
+        let gutter_bg = if is_add { diff_addition_gutter_fill(theme) } else if is_del { diff_deletion_gutter_fill(theme) } else { hero_surface_tertiary(theme) }
+        let bar = if is_add { added } else if is_del { removed } else { ui.Color.clear() }
+        let number_color = if is_add { added } else if is_del { removed } else { t.subtle }
+        v.row("${key}-line-$i", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.zero() }) }) { mut v =>
+            v.rect("${key}-bar-$i", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(bar), pad: ui.Insets.zero() }) })
+            v.row("${key}-gutter-$i", ui.Box { w: .Fixed(44.0), h: .Fill, align: .End, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(gutter_bg), border_w: 0.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
+                v.text("${key}-number-$i", "${i + 1u64}", v.style(ui.Style { color: .Some(number_color), font: ui.Font.aligned(12.0, ui.FACE_MONO, .Right) }))
+            }
+            v.rect("${key}-gutter-separator-$i", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_separator(theme)), pad: ui.Insets.zero() }) })
+            v.spacer("${key}-content-pad-$i", .Fixed(12.0), .Fixed(1.0))
+            if file_preview_syntax_enabled(path) {
+                syntax_highlighted_text(mut v, "${key}-code-$i", if content.is_empty() { " " } else { content }, t.text, theme, false, 0u64, 0u64, ui.Color.clear())
+            } else {
+                v.text("${key}-code-$i", if content.is_empty() { " " } else { content }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+            }
+        }
+    }
+}
+
+fn tool_diff_detail(mut v: ui.View<Msg>, key: str, diff: str, path: str, theme: ui.tokens.Theme) {
+    let lines = plain_diff_preview_lines(diff)
+    let line_h = 20.0
+    let content_h = lines.len().to_f32() * line_h
+    let preview_h = if content_h > 240.0 { 240.0 } else { content_h }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 8.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        let panel_style = v.style(ui.Style { bg: .Some(composer_surface_fill(theme)), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(theme)), clip_children: true })
+        if content_h > 240.0 {
+            v.scroll("${key}-preview-scroll", ui.Box { w: .Fill, h: .Fixed(preview_h), style: panel_style }) { mut v =>
+                tool_diff_rows(mut v, "${key}-rows", lines, path, theme)
+            }
+        } else {
+            v.col("${key}-preview", ui.Box { w: .Fill, h: .Hug, style: panel_style }) { mut v =>
+                tool_diff_rows(mut v, "${key}-rows", lines, path, theme)
             }
         }
     }
@@ -3269,7 +3318,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             if tool_is_shell_family(info.name) {
                 tool_shell_detail(mut v, "${key}-detail", info, theme, s, expand_id)
             } else if !diff_text.is_empty() {
-                tool_diff_detail(mut v, "${key}-detail", diff_text, theme)
+                tool_diff_detail(mut v, "${key}-detail", diff_text, primary, theme)
             } else if tool_is_edit_family(info.name) && !failed {
                 tool_noop_detail(mut v, "${key}-detail", theme)
             } else {
@@ -3304,7 +3353,7 @@ fn tool_detail_estimated_height(info: ToolMessageInfo) -> f32 {
     let output_json = json_object_tail(info.output)
     let diff_text = core.json_field_or_empty(output_json, "diff")
     if !diff_text.is_empty() {
-        return split_exact_lines(diff_text).len().to_f32() * 18.0
+        return plain_diff_preview_lines(diff_text).len().to_f32() * 20.0 + 16.0
     }
     let line_count = split_exact_lines(info.output).len().to_f32()
     44.0 + (line_count * 16.0)
@@ -15446,6 +15495,16 @@ test "hunk parser reads old and new starts" {
     assert unmodified_gap_count(8u64, 8u64, 18u64, 18u64) == 10u64
     assert unmodified_gap_count(8u64, 9u64, 18u64, 20u64) == 10u64
     assert unmodified_gap_count(18u64, 18u64, 18u64, 18u64) == 0u64
+}
+
+test "plain inline diff preview strips protocol markers" {
+    let diff = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n context\n@@ -5,1 +5,1 @@\n+next\n"
+    let lines = plain_diff_preview_lines(diff)
+    assert lines.len() == 4u64
+    assert plain_diff_line_content(lines[0u64]) == "old"
+    assert plain_diff_line_content(lines[1u64]) == "new"
+    assert plain_diff_line_content(lines[2u64]) == "context"
+    assert plain_diff_line_content(lines[3u64]) == "next"
 }
 
 test "paired diff lines expose changed affixes for inline highlights" {

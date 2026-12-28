@@ -1,0 +1,32 @@
+ZCode inline diff validation (2026-12-28)
+
+Source facts copied from ZCode:
+- `EditInlineDiffContent` uses a rounded-xl bordered `bg-card` lightweight diff surface with `max-h-60` (240px) and internal scrolling.
+- `LightweightDiffPreview` uses 12px mono text with relaxed leading, sequential preview line numbers, a 48px left gutter (`w-12`), 8px gutter horizontal padding, a 1px right separator, 12px code horizontal padding, and strips unified-diff `+`, `-`, and context-space protocol markers before rendering.
+- Added/removed rows use the exact diff accent at 14% alpha over the row, a 3px inset accent bar, gutter colors mixed at 18% over the preview background, and colored line numbers. Context gutters use the application background.
+- Hunk headers and file metadata are omitted from the lightweight inline preview; lines after `@@` are retained in order.
+
+Astracode implementation:
+- Inline edit details now use the copied lightweight-preview structure instead of rendering raw unified diff markers.
+- Line numbers are sequential preview indexes, gutter geometry totals 48px, rows are 20px (the nearest integer to 12px mono with relaxed 19.5px leading), and protocol markers are hidden.
+- Added/removed row and gutter colors are computed from ZCode's exact `#46bf72/#ff5c5c` dark and `#1e8a3e/#e03131` light accents over the matching dark `#2b2b2b` or light white card background.
+- The preview is capped at 240px and uses a real nested scroll viewport for longer diffs.
+- Syntax coloring is enabled only for paths recognized by the existing lightweight syntax tokenizer; plain-text extensions remain unhighlighted, matching the plain-text fallback boundary.
+
+Real Linux validation:
+- Opened the validation-only `long diff edit` transcript containing a real unified diff payload.
+- Expanded the Edit row: file metadata and hunk headers disappeared, `+`/`-` markers were not shown as content, the 48px gutter/line numbers/separator appeared, additions/deletions used the copied row/gutter/bar colors, and twelve complete rows fit in the initial 240px viewport.
+- Scrolled inside the diff viewport with real wheel events: rows moved from lines 1-12 to lines 6-17 while the surrounding conversation remained fixed, proving the nested scroll surface works.
+- `blood check desktop`: pass.
+- New unit coverage verifies protocol-marker stripping and multi-hunk header removal.
+- `blood test desktop`: 93/93 passed.
+
+Files:
+- inline-diff-top.png: initial 240px viewport with line numbers, stripped markers, gutter, bars, and row fills.
+- inline-diff-scrolled.png: bottom of the same nested diff viewport after real wheel scrolling.
+
+Honest boundaries:
+- This is the lightweight inline diff copied from ZCode, not the richer `@pierre/diffs` viewer with true old/new line-number pairs or intra-line change highlighting.
+- Blood's public scroll container is vertical-only, so long lines are clipped rather than horizontally scrollable. ZCode defaults `wrapLongLines` off and horizontally scrolls.
+- Syntax highlighting is Astracode's lightweight tokenizer, not Shiki/TextMate parity.
+- Row height is 20px because Blood/Linux does not honor fractional custom line pitch; ZCode's computed leading is approximately 19.5px.
