@@ -1,0 +1,33 @@
+namespace core
+
+pub fn plans_dir_at(root: str, workspace: str) -> str {
+    std.path.join(std.path.join(root, "plans"), workspace_key(workspace))
+}
+
+pub fn plan_path_at(root: str, workspace: str, session_id: str) -> str {
+    std.path.join(plans_dir_at(root, workspace), "$session_id.md")
+}
+
+pub fn save_plan_at(root: str, workspace: str, session_id: str, markdown: str) -> str needs { std.sys.Fs } {
+    let trimmed = markdown.trim()
+    if trimmed.is_empty() { return "" }
+    let dir = plans_dir_at(root, workspace)
+    std.sys.Fs.make_dir_all(dir) catch { _ => return "" }
+    let path = plan_path_at(root, workspace, session_id)
+    std.sys.write_text(path, trimmed.clone()) catch { _ => return "" }
+    trimmed
+}
+
+pub fn load_plan_at(root: str, workspace: str, session_id: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(plan_path_at(root, workspace, session_id)) catch { _ => "" }
+}
+
+test "plan documents persist per workspace and session" {
+    provide { std.sys.MemFs } {
+        let saved = save_plan_at("/homeastra", "/repo", "s1", "  ## Plan\n\n1. inspect  ")
+        assert saved == "## Plan\n\n1. inspect"
+        assert load_plan_at("/homeastra", "/repo", "s1") == "## Plan\n\n1. inspect"
+        assert load_plan_at("/homeastra", "/repo", "s2") == ""
+        assert save_plan_at("/homeastra", "/repo", "s1", "   ") == ""
+    }
+}
