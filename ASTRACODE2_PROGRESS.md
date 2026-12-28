@@ -941,3 +941,7 @@ Realigned the sidebar to the Codex reference ratio, separated the dark sidebar i
 ## 2026-12-28 — Real thread-level Undo
 
 Implemented Codex-style Undo on session change cards. Undo gathers the thread's own persisted write/replace/patch diffs, preflights every reverse patch with `git apply -R --check`, applies them in reverse order, removes newly created empty files, persists a provider-safe assistant undo marker, and recomputes thread/sidebar change state. Linux GUI validation in a fresh git repository confirmed `hello.txt` was removed, Review closed, and the hidden card state survived reopening. Evidence: `evidence/codex-undo/`. Boundary: this is reverse-patch undo, not yet a full checkpoint/snapshot system.
+
+## 2026-12-28 — Codex sidebar/input lane alignment
+
+Corrected the conversation geometry using real Linux screenshots: the transcript column, change card, permission card, and composer now share the same width and edges instead of using separate nested widths; the conversation lane uses Codex-like narrow gutters beside Review. Removed the extra sidebar scroll gutter so selected rows have symmetrical insets. Evidence: `evidence/codex-sidebar-input-alignment/`; desktop tests 45/45.
