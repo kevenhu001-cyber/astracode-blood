@@ -7696,6 +7696,10 @@ fn populate_provider_settings(mut s: DesktopState, config: core.AstraConfig) {
     populate_managed_provider_settings(mut s, config)
 }
 
+fn run_desktop_session_end(s: DesktopState, session_id: str, reason: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    core.run_session_end_hooks(session_id, reason, s.permission_mode.clone(), s.workspace, s.config_root)
+}
+
 fn on(
     mut s: DesktopState,
     move msg: Msg,
@@ -8285,6 +8289,9 @@ fn on(
                         .Ok(core.load_session_at(s.config_root, target_workspace, s.session_cache[index].id)?)
                     } catch { err => .Err(err) }
                     let loaded = if fresh_load is .Ok(fresh) { fresh.clone() } else { s.session_cache[index].clone() }
+                    if s.session_id != loaded.id {
+                        run_desktop_session_end(s, s.session_id.clone(), "other")
+                    }
                     s.session_id = loaded.id.clone()
                     s.session_hook_context = core.session_start_hook_context(s.session_id.clone(), "resume", s.permission_mode.clone(), target_workspace, s.config_root)
                     if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
@@ -9375,6 +9382,7 @@ fn on(
             if s.commit_open { s.commit_open = false; s.commit_status = "" }
         }
         .NewSession => {
+            run_desktop_session_end(s, s.session_id.clone(), "clear")
             s.messages.clear()
             s.composer.set("")
             s.history.clear()
@@ -9720,7 +9728,7 @@ fn run_window(
     perm: PermissionUi,
     draw: |DesktopState, mut ui.View<Msg>| -> () from { draw },
     on: |mut DesktopState, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
-) -> u8 needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+) -> u8 needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client } {
     let sh = ui.Window.open(w, h, title, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 980.0, min_h_pt: 640.0 })
     if !sh.is_open() { return 2u8 }
     defer sh.close()
@@ -9757,6 +9765,7 @@ fn run_window(
             }
         }
     }
+    run_desktop_session_end(state, state.session_id.clone(), "prompt_input_exit")
     0u8
 }
 

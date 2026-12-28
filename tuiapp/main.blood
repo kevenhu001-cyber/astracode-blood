@@ -788,6 +788,10 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
     false
 }
 
+priv fn run_session_end(mut s: TuiState, session_id: str, reason: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    core.run_session_end_hooks(session_id, reason, s.permission_mode.clone(), s.workspace, core.config_home())
+}
+
 priv fn refresh_session_start_context(mut s: TuiState, source: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     s.session_hook_context = core.session_start_hook_context(s.session_id.clone(), source, s.permission_mode.clone(), s.workspace, core.config_home())
 }
@@ -831,14 +835,25 @@ priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, st
         }
         return
     }
-    if prompt.starts_with("/") && handle_slash_command(mut s, prompt) {
+    if prompt.starts_with("/") {
+        let prior_session_id = s.session_id.clone()
         if prompt == "/new" {
-            refresh_session_start_context(mut s, "clear")
-        } else if prompt == "/resume" || prompt.starts_with("/resume ") {
-            refresh_session_start_context(mut s, "resume")
+            run_session_end(mut s, prior_session_id.clone(), "clear")
+        } else if prompt == "/quit" {
+            run_session_end(mut s, prior_session_id.clone(), "prompt_input_exit")
         }
-        s.input.set_text("")
-        return
+        if handle_slash_command(mut s, prompt) {
+            if (prompt == "/resume" || prompt.starts_with("/resume ")) && s.session_id != prior_session_id {
+                run_session_end(mut s, prior_session_id.clone(), "other")
+            }
+            if prompt == "/new" {
+                refresh_session_start_context(mut s, "clear")
+            } else if prompt == "/resume" || prompt.starts_with("/resume ") {
+                refresh_session_start_context(mut s, "resume")
+            }
+            s.input.set_text("")
+            return
+        }
     }
     if prompt.starts_with("/") {
         let root = core.config_home()
@@ -1034,6 +1049,7 @@ priv fn on_event(mut s: TuiState, ev: terminal.Event, _rx: [u8], req_sink: std.s
             if s.permission_pending {
                 send_permission(response_sink, core.PermissionDecision.Deny { reason: "quit before approval".clone() })
             }
+            run_session_end(mut s, s.session_id.clone(), "prompt_input_exit")
             return .Quit
         }
         if (mods & terminal.MOD_CTRL) != 0u8 && (code == 'c' || code == 'C') {

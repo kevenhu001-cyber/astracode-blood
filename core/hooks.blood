@@ -547,8 +547,15 @@ pub fn session_start_hook_context(session_id: str, source: str, permission_mode:
     bounded_session_context(decision.context, 4000u64)
 }
 
+/// Runs trusted `SessionEnd` hooks for host session teardown or replacement.
+/// The event is observational; output context is not fed back into a closing
+/// session, and hook decisions do not prevent exit.
+pub fn run_session_end_hooks(session_id: str, reason: str, permission_mode: str, workspace: str, config_root: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    let _ = run_lifecycle_hooks("SessionEnd", HookLifecycleInput { session_id: session_id.clone(), reason: reason.clone(), permission_mode: permission_mode.clone() }, workspace, config_root)
+}
+
 /// Runs non-tool lifecycle hooks. Hosts currently wire `UserPromptSubmit` and
-/// `SessionStart`; the matcher/payload shape is shared so later stop,
+/// `SessionStart`/`SessionEnd`; the matcher/payload shape is shared so later stop,
 /// compaction, notification, and subagent events do not need another transport.
 pub fn run_lifecycle_hooks(event: str, input: HookLifecycleInput, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let combined = HookDecision {}
