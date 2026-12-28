@@ -251,8 +251,13 @@ test "automation persistence frequency and command quoting" {
         assert automation_due(due_probe, 604801u64 * 1000000000u64)
         let command = automation_command(loaded[0u64].clone(), "/bin/astracode", "/homeastra")
         assert command.contains("--readonly")
-        assert command.contains("--cwd '/repo'")
-        assert command.contains("ASTRACODE_HOME='/homeastra'")
+        if std.os.target_os() == 2u8 {
+            assert command.contains("--cwd \"/repo\"")
+            assert command.contains("set \"ASTRACODE_HOME=/homeastra\"")
+        } else {
+            assert command.contains("--cwd '/repo'")
+            assert command.contains("ASTRACODE_HOME='/homeastra'")
+        }
         remove_automation_at("/homeastra", loaded[0u64].id)?
         assert load_automations_at("/homeastra")?.len() == 0u64
     }
