@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [list|search QUERY|show ID] [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [list|search QUERY|show ID] [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n      --allow RULE[,RULE]    Allow compact permission rule (repeatable)\n      --deny RULE[,RULE]     Deny compact permission rule (repeatable)\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -21,6 +21,19 @@ fn arg_value(args: Vec<str>, flag: str) -> str {
         }
     }
     ""
+}
+
+fn rule_values(args: Vec<str>, flag: str, alias: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..args.len() {
+        if (args[i] == flag || (!alias.is_empty() && args[i] == alias)) && i + 1u64 < args.len() {
+            for piece in std.text.split(args[i + 1u64], ",") {
+                let rule = piece.trim()
+                if !rule.is_empty() { out.push(rule.clone()) }
+            }
+        }
+    }
+    out
 }
 
 fn has_flag(args: Vec<str>, flag: str) -> bool {
@@ -40,7 +53,7 @@ fn positional_prompt(args: Vec<str>) -> str {
             continue
         }
         let a = args[i]
-        if a == "-p" || a == "--print" || a == "-m" || a == "--model" || a == "--cwd" || a == "--resume" || a == "--effort" {
+        if a == "-p" || a == "--print" || a == "-m" || a == "--model" || a == "--cwd" || a == "--resume" || a == "--effort" || a == "--allow" || a == "--deny" || a == "--allowedTools" || a == "--disallowedTools" {
             skip = true
             continue
         }
@@ -207,7 +220,7 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
     outcome
 }
 
-fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: bool, readonly: bool, plan_mode: bool, resume_id: str, effort_override: str) -> u8
+fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: bool, readonly: bool, plan_mode: bool, resume_id: str, effort_override: str, allow_rules: Vec<str>, deny_rules: Vec<str>) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, http.Client }
 {
     let root = core.config_home()
@@ -252,7 +265,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
         std.sys.Stdio.eprintln("astracode: $reason")
         return 1u8
     }
-    let policy = core.PermissionPolicy { mode }
+    let policy = core.PermissionPolicy { mode, allow: allow_rules.clone(), deny: deny_rules.clone() }
     let routed_config = core.ensure_model_route(move config, provider0, model0.clone(), move api_key)
     let resolved_config = core.resolve_config_api_keys(move routed_config)
     let system_extra = if plan_mode { "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks." } else { "" }
@@ -1358,6 +1371,8 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
         has_flag(args, "--plan"),
         arg_value(args, "--resume"),
         arg_value(args, "--effort"),
+        rule_values(args, "--allow", "--allowedTools"),
+        rule_values(args, "--deny", "--disallowedTools"),
     )
 }
 
@@ -1381,4 +1396,16 @@ test "cli reasoning renderer labels once and closes before answer" {
     assert answer == "
 answer"
     assert !open
+}
+test "cli permission rule arguments support repetition aliases and commas" {
+    let args: Vec<str> = ["--allow", "Bash(git *),Read(src/**)", "--deny", "Write(**)", "--allowedTools", "shell", "fix", "bug"]
+    let allow = rule_values(args, "--allow", "--allowedTools")
+    let deny = rule_values(args, "--deny", "--disallowedTools")
+    assert allow.len() == 3u64
+    assert allow[0u64] == "Bash(git *)"
+    assert allow[1u64] == "Read(src/**)"
+    assert allow[2u64] == "shell"
+    assert deny.len() == 1u64
+    assert deny[0u64] == "Write(**)"
+    assert positional_prompt(args) == "fix bug"
 }

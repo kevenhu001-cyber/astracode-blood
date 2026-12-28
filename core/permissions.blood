@@ -10,14 +10,158 @@ pub fn is_read_only_tool(name: str) -> bool {
     name == "read_file" || name == "list_dir" || name == "search_files" || name == "memory_list" || name == "memory_search" || name == "background_status" || name == "background_output" || name == "background_list"
 }
 
+fn ascii_lower_text(text: str) -> str {
+    let out = "".clone()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out
+}
+
+/// Iterative shell-style wildcard matcher over UTF-8 bytes. `*` and `?` have
+/// their conventional meaning; this first compatibility slice treats `**` the
+/// same as `*` and therefore may cross path separators.
+pub fn wildcard_match(pattern: str, text: str) -> bool {
+    let p = 0u64
+    let t = 0u64
+    let star = std.u64.MAX
+    let retry = 0u64
+    while t < text.len() {
+        if p < pattern.len() && (pattern.byte(p) == text.byte(t) || pattern.byte(p) == 63u8) {
+            p += 1u64
+            t += 1u64
+        } else if p < pattern.len() && pattern.byte(p) == 42u8 {
+            star = p
+            retry = t
+            p += 1u64
+        } else if star != std.u64.MAX {
+            p = star + 1u64
+            retry += 1u64
+            t = retry
+        } else {
+            return false
+        }
+    }
+    while p < pattern.len() && pattern.byte(p) == 42u8 { p += 1u64 }
+    p == pattern.len()
+}
+
+fn permission_tool_matches(pattern: str, tool: str) -> bool {
+    let p = ascii_lower_text(pattern.trim())
+    let t = ascii_lower_text(tool)
+    if p == t { return true }
+    if p == "bash" || p == "run_terminal_command" { return t == "shell" }
+    if p == "read" { return t == "read_file" }
+    if p == "write" || p == "edit" || p == "multiedit" || p == "search_replace" {
+        return t == "write_file" || t == "replace_in_file" || t == "apply_patch"
+    }
+    if p == "grep" { return t == "search_files" }
+    if p == "glob" || p == "listdir" { return t == "list_dir" }
+    if p == "task" || p == "spawn_subagent" { return t == "spawn_agent" }
+    false
+}
+
+fn json_string_field(text: str, key: str) -> str {
+    let parsed = std.json.Value.parse(text) catch { _ => return "".clone() }
+    value_str_at(parsed, key) ?? ""
+}
+
+fn json_string_list_field(text: str, key: str) -> Vec<str> {
+    let parsed = std.json.Value.parse(text) catch { _ => return [] }
+    let out: Vec<str> = []
+    if parsed.get_view(key) is .Some(list) {
+        if list is std.json.Value.List { .. } {
+            for i in 0..list.len() {
+                if list.at_view(i) is .Some(item) {
+                    if item.as_str() is .Some(value) { out.push(value.clone()) }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn permission_call_target(call: ToolCall) -> str {
+    if call.name == "shell" { return json_string_field(call.arguments_json, "command") }
+    if call.name == "git" {
+        let args = json_string_list_field(call.arguments_json, "args")
+        let joined = "".clone()
+        for i in 0..args.len() {
+            if i > 0u64 { joined.push(" ") }
+            joined.push(args[i])
+        }
+        return joined
+    }
+    json_string_field(call.arguments_json, "path")
+}
+
+fn shell_command_segments(command: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start = 0u64
+    for i in 0..command.len() {
+        let b = command.byte(i)
+        if b == 59u8 || b == 38u8 || b == 124u8 {
+            let part = command[start..i].trim().clone()
+            if !part.is_empty() { out.push(part) }
+            start = i + 1u64
+        }
+    }
+    let tail = if start < command.len() { command[start..command.len()].trim().clone() } else { "".clone() }
+    if !tail.is_empty() { out.push(tail) }
+    out
+}
+
+fn permission_target_matches(pattern: str, call: ToolCall, require_all_segments: bool) -> bool {
+    let target = permission_call_target(call)
+    if pattern.is_empty() { return target.is_empty() }
+    if call.name != "shell" { return wildcard_match(pattern, target) }
+    if wildcard_match(pattern, target) && !require_all_segments { return true }
+    let segments = shell_command_segments(target)
+    if segments.len() == 0u64 { return wildcard_match(pattern, target) }
+    if require_all_segments {
+        for segment in segments {
+            if !wildcard_match(pattern, segment) { return false }
+        }
+        true
+    } else {
+        if wildcard_match(pattern, target) { return true }
+        for segment in segments {
+            if wildcard_match(pattern, segment) { return true }
+        }
+        false
+    }
+}
+
+/// Matches original-style compact rules such as `Bash(git status*)`,
+/// `Read(src/**)` and `Write(**)` in addition to bare tool names. Allow rules
+/// require every simple shell command segment to match; deny rules match when
+/// any segment matches. Full shell parsing/chained-command AST compatibility
+/// remains a documented later slice.
+pub fn permission_rule_matches(rule: str, call: ToolCall, require_all_segments: bool) -> bool {
+    let trimmed = rule.trim()
+    if trimmed == "*" { return true }
+    let open = trimmed.find("(") ?? std.u64.MAX
+    if open == std.u64.MAX { return permission_tool_matches(trimmed, call.name) }
+    if !trimmed.ends_with(")") || open + 1u64 >= trimmed.len() { return false }
+    let tool_pattern = trimmed[0u64..open].clone()
+    if !permission_tool_matches(tool_pattern, call.name) { return false }
+    let target_pattern = trimmed[open + 1u64..trimmed.len() - 1u64].trim().clone()
+    permission_target_matches(target_pattern, call, require_all_segments)
+}
+
 pub fn PermissionPolicy.decision(policy: PermissionPolicy, call: ToolCall) -> PermissionDecision {
     for item in policy.deny {
-        if item == call.name || item == "*" {
+        if permission_rule_matches(item, call, false) {
             return PermissionDecision.Deny { reason: "denied by policy".clone() }
         }
     }
     for item in policy.allow {
-        if item == call.name || item == "*" {
+        if permission_rule_matches(item, call, true) {
             return PermissionDecision.AllowForSession
         }
     }
@@ -81,6 +225,22 @@ test "permission policy modes" {
     assert PermissionPolicy { mode: "always-approve" }.decision(shell_call) == PermissionDecision.Allow
     assert PermissionPolicy { mode: "readonly" }.decision(shell_call) is PermissionDecision.Deny { .. }
     assert PermissionPolicy { mode: "always-approve", deny: ["shell"] }.decision(shell_call) is PermissionDecision.Deny { .. }
+}
+
+test "permission compact rules match tool targets and shell segments" {
+    let git_call = ToolCall { id: "g", name: "shell", arguments_json: "{\"command\":\"git status\"}" }
+    let chained = ToolCall { id: "c", name: "shell", arguments_json: "{\"command\":\"git status && rm -rf build\"}" }
+    let read_call = ToolCall { id: "r", name: "read_file", arguments_json: "{\"path\":\"src/main.blood\"}" }
+    assert wildcard_match("git *", "git status")
+    assert wildcard_match("src/**", "src/main.blood")
+    assert permission_rule_matches("Bash(git *)", git_call, true)
+    assert !permission_rule_matches("Bash(git *)", chained, true)
+    assert permission_rule_matches("Bash(rm *)", chained, false)
+    assert permission_rule_matches("Read(src/**)", read_call, true)
+    assert !permission_rule_matches("Read(src/**)", git_call, true)
+    let allow_policy = PermissionPolicy { allow: ["Bash(git *)"] }
+    assert allow_policy.decision(git_call) == PermissionDecision.AllowForSession
+    assert !(allow_policy.decision(chained) == PermissionDecision.AllowForSession)
 }
 
 fn select_enabled_configured_model(config: AstraConfig) -> Option<(ProviderConfig, ModelConfig)> {
