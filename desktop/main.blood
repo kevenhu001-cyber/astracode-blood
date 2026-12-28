@@ -175,6 +175,7 @@ struct DesktopState {
     clipboard_write_request: str = ""
     clipboard_paste_requested: bool = false
     terminal_link_request: str = ""
+    terminal_inherit_profile: bool = true
     terminal_file_request: str = ""
     terminal_file_line: u64 = 0
     terminal_file_col: u64 = 0
@@ -298,6 +299,7 @@ enum Msg {
     CommitStaged
     StageAllAndCommit
     ToggleTerminal
+    ToggleTerminalProfileInherit
     NewTerminalTab
     ActivateTerminalTab { id: u64 }
     CloseTerminalTab { id: u64 }
@@ -370,6 +372,7 @@ struct TerminalRequest {
     bytes: Vec<u8> = []
     rows: u64 = 0u64
     cols: u64 = 0u64
+    inherit_profile: bool = true
 }
 
 struct WatchRequest {
@@ -4238,6 +4241,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             settings_nav_item(mut v, "settings-nav-model", "Model", "model", s)
                             settings_nav_item(mut v, "settings-nav-providers", "Providers", "providers", s)
                             settings_nav_item(mut v, "settings-nav-permissions", "Permissions", "permissions", s)
+                            settings_nav_item(mut v, "settings-nav-terminal", "Terminal", "terminal", s)
                             settings_nav_item(mut v, "settings-nav-appearance", "Appearance", "appearance", s)
                         }
                     v.scroll("settings-body", ui.Box { w: .Fill, h: .Fill, gap: 24.0, pad: ui.Insets.xy(settings_side_pad, 36.0), style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)) }) }) { mut v =>
@@ -4384,6 +4388,18 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             settings_permission_row(mut v, "perm-always", "always-approve", "Full access", "Run all tool actions without asking; use only in trusted workspaces", s)
                         }
                     }
+                    }
+                    if s.settings_section == "terminal" {
+                    section_label(mut v, "settings-terminal-label", "Terminal", s.theme)
+                    v.row("settings-terminal-profile-row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
+                        v.col("settings-terminal-profile-copy", ui.Box { gap: 2.0 }) { mut v =>
+                            v.text("settings-terminal-profile-title", "Inherit system terminal profile", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                            v.text("settings-terminal-profile-note", "Capture PATH, proxy, KUBECONFIG and locale variables from the login shell for new terminal tabs", small_st)
+                        }
+                        v.spacer("settings-terminal-profile-fill", .Fill, .Fill)
+                        secondary_button(mut v, "toggle-terminal-profile", if s.terminal_inherit_profile { "Enabled" } else { "Disabled" }, s.terminal_inherit_profile, s.theme, .ToggleTerminalProfileInherit)
+                    }
+                    v.text("settings-terminal-profile-boundary", "Font family and terminal palette inheritance are not available in Blood terminal yet; app theme colors remain authoritative.", small_st)
                     }
                     if s.settings_section == "appearance" {
                     section_label(mut v, "settings-theme-label", "Appearance", s.theme)
@@ -6441,9 +6457,86 @@ fn run_interactive_terminal(
     closed
 }
 
+fn valid_login_env_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+        if !ok || (i == 0u64 && b >= '0' && b <= '9') { return false }
+    }
+    true
+}
+
+fn env_pairs_from_output(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in text.lines() {
+        let at = line.len()
+        for i in 0..line.len() {
+            if at == line.len() && line.byte(i) == '=' { at = i }
+        }
+        if at > 0u64 && at < line.len() {
+            let name = line[0u64..at]
+            if valid_login_env_name(name) {
+                out.push((name.clone(), line[at + 1u64..line.len()].clone()))
+            }
+        }
+    }
+    out
+}
+
+fn shell_basename(path: str) -> str {
+    let normalized = normalized_separators(path)
+    let at = normalized.len()
+    let i = normalized.len()
+    while i > 0u64 {
+        i -= 1u64
+        if normalized.byte(i) == '/' {
+            at = i
+            i = 0u64
+        }
+    }
+    if at < normalized.len() {
+        normalized[at + 1u64..normalized.len()].clone()
+    } else {
+        normalized.clone()
+    }
+}
+
+fn login_shell_path() -> str needs { std.sys.Env } {
+    let shell = std.sys.Env.var("SHELL") ?? ""
+    if shell.trim().is_empty() { "/bin/bash".clone() } else { shell.trim().clone() }
+}
+
+fn login_shell_env_pairs() -> Vec<(str, str)> needs { std.sys.Env, std.sys.Process } {
+    if std.os.target() is .Windows { return [] }
+    let shell = login_shell_path()
+    let cmd = std.sys.command(shell)
+    if shell_basename(shell) == "fish" {
+        std.sys.arg(mut cmd, "-l")
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, "env")
+    } else {
+        std.sys.arg(mut cmd, "-lic")
+        std.sys.arg(mut cmd, "env")
+    }
+    cmd.timeout_ns = 3u64 * 1000000000u64
+    let out = std.sys.Process.run_status(cmd) catch { _ => return [] }
+    env_pairs_from_output(out.stdout)
+}
+
+fn terminal_shell_launch(shell: str) -> (str, Vec<str>) {
+    let name = shell_basename(shell)
+    if name == "zsh" { return (shell.clone(), ["-f", "-i"]) }
+    if name == "fish" { return (shell.clone(), ["--no-config", "-i"]) }
+    if name == "sh" || name == "dash" { return (shell.clone(), ["-i"]) }
+    (shell.clone(), ["--noprofile", "--norc", "-i"])
+}
+
 fn terminal_shell_worker(
     req_ch: std.sync.Channel<TerminalRequest>,
     ui_sink: std.sync.Sink<Msg>,
+    move login_env: Vec<(str, str)>,
+    shell: str,
 ) needs { pty.PtySys, std.os.Libc } {
     let first = req_ch.recv() catch {
         std.sync.ChannelClosed { .. } => return,
@@ -6451,18 +6544,32 @@ fn terminal_shell_worker(
     if !(first.operation == "start") { return }
     let terminal_id = first.id
     let workspace = first.workspace.clone()
-    let env_pairs: Vec<(str, str)> = []
+    let env_pairs: Vec<(str, str)> = if first.inherit_profile { move login_env } else { [] }
     env_pairs.push(("TERM", "xterm-256color"))
     env_pairs.push(("PS1", "$ "))
     env_pairs.push(("PROMPT_COMMAND", "printf \"\x1b]7;file://%s\x07\" \"$$PWD\""))
-    let spawn_result: std.Result<pty.Pty, std.sys.IoError> = try {
+    let launch = terminal_shell_launch(shell)
+    let fallback_env = env_pairs.clone()
+    let first_spawn: std.Result<pty.Pty, std.sys.IoError> = try {
         .Ok(if std.os.target() is .Windows {
             pty.Pty.spawn("powershell.exe", [], pty.SpawnOptions { cwd: workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(6u16, 80u16) })?
         } else {
-            pty.Pty.spawn("/bin/bash", ["--noprofile", "--norc", "-i"], pty.SpawnOptions { cwd: workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(6u16, 80u16) })?
+            pty.Pty.spawn(launch.0, launch.1, pty.SpawnOptions { cwd: workspace.clone(), env: .Overlay { set: env_pairs }, size: pty.WinSize.new(6u16, 80u16) })?
         })
     } catch {
         err => .Err(err),
+    }
+    let spawn_result: std.Result<pty.Pty, std.sys.IoError> = match move first_spawn {
+        .Err(original) => if !(std.os.target() is .Windows) && launch.0 != "/bin/bash" {
+            try {
+                .Ok(pty.Pty.spawn("/bin/bash", ["--noprofile", "--norc", "-i"], pty.SpawnOptions { cwd: workspace.clone(), env: .Overlay { set: fallback_env }, size: pty.WinSize.new(6u16, 80u16) })?)
+            } catch {
+                err => .Err(err),
+            }
+        } else {
+            .Err(original)
+        },
+        .Ok(p) => .Ok(p),
     }
     match move spawn_result {
         .Err(err) => {
@@ -6536,6 +6643,8 @@ fn terminal_dynamic_worker(
     worker_key: u64,
     registry: std.sync.Shared<std.sync.Mutex<TerminalWorkerRegistry>>,
     ui_sink: std.sync.Sink<Msg>,
+    move login_env: Vec<(str, str)>,
+    shell: str,
 ) needs { pty.PtySys, std.os.Libc } {
     let ch = std.sync.Channel.new<TerminalRequest>(64u64)
     let sink = ch.sink()
@@ -6544,7 +6653,7 @@ fn terminal_dynamic_worker(
         reg.sinks.push_linear(move sink)
         true
     })
-    terminal_shell_worker(ch, ui_sink)
+    terminal_shell_worker(ch, ui_sink, move login_env, shell)
     std.sync.Channel.close(ch)
     let _ = std.sync.Channel.into_vec(move ch)
 }
@@ -6552,6 +6661,8 @@ fn terminal_dynamic_worker(
 fn desktop_terminal_worker(
     req_ch: std.sync.Channel<TerminalRequest>,
     ui_sink: std.sync.Sink<Msg>,
+    login_env: Vec<(str, str)>,
+    shell: str,
 ) needs { std.tasks.Tasks, pty.PtySys, std.os.Libc } {
     let registry = std.sync.Shared.new_mutex<TerminalWorkerRegistry>(TerminalWorkerRegistry {})
     let terminal_ids: Vec<u64> = []
@@ -6574,7 +6685,7 @@ fn desktop_terminal_worker(
                 terminal_ids.push(req.id)
                 terminal_keys.push(worker_key)
                 let task = fork {
-                    terminal_dynamic_worker(worker_key, registry, ui_sink)
+                    terminal_dynamic_worker(worker_key, registry, ui_sink, login_env.clone(), shell.clone())
                 }
                 tasks.push_linear(move task)
                 if !wait_terminal_registration(registry, worker_key) {
@@ -7067,7 +7178,7 @@ fn sync_active_terminal_state(mut s: DesktopState) {
 
 fn create_terminal_tab(mut s: DesktopState, terminal_req_sink: std.sync.Sink<TerminalRequest>) -> bool {
     let id = s.next_terminal_id
-    let req = TerminalRequest { id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "start" }
+    let req = TerminalRequest { id, workspace: s.workspace.clone(), config_root: s.config_root.clone(), operation: "start", inherit_profile: s.terminal_inherit_profile }
     if !(terminal_req_sink.try_send(move req) is .Ok(_)) {
         push_terminal_line(mut s, "terminal queue is unavailable")
         return false
@@ -7846,6 +7957,14 @@ fn on(
                     let _ = terminal_req_sink.try_send(move req)
                     cmds.after(std.time.millis(40i64), .Tick)
                 }
+            }
+        }
+        .ToggleTerminalProfileInherit => {
+            s.terminal_inherit_profile = !s.terminal_inherit_profile
+            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            updated.terminal_inherit_profile = s.terminal_inherit_profile
+            core.save_config_at(s.config_root, updated) catch { err =>
+                s.messages.push("Astracode error: could not save terminal profile setting: ${err.message}".clone())
             }
         }
         .ToggleTerminal => {
@@ -9629,7 +9748,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
     state.session_hook_context = core.session_start_hook_context(state.session_id.clone(), "startup", state.permission_mode.clone(), state.workspace, root)
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
@@ -9906,8 +10025,10 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
         let worker = fork {
             desktop_agent_worker(req_ch, ui_sink, cancel_ch, steer_ch)
         }
+        let login_env = login_shell_env_pairs()
+        let login_shell = login_shell_path()
         let terminal_worker = fork {
-            desktop_terminal_worker(terminal_req_ch, terminal_ui_sink)
+            desktop_terminal_worker(terminal_req_ch, terminal_ui_sink, login_env, login_shell)
         }
         let watch_worker = fork {
             desktop_watch_worker(watch_req_ch, watch_ui_sink)
@@ -10629,4 +10750,27 @@ test "run command detection prefers real project scripts" {
     assert detect_run_command("{\"devDependencies\":{\"vite\":\"latest\"}}", true, "") == "cargo run"
     assert detect_run_command("", false, "build:\n\techo build\ndev:\n\techo dev\n") == "make dev"
     assert detect_run_command("", false, "").is_empty()
+}
+
+test "terminal login environment parsing filters invalid entries" {
+    let pairs = env_pairs_from_output("PATH=/a:/b\nBROKEN\nA_B=one=two\nBAD-NAME=x\n1BAD=x\n")
+    assert pairs.len() == 2u64
+    assert pairs[0u64].0 == "PATH" && pairs[0u64].1 == "/a:/b"
+    assert pairs[1u64].0 == "A_B" && pairs[1u64].1 == "one=two"
+}
+
+test "terminal shell launch respects user shell family" {
+    let bash = terminal_shell_launch("/bin/bash")
+    assert bash.0 == "/bin/bash" && bash.1.len() == 3u64 && bash.1[0u64] == "--noprofile"
+    let zsh = terminal_shell_launch("/usr/bin/zsh")
+    assert zsh.1[0u64] == "-f" && zsh.1[1u64] == "-i"
+    let fish = terminal_shell_launch("/opt/fish/bin/fish")
+    assert fish.1[0u64] == "--no-config"
+}
+
+test "terminal start requests carry the profile inheritance choice" {
+    let req = TerminalRequest { id: 7u64, operation: "start", inherit_profile: false }
+    assert req.id == 7u64 && !req.inherit_profile
+    let default_req = TerminalRequest { id: 8u64, operation: "start" }
+    assert default_req.inherit_profile
 }
