@@ -35,6 +35,12 @@ done
 cat > "$APPDIR/AppRun" <<'LAUNCHER'
 #!/bin/sh
 HERE=$(dirname "$(readlink -f "$0")")
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+  XDG_RUNTIME_DIR="$HOME/.cache/astracode-runtime"
+  mkdir -p "$XDG_RUNTIME_DIR"
+  chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+  export XDG_RUNTIME_DIR
+fi
 export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$HERE/usr/bin/astracode-desktop-bin" "$@"
 LAUNCHER

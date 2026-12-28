@@ -993,3 +993,7 @@ Recorded and inspected a 45.7-second Linux graphical-terminal MP4 covering CLI v
 ## 2026-12-28 — Real Linux AppImage E2E MP4
 
 Rebuilt the Linux AppImage from the current release binaries and recorded a 31.15-second graphical MP4 showing the artifact checksum, direct execution without a Blood development environment, clean first launch, real prompt execution, permission approval, file creation, and Review diff. The deterministic recorder is `tools/record-linux-appimage-e2e.sh`; artifact and boundaries are documented in `evidence/e2e/appimage-validation.txt`. AppImage is portable execution evidence, not DEB/desktop-menu installation evidence.
+
+## 2026-12-28 — AppImage runtime warning fix
+
+The Linux AppImage launcher now supplies a user-owned fallback `XDG_RUNTIME_DIR` when the desktop environment does not provide one. A rebuilt AppImage smoke test launched successfully with an empty stderr log, removing the visible wgpu runtime-directory warnings seen in the first package recording.
