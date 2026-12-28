@@ -62,6 +62,7 @@ LUCIDE_ICONS = {
     'panel_right': 'panel-right.svg',
     'folder_open': 'folder-open.svg',
     'message_square_plus': 'message-square-plus.svg',
+    'globe': 'globe.svg',
 }
 
 VARIANTS = {

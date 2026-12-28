@@ -2,6 +2,11 @@
 
 
 
+## 2026-12-28 — ZCode Open-in-browser context action
+
+- HTML/HTM file-tree context menus now include ZCode's `Open in browser` row with the exact Lucide globe icon; selecting it opens the file through the platform system opener.
+- Real Linux GUI validated menu placement and invocation using a controlled fake `xdg-open`, which recorded `/tmp/planpanel-repo/browser-demo.html`. Evidence: `evidence/zcode-browser-open/`; desktop tests pass 85/85.
+
 ## 2026-12-28 — ZCode exact context-menu icons
 
 - Vendored Lucide `panel-right`, `folder-open`, and `message-square-plus` SVG sources and rasterized them through the existing 48px RGBA asset pipeline; Windows packaging explicitly includes the new assets.
