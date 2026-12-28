@@ -100,6 +100,7 @@ struct DesktopState {
     staged_diff: str = ""
     review_group: str = "unstaged"
     side_pane_tab: str = "review"
+    side_pane_manual_open: bool = false
     project_sessions_expanded: bool = false
     confirm_revert_all: bool = false
     input_cost_per_million: f64 = 0.0
@@ -282,6 +283,8 @@ enum Msg {
     CycleReviewGroup
     PickReviewGroup { group: str }
     PickSidePaneTab { tab: str }
+    ToggleFilesPane
+    CloseSidePane
     StageAllReview
     UnstageAllReview
     StageReviewFile { path: str }
@@ -2432,6 +2435,26 @@ fn toolbar_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, act
         app_icon(mut v, "${key}-icon", s, icon, 14.0)
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(13.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
         app_icon(mut v, "${key}-chevron", s, ICON_CHEVRON_DOWN, 11.0)
+    }
+    v.on_click(move msg)
+}
+
+fn toolbar_plain_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, active: bool, s: DesktopState, move msg: Msg) {
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(7.0, 0.0)
+        radius: 6.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        color: .Some(t.text)
+        transition: .Curve(ui.motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 14.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(13.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
     }
     v.on_click(move msg)
 }
@@ -5818,12 +5841,13 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let viewport_w = v.width()
     let viewport_h = v.height()
     let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 272.0 } else { 0.0 }, ui.motion.SETTLE)
-    let show_review = any_review_diff(s) && s.review_visible
+    let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab != "files"
+    let show_manual_side_pane = s.side_pane_manual_open
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.49
     let review_panel_w = if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
     let right_panel_available = upper_w >= 760.0
-    let right_panel_target = if show_review && right_panel_available { review_panel_w } else { 0.0 }
+    let right_panel_target = if (show_review || show_manual_side_pane) && right_panel_available { review_panel_w } else { 0.0 }
     let review_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
     let empty_composer_w = if content_w < 680.0 { content_w } else { 680.0 }
@@ -5995,6 +6019,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         ghost_icon_button(mut v, "top-new", ICON_COMPOSE, false, s, .NewSession)
                     }
                     v.spacer("top-fill", .Fill, .Fill)
+                    toolbar_plain_icon_button(mut v, "toggle-files-pane", ICON_FOLDER, "Files", s.side_pane_tab == "files" && s.side_pane_manual_open, s, .ToggleFilesPane)
                 } else {
                     if !s.show_sidebar {
                         ghost_icon_button(mut v, "top-sessions", ICON_SIDEBAR, false, s, .ToggleSidebar)
@@ -6013,6 +6038,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         ghost_icon_button(mut v, "top-run", ICON_PLAY, false, s, .RunProject)
                     }
                     toolbar_icon_button(mut v, "open-menu-trigger", ICON_OPEN, "Open", s.open_menu_open, s, .ToggleOpenMenu)
+                    toolbar_plain_icon_button(mut v, "toggle-files-pane", ICON_FOLDER, "Files", s.side_pane_tab == "files" && s.side_pane_manual_open, s, .ToggleFilesPane)
                     if any_review_diff(s) {
                         toolbar_icon_button(mut v, "open-commit-dialog", ICON_COMMIT, "Commit", false, s, .ToggleCommitDialog)
                     }
@@ -6127,7 +6153,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
         if review_w > 1.0 {
             let active_diff = active_review_diff(s)
-            if active_diff.is_empty() || s.side_pane_tab == "files" {
+            if s.side_pane_tab == "files" {
                 v.col("workspace-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
                     v.col("workspace-files-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
                         v.row("workspace-files-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
@@ -6137,7 +6163,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             }
                             v.spacer("workspace-files-fill", .Fill, .Fill)
                             v.text("workspace-files-count", "${s.workspace_files.len()} files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                            ghost_icon_button(mut v, "side-pane-close-files", ICON_CLOSE, false, s, .ToggleReview)
+                            ghost_icon_button(mut v, "side-pane-close-files", ICON_CLOSE, false, s, .CloseSidePane)
                         }
                         v.rect("workspace-files-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                         file_tree_panel(mut v, s)
@@ -6163,7 +6189,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         review_group_tab(mut v, "review-tab-unstaged", "Unstaged", unstaged_count, s.review_group != "staged", s)
                         review_group_tab(mut v, "review-tab-staged", "Staged", staged_count, s.review_group == "staged", s)
                     }
-                    ghost_icon_button(mut v, "side-pane-close-review", ICON_CLOSE, false, s, .ToggleReview)
+                    ghost_icon_button(mut v, "side-pane-close-review", ICON_CLOSE, false, s, .CloseSidePane)
                 }
                 v.rect("review-topbar-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                 v.row("review-branch-strip", ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
@@ -6197,6 +6223,13 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.row("review-split", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.col("review-diff-pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                                 v.scroll("diff-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                                    if file_chunks.len() == 0u64 {
+                                        v.col("review-empty-state", ui.Box { w: .Fill, h: .Fixed(160.0), align: .Center, justify: .Center, pad: ui.Insets.xy(24.0, 24.0) }) { mut v =>
+                                            app_icon(mut v, "review-empty-icon", s, ICON_FILE_CODE, 20.0)
+                                            v.text("review-empty-title", "No changes", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+                                            v.text("review-empty-copy", "Workspace edits will appear here for review.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                                        }
+                                    }
                                     for file_index in 0..file_chunks.len() {
                                         review_file_section(mut v, s, file_chunks[file_index], file_index)
                                     }
@@ -9228,8 +9261,12 @@ fn on(
         }
         .ToggleReviewFile { path } => { toggle_review_file_collapse(mut s, path.clone()) }
         .ToggleReview => {
-            s.side_pane_tab = "review".clone()
-            s.review_visible = !s.review_visible
+            if s.side_pane_tab != "review" {
+                s.side_pane_tab = "review".clone()
+                s.review_visible = true
+            } else {
+                s.review_visible = !s.review_visible
+            }
         }
         .RefreshReview => { refresh_workspace_review(mut s) }
         .CycleReviewGroup => {
@@ -9244,6 +9281,19 @@ fn on(
         }
         .PickSidePaneTab { tab } => {
             s.side_pane_tab = tab.clone()
+            if tab == "files" { s.side_pane_manual_open = true }
+        }
+        .ToggleFilesPane => {
+            if s.side_pane_tab == "files" && s.side_pane_manual_open {
+                s.side_pane_manual_open = false
+            } else {
+                s.side_pane_tab = "files".clone()
+                s.side_pane_manual_open = true
+            }
+        }
+        .CloseSidePane => {
+            s.side_pane_manual_open = false
+            s.review_visible = false
         }
         .ToggleCommitDialog => {
             s.commit_open = !s.commit_open
