@@ -961,3 +961,7 @@ Simplified Review Unstaged/Staged grouping into quiet Codex-style text controls 
 ## 2026-12-28 — Codex composer control order
 
 Moved model and reasoning controls into the left control cluster shown in the supplied Codex references, leaving only send isolated at the right. Reduced the composer shell radius from a pill-like 20pt to a closer Codex-like 14pt. Linux GUI evidence updated; desktop tests 45/45.
+
+## 2026-12-28 — Codex workspace proportions and menu anchors
+
+Remeasured the supplied Codex reference window and corrected the desktop geometry: sidebar about 24%, conversation lane about 39%, Review about 37%, with a narrower composer and symmetric gutters. Composer controls now cluster left like Codex; model/reasoning menus anchor near their triggers, and empty-state menus no longer overlap the Work locally strip. Linux GUI evidence updated; desktop tests 45/45.
