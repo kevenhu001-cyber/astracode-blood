@@ -39,6 +39,7 @@ struct DesktopState {
     sessions: Vec<str> = []
     selected_model: u64 = 0
     model_open: bool = false
+    effort_open: bool = false
     permission_open: bool = false
     composer: ui.TextField = ui.TextField {}
     messages: Vec<str> = []
@@ -246,6 +247,7 @@ enum Msg {
     CancelRun
     ToggleAgentMode
     ToggleModelMenu
+    ToggleEffortMenu
     TogglePermissionMenu
     ToggleWorktreeMenu
     PickWorktree { index: u64 }
@@ -1131,6 +1133,10 @@ fn main_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
 
 fn sidebar_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x0f1011u32, 1.0) } else { ui.Color.from_rgb(0xf6f6f6u32, 1.0) }
+}
+
+fn sidebar_panel_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x202939u32, 1.0) } else { ui.Color.from_rgb(0xf6f6f6u32, 1.0) }
 }
 
 fn subtle_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
@@ -2410,7 +2416,7 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 enter_dy: 6.0
                 fade_exit: true
             })
-            let model_menu_h = 70.0 + (30.0 * s.models.len().to_f32()) + 150.0
+            let model_menu_h = 62.0 + (30.0 * s.models.len().to_f32())
             let capped_model_menu_h = if model_menu_h > 360.0 { 360.0 } else { model_menu_h }
             v.scroll("model-menu", ui.Box { style: menu_st, w: .Fixed(300.0), h: .Fixed(capped_model_menu_h), gap: 2.0 }) { mut v =>
                 v.text("model-menu-label", "MODEL", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
@@ -2436,12 +2442,6 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                     }
                     v.on_click(.PickModel { index: i })
                 }
-                v.text("effort-menu-label", "REASONING", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
-                effort_menu_item(mut v, "effort-default", "", "Provider default", s)
-                effort_menu_item(mut v, "effort-low", "low", "Low", s)
-                effort_menu_item(mut v, "effort-medium", "medium", "Medium", s)
-                effort_menu_item(mut v, "effort-high", "high", "High", s)
-                effort_menu_item(mut v, "effort-xhigh", "xhigh", "Extra high", s)
             }
         }
         v.spacer("model-menu-right", .Fill, .Fill)
@@ -2464,9 +2464,7 @@ fn ghost_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: 
 
 fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
-    let base_label = if s.models.len() > s.selected_model { s.models[s.selected_model].clone() } else { "Select model" }
-    let effort_label = reasoning_effort_label(s.reasoning_effort)
-    let selected_label = if s.reasoning_effort.is_empty() { base_label } else { "${base_label} ${effort_label}" }
+    let selected_label = if s.models.len() > s.selected_model { s.models[s.selected_model].clone() } else { "Select model" }
     let st = v.style(ui.Style {
         pad: ui.Insets.xy(8.0, 5.0)
         radius: 8.0
@@ -2480,6 +2478,57 @@ fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
         app_icon(mut v, "model-trigger-chevron", s, ICON_CHEVRON_DOWN, 12.0)
     }
     v.on_click(.ToggleModelMenu)
+}
+
+fn effort_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    if !s.effort_open { return }
+    let t = chrome_theme(s.theme)
+    v.row("effort-menu-center", ui.Box { w: .Fill }) { mut v =>
+        v.spacer("effort-menu-left", .Fill, .Fill)
+        v.row("effort-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug, justify: .End, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+            let menu_st = v.style(ui.Style {
+                pad: ui.Insets.all(4.0)
+                radius: 8.0
+                border_w: 0.0
+                bg: .Some(t.surface)
+                border: .Some(t.border)
+                shadow_blur: 15.0
+                shadow_dy: 10.0
+                shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                blocks_input: true
+                fade_enter: true
+                enter_dy: 6.0
+                fade_exit: true
+            })
+            v.col("effort-menu", ui.Box { style: menu_st, w: .Fixed(210.0), h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("effort-menu-label", "REASONING", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                effort_menu_item(mut v, "effort-default", "", "Provider default", s)
+                effort_menu_item(mut v, "effort-low", "low", "Low", s)
+                effort_menu_item(mut v, "effort-medium", "medium", "Medium", s)
+                effort_menu_item(mut v, "effort-high", "high", "High", s)
+                effort_menu_item(mut v, "effort-xhigh", "xhigh", "Extra high", s)
+            }
+        }
+        v.spacer("effort-menu-right", .Fill, .Fill)
+    }
+}
+
+fn composer_effort_select(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let label = if s.reasoning_effort.is_empty() { "Default" } else { reasoning_effort_label(s.reasoning_effort) }
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(7.0, 5.0)
+        radius: 8.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+    })
+    v.row("effort-trigger", ui.Box { h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+        v.text("effort-trigger-label", label, v.style(ui.Style { color: .Some(if s.effort_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.effort_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        app_icon(mut v, "effort-trigger-chevron", s, ICON_CHEVRON_DOWN, 12.0)
+    }
+    v.on_click(.ToggleEffortMenu)
 }
 
 fn permission_mode_label(mode: str) -> str {
@@ -3075,7 +3124,8 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             composer_permission_select(mut v, s, width)
             v.spacer("composer-toolbar-fill", .Fill, .Fill)
             composer_model_select(mut v, s)
-            v.spacer("composer-model-send-space", .Fixed(10.0), .Fixed(1.0))
+            composer_effort_select(mut v, s)
+            v.spacer("composer-model-send-space", .Fixed(8.0), .Fixed(1.0))
             send_button(mut v, s)
         }
     }
@@ -3121,16 +3171,16 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
 
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, terminal_h: f32, empty_composer_w: f32, active_composer_w: f32) {
     let slash_matches = slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed)
-    let slash_open = !s.prompt_open && !s.model_open && !s.permission_open && !s.mention_open && !s.worktree_open && slash_matches.len() > 0u64
-    if !s.prompt_open && !s.model_open && !s.permission_open && !s.mention_open && !s.worktree_open && !slash_open { return }
-    let model_menu_extent = 70.0 + (30.0 * s.models.len().to_f32()) + 150.0
+    let slash_open = !s.prompt_open && !s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && slash_matches.len() > 0u64
+    if !s.prompt_open && !s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && !slash_open { return }
+    let model_menu_extent = 62.0 + (30.0 * s.models.len().to_f32())
     let capped_model_extent = if model_menu_extent > 360.0 { 360.0 } else { model_menu_extent }
     let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
     let slash_extent = if raw_slash_extent > 286.0 { 286.0 } else { raw_slash_extent }
     let mention_extent = 36.0 + (30.0 * s.mention_items.len().to_f32())
     let raw_worktree_extent = 76.0 + (42.0 * s.worktree_paths.len().to_f32())
     let worktree_extent = if raw_worktree_extent > 320.0 { 320.0 } else { raw_worktree_extent }
-    let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.permission_open { 164.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
+    let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.effort_open { 206.0 } else if s.permission_open { 164.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
     let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - 154.0 }
@@ -3149,6 +3199,8 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
                         prompt_menu_above_composer(mut v, s, composer_w)
                     } else if s.model_open {
                         model_menu_above_composer(mut v, s, composer_w)
+                    } else if s.effort_open {
+                        effort_menu_above_composer(mut v, s, composer_w)
                     } else if s.permission_open {
                         permission_menu_above_composer(mut v, s, composer_w)
                     } else if s.worktree_open {
@@ -5203,7 +5255,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         border: .Some(t.border)
     })
     let panel_bg = v.style(ui.Style {
-        bg: .Some(sidebar_fill(s.theme))
+        bg: .Some(sidebar_panel_fill(s.theme))
     })
     let top_border = v.style(ui.Style { border_w: 0.0, border: .Some(hero_separator(s.theme)) })
     let title_st = v.style(ui.Style { font: ui.Font.sized(13.0, FONT_SEMIBOLD), color: .Some(t.text) })
@@ -5211,7 +5263,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let small_st = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) })
     let viewport_w = v.width()
     let viewport_h = v.height()
-    let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 320.0 } else { 0.0 }, ui.motion.SETTLE)
+    let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 360.0 } else { 0.0 }, ui.motion.SETTLE)
     let show_review = any_review_diff(s) && s.review_visible
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.44
@@ -5221,7 +5273,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let review_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 40.0)
     let empty_composer_w = if content_w < 680.0 { content_w } else { 680.0 }
-    let active_composer_w = if content_w < 680.0 { content_w } else { 680.0 }
+    let active_composer_ratio_w = content_w * 0.94
+    let active_composer_w = if active_composer_ratio_w < 520.0 { active_composer_ratio_w } else if active_composer_ratio_w > 680.0 { 680.0 } else { active_composer_ratio_w }
     let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, ui.motion.SETTLE)
 
     v.stack("root-stack", ui.Box.fill()) { mut v =>
@@ -7494,11 +7547,15 @@ fn on(
         }
         .ToggleModelMenu => {
             s.model_open = !s.model_open
-            if s.model_open { s.prompt_open = false; s.permission_open = false; s.worktree_open = false }
+            if s.model_open { s.prompt_open = false; s.effort_open = false; s.permission_open = false; s.worktree_open = false }
+        }
+        .ToggleEffortMenu => {
+            s.effort_open = !s.effort_open
+            if s.effort_open { s.prompt_open = false; s.model_open = false; s.permission_open = false; s.worktree_open = false }
         }
         .TogglePermissionMenu => {
             s.permission_open = !s.permission_open
-            if s.permission_open { s.prompt_open = false; s.model_open = false; s.worktree_open = false }
+            if s.permission_open { s.prompt_open = false; s.model_open = false; s.effort_open = false; s.worktree_open = false }
         }
         .ToggleWorktreeMenu => {
             s.worktree_open = !s.worktree_open
@@ -7506,6 +7563,7 @@ fn on(
                 refresh_workspace_worktrees(mut s)
                 s.prompt_open = false
                 s.model_open = false
+                s.effort_open = false
                 s.permission_open = false
             }
         }
@@ -8483,6 +8541,7 @@ fn on(
         .SetReasoningEffort { effort } => {
             s.reasoning_effort = effort.clone()
             s.model_open = false
+            s.effort_open = false
             let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
             updated.reasoning_effort = s.reasoning_effort.clone()
             core.save_config_at(s.config_root, updated) catch { err =>
@@ -8630,6 +8689,7 @@ fn on(
         .CloseOverlays => {
             s.slash_menu_dismissed = true
             if s.model_open { s.model_open = false }
+            if s.effort_open { s.effort_open = false }
             if s.prompt_open { s.prompt_open = false }
             if s.permission_open { s.permission_open = false }
             if s.worktree_open { s.worktree_open = false }

@@ -933,3 +933,7 @@ Adjusted the desktop workbench toward the supplied Codex references: wider sideb
 ## 2026-12-28 — Thread-local session change cards
 
 Fixed the Codex-style session change card to derive files, +/- counts, and expandable chunks from the thread's own persisted tool diffs rather than the live workspace diff. Linux GUI validation shows the write-hello thread containing only `hello.txt` while the separate Review panel still shows current workspace changes. Evidence: `evidence/codex-session-change-accuracy/`.
+
+## 2026-12-28 — Codex sidebar/composer proportions and effort control
+
+Realigned the sidebar to the Codex reference ratio, separated the dark sidebar into its blue-grey surface, narrowed and centered the active composer to the measured conversation-column ratio, and split reasoning effort into its own functional Codex-style control/menu. Linux GUI evidence: `evidence/codex-sidebar-composer-alignment/`.
