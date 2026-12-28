@@ -44,6 +44,9 @@ struct DesktopState {
     effort_open: bool = false
     permission_open: bool = false
     composer: ui.TextField = ui.TextField {}
+    input_history: Vec<str> = []
+    input_history_index: u64 = 0
+    input_history_draft: str = ""
     messages: Vec<str> = []
     running: bool = false
     show_settings: bool = false
@@ -188,6 +191,7 @@ struct DesktopState {
 
 enum Msg {
     Composer { change: ui.FieldChange }
+    InputHistoryMove { forward: bool }
     PromptPreset { text: str }
     InsertSlashCommand { command: str, insert_argument: bool }
     InsertMentionToken
@@ -2305,8 +2309,8 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
     })
     v.text_field("prompt", placeholder, f, .{ style: st }, |move c| composer_changed(move c))
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else { .Pass },
-        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else { .Send(Msg.InputHistoryMove { forward: true }) },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else { .Send(Msg.InputHistoryMove { forward: false }) },
         ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Send(Msg.Send) },
         ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else if slash_open { .Send(Msg.DismissSlashMenu) } else { .Pass },
         _ => .Pass,
@@ -7770,6 +7774,35 @@ fn on(
             s.slash_index = 0u64
             update_mention_state(mut s)
         }
+        .InputHistoryMove { forward } => {
+            let len = s.input_history.len()
+            let navigating = s.input_history_index < len
+            let can_start = s.composer.value.is_empty()
+            if len > 0u64 && (forward || navigating || can_start) {
+                if forward {
+                    if s.input_history_index < len {
+                        s.input_history_index += 1u64
+                        if s.input_history_index >= len {
+                            s.composer.set(s.input_history_draft.clone())
+                            s.input_history_draft = ""
+                        } else {
+                            s.composer.set(s.input_history[s.input_history_index].clone())
+                        }
+                    }
+                } else {
+                    if s.input_history_index >= len {
+                        s.input_history_draft = s.composer.value.clone()
+                        s.input_history_index = len - 1u64
+                    } else if s.input_history_index > 0u64 {
+                        s.input_history_index -= 1u64
+                    }
+                    s.composer.set(s.input_history[s.input_history_index].clone())
+                }
+                s.slash_menu_dismissed = true
+                update_mention_state(mut s)
+                s.mention_open = false
+            }
+        }
         .InsertSlashCommand { command, insert_argument } => {
             if insert_argument {
                 s.composer.set("$command ")
@@ -8063,6 +8096,11 @@ fn on(
         }
         .Send => {
             let text = s.composer.value.trim()
+            if !text.is_empty() {
+                s.input_history = core.record_input_history_at(s.config_root, text.clone())
+                s.input_history_index = s.input_history.len()
+                s.input_history_draft = ""
+            }
             if !text.is_empty() && s.running {
                 if text == "/compact" {
                     s.messages.push("Astracode error: wait for the current run before compacting")
@@ -9589,7 +9627,9 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let now_ns = std.sys.Clock.wall().ns.to_u64()
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, now_ns, user_name }
+    let input_history = core.load_input_history_at(root)
+    let input_history_index = input_history.len()
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
     state.session_hook_context = core.session_start_hook_context(state.session_id.clone(), "startup", state.permission_mode.clone(), state.workspace, root)
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)

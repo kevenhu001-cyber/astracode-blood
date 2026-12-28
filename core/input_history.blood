@@ -1,0 +1,66 @@
+namespace core
+
+@derive(std.Json)
+pub struct InputHistoryStore {
+    pub entries: Vec<str> = [],
+}
+
+pub fn input_history_file_at(root: str) -> str {
+    std.path.join(root, "input-history.json")
+}
+
+pub fn normalize_input_history(entries: Vec<str>, text: str, max_entries: u64) -> Vec<str> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() || max_entries == 0u64 { return entries.clone() }
+    let out: Vec<str> = []
+    for entry in entries {
+        if entry != trimmed { out.push(entry.clone()) }
+    }
+    out.push(trimmed.clone())
+    while out.len() > max_entries {
+        let _old = out.remove(0u64) catch { std.NotFound {} => break }
+    }
+    out
+}
+
+pub fn load_input_history_at(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(input_history_file_at(root)) catch {
+        _ => return [],
+    }
+    let store = std.json.decode<InputHistoryStore>(text) catch {
+        _ => return [],
+    }
+    store.entries.clone()
+}
+
+pub fn record_input_history_at(root: str, text: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = normalize_input_history(load_input_history_at(root), text, 100u64)
+    std.sys.Fs.make_dir_all(root) catch { _ => return entries.clone() }
+    std.sys.write_text(input_history_file_at(root), std.json.encode_pretty(InputHistoryStore { entries: entries.clone() })) catch {
+        _ => return entries.clone(),
+    }
+    entries
+}
+
+test "input history deduplicates and caps entries" {
+    let entries = normalize_input_history(["one", "two", "three"], "two", 3u64)
+    assert entries.len() == 3u64
+    assert entries[0] == "one"
+    assert entries[1] == "three"
+    assert entries[2] == "two"
+    let capped = normalize_input_history(entries, "four", 3u64)
+    assert capped.len() == 3u64
+    assert capped[0] == "three"
+    assert capped[2] == "four"
+    assert normalize_input_history(["one"], "   ", 3u64).len() == 1u64
+}
+
+test "input history persists as json" {
+    provide { std.sys.MemFs } {
+        let entries = record_input_history_at("/homeastra", "fix the bug")
+        assert entries.len() == 1u64
+        assert load_input_history_at("/homeastra")[0] == "fix the bug"
+        let again = record_input_history_at("/homeastra", "fix the bug")
+        assert again.len() == 1u64
+    }
+}

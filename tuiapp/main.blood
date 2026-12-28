@@ -2,6 +2,9 @@ namespace tuiapp
 
 struct TuiState {
     input: tui.TextInputState = tui.TextInputState.multiline()
+    input_history: Vec<str> = []
+    input_history_index: u64 = 0
+    input_history_draft: str = ""
     messages: Vec<str> = []
     workspace: str = "."
     model_id: str = ""
@@ -796,9 +799,39 @@ priv fn refresh_session_start_context(mut s: TuiState, source: str) needs { std.
     s.session_hook_context = core.session_start_hook_context(s.session_id.clone(), source, s.permission_mode.clone(), s.workspace, core.config_home())
 }
 
+priv fn move_input_history(mut s: TuiState, forward: bool) -> bool {
+    let len = s.input_history.len()
+    if len == 0u64 { return false }
+    let navigating = s.input_history_index < len
+    if !forward && !navigating && !s.input.is_empty() { return false }
+    if forward {
+        if s.input_history_index < len {
+            s.input_history_index += 1u64
+            if s.input_history_index >= len {
+                s.input.set_text(s.input_history_draft.clone())
+                s.input_history_draft = ""
+            } else {
+                s.input.set_text(s.input_history[s.input_history_index].clone())
+            }
+        }
+    } else {
+        if s.input_history_index >= len {
+            s.input_history_draft = s.input.text()
+            s.input_history_index = len - 1u64
+        } else if s.input_history_index > 0u64 {
+            s.input_history_index -= 1u64
+        }
+        s.input.set_text(s.input_history[s.input_history_index].clone())
+    }
+    true
+}
+
 priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, steer_sink: std.sync.Sink<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client } {
     let prompt = s.input.text().trim()
     if prompt.is_empty() { return }
+    s.input_history = core.record_input_history_at(core.config_home(), prompt.clone())
+    s.input_history_index = s.input_history.len()
+    s.input_history_draft = ""
     if prompt == "/compact" {
         if s.running {
             s.messages.push("error: wait for the current run before compacting")
@@ -1085,6 +1118,9 @@ priv fn on_event(mut s: TuiState, ev: terminal.Event, _rx: [u8], req_sink: std.s
             return .Redraw
         }
         if kind != terminal.KEY_RELEASE {
+            if mods == 0 && s.input.line_count() <= 1u64 && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
+                if move_input_history(mut s, code == terminal.KEY_DOWN) { return .Redraw }
+            }
             let action = s.input.handle_key(tui.KeyEvent { code, mods, kind })
             if action == tui.InputAction.Submit {
                 submit_prompt(mut s, req_sink, steer_sink)
@@ -1119,7 +1155,9 @@ priv fn initial_state() -> TuiState needs { std.sys.Env, std.sys.Fs, std.sys.Clo
         }
     }
     let now = std.sys.Clock.now()
-    let state = TuiState { workspace, model_id: model, session_id: "s$now".clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_window }
+    let input_history = core.load_input_history_at(root)
+    let input_history_index = input_history.len()
+    let state = TuiState { workspace, model_id: model, session_id: "s$now".clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_window, input_history: move input_history, input_history_index }
     state.session_hook_context = core.session_start_hook_context(state.session_id.clone(), "startup", state.permission_mode.clone(), state.workspace, root)
     state
 }
@@ -1397,4 +1435,19 @@ test "tui compact command queues provider compaction" {
         std.sync.Sink.release(move steer_sink)
         std.sync.Channel.release(move steer_ch)
     }
+}
+
+test "tui input history follows zcode navigation gating" {
+    let state = TuiState { input_history: ["first", "second"], input_history_index: 2u64 }
+    state.input.set_text("draft")
+    assert !move_input_history(mut state, false)
+    assert state.input.text() == "draft"
+    state.input.set_text("")
+    assert move_input_history(mut state, false)
+    assert state.input.text() == "second"
+    state.input.set_text("edited while navigating")
+    assert move_input_history(mut state, false)
+    assert state.input.text() == "first"
+    assert move_input_history(mut state, true)
+    assert state.input.text() == "second"
 }
