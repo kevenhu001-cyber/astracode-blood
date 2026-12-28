@@ -2246,7 +2246,7 @@ fn toolbar_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, act
         transition: .Curve(ui.motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { h: .Fixed(28.0), align: .Center, gap: 5.0, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, style: st }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 14.0)
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(13.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
         app_icon(mut v, "${key}-chevron", s, ICON_CHEVRON_DOWN, 11.0)
@@ -2720,12 +2720,12 @@ fn session_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, dange
     v.on_click(move msg)
 }
 
-fn open_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_w: f32) {
+fn open_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, viewport_w: f32) {
     if !s.open_menu_open { return }
     let t = chrome_theme(s.theme)
     let menu_w = 220.0
-    let right_space = review_w + 44.0
-    let desired_x = viewport_w - right_space - menu_w
+    let trailing_controls_w = if any_review_diff(s) { 192.0 } else { 56.0 }
+    let desired_x = viewport_w - trailing_controls_w - menu_w
     let min_x = sidebar_w + 8.0
     let menu_x = if desired_x < min_x { min_x } else { desired_x }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -2760,12 +2760,11 @@ fn open_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, revie
     }
 }
 
-fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_w: f32) {
+fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, viewport_w: f32) {
     if !s.session_menu_open { return }
     let t = chrome_theme(s.theme)
     let menu_w = 224.0
-    let right_space = review_w + 44.0
-    let desired_x = viewport_w - right_space - menu_w
+    let desired_x = viewport_w - menu_w - 12.0
     let min_x = sidebar_w + 8.0
     let menu_x = if desired_x < min_x { min_x } else { desired_x }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -5539,9 +5538,6 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
 
         v.col("workspace-area", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
-            v.row("workspace-upper", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("main-inset", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
-        v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)) }) }) { mut v =>
             v.row("session-topbar", ui.Box { h: .Fixed(44.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center, gap: 8.0, style: top_border }) { mut v =>
                 if s.messages.len() == 0u64 {
                     if !s.show_sidebar {
@@ -5593,6 +5589,10 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
             }
 
+
+            v.row("workspace-upper", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("main-inset", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)) }) }) { mut v =>
             if s.messages.len() == 0u64 {
                 let empty_terminal_h = terminal_h
                 v.row("empty-center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -5748,8 +5748,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 
     }
     composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, terminal_h, empty_composer_w, active_composer_w)
-    open_menu_overlay(mut v, s, sidebar_w, review_w, viewport_w)
-    session_menu_overlay(mut v, s, sidebar_w, review_w, viewport_w)
+    open_menu_overlay(mut v, s, sidebar_w, viewport_w)
+    session_menu_overlay(mut v, s, sidebar_w, viewport_w)
     plugins_dialog(mut v, s)
     skills_dialog(mut v, s)
     automations_dialog(mut v, s)

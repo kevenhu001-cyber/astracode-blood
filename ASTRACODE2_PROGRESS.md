@@ -949,3 +949,7 @@ Corrected the conversation geometry using real Linux screenshots: the transcript
 ## 2026-12-28 — Codex dark surface parity
 
 Measured the user-supplied dark Codex reference and corrected Astracode's dark workspace/review base to exact `#111111`; added a real hairline separator so structure remains legible without using a lighter non-Codex panel color. Linux GUI screenshot evidence: `evidence/codex-dark-surface-alignment/`; desktop tests 45/45.
+
+## 2026-12-28 — Codex global workspace topbar
+
+Restructured the desktop chrome so the session topbar spans the full workspace above both conversation and Review, matching the supplied Codex references. Review now starts below the global bar; Open/Commit/diff stats overflow are compact right-aligned controls; Open/session menus were re-anchored after the move. Linux GUI evidence: `evidence/codex-global-topbar/`; desktop tests 45/45.
