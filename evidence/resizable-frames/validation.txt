@@ -1,0 +1,31 @@
+Resizable Side Pane / terminal frame validation - 2026-12-28
+
+Scope:
+- Desktop right Side Pane now uses a real 4px drag handle with a 2px active indicator.
+- Dragging left/right resizes the pane and the selected width is persisted in AstraConfig.side_pane_width.
+- The bottom terminal resize handle was moved to Blood's dedicated View.on_drag API as part of the same frame-resize correction.
+
+Real Linux GUI validation:
+1. Built desktop/main.blood with BLOOD_CC=$HOME/wgpu-cc into /tmp/astracode-ui-resize.
+2. Ran it on DISPLAY=:0 with workspace /tmp/bgtask-repo and ASTRACODE_HOME=/tmp/bgtask-home.
+3. Opened the Tasks Side Pane and dragged the left separator left until the width clamp engaged. The pane expanded and config.json recorded side_pane_width 588.0 (the maximum for that window's logical upper width: upper_w - 420).
+4. Dragged the separator right. The pane narrowed, the conversation area regained width, and config.json recorded side_pane_width 508.0.
+5. Restarted the app and reopened Tasks. The restored width matched the narrowed layout, proving persistence.
+6. Opened the integrated terminal and dragged its top resize handle upward. The terminal frame expanded vertically and the drag followed the pointer through Blood DragEvent.dy.
+
+Automated validation:
+- blood check desktop: pass
+- final full workspace blood test: 164/164 passed (125 executed, 39 cached)
+
+Screenshots:
+- sidepane-narrow.png: after dragging the Side Pane narrower
+- sidepane-restored.png: after application restart, confirming the narrowed width persisted
+- terminal-resized.png: integrated terminal after dragging its frame taller
+- sidepane-final.png: final Tasks Side Pane state after closing the terminal
+
+Known boundaries:
+- Side Pane width is a global Astracode preference, not per-workspace.
+- There is no keyboard resize control or one-click reset to automatic width.
+- Side Pane open/tab state itself is not persisted across restarts.
+- Terminal height is interactive for the current run but is not persisted.
+- The Side Pane width is clamped to preserve a minimum usable conversation width; at the maximum, very narrow physical windows may still feel dense because the Linux validation display applies a large UI scale.

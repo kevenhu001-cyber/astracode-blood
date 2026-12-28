@@ -143,8 +143,11 @@ struct DesktopState {
     terminal_visible: bool = false
     terminal_height: f32 = 220.0
     terminal_dragging: bool = false
-    terminal_drag_y: f32 = 0.0
     terminal_drag_height: f32 = 220.0
+    side_pane_width: f32 = 0.0
+    side_pane_dragging: bool = false
+    side_pane_drag_width: f32 = 0.0
+    side_pane_drag_upper_w: f32 = 0.0
     terminal_lines: Vec<str> = []
     terminal_running: bool = false
     active_terminal_id: u64 = 0
@@ -344,8 +347,11 @@ enum Msg {
     TerminalTabsScrollRight
     TerminalTabsWheel { delta: f32, width: f32 }
     TerminalTabsGeometry { width: f32 }
-    TerminalDragStart { y: f32 }
-    TerminalDragMove { y: f32, width: f32 }
+    SidePaneDragStart { width: f32, upper_w: f32 }
+    SidePaneDragMove { dx: f32 }
+    SidePaneDragEnd
+    TerminalDragStart
+    TerminalDragMove { dy: f32, width: f32 }
     TerminalDragEnd { width: f32 }
     TerminalLine { text: str }
     TerminalOutput { id: u64, data: Vec<u8> }
@@ -3433,6 +3439,40 @@ fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, vi
     }
 }
 
+fn clamp_side_pane_width(width: f32, upper_w: f32) -> f32 {
+    let min_w = 320.0
+    let content_bound = upper_w - 420.0
+    let max_w = if content_bound < 760.0 { content_bound } else { 760.0 }
+    if max_w <= min_w { return min_w }
+    if width < min_w { return min_w }
+    if width > max_w { return max_w }
+    width
+}
+
+fn side_pane_resize_handle(mut v: ui.View<Msg>, s: DesktopState, current_width: f32, upper_w: f32) {
+    let t = chrome_theme(s.theme)
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(t.text.with_alpha(0.08))
+        pressed_bg: .Some(interactive_accent(s.theme).with_alpha(0.28))
+        pad: ui.Insets.zero()
+    })
+    v.row("side-pane-resize", ui.Box { w: .Fixed(4.0), h: .Fill, align: .Center, style: st }) { mut v =>
+        v.rect("indicator", ui.Box { w: .Fixed(if s.side_pane_dragging { 2.0 } else { 1.0 }), h: .Fill, style: v.style(ui.Style { bg: .Some(if s.side_pane_dragging { interactive_accent(s.theme).with_alpha(0.55) } else { hero_separator(s.theme) }), pad: ui.Insets.zero() }) })
+    }
+    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+        if ev.kind is .Start {
+            .Some(Msg.SidePaneDragStart { width: current_width, upper_w })
+        } else if ev.kind is .Move {
+            .Some(Msg.SidePaneDragMove { dx: ev.dx })
+        } else if ev.kind is .End || ev.kind is .Cancel {
+            .Some(Msg.SidePaneDragEnd)
+        } else {
+            .None
+        }
+    })
+}
+
 fn terminal_resize_handle(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let st = v.style(ui.Style {
@@ -3444,12 +3484,16 @@ fn terminal_resize_handle(mut v: ui.View<Msg>, s: DesktopState) {
     v.row("terminal-resize", ui.Box { w: .Fill, h: .Fixed(4.0), style: st }) { mut v =>
         v.rect("indicator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
     }
-    v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Down { .. }, y, rect, .. } => .Send(Msg.TerminalDragStart { y: rect.y + y }),
-        ui.InputEvent { kind: .Move, y, rect, .. } => .Send(Msg.TerminalDragMove { y: rect.y + y, width: rect.w }),
-        ui.InputEvent { kind: .Up { .. }, rect, .. } => .Send(Msg.TerminalDragEnd { width: rect.w }),
-        ui.InputEvent { kind: .Cancel, rect, .. } => .Send(Msg.TerminalDragEnd { width: rect.w }),
-        _ => .Pass,
+    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+        if ev.kind is .Start {
+            .Some(Msg.TerminalDragStart)
+        } else if ev.kind is .Move {
+            .Some(Msg.TerminalDragMove { dy: ev.dy, width: ev.rect.w })
+        } else if ev.kind is .End || ev.kind is .Cancel {
+            .Some(Msg.TerminalDragEnd { width: ev.rect.w })
+        } else {
+            .None
+        }
     })
 }
 
@@ -6464,10 +6508,11 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let show_manual_side_pane = s.side_pane_manual_open
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.49
-    let review_panel_w = if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
+    let review_panel_w = if s.side_pane_width > 0.0 { clamp_side_pane_width(s.side_pane_width, upper_w) } else if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
     let right_panel_available = upper_w >= 760.0
     let right_panel_target = if (show_review || show_manual_side_pane) && right_panel_available { review_panel_w } else { 0.0 }
-    let review_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
+    let review_spring_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
+    let review_w = if s.side_pane_dragging { right_panel_target } else { review_spring_w }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
     let empty_composer_w = if content_w < 680.0 { content_w } else { 680.0 }
     let active_composer_ratio_w = content_w
@@ -6783,7 +6828,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
 
         if review_w > 1.0 {
-            v.rect("workspace-review-separator", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+            side_pane_resize_handle(mut v, s, review_w, upper_w)
         }
         if review_w > 1.0 {
             let active_diff = active_review_diff(s)
@@ -8864,14 +8909,35 @@ fn on(
                 s.terminal_tab_scroll -= 1u64
             }
         }
-        .TerminalDragStart { y } => {
+        .SidePaneDragStart { width, upper_w } => {
+            s.side_pane_dragging = true
+            s.side_pane_drag_width = width
+            s.side_pane_drag_upper_w = upper_w
+        }
+        .SidePaneDragMove { dx } => {
+            if s.side_pane_dragging {
+                let next = s.side_pane_drag_width - dx
+                s.side_pane_width = clamp_side_pane_width(next, s.side_pane_drag_upper_w)
+                cmds.after(std.time.millis(16i64), .Tick)
+            }
+        }
+        .SidePaneDragEnd => {
+            if s.side_pane_dragging {
+                s.side_pane_dragging = false
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                updated.side_pane_width = s.side_pane_width.to_f64()
+                core.save_config_at(s.config_root, updated) catch { err =>
+                    s.messages.push("Astracode error: could not save side pane width: ${err.message}".clone())
+                }
+            }
+        }
+        .TerminalDragStart => {
             s.terminal_dragging = true
-            s.terminal_drag_y = y
             s.terminal_drag_height = s.terminal_height
         }
-        .TerminalDragMove { y, width } => {
+        .TerminalDragMove { dy, width } => {
             if s.terminal_dragging {
-                let next = s.terminal_drag_height + (s.terminal_drag_y - y)
+                let next = s.terminal_drag_height - dy
                 s.terminal_height = clamp_terminal_height(next)
                 resize_terminal_pane(mut s, width - 24.0, s.terminal_height - 48.0, terminal_req_sink)
                 cmds.after(std.time.millis(16i64), .Tick)
@@ -10720,7 +10786,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, side_pane_width: config.side_pane_width.to_f32(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
@@ -11825,4 +11891,12 @@ test "background side pane parses tasks and reads selected output" {
         assert lines[1u64] == "second"
         assert lines[2u64] == "stderr: warn"
     }
+}
+
+
+test "side pane width clamp preserves usable conversation width" {
+    assert clamp_side_pane_width(200.0, 1000.0) == 320.0
+    assert clamp_side_pane_width(700.0, 1000.0) == 580.0
+    assert clamp_side_pane_width(500.0, 1000.0) == 500.0
+    assert clamp_side_pane_width(900.0, 1600.0) == 760.0
 }
