@@ -1,0 +1,35 @@
+ZCode subagent detail Side Pane validation (2026-12-28)
+
+Exact ZCode source facts copied:
+- packages/ui/src/ToolCallBlocks/renderers/agent.tsx: parent Agent/Task rows use canToggle=false and summaryAction; the full child timeline is opened in a right-side tab/drawer rather than expanded inline.
+- packages/ui/src/ToolCallBlocks/ToolSummaryRow.tsx: the whole summary row is the click/keyboard activation target.
+- packages/ui/src/app-shell/SubagentSessionSidePane.tsx: detail content is a read-only SessionPane for the child session.
+- packages/ui/src/app-shell/SidePaneTabTrigger.tsx: subagent tabs use the WorkflowAgentFace avatar and the frozen subagent title rather than a generic document icon.
+
+Implemented:
+- spawn_agent now writes a workspace-local transcript artifact to .astracode/agents/<safe-call-id>-<wall-ns>.json containing schema_version, agent type, prompt, final text, finish reason, turns, token counts and full ChatMessage history.
+- spawn_agent model-visible output includes only the small transcript_path plus existing summary metadata; the full transcript is not injected into parent-model context.
+- .astracode/.gitignore is created/migrated to ignore agents/ as well as plans/.
+- Completed spawn_agent rows with a transcript_path are clickable as a whole row, show hover/press feedback, and open a right-side Agent tab.
+- The Agent tab uses the same colored agent face geometry and dynamic agent title, matching ZCode's tab presentation direction.
+- The detail body renders the persisted child transcript using the same conversation primitives as the main conversation: user bubbles, assistant markdown, thinking cards, and the existing ZCode-copied tool rows for nested tool calls.
+- The Agent tab remains available after switching to Review/Files/Plan/Tasks and can be reopened until the Side Pane is closed.
+
+Validation performed:
+- Real CLI run with the mock OpenAI provider: prompt `delegate to plan agent` produced a real spawn_agent call, `.astracode/agents/call1-1798493431150705996.json`, `transcript_path` in stream-json output, and `.astracode/.gitignore` containing `agents/`.
+- Real Linux GUI validation on X11 using /tmp/astracode-agentdetail2, ASTRACODE_HOME=/tmp/icon-home and /tmp/planpanel-repo: opened the persisted `delegate to plan agent` session, clicked the completed `Plan` agent summary row, and verified the right-side detail showed the child user prompt, assistant text, and nested read_file row.
+- Also clicked Review and returned to the Agent tab; the tab and transcript remained available.
+- `blood check desktop`: pass.
+- `blood test desktop`: 92/92 passed.
+- `blood test core`: 119/119 passed.
+
+Screenshots:
+- agent-detail-dark.png: completed parent agent row and right-side child transcript detail.
+- agent-tab-return.png: Agent tab after switching away and back.
+
+Boundaries / not yet copied:
+- This is a completed-run transcript artifact, not a live streaming child SessionPane. Running agents do not yet stream incremental child events into the tab.
+- If a child run fails before returning AgentRunResult, no partial transcript artifact is currently written, so failed rows are not always openable.
+- The panel is read-only and does not yet include ZCode SessionPane capabilities such as file rewind, nested side-pane stacking, live telemetry, or mobile drawer adaptation.
+- Child reasoning is rendered only when present in persisted ChatMessage data; provider-specific reasoning metadata is not separately reconstructed.
+- The tab strip is Astracode's existing segmented control rather than ZCode's full dynamic tab bar with overflow, dirty-state, drag reordering, and per-tab close buttons.

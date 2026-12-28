@@ -33,6 +33,34 @@ struct ToolMessageInfo {
     output: str = ""
 }
 
+struct AgentDetailToolCall {
+    id: str = ""
+    name: str = ""
+    arguments_json: str = ""
+}
+
+struct AgentDetailMessage {
+    role: str = ""
+    content: str = ""
+    reasoning: str = ""
+    name: str = ""
+    tool_call_id: str = ""
+    error: bool = false
+    tool_calls: Vec<AgentDetailToolCall> = []
+}
+
+struct AgentDetailData {
+    path: str = ""
+    title: str = ""
+    agent_type: str = ""
+    prompt: str = ""
+    final_text: str = ""
+    finish_reason: str = ""
+    input_tokens: u64 = 0u64
+    output_tokens: u64 = 0u64
+    messages: Vec<AgentDetailMessage> = []
+}
+
 struct CommandCenterHistoryEntry {
     query: str = ""
     scope: str = "all"
@@ -174,6 +202,7 @@ struct DesktopState {
     staged_diff: str = ""
     review_group: str = "unstaged"
     side_pane_tab: str = "review"
+    agent_detail: AgentDetailData = AgentDetailData {}
     side_pane_manual_open: bool = false
     background_tasks: Vec<BackgroundTaskItem> = []
     background_selected: str = ""
@@ -515,6 +544,7 @@ enum Msg {
     ImagePreviewDownload
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
+    OpenAgentDetail { path: str, title: str }
     ToolStarted { id: str, name: str, arguments_json: str }
     ToolFinished { id: str, name: str, arguments_json: str, output: str, is_error: bool }
     UndoSessionChanges
@@ -1653,6 +1683,62 @@ fn decode_tool_message(text: str) -> ToolMessageInfo {
     out.arguments_json = core.jget(parsed, "arguments") ?? ""
     out.output = core.jget(parsed, "output") ?? ""
     out
+}
+
+fn parse_agent_detail_tool_call(value: view std.json.Value) -> AgentDetailToolCall {
+    AgentDetailToolCall {
+        id: core.jget(value, "id") ?? "",
+        name: core.jget(value, "name") ?? "",
+        arguments_json: core.jget(value, "arguments_json") ?? "",
+    }
+}
+
+fn parse_agent_detail_data(text: str, path: str) -> AgentDetailData {
+    let out = AgentDetailData { path: path.clone() }
+    let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => return out }
+    out.agent_type = core.jget(parsed, "agent_type") ?? ""
+    out.prompt = core.jget(parsed, "prompt") ?? ""
+    out.final_text = core.jget(parsed, "final_text") ?? ""
+    out.finish_reason = core.jget(parsed, "finish_reason") ?? ""
+    out.input_tokens = core.jget_u64(parsed, "input_tokens") ?? 0u64
+    out.output_tokens = core.jget_u64(parsed, "output_tokens") ?? 0u64
+    if parsed.get_view("messages") is .Some(messages) && messages is std.json.Value.List { .. } {
+        for i in 0..messages.len() {
+            if messages.at_view(i) is .Some(item) {
+                let msg = AgentDetailMessage {
+                    role: core.jget(item, "role") ?? "",
+                    content: core.jget(item, "content") ?? "",
+                    reasoning: core.jget(item, "reasoning") ?? "",
+                    name: core.jget(item, "name") ?? "",
+                    tool_call_id: core.jget(item, "tool_call_id") ?? "",
+                    error: core.jget_bool(item, "error") ?? false,
+                }
+                if item.get_view("tool_calls") is .Some(calls) && calls is std.json.Value.List { .. } {
+                    for j in 0..calls.len() {
+                        if calls.at_view(j) is .Some(call) {
+                            msg.tool_calls.push(parse_agent_detail_tool_call(call))
+                        }
+                    }
+                }
+                out.messages.push(msg)
+            }
+        }
+    }
+    out
+}
+
+fn agent_detail_tool_output(messages: [AgentDetailMessage], id: str) -> (str, bool) {
+    for msg in messages {
+        if msg.role == "tool" && msg.tool_call_id == id {
+            return (msg.content.clone(), msg.error)
+        }
+    }
+    ("", false)
+}
+
+fn agent_transcript_path(info: ToolMessageInfo) -> str {
+    if !tool_is_agent_family(info.name) { return "" }
+    core.json_field_or_empty(json_object_tail(info.output), "transcript_path")
 }
 
 fn encoded_tool_message(text: str) -> bool {
@@ -3034,6 +3120,8 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
     let expand_id = if info.id.is_empty() { "$key-${info.name}" } else { info.id.clone() }
     let expanded = can_expand && tool_message_expanded(s, expand_id)
     let is_agent = tool_is_agent_family(info.name)
+    let agent_openable = is_agent && !agent_transcript_path(info).is_empty()
+    let row_actionable = can_expand || agent_openable
     let is_file_tool = tool_is_edit_family(info.name) || info.name == "read_file" || info.name == "list_dir"
     let primary = tool_primary_text(info)
     let output_json = json_object_tail(info.output)
@@ -3048,8 +3136,8 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
         let row_st = v.style(ui.Style {
             radius: 6.0
             bg: .Some(ui.Color.clear())
-            hover_bg: .Some(if can_expand { hero_hover_fill(theme) } else { ui.Color.clear() })
-            pressed_bg: .Some(if can_expand { hero_pressed_fill(theme) } else { ui.Color.clear() })
+            hover_bg: .Some(if row_actionable { hero_hover_fill(theme) } else { ui.Color.clear() })
+            pressed_bg: .Some(if row_actionable { hero_pressed_fill(theme) } else { ui.Color.clear() })
             transition: .Curve(motion.SNAP.enter)
             focus_for: row_id
         })
@@ -3094,7 +3182,12 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 app_icon(mut v, "${key}-chevron", s, if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 16.0)
             }
         }
-        if can_expand {
+        if is_agent {
+            let transcript_path = agent_transcript_path(info)
+            if !transcript_path.is_empty() {
+                v.on_click(.OpenAgentDetail { path: transcript_path, title: tool_agent_display_name(info) })
+            }
+        } else if can_expand {
             v.on_click(.ToggleToolMessage { id: expand_id.clone() })
         }
         if expanded {
@@ -8763,6 +8856,41 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState, wide: bool) {
     }
 }
 
+fn agent_detail_side_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    let t = chrome_theme(s.theme)
+    if s.agent_detail.path.is_empty() {
+        v.col("agent-detail-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(24.0, 24.0) }) { mut v =>
+            v.text("agent-detail-empty-title", "No subagent selected", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("agent-detail-empty-body", "Open a completed subagent row from the conversation.", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR), text_align: .Some(ui.TextAlign.Center) }))
+        }
+        return
+    }
+    v.scroll("agent-detail-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("agent-detail-content", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(8.0, 12.0) }) { mut v =>
+            for i in 0..s.agent_detail.messages.len() {
+                let msg = s.agent_detail.messages[i]
+                if msg.role == "assistant" {
+                    if !msg.reasoning.trim().is_empty() {
+                        message_card(mut v, "agent-reasoning-$i", "Thinking: ${msg.reasoning}", s.theme, s, width - 18.0)
+                    }
+                    if !msg.content.trim().is_empty() {
+                        message_card(mut v, "agent-assistant-$i", msg.content, s.theme, s, width - 18.0)
+                    }
+                    for j in 0..msg.tool_calls.len() {
+                        let call = msg.tool_calls[j]
+                        let linked = agent_detail_tool_output(s.agent_detail.messages, call.id)
+                        let status = if linked.1 { "failed" } else { "completed" }
+                        let encoded = encode_tool_message("agent-detail-${call.id}", call.name, status, call.arguments_json, linked.0)
+                        tool_message_card(mut v, "agent-tool-$i-$j", encoded, s.theme, s)
+                    }
+                } else if msg.role == "user" {
+                    message_card(mut v, "agent-user-$i", "You: ${msg.content}", s.theme, s, width - 18.0)
+                }
+            }
+        }
+    }
+}
+
 fn plan_side_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let plan = current_plan_markdown(s)
@@ -9353,6 +9481,28 @@ fn side_pane_tab_button(mut v: ui.View<Msg>, key: str, label: str, active: bool,
     v.on_click(move msg)
 }
 
+fn agent_side_tab_label(s: DesktopState) -> str {
+    let raw = if !s.agent_detail.title.trim().is_empty() {
+        s.agent_detail.title.clone()
+    } else if !s.agent_detail.agent_type.trim().is_empty() {
+        agent_titlecase(s.agent_detail.agent_type)
+    } else {
+        "Subagent".clone()
+    }
+    ui.tokens.fit(raw, 12u64, ui.tokens.Cut.Right)
+}
+
+fn side_pane_agent_tab_button(mut v: ui.View<Msg>, key: str, active: bool, s: DesktopState, move msg: Msg) {
+    let t = chrome_theme(s.theme)
+    let agent_type = if s.agent_detail.agent_type.is_empty() { "general" } else { s.agent_detail.agent_type.clone() }
+    let face_info = ToolMessageInfo { valid: true, name: "spawn_agent", status: "completed", arguments_json: "{\"type\":\"$agent_type\"}" }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        tool_agent_face(mut v, "${key}-face", face_info, s.theme)
+        v.text("${key}-label", agent_side_tab_label(s), v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+    }
+    v.on_click(move msg)
+}
+
 fn review_group_tab(mut v: ui.View<Msg>, key: str, label: str, count: u64, active: bool, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let tab_id = v.scope_id().child(key)
@@ -9749,7 +9899,25 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
         if review_w > 1.0 {
             let active_diff = active_review_diff(s)
-            if s.side_pane_tab == "files" {
+            if s.side_pane_tab == "agent" {
+                v.col("workspace-agent-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
+                    v.row("workspace-agent-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        v.row("side-pane-tabs-agent", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 8.0 }) }) { mut v =>
+                            side_pane_tab_button(mut v, "side-tab-review-agent", "Review", false, s, .PickSidePaneTab { tab: "review" })
+                            side_pane_tab_button(mut v, "side-tab-files-agent", "Files", false, s, .PickSidePaneTab { tab: "files" })
+                            if plan_tab_visible(s) {
+                                side_pane_tab_button(mut v, "side-tab-plan-agent", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
+                            }
+                            side_pane_tab_button(mut v, "side-tab-tasks-agent", "Tasks", false, s, .PickSidePaneTab { tab: "tasks" })
+                            side_pane_agent_tab_button(mut v, "side-tab-agent-agent", true, s, .PickSidePaneTab { tab: "agent" })
+                        }
+                        v.spacer("workspace-agent-fill", .Fill, .Fill)
+                        ghost_icon_button_tip(mut v, "side-pane-close-agent", ICON_CLOSE, false, s, "Close panel", .CloseSidePane)
+                    }
+                    v.rect("workspace-agent-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                    agent_detail_side_panel(mut v, s, review_w)
+                }
+            } else if s.side_pane_tab == "files" {
                 v.col("workspace-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
                     v.col("workspace-files-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
                         v.row("workspace-files-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
@@ -9760,6 +9928,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                     side_pane_tab_button(mut v, "side-tab-plan-files", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
                                 }
                                 side_pane_tab_button(mut v, "side-tab-tasks-files", "Tasks", false, s, .PickSidePaneTab { tab: "tasks" })
+                                if !s.agent_detail.path.is_empty() {
+                                    side_pane_agent_tab_button(mut v, "side-tab-agent-files", false, s, .PickSidePaneTab { tab: "agent" })
+                                }
                             }
                             v.spacer("workspace-files-fill", .Fill, .Fill)
                             v.text("workspace-files-count", "${s.workspace_files.len()} files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
@@ -9777,6 +9948,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             side_pane_tab_button(mut v, "side-tab-files-plan", "Files", false, s, .PickSidePaneTab { tab: "files" })
                             side_pane_tab_button(mut v, "side-tab-plan-plan", "Plan", true, s, .PickSidePaneTab { tab: "plan" })
                             side_pane_tab_button(mut v, "side-tab-tasks-plan", "Tasks", false, s, .PickSidePaneTab { tab: "tasks" })
+                            if !s.agent_detail.path.is_empty() {
+                                side_pane_agent_tab_button(mut v, "side-tab-agent-plan", false, s, .PickSidePaneTab { tab: "agent" })
+                            }
                         }
                         v.spacer("workspace-plan-fill", .Fill, .Fill)
                         v.text("workspace-plan-label", if s.plan_markdown.is_empty() { "Live assistant plan" } else { "Saved plan" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
@@ -9795,6 +9969,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 side_pane_tab_button(mut v, "side-tab-plan-tasks", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
                             }
                             side_pane_tab_button(mut v, "side-tab-tasks-tasks", "Tasks", true, s, .PickSidePaneTab { tab: "tasks" })
+                            if !s.agent_detail.path.is_empty() {
+                                side_pane_agent_tab_button(mut v, "side-tab-agent-tasks", false, s, .PickSidePaneTab { tab: "agent" })
+                            }
                         }
                         v.spacer("workspace-tasks-fill", .Fill, .Fill)
                         v.text("workspace-tasks-count", "${s.background_tasks.len()} tasks", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
@@ -9821,6 +9998,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             side_pane_tab_button(mut v, "side-tab-plan-review", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
                         }
                         side_pane_tab_button(mut v, "side-tab-tasks-review", "Tasks", false, s, .PickSidePaneTab { tab: "tasks" })
+                        if !s.agent_detail.path.is_empty() {
+                            side_pane_agent_tab_button(mut v, "side-tab-agent-review", false, s, .PickSidePaneTab { tab: "agent" })
+                        }
                     }
                     v.spacer("review-panel-topbar-fill", .Fill, .Fill)
                     v.row("review-group-tabs", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(2.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -13742,7 +13922,7 @@ fn on(
         }
         .PickSidePaneTab { tab } => {
             s.side_pane_tab = tab.clone()
-            if tab == "files" || tab == "plan" || tab == "tasks" { s.side_pane_manual_open = true }
+            if tab == "files" || tab == "plan" || tab == "tasks" || tab == "agent" { s.side_pane_manual_open = true }
             if tab == "files" { arm_file_tree_watch(mut s, mut cmds) }
             if tab == "tasks" { refresh_background_tasks(mut s) }
         }
@@ -14144,6 +14324,15 @@ fn on(
         }
         .ToggleSessionChangeFile { path } => {
             toggle_session_change_file(mut s, path)
+        }
+        .OpenAgentDetail { path, title } => {
+            let resolved = if path.starts_with("/") { path.clone() } else { std.path.join(s.workspace, path) }
+            let text = std.sys.Fs.read_text(resolved) catch { _ => "" }
+            s.agent_detail = parse_agent_detail_data(text, path)
+            s.agent_detail.title = title.clone()
+            if s.agent_detail.agent_type.is_empty() { s.agent_detail.agent_type = title.clone() }
+            s.side_pane_tab = "agent".clone()
+            s.side_pane_manual_open = true
         }
         .ToggleToolMessage { id } => {
             toggle_tool_message(mut s, id)
@@ -15983,4 +16172,15 @@ test "file press drag threshold distinguishes click from drag" {
     assert file_press_dragged(true, 10.0, 10.0, 14.2, 10.0)
     assert file_press_dragged(true, 10.0, 10.0, 10.0, 14.2)
     assert !file_press_dragged(false, 10.0, 10.0, 30.0, 30.0)
+}
+
+
+test "agent transcript detail parses messages and nested tool calls" {
+    let json = "{\"agent_type\":\"general-purpose\",\"prompt\":\"inspect\",\"final_text\":\"done\",\"finish_reason\":\"stop\",\"input_tokens\":3,\"output_tokens\":4,\"messages\":[{\"role\":\"user\",\"content\":\"inspect\"},{\"role\":\"assistant\",\"content\":\"working\",\"tool_calls\":[{\"id\":\"c1\",\"name\":\"read_file\",\"arguments_json\":\"{\\\"path\\\":\\\"a\\\"}\"}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"body\"}]}"
+    let detail = parse_agent_detail_data(json, ".astracode/agents/a.json")
+    assert detail.agent_type == "general-purpose"
+    assert detail.messages.len() == 3u64
+    assert detail.messages[1u64].tool_calls.len() == 1u64
+    let linked = agent_detail_tool_output(detail.messages, "c1")
+    assert linked.0 == "body" && !linked.1
 }

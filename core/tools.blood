@@ -275,8 +275,79 @@ fn final_assistant_text(messages: Vec<ChatMessage>) -> str {
 /// permission broker, and a nested configured host-tool layer. The depth cap
 /// prevents uncontrolled recursive agent expansion while still allowing a
 /// parent agent to delegate implementation or research subtasks.
-fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str, depth: u64) -> str
-    needs { std.sys.Fs, std.sys.Process, core.ModelProvider, core.PermissionBroker }
+@derive(std.Json)
+struct SubagentTranscriptArtifact {
+    schema_version: u64 = 1u64
+    id: str = ""
+    agent_type: str = ""
+    prompt: str = ""
+    final_text: str = ""
+    finish_reason: str = ""
+    turns: u64 = 0u64
+    input_tokens: u64 = 0u64
+    output_tokens: u64 = 0u64
+    created_ns: u64 = 0u64
+    messages: Vec<ChatMessage> = []
+}
+
+fn artifact_safe_component(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8
+        if ok { out.push_byte(b) } else { out.push("-") }
+    }
+    if out.is_empty() { "subagent" } else { out }
+}
+
+fn save_subagent_transcript(workspace: str, call_id: str, agent_type: str, prompt: str, result: AgentRunResult) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns.to_u64()
+    let rel = std.path.join(".astracode", std.path.join("agents", "${artifact_safe_component(call_id)}-$now.json"))
+    let dir = std.path.join(workspace, std.path.join(".astracode", "agents"))
+    std.sys.Fs.make_dir_all(dir) catch { _ => return "" }
+    ensure_workspace_astracode_gitignore(workspace)
+    let artifact = SubagentTranscriptArtifact {
+        id: call_id.clone(),
+        agent_type: agent_type.clone(),
+        prompt: prompt.clone(),
+        final_text: final_assistant_text(result.messages),
+        finish_reason: result.finish_reason.clone(),
+        turns: result.turns,
+        input_tokens: result.usage.input_tokens,
+        output_tokens: result.usage.output_tokens,
+        created_ns: now,
+        messages: result.messages.clone(),
+    }
+    let target = std.path.join(workspace, rel)
+    std.sys.write_text(target, std.json.encode_pretty(artifact)) catch { _ => return "" }
+    rel
+}
+
+test "subagent artifact filenames are safe" {
+    assert artifact_safe_component("call-1_ok") == "call-1_ok"
+    assert artifact_safe_component("call/with space") == "call-with-space"
+    assert artifact_safe_component("") == "subagent"
+}
+
+test "subagent transcript artifact persists metadata and messages" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let result = AgentRunResult {
+            messages: [ChatMessage.user("inspect"), ChatMessage.assistant("done", [])],
+            finish_reason: "stop",
+            turns: 1u64,
+        }
+        let path = save_subagent_transcript("/repo", "call/1", "explore", "inspect", result)
+        assert path.starts_with(".astracode/agents/call-1-")
+        let text = std.sys.Fs.read_text(std.path.join("/repo", path))?
+        assert text.contains("\"agent_type\": \"explore\"")
+        assert text.contains("\"finish_reason\": \"stop\"")
+        assert text.contains("\"content\": \"inspect\"")
+        assert std.sys.Fs.read_text("/repo/.astracode/.gitignore")?.contains("agents/")
+    }
+}
+
+fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str, depth: u64, call_id: str) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, core.ModelProvider, core.PermissionBroker }
     fails { ToolError }
 {
     if depth >= 2u64 {
@@ -340,6 +411,7 @@ fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str,
             jput_u64(mut o, "turns", result.turns)
             jput_u64(mut o, "input_tokens", result.usage.input_tokens)
             jput_u64(mut o, "output_tokens", result.usage.output_tokens)
+            jput_str(mut o, "transcript_path", save_subagent_transcript(workspace, call_id, agent_profile.name, prompt, result))
             jput_u64(mut o, "messages", result.messages.len())
             jencode(jdone(move o))
         },
@@ -585,7 +657,7 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
                 .Ok(parallel_tools_tool(args, workspace, config_root)?)
             } else if effective_call.name == "spawn_agent" {
                 let args = parse_tool_args(effective_call)?
-                .Ok(spawn_agent_tool(args, workspace, config_root, depth)?)
+                .Ok(spawn_agent_tool(args, workspace, config_root, depth, effective_call.id)?)
             } else {
                 .Ok(execute_host_tool(effective_call, workspace, config_root)?)
             }
