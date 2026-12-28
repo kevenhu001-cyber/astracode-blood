@@ -67,6 +67,12 @@ class H(BaseHTTPRequestHandler):
         elif not saw_tool and 'read missing file' in latest_user_text:
             args='{"path":"missing-hook-target.txt"}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'start long background task' in latest_user_text:
+            args=json.dumps({"command":"printf 'bg-long-ready\\n'; sleep 300"},separators=(',',':'))
+            events=reasoning_events+[{"id":"bglong","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"bgcalllong","type":"function","function":{"name":"background_start","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'start background task' in latest_user_text:
+            args=json.dumps({"command":"printf 'bg-ready\\n'; sleep 4"},separators=(',',':'))
+            events=reasoning_events+[{"id":"bg1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"bgcall1","type":"function","function":{"name":"background_start","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool and 'complex implementation task' in latest_user_text:
             events=reasoning_events+[{"id":"e1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"enterplan1","type":"function","function":{"name":"EnterPlanMode","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":4}}]
         elif body.get('messages') and body.get('messages')[-1].get('role') == 'user' and ('revise the plan' in latest_user_text.lower() or 'keep it smaller' in latest_user_text.lower()):

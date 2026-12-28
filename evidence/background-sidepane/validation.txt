@@ -1,0 +1,30 @@
+# Background Tasks Side Pane validation
+
+Binary: /tmp/astracode-ui-tasks
+Workspace: /tmp/bgtask-repo
+ASTRACODE_HOME: /tmp/bgtask-home
+Provider: local mock OpenAI-compatible provider at 127.0.0.1:18231 (no real key)
+
+Validated in the real Linux GUI:
+
+1. Opened the new top-bar `Tasks` control in an empty workspace; the unified Side Pane opened directly on the Tasks tab and listed persisted background tasks.
+2. Submitted `start background task`; the mock model called the real `background_start` tool and Astracode showed the normal approval card.
+3. Clicked `Allow once`; the core background runner spawned a detached shell command. The Tasks tab refreshed after the run and showed the new task as `running` with its pid.
+4. Without clicking refresh, waited for the short `sleep 4` command to finish. The Tasks tab live-polled while a running task existed and changed the row to `exit 0` automatically; compare `live-running-short-task.png` and `live-exit-auto-refresh.png`.
+5. Clicking a completed task selected it and displayed the bounded stdout tail (`bg-ready`) in the Output section; see `selected-output.png`.
+6. For a separate long-running `sleep 300` task, clicked its row and used the real `Cancel` action. The task changed to `exit 143`; see `running-selected-cancel.png` and `cancelled-exit-143.png`.
+7. Verified the real files under `/tmp/bgtask-home/background-tasks`: each task has `task.json`, `runner.sh`, `stdout.log`, `stderr.log`, and `exit.txt`; the cancelled task has exit `143`, the completed tasks have exit `0`.
+8. Updated the local mock provider with distinct short/long background-task prompts so this flow remains reproducible.
+
+Regression:
+
+- `blood test desktop`: 58/58 passed, including JSON parsing/output regression coverage.
+- Final full workspace `blood test`: 163/163 passed (120 executed, 43 cached).
+
+Honest boundaries:
+
+- This is the first-stage ZCode-style background output tab: list, bounded output tail, manual refresh, live polling while tasks are running, selection, and cancel.
+- stdout and stderr are shown as separate bounded tails, not a timestamp-interleaved terminal stream.
+- Output is capped by the existing core `background_output` API at 12,000 characters per stream.
+- There is no search/filter, follow/auto-scroll control, restart action, or per-task artifacts/transcript linkage yet.
+- The Tasks tab uses the existing core background task store shared per `ASTRACODE_HOME`; it is not yet grouped/filtered by workspace.

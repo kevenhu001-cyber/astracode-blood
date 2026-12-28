@@ -67,7 +67,7 @@ ZCode 的关键不是某个颜色，而是独立 frame：
 - 每个 frame 有自己的背景、边框/分隔和 radius；内容层再按圆角层级递减。
 - Side Pane 是 tab 系统，不是“只有 Review 或没有右栏”。
 
-Astracode 当前已有底部终端 resize，右侧也已形成统一的 Review / Files / Plan tabbed Side Pane 第一阶段；仍缺 Artifacts、后台输出、browser、插件页面和 workflow tab。
+Astracode 当前已有底部终端 resize，右侧也已形成统一的 Review / Files / Plan / Tasks tabbed Side Pane 第一阶段；Tasks tab 能列出后台任务、读取 stdout/stderr、在任务运行时自动刷新并取消 running 任务。仍缺 Artifacts、browser、插件页面和 workflow tab。
 
 ## 3. 功能对照矩阵
 
@@ -80,8 +80,8 @@ Astracode 当前已有底部终端 resize，右侧也已形成统一的 Review /
 | 会话 | SQLite/FTS、恢复、目标、快照、归档、搜索、跨端同步 | ◐ JSON 会话、恢复/fork/export/pin/rename/delete/search 已有；CLI/Desktop/TUI 已持久化并恢复 per-session permission/Plan mode（含 Plan return mode） | 无 SQLite/FTS、目标模式、归档、快照；跨端同步排除 |
 | Composer | 多行输入、输入历史、附件、图片/语音、编辑模式、slash/@ 建议 | ◐ slash/@、菜单、模型/effort、权限控件、多行编辑和持久化输入历史已有 | 无外部附件、图片/语音；多行仍是应用组合式第一阶段而非 upstream 完整编辑器 |
 | 消息/工具呈现 | 富 Markdown、工具块 renderer、ask-user、side question、selection copy | ◐ Markdown/工具行/代码复制/reasoning 已有 | 工具块不够结构化；无 ask-user/side-question/选择复制体系 |
-| 终端 | 完整终端、tab、后台输出 side pane、profile/font/shell 设置、keepalive | ◐ 真 PTY、多 tab、剪贴板、文件链接、cwd 跟踪、跨 workspace 保活 | 无 font/palette 继承、完整 profile 编辑 UI、后台输出 side-pane tab、bell/更多 OSC；登录 shell 环境继承已有第一阶段 |
-| Side Pane | tabbed files/diff/plans/artifacts/browser/background/plugins | ◐ Review/Files/Plan 已在统一 Side Pane frame 中运行，Plan 可保存/恢复 Markdown artifact；已有 UI 驱动 Approve/Implement/Revise，并有模型调用 `enter_plan_mode` / `exit_plan_mode` 的第一阶段协议（主动进入只读规划、required `plan` 参数、审批卡、动态工具面、同 run 继续实现、恢复进入 Plan 前的模式） | 仍缺 artifacts、browser、后台输出、插件页面和 workflow tabs；Plan 的 `allowedPrompts` 已完成第一阶段（schema 约束、输出/事件保留、CLI/Desktop 审批投影），但仍不自动写入权限规则；已完成拒绝即结束当前 turn 的第一阶段；Desktop 审批卡已有内嵌反馈输入，拒绝后会把反馈自动提交为真实下一用户消息，空反馈仍会预填 `Revise the plan:`；仍缺多行反馈、审批状态元数据和富 artifact 系统；Plan 工具已切换为 ZCode 风格 `EnterPlanMode`/`ExitPlanMode` 并保留 snake_case 旧会话兼容，`plan` 非空/长度也在审批前校验；已批准 Plan 已写入 workspace `.astracode/plans`，手动 `/compact` 会把路径和完整内容重新注入压缩历史；CLI/Desktop/TUI 已持久化/恢复 per-session Plan mode 和 return mode；自动阈值 compact 也会注入已保存或同一 run 刚批准的 Plan 路径/内容 |
+| 终端 | 完整终端、tab、后台输出 side pane、profile/font/shell 设置、keepalive | ◐ 真 PTY、多 tab、剪贴板、文件链接、cwd 跟踪、跨 workspace 保活 | 无 font/palette 继承、完整 profile 编辑 UI、bell/更多 OSC；登录 shell 环境继承已有第一阶段；后台输出 Tasks side-pane tab 已完成第一阶段（列表、输出、运行时自动刷新、取消） |
+| Side Pane | tabbed files/diff/plans/artifacts/browser/background/plugins | ◐ Review/Files/Plan/Tasks 已在统一 Side Pane frame 中运行，Tasks 可查看/自动刷新/取消后台任务输出；Plan 可保存/恢复 Markdown artifact；已有 UI 驱动 Approve/Implement/Revise，并有模型调用 `enter_plan_mode` / `exit_plan_mode` 的第一阶段协议（主动进入只读规划、required `plan` 参数、审批卡、动态工具面、同 run 继续实现、恢复进入 Plan 前的模式） | 仍缺 artifacts、browser、插件页面和 workflow tabs；Plan 的 `allowedPrompts` 已完成第一阶段（schema 约束、输出/事件保留、CLI/Desktop 审批投影），但仍不自动写入权限规则；已完成拒绝即结束当前 turn 的第一阶段；Desktop 审批卡已有内嵌反馈输入，拒绝后会把反馈自动提交为真实下一用户消息，空反馈仍会预填 `Revise the plan:`；仍缺多行反馈、审批状态元数据和富 artifact 系统；Plan 工具已切换为 ZCode 风格 `EnterPlanMode`/`ExitPlanMode` 并保留 snake_case 旧会话兼容，`plan` 非空/长度也在审批前校验；已批准 Plan 已写入 workspace `.astracode/plans`，手动 `/compact` 会把路径和完整内容重新注入压缩历史；CLI/Desktop/TUI 已持久化/恢复 per-session Plan mode 和 return mode；自动阈值 compact 也会注入已保存或同一 run 刚批准的 Plan 路径/内容 |
 | Git | Git pane、review、上下文菜单、作者统计 | ◐ diff/stage/unstage/revert/copy/open/file preview | 无完整 Git pane、提交历史、文件上下文菜单、blame/author stats |
 | Workflow | workflow mode、artifacts、todo、expert workflow、workflow linking | —/◐ typed subagent 已有 | 核心大型缺口；需实现任务分解、artifact、后台完成通知和 UI |
 | Subagent | typed agent、后台运行、完成通知、目录/会话 side pane | ◐ typed profile、只读 explore/plan | 无后台完成通知、subagent transcript/artifact UI |
@@ -103,10 +103,10 @@ Astracode 当前已有底部终端 resize，右侧也已形成统一的 Review /
 
 P0（最贴近 ZCode 工作台价值，且不违反 Astracode 边界）：
 
-1. **扩展 Side Pane 内容**：在已有 Review/Files/Plan 第一阶段上接 Artifacts、后台输出、browser 和插件页面；把 Plan 从当前 Enter/Exit/`allowedPrompts`/拒绝反馈/plan-file compact continuity 第一阶段继续升级为多行反馈、审批状态元数据和富 artifact 交接。
+1. **扩展 Side Pane 内容**：在已有 Review/Files/Plan/Tasks 第一阶段上接 Artifacts、browser 和插件页面；把 Plan 从当前 Enter/Exit/`allowedPrompts`/拒绝反馈/plan-file compact continuity 第一阶段继续升级为多行反馈、审批状态元数据和富 artifact 交接。
 2. **Composer 输入系统升级**：外部附件/图片/语音与更完整的多行编辑器；当前多行是应用组合式第一阶段，不能冒充 upstream 完整编辑器。
 3. **CLI 对标**：`--target` 目标模式第一阶段、机器可读权限协议和更完整的 stream-json 兼容。
-4. **终端设置与 profile**：字体大小、shell 选择、默认 profile；补 Side Pane 后台输出。
+4. **终端设置与 profile**：字体大小、shell 选择、默认 profile；把 Tasks 后台输出从第一阶段升级为实时流式、过滤和更强任务操作。
 5. **Workflow/subagent 第一阶段**：后台 subagent 状态、完成通知、artifacts/result side pane。
 
 P1：
