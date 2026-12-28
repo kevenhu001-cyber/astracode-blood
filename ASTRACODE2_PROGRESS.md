@@ -917,3 +917,7 @@ Added persistent desktop Automations with a real sidebar entry, creation dialog,
 ## 2026-12-28 — Codex sidebar metadata and composer alignment detail
 
 Added real per-session sidebar metadata (aggregated persisted diff counts and relative age), aligned pin/status affordances into the fixed leading icon slot, and validated active/empty composer centerlines in the Linux GUI. Also removed transcript exit fading that briefly overlapped old messages with the New chat empty state. Evidence: `evidence/codex-sidebar-composer-metadata/`.
+
+## 2026-12-28 — Codex transcript window and composer strip
+
+Added real long-transcript collapsing (`N previous messages ›` reveals the full persisted history), corrected the composer strip to `Work locally` with the branch control grouped on the left as in the Codex reference, and separated model/send controls. Linux GUI evidence: `evidence/codex-history-composer-strip/`.

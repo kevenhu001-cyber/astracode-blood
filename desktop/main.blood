@@ -106,6 +106,7 @@ struct DesktopState {
     next_run_id: u64 = 1
     current_run_id: u64 = 0
     show_steps: bool = false
+    show_full_history: bool = false
     run_start_tick: u64 = 0
     last_duration_ms: u64 = 0
     terminal_visible: bool = false
@@ -261,6 +262,7 @@ enum Msg {
     SetReasoningEffort { effort: str }
     ToggleSidebar
     ToggleSteps
+    ShowFullHistory
     ToggleReviewCollapse
     ToggleReviewFile { path: str }
     ToggleReview
@@ -966,6 +968,10 @@ test "terminal output strips ansi and repeated shell prompts" {
     assert strip_terminal_control("\x1b[31mred\x1b[0m\r\n") == "red\n"
     assert terminal_display_line("$ $ /tmp") == "/tmp"
     assert terminal_display_line("plain output") == "plain output"
+}
+
+fn transcript_window_start(message_count: u64, show_full_history: bool) -> u64 {
+    if !show_full_history && message_count > 14u64 { message_count - 10u64 } else { 0u64 }
 }
 
 fn is_transcript_step(kind: str) -> bool {
@@ -2811,6 +2817,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             composer_permission_select(mut v, s, width)
             v.spacer("composer-toolbar-fill", .Fill, .Fill)
             composer_model_select(mut v, s)
+            v.spacer("composer-model-send-space", .Fixed(10.0), .Fixed(1.0))
             send_button(mut v, s)
         }
     }
@@ -2826,11 +2833,11 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     v.row("composer-work-strip", ui.Box { w: .Fixed(width), h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
         v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 5.0, style: control_st }) { mut v =>
             app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 13.0)
-            v.text("composer-workspace", "Local", v.style(ui.Style { color: .Some(if s.worktree_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.worktree_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
+            v.text("composer-workspace", "Work locally", v.style(ui.Style { color: .Some(if s.worktree_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.worktree_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
             app_icon(mut v, "composer-workspace-chevron", s, ICON_CHEVRON_DOWN, 11.0)
         }
         v.on_click(.ToggleWorktreeMenu)
-        v.spacer("composer-work-strip-fill", .Fill, .Fill)
+        v.spacer("composer-work-strip-gap", .Fixed(12.0), .Fixed(1.0))
         if !s.workspace_branch.is_empty() {
             v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 5.0, style: control_st }) { mut v =>
                 app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 13.0)
@@ -2839,6 +2846,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             }
             v.on_click(.ToggleWorktreeMenu)
         }
+        v.spacer("composer-work-strip-fill", .Fill, .Fill)
     }
     v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(6.0))
 }
@@ -5163,12 +5171,22 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     v.row("conversation-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("conversation-left", .Fill, .Fill)
                         v.col("conversation-content", ui.Box { w: .Fixed(content_w - 24.0), h: .Hug, pad: ui.Insets.xy(0.0, 22.0), gap: 8.0 }) { mut v =>
+                            let history_start = transcript_window_start(s.messages.len(), s.show_full_history)
+                            if history_start > 0u64 {
+                                let row_id = v.scope_id().child("previous-messages")
+                                let row_st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id })
+                                v.row("previous-messages", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
+                                    let label = if history_start == 1u64 { "1 previous message ›" } else { "${history_start} previous messages ›" }
+                                    v.text("previous-messages-label", label, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                                }
+                                v.on_click(.ShowFullHistory)
+                            }
                             let step_count = 0u64
-                            for i in 0..s.messages.len() {
+                            for i in history_start..s.messages.len() {
                                 if expandable_transcript_step(s.messages.view_of(), i) { step_count += 1u64 }
                             }
                             let steps_rendered = false
-                            for i in 0..s.messages.len() {
+                            for i in history_start..s.messages.len() {
                                 let kind = message_parts(s.messages[i]).0
                                 if !steps_rendered && step_count > 0u64 && expandable_transcript_step(s.messages.view_of(), i) {
                                     steps_toggle(mut v, s.show_steps, step_count, s.last_duration_ms, s.theme)
@@ -7333,6 +7351,7 @@ fn on(
                     append_history_view(mut s, loaded.messages.clone())
                     refresh_workspace_review(mut s)
                     s.review_collapsed = false
+                    s.show_full_history = false
                     s.running = false
                 }
             }
@@ -7449,6 +7468,7 @@ fn on(
                         refresh_workspace_review(mut s)
                         refresh_workspace_worktrees(mut s)
                         s.show_steps = false
+                        s.show_full_history = false
                         s.prompt_open = false
                         s.last_duration_ms = 0u64
                         s.session_seq += 1u64
@@ -8207,6 +8227,7 @@ fn on(
         }
         .ToggleSidebar => { s.show_sidebar = !s.show_sidebar }
         .ToggleSteps => { s.show_steps = !s.show_steps }
+        .ShowFullHistory => { s.show_full_history = true }
         .ToggleReviewCollapse => { s.review_collapsed = !s.review_collapsed }
         .ToggleReviewFile { path } => { toggle_review_file_collapse(mut s, path.clone()) }
         .ToggleReview => { s.review_visible = !s.review_visible }
@@ -8358,6 +8379,7 @@ fn on(
             s.review_group = "unstaged"
             s.review_collapsed = false
             s.show_steps = false
+            s.show_full_history = false
             s.prompt_open = false
             s.last_duration_ms = 0u64
             s.session_seq += 1u64
@@ -9310,6 +9332,13 @@ test "message parts identify streaming reasoning blocks" {
     assert parts.0 == "thinking"
     assert parts.1 == "Thinking"
     assert parts.2 == "compare options"
+}
+
+test "long transcripts collapse to the latest window" {
+    assert transcript_window_start(0u64, false) == 0u64
+    assert transcript_window_start(14u64, false) == 0u64
+    assert transcript_window_start(15u64, false) == 5u64
+    assert transcript_window_start(15u64, true) == 0u64
 }
 
 test "session sidebar metadata derives age and real diff counts" {
