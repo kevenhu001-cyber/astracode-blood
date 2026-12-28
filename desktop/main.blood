@@ -105,6 +105,7 @@ struct DesktopState {
     command_center_query: ui.TextField = ui.TextField {}
     command_center_scope: str = "all"
     command_center_active: u64 = 0
+    command_center_expanded: Vec<str> = []
     settings_base_url: ui.TextField = ui.TextField {}
     settings_api_key: ui.TextField = ui.TextField {}
     settings_model: ui.TextField = ui.TextField {}
@@ -4154,6 +4155,13 @@ fn command_center_input_id() -> ui.Id {
     ui.key("root-stack").child("command-center-overlay").child("command-center-positioner").child("command-center-center").child("command-center-dialog").child("command-center-header").child("command-center-input-row").child("command-center-search")
 }
 
+fn command_center_section_is_expanded(s: DesktopState, section: str) -> bool {
+    for i in 0..s.command_center_expanded.len() {
+        if s.command_center_expanded[i] == section { return true }
+    }
+    false
+}
+
 fn command_center_matches(query: str, text: str) -> bool {
     if query.is_empty() { return true }
     let haystack = ascii_lower(text)
@@ -4217,17 +4225,24 @@ fn command_center_rows(s: DesktopState) -> Vec<CommandCenterRow> {
 
     if include_conversations {
         let shown = 0u64
-        let limit = if has_query { if scope == "conversations" { 80u64 } else { 3u64 } } else if scope == "conversations" { 80u64 } else { 3u64 }
+        let total = 0u64
+        let expanded = scope == "conversations" || command_center_section_is_expanded(s, "conversations")
+        let limit = if has_query { if expanded { 80u64 } else { 3u64 } } else if scope == "conversations" { 80u64 } else { 3u64 }
         for i in 0..s.sessions.len() {
-            if shown >= limit { break }
             if !has_query && s.sessions[i] == s.session_id { continue }
             let title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
             let workspace_name = if i < s.session_cache.len() { path_basename(s.session_cache[i].workspace) } else { "" }
             let updated_label = if i < s.session_cache.len() { session_age_label(s.session_cache[i].updated_at, s.now_ns) } else { "" }
             let search_text = "$title $workspace_name"
             if !command_center_matches(query, search_text) { continue }
-            conversation_rows.push(CommandCenterRow { id: "session-$i", section: if has_query { "Conversations" } else { "Recent tasks" }, title, meta: workspace_name, trailing: updated_label, icon: ICON_MESSAGE, action: "session", index: i })
-            shown += 1u64
+            total += 1u64
+            if shown < limit {
+                conversation_rows.push(CommandCenterRow { id: "session-$i", section: if has_query { "Conversations" } else { "Recent tasks" }, title, meta: workspace_name, trailing: updated_label, icon: ICON_MESSAGE, action: "session", index: i })
+                shown += 1u64
+            }
+        }
+        if has_query && scope == "all" && !expanded && total > 3u64 {
+            conversation_rows.push(CommandCenterRow { id: "more-conversations", section: "Conversations", title: "More results", icon: ICON_CHEVRON_DOWN, action: "expand-section", payload: "conversations" })
         }
     }
 
@@ -4244,12 +4259,21 @@ fn command_center_rows(s: DesktopState) -> Vec<CommandCenterRow> {
                 shown += 1u64
             }
         } else {
+            let total = 0u64
+            let expanded = scope == "files" || command_center_section_is_expanded(s, "files")
+            if expanded { limit = 80u64 }
             for path in s.workspace_files {
-                if shown >= limit { break }
+                if total >= 80u64 { break }
                 if !command_center_matches(query, path) { continue }
-                let owned_path = path.clone()
-                file_rows.push(CommandCenterRow { id: "file-$owned_path", section: "Files", title: path_basename(owned_path), meta: path_parent_dir(owned_path), icon: ICON_FILE, action: "file", payload: owned_path })
-                shown += 1u64
+                total += 1u64
+                if shown < limit {
+                    let owned_path = path.clone()
+                    file_rows.push(CommandCenterRow { id: "file-$owned_path", section: "Files", title: path_basename(owned_path), meta: path_parent_dir(owned_path), icon: ICON_FILE, action: "file", payload: owned_path })
+                    shown += 1u64
+                }
+            }
+            if scope == "all" && !expanded && total > 3u64 {
+                file_rows.push(CommandCenterRow { id: "more-files", section: "Files", title: "More results", icon: ICON_CHEVRON_DOWN, action: "expand-section", payload: "files" })
             }
         }
     }
@@ -4366,32 +4390,40 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                     v.text("command-center-section-$row_i", row.section, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM), pad: ui.Insets.xy(10.0, 6.0) }))
                                 }
                                 let active = row_i == s.command_center_active
+                                let is_more_row = row.action == "expand-section"
                                 let row_id = v.scope_id().child("command-center-row-$row_i")
-                                v.row("command-center-row-$row_i", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
-                                    app_icon(mut v, "command-center-row-icon-$row_i", s, row.icon, 14.0)
-                                    v.text("command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
-                                    v.spacer("command-center-row-fill-$row_i", .Fill, .Fill)
-                                    if !row.meta.is_empty() {
-                                        if row.meta.starts_with("+") {
-                                            let stat_parts = std.text.split(row.meta, " ")
-                                            v.row("command-center-row-stats-$row_i", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
-                                                if stat_parts.len() > 0u64 {
-                                                    v.text("command-center-row-stat-add-$row_i", stat_parts[0u64], v.style(ui.Style { color: .Some(diff_addition_bar(s.theme)), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                let row_h = if is_more_row { 28.0 } else { 32.0 }
+                                let row_pad = if is_more_row { ui.Insets { left: 32.0, top: 0.0, right: 10.0, bottom: 0.0 } } else { ui.Insets.xy(10.0, 0.0) }
+                                v.row("command-center-row-$row_i", ui.Box { w: .Fill, h: .Fixed(row_h), align: .Center, gap: 8.0, pad: row_pad, style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+                                    if is_more_row {
+                                        v.text("command-center-row-title-$row_i", row.title, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                                        app_icon(mut v, "command-center-row-icon-$row_i", s, row.icon, 14.0)
+                                    } else {
+                                        app_icon(mut v, "command-center-row-icon-$row_i", s, row.icon, 14.0)
+                                        v.text("command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                                        v.spacer("command-center-row-fill-$row_i", .Fill, .Fill)
+                                        if !row.meta.is_empty() {
+                                            if row.meta.starts_with("+") {
+                                                let stat_parts = std.text.split(row.meta, " ")
+                                                v.row("command-center-row-stats-$row_i", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+                                                    if stat_parts.len() > 0u64 {
+                                                        v.text("command-center-row-stat-add-$row_i", stat_parts[0u64], v.style(ui.Style { color: .Some(diff_addition_bar(s.theme)), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                                    }
+                                                    if stat_parts.len() > 1u64 {
+                                                        v.text("command-center-row-stat-del-$row_i", stat_parts[1u64], v.style(ui.Style { color: .Some(diff_deletion_bar(s.theme)), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                                    }
                                                 }
-                                                if stat_parts.len() > 1u64 {
-                                                    v.text("command-center-row-stat-del-$row_i", stat_parts[1u64], v.style(ui.Style { color: .Some(diff_deletion_bar(s.theme)), font: ui.Font.sized(14.0, FONT_REGULAR) }))
-                                                }
+                                            } else {
+                                                v.text("command-center-row-meta-$row_i", ui.tokens.fit(row.meta, 30u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
                                             }
-                                        } else {
-                                            v.text("command-center-row-meta-$row_i", ui.tokens.fit(row.meta, 30u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
                                         }
-                                    }
-                                    if !row.trailing.is_empty() {
-                                        v.text("command-center-row-trailing-$row_i", row.trailing, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
-                                    }
-                                    if !row.shortcut.is_empty() {
-                                        v.row("command-center-row-shortcut-$row_i", ui.Box { w: .Hug, h: .Fixed(16.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 2.0 }) }) { mut v =>
-                                            v.text("command-center-row-shortcut-text-$row_i", row.shortcut, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                        if !row.trailing.is_empty() {
+                                            v.text("command-center-row-trailing-$row_i", row.trailing, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                                        }
+                                        if !row.shortcut.is_empty() {
+                                            v.row("command-center-row-shortcut-$row_i", ui.Box { w: .Hug, h: .Fixed(16.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 2.0 }) }) { mut v =>
+                                                v.text("command-center-row-shortcut-text-$row_i", row.shortcut, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                            }
                                         }
                                     }
                                 }
@@ -10438,17 +10470,22 @@ fn on(
                 s.command_center_query.set("")
                 s.command_center_scope = "all"
                 s.command_center_active = 0u64
+                s.command_center_expanded.clear()
                 cmds.focus(command_center_input_id())
+            } else {
+                s.command_center_expanded.clear()
             }
         }
         .CloseCommandCenter => {
             s.command_center_open = false
             s.command_center_query.set("")
             s.command_center_active = 0u64
+            s.command_center_expanded.clear()
         }
         .CommandCenterSearch { change } => {
             let _ = s.command_center_query.apply_change(change)
             s.command_center_active = 0u64
+            s.command_center_expanded.clear()
         }
         .SetCommandCenterScope { scope } => {
             let resolved = command_center_resolved_query(s.command_center_query.value, s.command_center_scope)
@@ -10461,6 +10498,7 @@ fn on(
             }
             s.command_center_scope = scope.clone()
             s.command_center_active = 0u64
+            s.command_center_expanded.clear()
             cmds.focus(command_center_input_id())
         }
         .CommandCenterMove { forward } => {
@@ -10484,9 +10522,18 @@ fn on(
             }
         }
         .CommandCenterPick { action, payload, index } => {
-            s.command_center_open = false
-            s.command_center_query.set("")
-            s.command_center_active = 0u64
+            if action == "expand-section" {
+                let already_expanded = false
+                for i in 0..s.command_center_expanded.len() {
+                    if s.command_center_expanded[i] == payload { already_expanded = true }
+                }
+                if !already_expanded { s.command_center_expanded.push(payload.clone()) }
+            } else {
+                s.command_center_open = false
+                s.command_center_query.set("")
+                s.command_center_active = 0u64
+                s.command_center_expanded.clear()
+            }
             if action == "session" {
                 cmds.send(.OpenSession { index })
             } else if action == "file" {
@@ -12041,7 +12088,7 @@ fn on(
             if s.skills_open { s.skills_open = false; s.extension_status = "" }
             if s.automations_open { s.automations_open = false; s.automation_status = "" }
             if s.search_open { s.search_open = false; s.session_search.set("") }
-            if s.command_center_open { s.command_center_open = false; s.command_center_query.set(""); s.command_center_active = 0u64 }
+            if s.command_center_open { s.command_center_open = false; s.command_center_query.set(""); s.command_center_active = 0u64; s.command_center_expanded.clear() }
             if s.show_settings { s.show_settings = false }
             if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
             if s.commit_open { s.commit_open = false; s.commit_status = "" }
@@ -13008,6 +13055,35 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
     assert ICON_COUNT == 44u64
+}
+
+test "command center file section offers and applies more results expansion" {
+    let s = DesktopState {}
+    s.command_center_query.set("alpha")
+    s.workspace_files.push("src/alpha-one.txt")
+    s.workspace_files.push("src/alpha-two.txt")
+    s.workspace_files.push("src/alpha-three.txt")
+    s.workspace_files.push("src/alpha-four.txt")
+    s.workspace_files.push("src/alpha-five.txt")
+    let rows = command_center_rows(s)
+    let file_count = 0u64
+    let more_count = 0u64
+    for row in rows {
+        if row.section == "Files" && row.action == "file" { file_count += 1u64 }
+        if row.action == "expand-section" && row.payload == "files" { more_count += 1u64 }
+    }
+    assert file_count == 3u64
+    assert more_count == 1u64
+    s.command_center_expanded.push("files")
+    let expanded_rows = command_center_rows(s)
+    let expanded_file_count = 0u64
+    let expanded_more_count = 0u64
+    for row in expanded_rows {
+        if row.section == "Files" && row.action == "file" { expanded_file_count += 1u64 }
+        if row.action == "expand-section" && row.payload == "files" { expanded_more_count += 1u64 }
+    }
+    assert expanded_file_count == 5u64
+    assert expanded_more_count == 0u64
 }
 
 test "git diff status detection classifies add modify and delete" {
