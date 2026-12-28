@@ -254,6 +254,8 @@ struct DesktopState {
     file_preview_col: u64 = 0
     file_preview_error: str = ""
     file_preview_truncated: bool = false
+    file_preview_surface: str = "dialog"
+    file_manager_nav_open: bool = true
 }
 
 enum Msg {
@@ -422,6 +424,8 @@ enum Msg {
     WorkspaceFilesChanged { paths: Vec<str>, count: u64, overflow: bool }
     WorkspaceWatchFailed { text: str }
     OpenChangedFile { path: str }
+    OpenWorkspaceFile { path: str }
+    ToggleFileManagerNav
     ToggleFileTreeDir { path: str }
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
@@ -6166,7 +6170,7 @@ fn commit_dialog(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn file_preview_dialog(mut v: ui.View<Msg>, s: DesktopState) {
-    if !s.file_preview_open { return }
+    if !s.file_preview_open || s.file_preview_surface != "dialog" { return }
     let t = chrome_theme(s.theme)
     let scrim = ui.Color.from_rgb(0x000000u32, 0.58)
     v.stack("file-preview-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) }), w: .Fill, h: .Fill }) { mut v =>
@@ -7606,7 +7610,76 @@ fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str,
             v.text("${key}-git", indicator, v.style(ui.Style { color: .Some(file_color.with_alpha(0.7)), font: ui.Font.sized(14.0, FONT_BOLD) }))
         }
     }
-    v.on_click(.OpenChangedFile { path: path.clone() })
+    v.on_click(.OpenWorkspaceFile { path: path.clone() })
+}
+
+fn workspace_relative_display_path(workspace: str, path: str) -> str {
+    let prefix = "$workspace/"
+    if path.starts_with(prefix) && path.len() > prefix.len() {
+        path[prefix.len()..path.len()].clone()
+    } else {
+        path.clone()
+    }
+}
+
+fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    if !s.file_preview_error.is_empty() {
+        v.col("file-manager-preview-error", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+            app_icon(mut v, "file-manager-preview-error-icon", s, ICON_ERROR, 20.0)
+            v.text("file-manager-preview-error-text", s.file_preview_error, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+        }
+        return
+    }
+    v.scroll("file-manager-preview-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets.xy(4.0, 6.0) }) { mut v =>
+        let lines = std.text.split(s.file_preview_text, "
+")
+        let raw_total = lines.len()
+        let total = if raw_total > 1u64 && lines[raw_total - 1u64].is_empty() { raw_total - 1u64 } else { raw_total }
+        let end = if total < 800u64 { total } else { 800u64 }
+        for i in 0..end {
+            let line_no = i + 1u64
+            v.row("file-manager-preview-line-$i", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
+                v.text("file-manager-preview-line-no-$i", file_line_number_label(line_no), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+                v.text("file-manager-preview-line-text-$i", if lines[i].is_empty() { " " } else { lines[i].clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+            }
+        }
+        if total > end {
+            v.text("file-manager-preview-omitted", "… ${total - end} more lines", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(48.0, 8.0) }))
+        }
+        if s.file_preview_truncated {
+            v.text("file-manager-preview-truncated", "Preview truncated to the first 256 KiB", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
+        }
+    }
+}
+
+fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let side_preview = s.file_preview_open && s.file_preview_surface == "side"
+    v.col("file-manager-body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        v.row("file-manager-header", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_hover_fill(s.theme).with_alpha(0.35)) }) }) { mut v =>
+            ghost_icon_button(mut v, "file-manager-nav-toggle", ICON_FOLDER, s.file_manager_nav_open, s, .ToggleFileManagerNav)
+            v.rect("file-manager-header-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(12.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+            if side_preview {
+                v.text("file-manager-preview-name", ui.tokens.fit(workspace_relative_display_path(s.workspace, s.file_preview_path), 38u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
+                v.spacer("file-manager-preview-title-fill", .Fill, .Fill)
+            } else {
+                v.text("file-manager-title", "Files", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                v.spacer("file-manager-title-fill", .Fill, .Fill)
+            }
+        }
+        v.rect("file-manager-header-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme).with_alpha(0.5)), pad: ui.Insets.zero() }) })
+        if s.file_manager_nav_open {
+            file_tree_panel(mut v, s)
+        } else if side_preview {
+            file_manager_preview_content(mut v, s)
+        } else {
+            v.col("file-manager-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 16.0) }) { mut v =>
+                app_icon(mut v, "file-manager-empty-icon", s, ICON_FOLDER, 24.0)
+                v.text("file-manager-empty-text", "Select a file to preview", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            }
+        }
+    }
 }
 
 fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState) {
@@ -8594,7 +8667,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             ghost_icon_button(mut v, "side-pane-close-files", ICON_CLOSE, false, s, .CloseSidePane)
                         }
                         v.rect("workspace-files-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
-                        file_tree_panel(mut v, s)
+                        file_manager_body(mut v, s)
                     }
                 }
             } else if s.side_pane_tab == "plan" {
@@ -9731,6 +9804,7 @@ fn drain_terminal_pane_actions(mut s: DesktopState, tab_id: u64, mut actions: Ve
                         let ix = terminal_tab_index(s, tab_id)
                         let cwd = if ix < s.terminal_tabs.len() { s.terminal_tabs[ix].cwd.clone() } else { "".clone() }
                         s.terminal_file_request = resolve_terminal_file_path(path, cwd, s.workspace)
+                        s.file_preview_surface = "dialog"
                         s.terminal_file_line = if line is .Some(n) { n } else { 0u64 }
                         s.terminal_file_col = if col is .Some(n) { n } else { 0u64 }
                     },
@@ -12609,7 +12683,17 @@ fn on(
         .ToggleToolMessage { id } => {
             toggle_tool_message(mut s, id)
         }
+        .OpenWorkspaceFile { path } => {
+            let resolved = resolve_terminal_file_path(path, "", s.workspace)
+            load_file_preview(mut s, resolved, 0u64, 0u64)
+            s.file_preview_surface = "side"
+            s.file_manager_nav_open = false
+        }
+        .ToggleFileManagerNav => {
+            s.file_manager_nav_open = !s.file_manager_nav_open
+        }
         .OpenChangedFile { path } => {
+            s.file_preview_surface = "dialog"
             s.terminal_file_request = resolve_terminal_file_path(path, "", s.workspace)
             s.terminal_file_line = 0u64
             s.terminal_file_col = 0u64
@@ -12635,8 +12719,10 @@ fn on(
             }
         }
         .CloseFilePreview => {
+            if s.file_preview_surface == "side" { s.file_manager_nav_open = true }
             s.file_preview_open = false
             s.file_preview_error = ""
+            s.file_preview_surface = "dialog"
         }
         .CloseOverlays => {
             s.slash_menu_dismissed = true
@@ -13776,6 +13862,8 @@ test "file tree helpers derive zcode hierarchy and collapse visibility" {
     assert file_tree_slash_count("src/nested/app.js") == 2u64
     assert file_tree_prefix_segments("src/nested/app.js", 1u64) == "src"
     assert file_tree_prefix_segments("src/nested/app.js", 2u64) == "src/nested"
+    assert workspace_relative_display_path("/repo", "/repo/src/app.js") == "src/app.js"
+    assert workspace_relative_display_path("/repo", "/other/app.js") == "/other/app.js"
     let s = DesktopState {}
     s.file_tree_collapsed_dirs.push("src")
     assert file_tree_dir_collapsed(s, "src")
