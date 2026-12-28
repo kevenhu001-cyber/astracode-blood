@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [list|search QUERY|show ID] [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n      --allow RULE[,RULE]    Allow compact permission rule (repeatable)\n      --deny RULE[,RULE]     Deny compact permission rule (repeatable)\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [list|search QUERY|show ID] [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode permissions list|allow RULE|deny RULE|remove RULE\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n      --allow RULE[,RULE]    Allow compact permission rule (repeatable)\n      --deny RULE[,RULE]     Deny compact permission rule (repeatable)\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -265,7 +265,15 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
         std.sys.Stdio.eprintln("astracode: $reason")
         return 1u8
     }
-    let policy = core.PermissionPolicy { mode, allow: allow_rules.clone(), deny: deny_rules.clone() }
+    let merged_allow = config.permission_allow.clone()
+    for rule in allow_rules {
+        if !permission_rule_present(merged_allow, rule) { merged_allow.push(rule.clone()) }
+    }
+    let merged_deny = config.permission_deny.clone()
+    for rule in deny_rules {
+        if !permission_rule_present(merged_deny, rule) { merged_deny.push(rule.clone()) }
+    }
+    let policy = core.PermissionPolicy { mode, allow: merged_allow.clone(), deny: merged_deny.clone() }
     let routed_config = core.ensure_model_route(move config, provider0, model0.clone(), move api_key)
     let resolved_config = core.resolve_config_api_keys(move routed_config)
     let system_extra = if plan_mode { "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks." } else { "" }
@@ -483,6 +491,62 @@ fn providers_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.
     2u8
 }
 
+
+fn permission_rule_present(items: Vec<str>, rule: str) -> bool {
+    for item in items {
+        if item == rule { return true }
+    }
+    false
+}
+
+fn permissions_command(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let root = core.config_home()
+    let config = core.load_config_at(root) catch { _ => core.default_config() }
+    if args.len() == 1u64 || args[1] == "list" {
+        out_ignore("allow rules:
+")
+        for rule in config.permission_allow { out_ignore("  $rule
+") }
+        out_ignore("deny rules:
+")
+        for rule in config.permission_deny { out_ignore("  $rule
+") }
+        return 0u8
+    }
+    if args.len() < 3u64 || (args[1] != "allow" && args[1] != "deny" && args[1] != "remove") {
+        std.sys.Stdio.eprintln("astracode: usage: astracode permissions list|allow RULE|deny RULE|remove RULE")
+        return 2u8
+    }
+    let rule = args[2].trim()
+    if rule.is_empty() {
+        std.sys.Stdio.eprintln("astracode: permission rule must not be empty")
+        return 2u8
+    }
+    if args[1] == "allow" {
+        if !permission_rule_present(config.permission_allow, rule) { config.permission_allow.push(rule.clone()) }
+        return save_config_report(root, config, "saved allow rule: $rule")
+    }
+    if args[1] == "deny" {
+        if !permission_rule_present(config.permission_deny, rule) { config.permission_deny.push(rule.clone()) }
+        return save_config_report(root, config, "saved deny rule: $rule")
+    }
+    let kept_allow: Vec<str> = []
+    for item in config.permission_allow {
+        if item != rule { kept_allow.push(item.clone()) }
+    }
+    let kept_deny: Vec<str> = []
+    for item in config.permission_deny {
+        if item != rule { kept_deny.push(item.clone()) }
+    }
+    let changed = kept_allow.len() != config.permission_allow.len() || kept_deny.len() != config.permission_deny.len()
+    config.permission_allow = move kept_allow
+    config.permission_deny = move kept_deny
+    if !changed {
+        std.sys.Stdio.eprintln("astracode: unknown permission rule '$rule'")
+        return 2u8
+    }
+    save_config_report(root, config, "removed permission rule: $rule")
+}
 
 fn inspect_command(workspace: str, json: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let root = core.config_home()
@@ -1326,6 +1390,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
         if args.len() > 1u64 && args[1] == "add" { return models_add_command(args) }
         return models_command()
     }
+    if command == "permissions" { return permissions_command(args) }
     if command == "providers" { return providers_command(args) }
     if command == "mcp" { return mcp_command(args) }
     if command == "memory" { return memory_command(args) }
