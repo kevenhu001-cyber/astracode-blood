@@ -1,0 +1,133 @@
+# ZCode 功能与 UI 对标分析
+
+核对日期：2026-12-28。来源：`/home/ubuntu/repos/zcode` 当前源码、`README.md`、`DESIGN.md`、`apps/zcode-cli/docs/usage/*`、插件/桌面/CLI 设计文档。本文是 Astracode 2.0 的对标基线，不把 ZCode 的厂商云服务当作必须复制的商业模式；Astracode 仍坚持 BYOK、无强制登录、无 Web 版本这一既有产品边界。
+
+## 1. ZCode 产品形态
+
+ZCode 是“AI 编程工作台”，不是单一聊天窗口：
+
+- Desktop、Web、TUI、CLI、Server、远程连接共用 Agent runtime 与协议。
+- 支持本地项目、SSH/WSL 远程工作区、手机远程控制、会话恢复与跨端 continuity。
+- 主工作台由会话、底部终端和右侧 Side Pane 三个独立 frame 组成；frame 可调整大小，4px 间隔，拖拽时显示 2px 指示线。
+- Side Pane 是标签式工作台：文件、Diff、计划、后台输出、workflow、artifact、browser、插件页面等都可以成为 tab。
+- 插件系统不仅是 prompt skill，还包括 marketplace、安装/更新/卸载/启停、权限、UI plugin、extension host、side-pane surface、composer mention、file viewer、extension logs。
+- CLI/TUI 有独立的自动化能力：`--output-format text|json|stream-json`、`--continue`、`--target`、workflow mode、后台 subagent 完成通知、批量评测、browser-use、attachments、memory extraction。
+
+Astracode 的既有约束仍然优先：**不开发 Web 版本**、无强制登录、无厂商锁定。因此下表把 Web/mobile/cloud 支付类能力拆成“本地等价能力”或“明确排除”，而不是推翻既定产品边界。
+
+## 2. ZCode UI 设计规则提取
+
+### 2.1 气质
+
+ZCode 的目标是 calm、dense、operational：长时间使用、高信息密度、键盘驱动、工具输出可读。避免营销式大留白、装饰渐变和大面积品牌色。这个方向与 Astracode 当前 Codex 式工作台兼容：保留 Codex 的侧栏/会话/Review 结构，同时采用 ZCode 的密度、标尺和组件秩序。
+
+### 2.2 颜色
+
+Zai Dark 核心值：
+
+- background/sidebar：`#161616`
+- structural panel：`#202020`
+- card/input：`#2b2b2b`
+- text primary：neutral-100
+- secondary/subtle 使用透明度层级，不增加新色相
+- border/hover 只用于结构，不靠大量边框分区
+
+Zai Light 核心值：background `#f8f8f8`，sidebar `#f0f0f0`，panel/card/input 白色系。Astracode 当前 Codex 灰阶接近但不完全相同；后续应以 Zai/Codex 的共同灰阶做一套稳定 token，不再每次凭感觉改色。
+
+### 2.3 字体标尺
+
+ZCode 强制 UI 使用固定标尺，默认基数 14px：
+
+| 角色 | px | Astracode 用途 |
+| --- | ---: | --- |
+| ui-xl | 18 | 一级阅读标题/空态标题 |
+| ui-lg | 16 | 二级标题/重要区块标题 |
+| ui-base | 14 | 正文、普通按钮、工作区标题 |
+| ui-caption | 13 | 紧凑辅助文案 |
+| ui-sm | 12 | 次级信息、tooltip、inline code |
+| ui-xs | 10 | badge、计数、极弱 metadata |
+
+规则：普通 UI 不随意使用 11/15/17 等零散字号；code/diff/terminal 内容可有独立字号，但周围控件仍遵守标尺。
+
+### 2.4 间距、圆角、图标与控件
+
+- 间距基数 4px；常用节奏 4/8/12/16/20/24。
+- 图标基线 16px，允许 12/14/16/20/24 的固定阶梯。
+- 普通控件高度 24/28/32/36；默认按钮约 28px，普通输入约 36px。
+- 圆角层级按嵌套递减：第一层 12px，其后 8/6/4；主输入壳是明确例外，可用 16px；菜单 shell 8px，菜单项 6px；dialog 16px。
+- 不为“重要”单独加大圆角；圆角来自容器层级，不来自视觉喜好。
+- 深度以背景层级和细分隔为主，菜单/浮层才用 controlled shadow。
+
+### 2.5 工作台布局
+
+ZCode 的关键不是某个颜色，而是独立 frame：
+
+- 会话 frame、底部终端 frame、右侧 Side Pane frame 独立滚动和 resize。
+- frame 间 4px gap；拖拽 hit area 4px，hover/focus/drag 显示 2px 指示线。
+- 每个 frame 有自己的背景、边框/分隔和 radius；内容层再按圆角层级递减。
+- Side Pane 是 tab 系统，不是“只有 Review 或没有右栏”。
+
+Astracode 当前已有底部终端 resize、右栏 Review/Files 分隔，但右栏还不是统一 tabbed Side Pane；这是下一个最像 ZCode、收益最高的 UI 结构补齐项。
+
+## 3. 功能对照矩阵
+
+状态含义：✅ 已有真实实现；◐ 部分实现/架构或覆盖不足；— 缺失；⊘ 与 Astracode 既定边界冲突，需用户明确推翻才做。
+
+| 领域 | ZCode 能力 | Astracode 2.0 当前状态 | 缺口/决策 |
+| --- | --- | --- | --- |
+| 核心 runtime | CLI/TUI/Desktop/Web/Server 共享 runtime | ✅ CLI/TUI/Desktop 共享 core | Web/Server 因既有“不开发 Web 版本”排除；先继续加强三端共享 |
+| 远程工作区 | SSH/WSL remote workspace、远程 continuity、手机远控 | — | 大型后续方向；手机/Web 远控与“不开发 Web 版本”冲突 |
+| 会话 | SQLite/FTS、恢复、目标、快照、归档、搜索、跨端同步 | ◐ JSON 会话、恢复/fork/export/pin/rename/delete/search 已有 | 无 SQLite/FTS、目标模式、归档、快照；跨端同步排除 |
+| Composer | 多行输入、输入历史、附件、图片/语音、编辑模式、slash/@ 建议 | ◐ slash/@、菜单、模型/effort、权限控件已有 | 仍单行；无输入历史、外部附件、图片/语音、完整编辑器行为 |
+| 消息/工具呈现 | 富 Markdown、工具块 renderer、ask-user、side question、selection copy | ◐ Markdown/工具行/代码复制/reasoning 已有 | 工具块不够结构化；无 ask-user/side-question/选择复制体系 |
+| 终端 | 完整终端、tab、后台输出 side pane、profile/font/shell 设置、keepalive | ◐ 真 PTY、多 tab、剪贴板、文件链接、cwd 跟踪、跨 workspace 保活 | 无 profile/font/shell 选择 UI、后台输出 side-pane tab、bell/更多 OSC |
+| Side Pane | tabbed files/diff/plans/artifacts/browser/background/plugins | ◐ 右侧 Review/Files 已存在但非 tab 框架 | 需要统一 Side Pane tabs，这是近期高优先级 |
+| Git | Git pane、review、上下文菜单、作者统计 | ◐ diff/stage/unstage/revert/copy/open/file preview | 无完整 Git pane、提交历史、文件上下文菜单、blame/author stats |
+| Workflow | workflow mode、artifacts、todo、expert workflow、workflow linking | —/◐ typed subagent 已有 | 核心大型缺口；需实现任务分解、artifact、后台完成通知和 UI |
+| Subagent | typed agent、后台运行、完成通知、目录/会话 side pane | ◐ typed profile、只读 explore/plan | 无后台完成通知、subagent transcript/artifact UI |
+| Plugins | marketplace、builtin/CDN/personal source、UI plugin、extension host、权限、日志、mention/file viewer surfaces | ◐ 本地 plugin manifest/trust/skills/commands/hooks/MCP/LSP/agents | 无市场、安装更新、UI plugins/extension host、权限层、插件配置/日志/surfaces |
+| MCP | stdio/http、OAuth、plugin runtime merge | ◐ stdio/http 基础、plugin MCP 合并 | OAuth、更多传输/会话生命周期不足 |
+| Hooks | 全生命周期、trust status、异步进度、settings 来源 | ◐ Pre/Post/Failure/UserPrompt/SessionStart/End 已真实实现 | Stop/Compact/Notification/Subagent、ask/defer、进度 UI 未完成 |
+| Permissions | mode、AST Bash 权限、broker、audit、CUA permissions | ◐ compact rules、persistence、trust-gated settings、audit | 无完整 shell AST、ask rules、broker UI 细节、CUA/browser 权限 |
+| Models | provider family、团队/套餐/quota、cache hit、usage stats | ◐ BYOK providers、models.dev、tokens/cost、effort/reasoning | 无 usage dashboard/cache hit/quota；厂商套餐/支付不适用 BYOK |
+| Memory | memory extraction/bench、数据库、隔离开关 | ◐ JSONL memory、prompt 注入、基础 CLI/Desktop commands | 无 workspace/global 分层完整语义、自动提取、bench、隔离开关 |
+| Automations | cron/off-peak scheduler、限制、后台 workflow | ◐ manual/daily/weekly/loop、只读后台运行 | 无精确时间/cron/off-peak/write worktree/daemon、上限策略不完整 |
+| Browser/CUA | browser-use、CUA、browser side pane | — | 缺失；可做本地 browser-use，但 CUA 安全模型需单独设计 |
+| Attachments | `--attach`、本地媒体、图片粘贴、composer attachments | ◐ workspace `@` 文件 mention | 无任意文件/图片/语音附件和模型多模态输入 |
+| CLI | `--output-format`、`--continue`、`--target`、workflow mode、batch eval、browser state、locale | ◐ prompt/resume/json-ish commands 部分存在 | stream-json/target/continue/workflow/batch/eval/locale 缺口明显 |
+| Settings | scoped settings、search、sync/import、terminal profile、i18n | ◐ model/provider/permissions/appearance 基础 | 无 settings search/scope/sync/import、终端 profile、语言系统 |
+| Notifications | system notifications、sounds、global notice | — | 缺失 |
+| Share/cloud | share UI、web-share、login/rewards/payment/highspeed quota | — / ⊘ | 与无强制登录/BYOK 冲突；本地 export/share 可补，云商业模式不复制 |
+
+## 4. 近期实施优先级
+
+P0（最贴近 ZCode 工作台价值，且不违反 Astracode 边界）：
+
+1. **统一右侧 Side Pane tabs**：Review、Files 先做真实 tab；后续接 Plan/Artifacts/Background output/Plugin pages。
+2. **Composer 输入系统升级**：输入历史、真实多行编辑、外部附件/图片；多行受 Blood upstream editor 编排限制，先做诚实的第一阶段，不伪造完整编辑器。
+3. **CLI 对标**：`--continue`、`--output-format json|stream-json`、目标模式第一阶段。
+4. **终端设置与 profile**：字体大小、shell 选择、默认 profile；补 Side Pane 后台输出。
+5. **Workflow/subagent 第一阶段**：后台 subagent 状态、完成通知、artifacts/result side pane。
+
+P1：
+
+- plugin marketplace 本地目录版、插件安装/启停/更新生命周期、插件权限与日志。
+- settings search/scoped settings/import、i18n 基础。
+- workflow artifacts、todo 面板、git pane/context menu。
+- automation 精确调度、独立 daemon/write worktree。
+
+P2/边界：
+
+- SSH/WSL remote workspace 可作为长期桌面能力研究。
+- Web/mobile remote control、强制账号、支付/rewards/厂商套餐与当前 Astracode 产品边界冲突；除非用户明确改变边界，不作为交付目标。
+- Browser-use 可实现本地浏览器自动化；CUA 必须先完成权限/审计/隔离设计。
+
+## 5. 立即 UI 调整规则
+
+下一轮 Astracode UI 不再零散凭感觉修改，按以下合并规则执行：
+
+- 布局保持 Codex 参考图的侧栏 + 会话列 + Review/Side Pane 结构。
+- 密度、字体、控件高、图标尺寸、间距采用 ZCode 标尺：14px 基准、4px grid、16px 图标基线、24/28/32/36 控件高。
+- 圆角采用 ZCode 层级：输入壳 16px；普通面板 12/8/6/4；菜单 8/6。
+- 深色向 Zai Dark 靠拢：背景/侧栏 `#161616`，结构面板 `#202020`，输入/卡片 `#2b2b2b`；浅色向 Zai Light 靠拢。
+- 右栏从“有时 Review、有时 Files”的临时结构升级为固定 Side Pane tab 框架；无 diff 时仍保持 Files tab 可用。
