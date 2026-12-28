@@ -1,0 +1,29 @@
+ZCode failed-subagent transcript validation (2026-12-28)
+
+Goal:
+- ZCode opens the full child timeline from the right side even when a subagent run does not complete successfully. Astracode previously wrote transcript artifacts only for AgentRunResult success, so failed rows had nothing to open.
+
+Implemented:
+- spawn_agent now retains the child AgentEvent stream instead of discarding it.
+- If the child run fails, the event stream is reconstructed into a partial ChatMessage transcript: initial prompt, streamed assistant text/reasoning, tool calls, tool results, steered input, and terminal error message.
+- Failure artifacts use the same .astracode/agents/*.json schema with finish_reason=`error`, final usage and turn metadata.
+- The parent tool error is structured JSON containing ok=false, error, final_text, finish_reason, turns, token counts and transcript_path, while preserving failed tool status.
+- Agent Side Pane tab avatars now use the static ZCode idle pill-eye face without a completion badge, matching SubagentTabAvatar behavior.
+
+Validation performed:
+- Built a validation-only mock provider on 127.0.0.1:18331 whose child plan agent first performs a real read_file and then hits max_turns=1.
+- Real CLI run: `delegate to plan agent` produced failed spawn_agent output with `transcript_path` and an artifact containing four messages in order user → assistant(tool call) → tool → assistant(error).
+- Artifact verified: finish_reason=error, turns=1, input_tokens=12, output_tokens=6, final_text=`Error: maximum agent turns reached`.
+- Real Linux GUI validation using /tmp/astracode-agentfaildesk2: opened the failed parent `Plan` row and verified the right-side detail shows the child prompt, nested read_file row, and terminal error.
+- `blood check core`: pass.
+- `blood test core`: 120/120 passed.
+- `blood test desktop`: 92/92 passed.
+
+Files:
+- failed-agent-detail.png: real Linux GUI screenshot of failed parent row and right-side partial transcript.
+- stream-json-excerpt.txt: real stream-json output from the validation run.
+
+Remaining boundaries:
+- Failed reconstruction is event-based. If a provider returns non-streamed assistant content that was never emitted as TextDelta before the failure, that content cannot be recovered from events.
+- Parallel tool-call reconstruction associates started calls with the nearest following finished batch boundary; Astracode currently executes child tools sequentially, so this did not affect the validated path.
+- Running agents still do not open a live detail pane; this change covers completed and failed artifacts only.

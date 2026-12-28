@@ -300,6 +300,74 @@ fn artifact_safe_component(text: str) -> str {
     if out.is_empty() { "subagent" } else { out }
 }
 
+fn reconstruct_subagent_messages(prompt: str, events: [AgentEvent]) -> Vec<ChatMessage> {
+    let out: Vec<ChatMessage> = [ChatMessage.user(prompt)]
+    let pending_content = ""
+    let pending_reasoning = ""
+    let pending_calls: Vec<ToolCall> = []
+    for event in events {
+        match event {
+            AgentEvent.TextDelta { text } => pending_content.push(text),
+            AgentEvent.ReasoningDelta { text } => pending_reasoning.push(text),
+            AgentEvent.ToolCallStarted { call } => pending_calls.push(call.clone()),
+            AgentEvent.ToolCallFinished { call, output, is_error } => {
+                if !pending_content.is_empty() || !pending_reasoning.is_empty() || pending_calls.len() > 0u64 {
+                    out.push(ChatMessage { role: "assistant", content: pending_content.clone(), reasoning: pending_reasoning.clone(), tool_calls: pending_calls.clone() })
+                    pending_content = ""
+                    pending_reasoning = ""
+                    pending_calls = []
+                }
+                let tool_message = ChatMessage.tool(call.id, call.name, output)
+                tool_message.error = is_error
+                out.push(tool_message)
+            },
+            AgentEvent.UserSteered { text } => {
+                if !pending_content.is_empty() || !pending_reasoning.is_empty() || pending_calls.len() > 0u64 {
+                    out.push(ChatMessage { role: "assistant", content: pending_content.clone(), reasoning: pending_reasoning.clone(), tool_calls: pending_calls.clone() })
+                    pending_content = ""
+                    pending_reasoning = ""
+                    pending_calls = []
+                }
+                out.push(ChatMessage.user(text))
+            },
+            AgentEvent.Error { message } => {
+                if !pending_content.is_empty() || !pending_reasoning.is_empty() || pending_calls.len() > 0u64 {
+                    out.push(ChatMessage { role: "assistant", content: pending_content.clone(), reasoning: pending_reasoning.clone(), tool_calls: pending_calls.clone() })
+                    pending_content = ""
+                    pending_reasoning = ""
+                    pending_calls = []
+                }
+                out.push(ChatMessage { role: "assistant", content: "Error: $message", error: true })
+            },
+            _ => (),
+        }
+    }
+    if !pending_content.is_empty() || !pending_reasoning.is_empty() || pending_calls.len() > 0u64 {
+        out.push(ChatMessage { role: "assistant", content: pending_content.clone(), reasoning: pending_reasoning.clone(), tool_calls: pending_calls.clone() })
+    }
+    out
+}
+
+fn subagent_event_usage(events: [AgentEvent]) -> Usage {
+    let usage = Usage {}
+    for event in events {
+        if event is AgentEvent.UsageUpdated { usage: next } {
+            usage = next.clone()
+        }
+    }
+    usage
+}
+
+fn subagent_event_turns(events: [AgentEvent]) -> u64 {
+    let turns = 0u64
+    for event in events {
+        if event is AgentEvent.TurnStarted { turn } && turn > turns {
+            turns = turn
+        }
+    }
+    turns
+}
+
 fn save_subagent_transcript(workspace: str, call_id: str, agent_type: str, prompt: str, result: AgentRunResult) -> str needs { std.sys.Fs, std.sys.Clock } {
     let now = std.sys.Clock.wall().ns.to_u64()
     let rel = std.path.join(".astracode", std.path.join("agents", "${artifact_safe_component(call_id)}-$now.json"))
@@ -344,6 +412,24 @@ test "subagent transcript artifact persists metadata and messages" {
         assert text.contains("\"content\": \"inspect\"")
         assert std.sys.Fs.read_text("/repo/.astracode/.gitignore")?.contains("agents/")
     }
+}
+
+test "subagent event reconstruction preserves failed partial transcripts" {
+    let call = ToolCall { id: "c1", name: "read_file", arguments_json: "{}" }
+    let events = [
+        AgentEvent.TurnStarted { turn: 1u64 },
+        AgentEvent.TextDelta { text: "checking" },
+        AgentEvent.ToolCallStarted { call: call.clone() },
+        AgentEvent.ToolCallFinished { call, output: "denied", is_error: true },
+        AgentEvent.Error { message: "stopped" },
+    ]
+    let messages = reconstruct_subagent_messages("inspect", events)
+    assert messages.len() == 4u64
+    assert messages[0u64].role == "user"
+    assert messages[1u64].content == "checking"
+    assert messages[1u64].tool_calls.len() == 1u64
+    assert messages[2u64].error
+    assert messages[3u64].content == "Error: stopped"
 }
 
 fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str, depth: u64, call_id: str) -> str
@@ -401,7 +487,7 @@ fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str,
     }
     std.sync.Sink.release(move sink)
     std.sync.Channel.close(events)
-    let _ = std.sync.Channel.into_vec(move events)
+    let captured_events = std.sync.Channel.into_vec(move events)
     match outcome {
         .Ok(result) => {
             let o = jobject()
@@ -415,7 +501,25 @@ fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str,
             jput_u64(mut o, "messages", result.messages.len())
             jencode(jdone(move o))
         },
-        .Err(err) => fail tool_error("subagent failed: ${agent_error_brief(err)}", "spawn_agent", false, true),
+        .Err(err) => {
+            let failure_result = AgentRunResult {
+                messages: reconstruct_subagent_messages(prompt, captured_events),
+                usage: subagent_event_usage(captured_events),
+                finish_reason: "error",
+                turns: subagent_event_turns(captured_events),
+            }
+            let transcript_path = save_subagent_transcript(workspace, call_id, agent_profile.name, prompt, failure_result)
+            let o = jobject()
+            jput_bool(mut o, "ok", false)
+            jput_str(mut o, "error", "subagent failed: ${agent_error_brief(err)}")
+            jput_str(mut o, "final_text", final_assistant_text(failure_result.messages))
+            jput_str(mut o, "finish_reason", failure_result.finish_reason)
+            jput_u64(mut o, "turns", failure_result.turns)
+            jput_u64(mut o, "input_tokens", failure_result.usage.input_tokens)
+            jput_u64(mut o, "output_tokens", failure_result.usage.output_tokens)
+            jput_str(mut o, "transcript_path", transcript_path)
+            fail tool_error(jencode(jdone(move o)), "spawn_agent", false, true)
+        },
     }
 }
 
