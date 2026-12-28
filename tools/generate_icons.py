@@ -45,6 +45,7 @@ ICONS = {
     'moon': 'Moon.tsx',
     'plugin_puzzle': 'PluginPuzzle.tsx',
     'tools_skills': 'ToolsSkills.tsx',
+    'pin': 'Pin.tsx',
 }
 
 VARIANTS = {

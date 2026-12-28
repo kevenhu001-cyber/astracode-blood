@@ -188,6 +188,7 @@ enum Msg {
     InsertSkillCommand { index: u64 }
     ExportSession
     ForkSession
+    TogglePinSession
     DeleteSession
     StartRenameSession
     CancelRenameSession
@@ -377,7 +378,8 @@ priv const ICON_SUN: u64 = 25u64
 priv const ICON_MOON: u64 = 26u64
 priv const ICON_PLUGIN: u64 = 27u64
 priv const ICON_SKILL: u64 = 28u64
-priv const ICON_COUNT: u64 = 29u64
+priv const ICON_PIN: u64 = 29u64
+priv const ICON_COUNT: u64 = 30u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1727,7 +1729,8 @@ fn section_label(mut v: ui.View<Msg>, key: str, label: str, theme: ui.tokens.The
     v.text(key, label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(22.0, FONT_SEMIBOLD), pad: ui.Insets.xy(0.0, 5.0) }))
 }
 
-fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, running: bool, theme: ui.tokens.Theme) {
+fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, running: bool, pinned: bool, s: DesktopState) {
+    let theme = s.theme
     let t = chrome_theme(theme)
     let key = "s$index"
     let id = v.scope_id().child(key)
@@ -1748,6 +1751,10 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
             }
         }
         v.text("title", title, v.style(ui.Style { color: .Some(if current { t.text } else { t.muted }), font: ui.Font.sized(14.0, if current { FONT_MEDIUM } else { FONT_REGULAR }), text_trim: .Cap }))
+        v.spacer("fill", .Fill, .Fill)
+        if pinned {
+            app_icon(mut v, "pin", s, ICON_PIN, 11.0)
+        }
     }
     v.on_click(.OpenSession { index })
 }
@@ -1861,6 +1868,7 @@ fn icon_fallback(icon: u64) -> str {
         ICON_MOON => "☾",
         ICON_PLUGIN => "▣",
         ICON_SKILL => "✦",
+        ICON_PIN => "⌖",
         _ => "•",
     }
 }
@@ -2426,6 +2434,7 @@ fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, re
                     session_menu_item(mut v, "session-rename", ICON_PENCIL, "Rename session", false, s, .StartRenameSession)
                     session_menu_item(mut v, "session-export", ICON_DOWNLOAD, "Export Markdown", false, s, .ExportSession)
                     session_menu_item(mut v, "session-fork", ICON_BRANCH, "Fork session", false, s, .ForkSession)
+                    session_menu_item(mut v, "session-pin", ICON_PIN, if current_session_pinned(s) { "Unpin session" } else { "Pin session" }, false, s, .TogglePinSession)
                     session_menu_item(mut v, "session-delete", ICON_TRASH, if s.confirm_delete_session { "Confirm delete" } else { "Delete session" }, true, s, .DeleteSession)
                     }
                     if !s.session_menu_status.is_empty() {
@@ -4838,19 +4847,34 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 v.text("empty-chats", "No chats yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(27.0, 8.0) }))
                             } else {
                                 let any_session_matches = false
+                                let any_pinned_sessions = false
+                                for i in 0..s.sessions.len() {
+                                    if i < s.session_cache.len() && s.session_cache[i].pinned { any_pinned_sessions = true }
+                                }
+                                let pinned_heading_done = false
+                                let chats_heading_done = false
                                 for i in 0..s.sessions.len() {
                                     let session_title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
                                     let current = s.session_cache.len() > i && s.session_cache[i].id == s.session_id
+                                    let pinned = i < s.session_cache.len() && s.session_cache[i].pinned
                                     let query = ascii_lower(s.session_search.value.trim())
                                     let haystack = ascii_lower(session_title)
                                     let query_pos = haystack.find(query) ?? haystack.len + 1u64
                                     let matches = query.is_empty() || query_pos <= haystack.len
                                     if matches {
                                     any_session_matches = true
+                                    if any_pinned_sessions && pinned && !pinned_heading_done {
+                                        pinned_heading_done = true
+                                        v.text("pinned-heading", "Pinned", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM), pad: ui.Insets.xy(27.0, 6.0) }))
+                                    }
+                                    if any_pinned_sessions && !pinned && !chats_heading_done {
+                                        chats_heading_done = true
+                                        v.text("chats-heading", "Chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM), pad: ui.Insets.xy(27.0, 6.0) }))
+                                    }
                                     v.row("session-indent$i", ui.Box { w: .Fill }) { mut v =>
                                         v.spacer("session-indent-space$i", .Fixed(28.0), .Fixed(1.0))
                                         v.col("session-row-wrap$i", ui.Box { w: .Fill }) { mut v =>
-                                            session_row(mut v, i, session_title, current, current && s.running, s.theme)
+                                            session_row(mut v, i, session_title, current, current && s.running, pinned, s)
                                         }
                                     }
                                     }
@@ -7769,6 +7793,32 @@ fn on(
             }
             s.confirm_delete_session = false
         }
+        .TogglePinSession => {
+            let loaded: std.Result<core.Session, core.StoreError> = try {
+                .Ok(core.load_session_at(s.config_root, s.workspace, s.session_id)?)
+            } catch { err => .Err(err) }
+            let session = if loaded is .Ok(existing) {
+                existing.clone()
+            } else {
+                core.Session {
+                    id: s.session_id.clone(), workspace: s.workspace.clone(), title: session_display_title(s),
+                    model: s.model_id.clone(), messages: s.history.clone(),
+                    total_usage: core.Usage { input_tokens: s.total_input_tokens, output_tokens: s.total_output_tokens, cost_usd: s.total_cost_usd },
+                }
+            }
+            session.pinned = !session.pinned
+            let pinned_now = session.pinned
+            let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_session_at(s.config_root, session)?) } catch { err => .Err(err) }
+            if saved is .Ok(_) {
+                let (next_sessions, next_cache) = load_workspace_sessions(s.config_root, s.workspace)
+                s.sessions = move next_sessions
+                s.session_cache = move next_cache
+                s.session_menu_status = if pinned_now { "Pinned".clone() } else { "Unpinned".clone() }
+            } else {
+                s.session_menu_status = "Could not update pin".clone()
+            }
+            s.confirm_delete_session = false
+        }
         .DeleteSession => {
             if !s.confirm_delete_session {
                 s.confirm_delete_session = true
@@ -8004,11 +8054,27 @@ fn on(
 fn load_workspace_sessions(root: str, workspace: str) -> (Vec<str>, Vec<core.Session>) needs { std.sys.Fs } {
     let sessions: Vec<str> = []
     let session_cache: Vec<core.Session> = []
-    for session in core.list_workspace_sessions_at(root, workspace) {
-        sessions.push(session.id.clone())
-        session_cache.push(session.clone())
+    let unordered = core.list_workspace_sessions_at(root, workspace)
+    for session in unordered {
+        if session.pinned {
+            sessions.push(session.id.clone())
+            session_cache.push(session.clone())
+        }
+    }
+    for session in unordered {
+        if !session.pinned {
+            sessions.push(session.id.clone())
+            session_cache.push(session.clone())
+        }
     }
     (sessions, session_cache)
+}
+
+fn current_session_pinned(s: DesktopState) -> bool {
+    for session in s.session_cache {
+        if session.id == s.session_id { return session.pinned }
+    }
+    false
 }
 
 fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
@@ -8133,6 +8199,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_MOON => "moon",
         ICON_PLUGIN => "plugin_puzzle",
         ICON_SKILL => "tools_skills",
+        ICON_PIN => "pin",
         _ => "plus",
     }
 }
@@ -8509,6 +8576,13 @@ test "workspace sessions sort newest file changes first" {
         assert loaded.0.len() == 2u64
         assert loaded.0[0u64] == "second"
         assert loaded.0[1u64] == "first"
+
+        first.pinned = true
+        core.save_session_at("/homeastra", first)?
+        let pinned_loaded = load_workspace_sessions("/homeastra", "/repo")
+        assert pinned_loaded.0[0u64] == "first"
+        assert pinned_loaded.0[1u64] == "second"
+        assert pinned_loaded.1[0u64].pinned
     }
 }
 

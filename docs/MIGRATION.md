@@ -17,7 +17,7 @@
 - [x] partial 计划模式（CLI `--plan`、Desktop composer Plan 模式与 TUI `/plan` 已实测：强制只读权限并注入计划系统提示；完整计划审阅工作流待实现）
 - [x] partial 上下文压缩、Token 统计、费用估算（近似 token 统计、阈值压缩、压缩事件与费率成本已实现并单测；Desktop/TUI `/compact` 已通过真实 worker + mock provider 验证并持久化压缩后的 session；Desktop composer 显示跨 run 累计 input/output/cost 并持久化 session total_usage；精确 tokenizer 与模型-specific 策略待实现）
 - [x] done 会话 JSON 持久化保存/读取/列表
-- [x] partial 会话恢复（Desktop 可点击恢复、按修改时间排序、重命名、导出 Markdown、fork、删除、带回退备份的 `/rewind`，并支持 `/resume` 最新/id-prefix 恢复；TUI `/resume` 已用真实 tmux 会话验证且 `/new` 不再覆盖旧 session；CLI `--resume` 可继续持久化会话；share 待实现）
+- [x] partial 会话恢复（Desktop 可点击恢复、按修改时间排序并支持持久化 pinned session 分组、重命名、导出 Markdown、fork、删除、带回退备份的 `/rewind`，并支持 `/resume` 最新/id-prefix 恢复；TUI `/resume` 已用真实 tmux 会话验证且 `/new` 不再覆盖旧 session；CLI `--resume` 可继续持久化会话；share 待实现）
 
 ## 模型生态与 BYOK
 

@@ -892,3 +892,8 @@ Corrected sidebar project-row icon alignment, separated the composer input card 
 
 Added real sidebar Plugins and Skills rows backed by core discovery rather than placeholders. The Plugins panel shows scope/components/trust state and can trust/untrust project plugins while correctly treating user plugins as always trusted; the Skills panel lists project/user/trusted-plugin skills and inserts user-invocable slash commands into the focused composer. Linux GUI evidence is in `evidence/codex-extensions/`; desktop regression remained 40/40. A follow-up in the same increment switched both rows/dialog headers to the real OpenAI Apps SDK UI PluginPuzzle/ToolsSkills icons instead of generic glyphs.
 
+
+
+## 2026-12-28 — Persistent pinned sessions in the Codex sidebar
+
+Added a backward-compatible `pinned` field to stored sessions and a real Pin/Unpin action in the desktop session menu. The sidebar now keeps pinned sessions first, shows a quiet `Pinned` subsection and a small Apps SDK pin glyph, while unpinned sessions retain newest-first ordering. Older session JSON without the field was loaded successfully in the real Linux GUI. Desktop regression remained 40/40; evidence is in `evidence/codex-pinned-sessions/`.
