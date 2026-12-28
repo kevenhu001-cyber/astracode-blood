@@ -1778,11 +1778,6 @@ fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s:
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
-        if active {
-            app_icon(mut v, "project-disclosure-$index", s, ICON_CHEVRON_DOWN, 14.0)
-        } else {
-            v.spacer("project-disclosure-space-$index", .Fixed(14.0), .Fixed(1.0))
-        }
         app_icon(mut v, "project-icon-$index", s, ICON_FOLDER, 16.0)
         v.text("project-name-$index", path_basename(workspace), v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
     }
@@ -2188,7 +2183,7 @@ fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
     })
     v.row("permission-trigger", ui.Box { h: .Fixed(28.0), align: .Center, gap: 5.0, style: st }) { mut v =>
         app_icon(mut v, "permission-trigger-icon", s, ICON_HAND, 14.0)
-        v.text("permission-trigger-label", if width < 560.0 { permission_mode_short_label(s.permission_mode) } else { permission_mode_label(s.permission_mode) }, v.style(ui.Style { color: .Some(if s.permission_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.permission_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        v.text("permission-trigger-label", permission_mode_short_label(s.permission_mode), v.style(ui.Style { color: .Some(if s.permission_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.permission_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
         app_icon(mut v, "permission-trigger-chevron", s, ICON_CHEVRON_DOWN, 12.0)
     }
     v.on_click(.TogglePermissionMenu)
@@ -2697,50 +2692,60 @@ fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
 fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let shell_st = v.style(ui.Style {
-        radius: 24.0
+        radius: 20.0
         bg: .Some(composer_surface_fill(s.theme))
-        border_w: 0.0
-        border: .Some(ui.Color.clear())
+        border_w: 1.0
+        border: .Some(t.border)
         shadow_blur: if s.theme is .Dark { 18.0 } else { 16.0 }
         shadow_dy: 3.0
-        shadow_alpha: 0.08
+        shadow_alpha: if s.theme is .Dark { 0.10 } else { 0.12 }
         animate: true
         clip_children: true
     })
     let shell_id = v.scope_id().child("composer-shell")
     let empty_draft = s.messages.len() == 0u64
-    let strip_h = if width < 640.0 { 40.0 } else { 44.0 }
-    let shell_h = (if width < 640.0 { 112.0 } else { 124.0 }) + strip_h
-    let shell_pad_y = if empty_draft { 14.0 } else { 10.0 }
+    let shell_h = if width < 640.0 { 104.0 } else { 112.0 }
+    let shell_pad_y = if empty_draft { 12.0 } else { 10.0 }
     v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets { left: 0.0, top: shell_pad_y, right: 0.0, bottom: 0.0 }, gap: 0.0 }) { mut v =>
-        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(52.0), align: .Start, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Start, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
             composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything, @ to mention files" } else { "Ask for follow-up changes" }, s.mention_open, slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed).len() > 0u64)
         }
         v.spacer("composer-input-toolbar-space", .Fixed(1.0), .Fill)
-        v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
             composer_permission_select(mut v, s, width)
             v.spacer("composer-toolbar-fill", .Fill, .Fill)
             composer_model_select(mut v, s)
             send_button(mut v, s)
         }
-        v.row("composer-work-strip", ui.Box { w: .Fill, h: .Fixed(strip_h), align: .Center, gap: 22.0, pad: ui.Insets.xy(18.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
-            v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 14.0)
-                v.text("composer-workspace", "Work locally", v.style(ui.Style { color: .Some(if s.worktree_open { t.text } else { t.muted }), font: ui.Font.sized(13.0, if s.worktree_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
-                app_icon(mut v, "composer-workspace-chevron", s, ICON_CHEVRON_DOWN, 12.0)
-            }
-            if !s.workspace_branch.is_empty() {
-                v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                    app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 14.0)
-                    v.text("composer-branch", s.workspace_branch, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
-                    app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 12.0)
-                }
-            }
+    }
+    v.spacer("composer-shell-workspace-space", .Fixed(1.0), .Fixed(4.0))
+    let control_st = v.style(ui.Style {
+        radius: 7.0
+        pad: ui.Insets.xy(6.0, 3.0)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(ui.motion.SNAP.enter)
+    })
+    v.row("composer-work-strip", ui.Box { w: .Fixed(width), h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+        v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 5.0, style: control_st }) { mut v =>
+            app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 13.0)
+            v.text("composer-workspace", "Local", v.style(ui.Style { color: .Some(if s.worktree_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.worktree_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
+            app_icon(mut v, "composer-workspace-chevron", s, ICON_CHEVRON_DOWN, 11.0)
         }
         v.on_click(.ToggleWorktreeMenu)
+        v.spacer("composer-work-strip-fill", .Fill, .Fill)
+        if !s.workspace_branch.is_empty() {
+            v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 5.0, style: control_st }) { mut v =>
+                app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 13.0)
+                v.text("composer-branch", s.workspace_branch, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 11.0)
+            }
+            v.on_click(.ToggleWorktreeMenu)
+        }
     }
-    v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(8.0))
+    v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(6.0))
 }
 fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     composer_card(mut v, s, width)
@@ -2767,7 +2772,7 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
     let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.permission_open { 164.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
-    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - 168.0 }
+    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - 154.0 }
     let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else if s.messages.len() == 0u64 { composer_top + 88.0 } else { composer_top - menu_extent - 8.0 }
     let menu_top = if raw_menu_top < 8.0 { 8.0 } else { raw_menu_top }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -4824,8 +4829,14 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             let active_diff = active_review_diff(s)
             if active_diff.is_empty() {
                 v.col("workspace-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
-                    v.col("workspace-empty-panel", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
-                        v.text("workspace-empty-label", "Nothing here yet", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+                    v.col("workspace-files-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.row("workspace-files-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                            app_icon(mut v, "workspace-files-icon", s, ICON_FOLDER, 15.0)
+                            v.text("workspace-files-title", "Files", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                            v.spacer("workspace-files-fill", .Fill, .Fill)
+                            v.text("workspace-files-count", "${s.workspace_files.len()} files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                        }
+                        file_tree_panel(mut v, s)
                     }
                 }
             } else {

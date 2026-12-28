@@ -882,3 +882,8 @@ Added a real Codex-style commit workflow to the active-session top bar: a focuse
 
 Added a real `Open` menu to the active-session top bar with workspace reveal, workspace-path clipboard copy, and integrated-terminal visibility actions. Linux GUI validation confirmed the terminal opens and the copied workspace path pastes exactly into the PTY. Evidence is in `evidence/codex-open-menu/`; desktop regression remained 40/40.
 
+
+## 2026-12-28 — Codex sidebar/composer alignment
+
+Corrected sidebar project-row icon alignment, separated the composer input card from the quiet Local/branch strip, compacted permission controls, restored a subtle Codex-style composer edge, and made the empty right workspace panel display the real indexed/filterable Files surface. Light/dark Linux GUI evidence is in `evidence/codex-sidebar-composer/`; desktop regression remained 40/40.
+
