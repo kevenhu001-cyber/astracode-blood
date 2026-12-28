@@ -711,7 +711,7 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
     false
 }
 
-priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, steer_sink: std.sync.Sink<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, steer_sink: std.sync.Sink<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client } {
     let prompt = s.input.text().trim()
     if prompt.is_empty() { return }
     if prompt == "/compact" {
@@ -765,8 +765,14 @@ priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, st
             prompt = invocation.1.clone()
         }
     }
-    s.history.push(core.ChatMessage.user(prompt.clone()))
     let root = core.config_home()
+    let prompt_hook = core.run_lifecycle_hooks("UserPromptSubmit", core.HookLifecycleInput { session_id: s.session_id.clone(), prompt: prompt.clone(), permission_mode: s.permission_mode.clone() }, s.workspace, root)
+    if !prompt_hook.allowed {
+        let reason = if prompt_hook.reason.is_empty() { "prompt blocked by hook".clone() } else { prompt_hook.reason.clone() }
+        s.messages.push("error: $reason".clone())
+        return
+    }
+    s.history.push(core.ChatMessage.user(prompt.clone()))
     if s.session_title.is_empty() { s.session_title = prompt.clone() }
     let req = AgentRequest {
         prompt: prompt.clone(), model_id: s.model_id.clone(), workspace: s.workspace.clone(),
@@ -936,7 +942,7 @@ priv fn on(mut s: TuiState, move msg: Msg) -> tui.Action {
     }
 }
 
-priv fn on_event(mut s: TuiState, ev: terminal.Event, _rx: [u8], req_sink: std.sync.Sink<AgentRequest>, response_sink: std.sync.Sink<core.PermissionDecision>, cancel_sink: std.sync.Sink<u64>, steer_sink: std.sync.Sink<str>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn on_event(mut s: TuiState, ev: terminal.Event, _rx: [u8], req_sink: std.sync.Sink<AgentRequest>, response_sink: std.sync.Sink<core.PermissionDecision>, cancel_sink: std.sync.Sink<u64>, steer_sink: std.sync.Sink<str>) -> tui.Action needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client } {
     if ev is terminal.Event.Key { code, mods, kind } {
         if (mods & terminal.MOD_CTRL) != 0u8 && (code == 'q' || code == 'Q') {
             if s.permission_pending {
@@ -1015,7 +1021,7 @@ priv fn initial_state() -> TuiState needs { std.sys.Env, std.sys.Fs, std.sys.Clo
 }
 
 priv fn run_tui(mut state: TuiState, move perm: PermissionUi) -> u8
-    needs { terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
+    needs { terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
 {
     let config = tui.RunConfig { title: "Astracode", tick_ms: 80u64 }
     let rt = tui.Runtime.new<Msg>(100u16, 32u16, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
@@ -1231,7 +1237,7 @@ test "tui slash invocation loads real skill instructions" {
 }
 
 test "tui compact command queues provider compaction" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test, http.Client.Stub(http.ClientStubConfig.empty()) } {
         let state = TuiState { model_id: "mock-model", history: [core.ChatMessage.user("fix bug"), core.ChatMessage.assistant("inspected files", [])] }
         state.input.set_text("/compact")
         let req_ch = std.sync.Channel.new<AgentRequest>(4u64)

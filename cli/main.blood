@@ -245,6 +245,13 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
     }
     let .Ok(api_key) = key_result else { return 2u8 }
     let mode = if readonly || plan_mode { "readonly" } else if always_approve { "always-approve" } else { "default" }
+    let session_id = if resume_id.is_empty() { core.hex64(std.sys.Clock.now()) } else { resume_id.clone() }
+    let prompt_hook = core.run_lifecycle_hooks("UserPromptSubmit", core.HookLifecycleInput { session_id: session_id.clone(), prompt: prompt.clone(), permission_mode: mode.clone() }, workspace, root)
+    if !prompt_hook.allowed {
+        let reason = if prompt_hook.reason.is_empty() { "prompt blocked by hook".clone() } else { prompt_hook.reason.clone() }
+        std.sys.Stdio.eprintln("astracode: $reason")
+        return 1u8
+    }
     let policy = core.PermissionPolicy { mode }
     let routed_config = core.ensure_model_route(move config, provider0, model0.clone(), move api_key)
     let resolved_config = core.resolve_config_api_keys(move routed_config)
@@ -276,7 +283,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
         .Ok(result) => {
             let now = std.sys.Clock.now()
             let session = core.Session {
-                id: if resume_id.is_empty() { core.hex64(now) } else { resume_id.clone() },
+                id: session_id.clone(),
                 workspace: workspace.clone(),
                 title: prompt.clone(),
                 model: model_id.clone(),

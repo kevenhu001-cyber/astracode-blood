@@ -814,3 +814,10 @@
 - Simple relative hook commands now resolve relative to the hook file directory (or plugin root) before falling back to the historical workspace-shell interpretation. This matches the common `bin/check.sh` hook layout without breaking inline shell commands.
 - Real validation used `capture.sh` inside `.astra/hooks` with no same-named file in the workspace root; the hook still ran, saw custom `CAPTURE_TOKEN`, and saw authentic reserved identity values. Evidence updated in `evidence/tool-hooks/`.
 - Regression: hook-focused core tests 10/10. Boundary: Windows hook env injection, TOML/config-tier hook sources, lifecycle events, ask/defer, and pre-permission ordering remain pending.
+
+## 2026-12-28 — UserPromptSubmit lifecycle gate
+
+- Refactored hook transport so tool and non-tool lifecycle events share the same command/HTTP payload runner. Added canonical event aliases (`beforeSubmitPrompt`, snake-case names) and the original 30-second default timeout for `UserPromptSubmit`.
+- CLI, TUI, and Desktop now evaluate trusted global/project/plugin `UserPromptSubmit` hooks before a user prompt enters history or reaches the provider. Exit 2, JSON `decision:block`, and HTTP `decision:block` all reject the prompt; blocked prompts remain editable in the composer/input and are not persisted.
+- Real validation covered command exit-2, command JSON decision, HTTP JSON decision, hook-file-relative `capture.sh`, exact prompt/session/permission payload fields, an allowed mock-provider `write hello` run, and absence of blocked prompts from the session store. Evidence: `evidence/prompt-hooks/`.
+- Honest boundaries: GUI/TUI hook execution is synchronous in the input handler in this slice; no progress row, hard-modal block UI, prompt queue semantics, typed-vs-auto origin enforcement, subagent observe-only behavior, or hook telemetry yet. Other lifecycle events share payload/matcher groundwork but are not wired.

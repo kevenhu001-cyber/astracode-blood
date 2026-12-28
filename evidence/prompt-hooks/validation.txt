@@ -1,0 +1,23 @@
+UserPromptSubmit hook validation (Linux, local mock provider)
+
+Validated behavior:
+- Cursor-compatible `beforeSubmitPrompt` and canonical `UserPromptSubmit` hook entries are discovered; command and HTTP transports share the same lifecycle payload runner.
+- Exit-2 command hook blocked `blocked prompt` / `json blocked prompt`; JSON `{"decision":"block"}` blocked `json blocked prompt`; HTTP JSON decision blocked `http blocked prompt`.
+- An allowing command hook received the real payload and the prompt continued through the mock OpenAI provider; with `--always-approve`, `hello.txt` was written and the final answer was `hello done`.
+- Payloads contain Pascal `hook_event_name`, snake `hookEventName`, workspace/cwd, wall-clock `timestamp_ns`, session id, permission mode, and exact prompt text. The hook command was `capture.sh` resolved relative to `.astra/hooks` rather than the workspace root.
+- Blocked prompts were not written into the persistent session store (`grep -R blocked sessions` found no match). CLI exits 1 with the hook reason.
+- Desktop GUI showed an Error card `blocked by validation hook` and retained the draft in the composer; TUI showed `error: blocked by validation hook` and retained the draft in its input.
+
+Evidence files:
+- `command-json-payload.json`: command-hook payload for the JSON-decision blocked prompt.
+- `command-allow-payload.json`: command-hook payload for the allowed `write hello` prompt.
+- `http-payload.json`: HTTP-hook payload for the HTTP-decision blocked prompt.
+- `desktop-blocked-linux.png`: real Linux GUI screenshot after the blocked prompt.
+- `tui-blocked.txt`: real tmux TUI capture after the blocked prompt.
+- `cli-*.err/out`: CLI outcomes.
+
+Honest boundaries:
+- GUI/TUI hook execution is synchronous in the input handler in this slice; a slow hook can block input processing until its timeout, and there is no hook progress row or hard-modal prompt-block UI.
+- Prompt queue editing/resubmission semantics, prompt ids, typed-vs-auto-turn origin enforcement, subagent observe-only behavior, hook telemetry, and detailed run-report UI are not implemented.
+- `UserPromptSubmit` matchers are always ignored (matching the original event semantics) but no warning is surfaced yet.
+- SessionStart/SessionEnd, Stop/StopFailure/StopCancelled, Notification, PreCompact/PostCompact, PermissionDenied, and Subagent lifecycle events share payload/matcher groundwork but are not yet wired or validated.

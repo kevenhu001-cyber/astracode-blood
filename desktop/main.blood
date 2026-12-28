@@ -1462,7 +1462,15 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
     let red = ui.Color.from_rgb(0xef4444u32, 1.0)
     let amber = ui.Color.from_rgb(0xf59e0bu32, 1.0)
     let color = if user { accent } else if kind == "tool-done" { green } else if kind == "error" { red } else if kind == "tool" { amber } else if kind == "system" { t.muted } else { accent }
-    let tool_name = if kind == "thinking" { parts.1.clone() } else { tool_display_name(parts.2, kind == "error") }
+    let tool_name = if kind == "thinking" {
+        parts.1.clone()
+    } else if kind == "error" && text.starts_with("✗ ") {
+        tool_display_name(parts.2, true)
+    } else if kind == "error" {
+        parts.1.clone()
+    } else {
+        tool_display_name(parts.2, false)
+    }
     if user {
         v.row(key, ui.Box { w: .Fill, justify: .End }) { mut v =>
             let st = v.style(ui.Style {
@@ -6016,7 +6024,7 @@ fn on(
     perm: PermissionUi,
     cancel_sink: std.sync.Sink<u64>,
     steer_sink: std.sync.Sink<str>,
-) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
+) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
     match msg {
         .Composer { change } => {
             let _ = s.composer.apply_change(change)
@@ -6390,6 +6398,11 @@ fn on(
                         cmds.send(.SetPermissionMode { mode: "always-approve".clone() })
                     }
                 } else {
+                let prompt_hook = core.run_lifecycle_hooks("UserPromptSubmit", core.HookLifecycleInput { session_id: s.session_id.clone(), prompt: text.clone(), permission_mode: s.permission_mode.clone() }, s.workspace, s.config_root)
+                if !prompt_hook.allowed {
+                    let reason = if prompt_hook.reason.is_empty() { "prompt blocked by hook".clone() } else { prompt_hook.reason.clone() }
+                    s.messages.push("Astracode error: $reason".clone())
+                } else {
                 let expanded_text = expand_file_mentions(text, s.workspace, s.workspace_files.clone())
                 s.history.push(core.ChatMessage.user(expanded_text.clone()))
                 let req = AgentRequest {
@@ -6410,6 +6423,7 @@ fn on(
                 } else {
                     let _ = try { s.history.pop()? } catch { std.NotFound {} => core.ChatMessage.user("") }
                     s.messages.push("Astracode error: agent queue is full".clone())
+                }
                 }
                 }
             }
@@ -7591,7 +7605,7 @@ fn run_window(
 }
 
 fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
-    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker, pty.PtySys, std.os.Libc }
+    needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker, pty.PtySys, std.os.Libc }
 {
     let req_ch = std.sync.Channel.new<AgentRequest>(8u64)
     let req_sink = req_ch.sink()

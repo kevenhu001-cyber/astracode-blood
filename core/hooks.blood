@@ -23,6 +23,21 @@ pub struct HookDecision {
     pub replacement_output: str = "",
 }
 
+/// Event-specific inputs for non-tool lifecycle hooks. Empty fields are omitted
+/// from the JSON payload. This first lifecycle slice implements user prompts;
+/// the remaining fields prepare the shared payload shape for later events.
+pub struct HookLifecycleInput {
+    pub session_id: str = "",
+    pub prompt: str = "",
+    pub permission_mode: str = "",
+    pub source: str = "",
+    pub reason: str = "",
+    pub error: str = "",
+    pub agent_type: str = "",
+    pub notification_type: str = "",
+    pub compaction_trigger: str = "",
+}
+
 fn hook_str(v: view std.json.Value, key: str) -> str {
     if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
 }
@@ -31,8 +46,16 @@ fn hook_u64(v: view std.json.Value, key: str, fallback: u64) -> u64 {
     if v.get_view(key) is .Some(x) { x.as_u64() ?? fallback } else { fallback }
 }
 
+fn hook_event_canonical(event: str) -> str {
+    if event == "preToolUse" || event == "pre_tool_use" { return "PreToolUse".clone() }
+    if event == "postToolUse" || event == "post_tool_use" { return "PostToolUse".clone() }
+    if event == "postToolUseFailure" || event == "post_tool_use_failure" { return "PostToolUseFailure".clone() }
+    if event == "beforeSubmitPrompt" || event == "user_prompt_submit" { return "UserPromptSubmit".clone() }
+    event.clone()
+}
+
 fn hook_event_supported(event: str) -> bool {
-    event == "PreToolUse" || event == "PostToolUse" || event == "PostToolUseFailure"
+    event == "PreToolUse" || event == "PostToolUse" || event == "PostToolUseFailure" || event == "UserPromptSubmit"
 }
 
 fn hook_event_snake(event: str) -> str {
@@ -99,7 +122,7 @@ fn hook_timeout_seconds(handler: view std.json.Value, event: str) -> u64 {
         let configured = x.as_u64() ?? 0u64
         if configured > 0u64 { return configured }
     }
-    if event == "PostToolUse" { 600u64 } else { 5u64 }
+    if event == "PostToolUse" { 600u64 } else if event == "UserPromptSubmit" { 30u64 } else { 5u64 }
 }
 
 fn hook_source_label(source: str) -> str {
@@ -154,7 +177,7 @@ fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
     let root = std.json.Value.parse(text) catch { _ => return }
     if root.get_view("hooks") is .Some(events) {
         for i in 0..object_len(events) {
-            let event = object_key_at(events, i)
+            let event = hook_event_canonical(object_key_at(events, i))
             if !hook_event_supported(event) { continue }
             if object_value_at(events, i) is .Some(groups) {
                 for gi in 0..groups.len() {
@@ -401,11 +424,11 @@ fn resolved_hook_command(hook: HookCommand) -> str needs { std.sys.Fs } {
     if exists is .Ok(true) { shell_single_quote(candidate) } else { command.clone() }
 }
 
-fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, config_root: str, tool_output: str, tool_failed: bool) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint: str, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let decision = HookDecision {}
     if hook.kind == "http" {
         let headers: Vec<(str, str)> = [("content-type", "application/json")]
-        let response = http.Client.post(hook.url, http.ClientBody.Json { data: hook_payload(event, call, workspace, tool_output, tool_failed, std.sys.Clock.wall().ns.to_u64()) }, http.RequestOptions { headers: move headers, max_response_bytes: .Some(200000u64) }) catch {
+        let response = http.Client.post(hook.url, http.ClientBody.Json { data: payload.clone() }, http.RequestOptions { headers: move headers, max_response_bytes: .Some(200000u64) }) catch {
             _ => return decision,
         }
         if response.status < 200u16 || response.status >= 300u16 { return decision }
@@ -414,8 +437,8 @@ fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, c
     }
     let dir = std.path.join(config_root, "tmp")
     std.sys.Fs.make_dir_all(dir) catch { _ => return decision }
-    let payload_path = std.path.join(dir, "hook-${hex64(std.sys.Clock.now())}-${hex64(fnv1a64(call.arguments_json))}.json")
-    std.sys.write_text(payload_path, hook_payload(event, call, workspace, tool_output, tool_failed, std.sys.Clock.wall().ns.to_u64())) catch { _ => return decision }
+    let payload_path = std.path.join(dir, "hook-${hex64(std.sys.Clock.now())}-$fingerprint.json")
+    std.sys.write_text(payload_path, payload) catch { _ => return decision }
     let cmd = if std.os.target_os() == 2u8 {
         std.sys.Command.win_shell("cmd.exe", "type \"${payload_path}\" | ${hook.command}")
     } else {
@@ -447,11 +470,90 @@ fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, c
     } }
     std.sys.Fs.remove(payload_path) catch { _ => () }
     let code = hook_exit_code(ran)
-    if event == "PreToolUse" && code == 2i64 {
+    if (event == "PreToolUse" || event == "UserPromptSubmit") && code == 2i64 {
         decision.allowed = false
         decision.reason = ran.stderr.clone()
     }
     parse_hook_decision(ran.stdout, move decision)
+}
+
+fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, config_root: str, tool_output: str, tool_failed: bool) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    let payload = hook_payload(event, call, workspace, tool_output, tool_failed, std.sys.Clock.wall().ns.to_u64())
+    run_one_hook_payload(hook, event, payload, hex64(fnv1a64(call.arguments_json)), workspace, config_root)
+}
+
+fn lifecycle_hook_payload(event: str, input: HookLifecycleInput, workspace: str, timestamp_ns: u64) -> str {
+    let o = jobject()
+    jput_str(mut o, "hook_event_name", event)
+    jput_str(mut o, "hookEventName", hook_event_snake(event))
+    jput_str(mut o, "workspaceRoot", workspace)
+    jput_str(mut o, "cwd", workspace)
+    jput_u64(mut o, "timestamp_ns", timestamp_ns)
+    if !input.session_id.is_empty() { jput_str(mut o, "sessionId", input.session_id) }
+    if !input.permission_mode.is_empty() { jput_str(mut o, "permissionMode", input.permission_mode) }
+    if !input.prompt.is_empty() { jput_str(mut o, "prompt", input.prompt) }
+    if !input.source.is_empty() { jput_str(mut o, "source", input.source) }
+    if !input.reason.is_empty() { jput_str(mut o, "reason", input.reason) }
+    if !input.error.is_empty() { jput_str(mut o, "error", input.error) }
+    if !input.agent_type.is_empty() { jput_str(mut o, "subagentType", input.agent_type) }
+    if !input.notification_type.is_empty() { jput_str(mut o, "notificationType", input.notification_type) }
+    if !input.compaction_trigger.is_empty() { jput_str(mut o, "trigger", input.compaction_trigger) }
+    jencode(jdone(move o))
+}
+
+fn lifecycle_hook_matches(event: str, matcher: str, input: HookLifecycleInput) -> bool {
+    if matcher.is_empty() || matcher == "*" { return true }
+    if event == "UserPromptSubmit" || event == "Stop" { return true }
+    let target = if event == "SessionStart" {
+        input.source.clone()
+    } else if event == "SessionEnd" || event == "StopCancelled" {
+        input.reason.clone()
+    } else if event == "StopFailure" {
+        input.error.clone()
+    } else if event == "SubagentStart" || event == "SubagentStop" {
+        input.agent_type.clone()
+    } else if event == "Notification" {
+        input.notification_type.clone()
+    } else if event == "PreCompact" || event == "PostCompact" {
+        input.compaction_trigger.clone()
+    } else {
+        "".clone()
+    }
+    hook_matcher_matches_one(matcher, target)
+}
+
+/// Runs non-tool lifecycle hooks. Currently `UserPromptSubmit` is the only
+/// event wired by hosts; the matcher/payload shape is shared so later session,
+/// stop, compaction, notification, and subagent events do not need another
+/// transport implementation.
+pub fn run_lifecycle_hooks(event: str, input: HookLifecycleInput, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    let combined = HookDecision {}
+    let hooks = discover_hooks(config_root, workspace)
+    let matching = false
+    for hook in hooks {
+        if hook.event == event && lifecycle_hook_matches(event, hook.matcher, input) {
+            matching = true
+        }
+    }
+    if !matching { return combined }
+    let payload = lifecycle_hook_payload(event, input, workspace, std.sys.Clock.wall().ns.to_u64())
+    let fingerprint = hex64(fnv1a64(payload))
+    for hook in hooks {
+        if hook.event == event && lifecycle_hook_matches(event, hook.matcher, input) {
+            let decision = run_one_hook_payload(hook, event, payload, fingerprint, workspace, config_root)
+            if event != "UserPromptSubmit" && !decision.context.is_empty() {
+                if !combined.context.is_empty() { combined.context.push("
+") }
+                combined.context.push(decision.context)
+            }
+            if !decision.allowed {
+                combined.allowed = false
+                combined.reason = if decision.reason.is_empty() { "blocked by hook".clone() } else { decision.reason.clone() }
+                return combined
+            }
+        }
+    }
+    combined
 }
 
 pub fn run_hooks(event: str, call: ToolCall, workspace: str, config_root: str, tool_output: str = "", tool_failed: bool = false) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
@@ -561,6 +663,20 @@ test "hook json discovery parses http handlers" {
     assert hooks.len() == 1u64
     assert hooks[0].kind == "http"
     assert hooks[0].url == "http://127.0.0.1/hook"
+}
+
+test "user prompt hook discovery payload and matcher semantics" {
+    let hooks: Vec<HookCommand> = []
+    parse_hook_file("{\"hooks\":{\"beforeSubmitPrompt\":[{\"matcher\":\"ignored\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo prompt\"}]}]}}", "prompts.json", mut hooks)
+    assert hooks.len() == 1u64
+    assert hooks[0].event == "UserPromptSubmit"
+    assert hooks[0].timeout_seconds == 30u64
+    let input = HookLifecycleInput { session_id: "s1", prompt: "hello", permission_mode: "default" }
+    assert lifecycle_hook_matches("UserPromptSubmit", "anything", input)
+    let payload = lifecycle_hook_payload("UserPromptSubmit", input, "/repo", 42u64)
+    assert payload.contains("\"hookEventName\":\"user_prompt_submit\"")
+    assert payload.contains("\"prompt\":\"hello\"")
+    assert payload.contains("\"sessionId\":\"s1\"")
 }
 
 test "hook custom env parses and reserved keys are stripped" {
