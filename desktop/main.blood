@@ -7897,6 +7897,40 @@ fn file_nav_resize_handle(mut v: ui.View<Msg>, s: DesktopState, current_width: f
     })
 }
 
+fn file_preview_breadcrumb(mut v: ui.View<Msg>, key: str, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let relative = workspace_relative_display_path(s.workspace, s.file_preview_path)
+    let segments = std.text.split(relative, "/")
+    if segments.len() == 0u64 { return }
+    let root = path_basename(s.workspace)
+    let parent_count = if segments.len() > 0u64 { segments.len() - 1u64 } else { 0u64 }
+    v.row(key, ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 2.0, pad: ui.Insets { left: 6.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if !root.is_empty() {
+            v.text("${key}-root", root, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+            app_icon(mut v, "${key}-root-sep", s, ICON_CHEVRON_RIGHT, 14.0)
+        }
+        if parent_count > 2u64 {
+            v.text("${key}-ellipsis", "…", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            app_icon(mut v, "${key}-ellipsis-sep", s, ICON_CHEVRON_RIGHT, 14.0)
+            let parent = segments[parent_count - 1u64].clone()
+            if !parent.is_empty() {
+                v.text("${key}-parent-tail", parent, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                app_icon(mut v, "${key}-parent-tail-sep", s, ICON_CHEVRON_RIGHT, 14.0)
+            }
+        } else {
+            for i in 0..parent_count {
+                let segment = segments[i].clone()
+                if segment.is_empty() { continue }
+                v.text("${key}-parent-$i", segment, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                app_icon(mut v, "${key}-parent-sep-$i", s, ICON_CHEVRON_RIGHT, 14.0)
+            }
+        }
+        let leaf = segments[segments.len() - 1u64].clone()
+        app_icon(mut v, "${key}-file-icon", s, command_center_file_icon(s.file_preview_path), 14.0)
+        v.text("${key}-file", leaf, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+    }
+}
+
 fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let side_preview = s.file_preview_open && s.file_preview_surface == "side"
@@ -7907,8 +7941,7 @@ fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             ghost_icon_button(mut v, "file-manager-nav-toggle", ICON_FOLDER, s.file_manager_nav_open, s, .ToggleFileManagerNav)
             v.rect("file-manager-header-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(12.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
             if side_preview {
-                v.text("file-manager-preview-name", ui.tokens.fit(workspace_relative_display_path(s.workspace, s.file_preview_path), 38u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
-                v.spacer("file-manager-preview-title-fill", .Fill, .Fill)
+                file_preview_breadcrumb(mut v, "file-manager-preview-breadcrumb", s)
             } else {
                 v.text("file-manager-title", "Files", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                 v.spacer("file-manager-title-fill", .Fill, .Fill)
