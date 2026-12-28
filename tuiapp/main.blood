@@ -1176,7 +1176,24 @@ priv fn run_tui(mut state: TuiState, move perm: PermissionUi) -> u8
 priv fn launch_with_router(mut state: TuiState, move config: core.AstraConfig) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.os.Libc, std.os.ExitCleanup }
 {
-    let policy = core.PermissionPolicy { mode: state.permission_mode.clone(), allow: config.permission_allow.clone(), deny: config.permission_deny.clone() }
+    let settings_rules = core.discover_settings_permission_rules(state.workspace, core.config_home())
+    let merged_allow = config.permission_allow.clone()
+    for rule in settings_rules.0 {
+        let present = false
+        for existing in merged_allow {
+            if existing == rule { present = true }
+        }
+        if !present { merged_allow.push(rule.clone()) }
+    }
+    let merged_deny = config.permission_deny.clone()
+    for rule in settings_rules.1 {
+        let present = false
+        for existing in merged_deny {
+            if existing == rule { present = true }
+        }
+        if !present { merged_deny.push(rule.clone()) }
+    }
+    let policy = core.PermissionPolicy { mode: state.permission_mode.clone(), allow: move merged_allow, deny: move merged_deny }
     let permission_requests = std.sync.Channel.unbounded<core.PermissionRequest>()
     let permission_responses = std.sync.Channel.unbounded<core.PermissionDecision>()
     let permission_request_sink = permission_requests.sink()

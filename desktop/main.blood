@@ -2215,8 +2215,8 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
     v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
         let has_session = index < s.session_cache.len()
         let stats = if has_session { session_change_stats(s.session_cache[index]) } else { (0u64, 0u64) }
-        let has_stats = stats.0 > 0u64 || stats.1 > 0u64
-        let title_cap = if has_stats { 21u64 } else { 28u64 }
+        let has_stats = !nested && (stats.0 > 0u64 || stats.1 > 0u64)
+        let title_cap = if nested { 34u64 } else if has_stats { 21u64 } else { 28u64 }
         v.text("title", ui.tokens.fit(title, title_cap, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if current { t.text } else { t.muted }), font: ui.Font.sized(14.0, if current { FONT_MEDIUM } else { FONT_REGULAR }), text_trim: .Cap }))
         v.spacer("fill", .Fill, .Fill)
         if has_stats {
@@ -2225,7 +2225,7 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
             v.text("stat-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
             v.text("stat-del", "-${stats.1}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
         }
-        if has_session {
+        if has_session && !nested {
             v.text("age", session_age_label(s.session_cache[index].updated_at, s.now_ns), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
         }
         if running {
@@ -9842,7 +9842,24 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
 fn launch_with_router(move state: DesktopState, move config: core.AstraConfig) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, http.Client, ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc }
 {
-    let policy = core.PermissionPolicy { mode: state.permission_mode.clone(), allow: config.permission_allow.clone(), deny: config.permission_deny.clone() }
+    let settings_rules = core.discover_settings_permission_rules(state.workspace, core.config_home())
+    let merged_allow = config.permission_allow.clone()
+    for rule in settings_rules.0 {
+        let present = false
+        for existing in merged_allow {
+            if existing == rule { present = true }
+        }
+        if !present { merged_allow.push(rule.clone()) }
+    }
+    let merged_deny = config.permission_deny.clone()
+    for rule in settings_rules.1 {
+        let present = false
+        for existing in merged_deny {
+            if existing == rule { present = true }
+        }
+        if !present { merged_deny.push(rule.clone()) }
+    }
+    let policy = core.PermissionPolicy { mode: state.permission_mode.clone(), allow: move merged_allow, deny: move merged_deny }
     let permission_requests = std.sync.Channel.unbounded<core.PermissionRequest>()
     let permission_responses = std.sync.Channel.unbounded<core.PermissionDecision>()
     let permission_request_sink = permission_requests.sink()

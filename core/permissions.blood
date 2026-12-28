@@ -154,6 +154,51 @@ pub fn permission_rule_matches(rule: str, call: ToolCall, require_all_segments: 
     permission_target_matches(target_pattern, call, require_all_segments)
 }
 
+fn append_json_string_list(value: view std.json.Value, mut out: Vec<str>) {
+    if value is std.json.Value.List { .. } {
+        for i in 0..value.len() {
+            if value.at_view(i) is .Some(item) {
+                if item.as_str() is .Some(rule) && !rule.trim().is_empty() {
+                    let trimmed = rule.trim()
+                    let present = false
+                    for existing in out {
+                        if existing == trimmed { present = true }
+                    }
+                    if !present { out.push(trimmed.clone()) }
+                }
+            }
+        }
+    }
+}
+
+fn append_settings_permission_file(path: str, mut allow: Vec<str>, mut deny: Vec<str>) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return }
+    let root = std.json.Value.parse(text) catch { _ => return }
+    if root.get_view("permissions") is .Some(permissions) {
+        if permissions.get_view("allow") is .Some(items) { append_json_string_list(items, mut allow) }
+        if permissions.get_view("deny") is .Some(items) { append_json_string_list(items, mut deny) }
+    }
+}
+
+/// Discovers Claude/Astra-compatible compact permission rules. Project-local
+/// settings can auto-approve tools, so they are read only after the same folder
+/// trust decision used for other repository-controlled execution surfaces.
+/// `ask` rules and Claude's full precedence/managed-policy model remain later
+/// migration slices.
+pub fn discover_settings_permission_rules(workspace: str, config_root: str) -> (Vec<str>, Vec<str>) needs { std.sys.Env, std.sys.Fs } {
+    let allow: Vec<str> = []
+    let deny: Vec<str> = []
+    if std.sys.Env.var("HOME") is .Some(home) {
+        append_settings_permission_file(std.path.join(std.path.join(home, ".claude"), "settings.json"), mut allow, mut deny)
+    }
+    if is_folder_trusted(workspace, config_root) {
+        append_settings_permission_file(std.path.join(std.path.join(workspace, ".claude"), "settings.json"), mut allow, mut deny)
+        append_settings_permission_file(std.path.join(std.path.join(workspace, ".claude"), "settings.local.json"), mut allow, mut deny)
+        append_settings_permission_file(std.path.join(std.path.join(workspace, ".astra"), "settings.json"), mut allow, mut deny)
+    }
+    (allow, deny)
+}
+
 pub fn PermissionPolicy.decision(policy: PermissionPolicy, call: ToolCall) -> PermissionDecision {
     for item in policy.deny {
         if permission_rule_matches(item, call, false) {
@@ -393,4 +438,29 @@ test "configured model selection prefers valid default route" {
     }
     let .Some((_, model)) = select_enabled_configured_model(config) else { assert false; return }
     assert model.id == "second"
+}
+
+test "settings permission discovery reads claude and astra compact rules" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/homeuser")
+        std.sys.Fs.make_dir_all("/homeuser/.claude")?
+        std.sys.Fs.make_dir_all("/repo/.claude")?
+        std.sys.Fs.make_dir_all("/repo/.astra")?
+        std.sys.write_text("/homeuser/.claude/settings.json", "{\"permissions\":{\"allow\":[\"Bash(git *)\"],\"deny\":[\"Bash(rm *)\"]}}")?
+        std.sys.write_text("/repo/.claude/settings.json", "{\"permissions\":{\"allow\":[\"Read(src/**)\"]}}")?
+        std.sys.write_text("/repo/.claude/settings.local.json", "{\"permissions\":{\"allow\":[\"Read(src/**)\",\"Write(docs/**)\"]}}")?
+        std.sys.write_text("/repo/.astra/settings.json", "{\"permissions\":{\"deny\":[\"Write(.env*)\"]}}")?
+        let untrusted = discover_settings_permission_rules("/repo", "/homeastra")
+        assert untrusted.0.len() == 1u64
+        assert untrusted.1.len() == 1u64
+        trust_folder("/repo", "/homeastra")?
+        let rules = discover_settings_permission_rules("/repo", "/homeastra")
+        assert rules.0.len() == 3u64
+        assert rules.0[0u64] == "Bash(git *)"
+        assert rules.0[1u64] == "Read(src/**)"
+        assert rules.0[2u64] == "Write(docs/**)"
+        assert rules.1.len() == 2u64
+        assert rules.1[0u64] == "Bash(rm *)"
+        assert rules.1[1u64] == "Write(.env*)"
+    }
 }

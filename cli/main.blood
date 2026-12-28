@@ -267,11 +267,18 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
         std.sys.Stdio.eprintln("astracode: $reason")
         return 1u8
     }
+    let discovered_rules = core.discover_settings_permission_rules(workspace, root)
     let merged_allow = config.permission_allow.clone()
+    for rule in discovered_rules.0 {
+        if !permission_rule_present(merged_allow, rule) { merged_allow.push(rule.clone()) }
+    }
     for rule in allow_rules {
         if !permission_rule_present(merged_allow, rule) { merged_allow.push(rule.clone()) }
     }
     let merged_deny = config.permission_deny.clone()
+    for rule in discovered_rules.1 {
+        if !permission_rule_present(merged_deny, rule) { merged_deny.push(rule.clone()) }
+    }
     for rule in deny_rules {
         if !permission_rule_present(merged_deny, rule) { merged_deny.push(rule.clone()) }
     }
