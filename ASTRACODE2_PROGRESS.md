@@ -887,3 +887,8 @@ Added a real `Open` menu to the active-session top bar with workspace reveal, wo
 
 Corrected sidebar project-row icon alignment, separated the composer input card from the quiet Local/branch strip, compacted permission controls, restored a subtle Codex-style composer edge, and made the empty right workspace panel display the real indexed/filterable Files surface. Light/dark Linux GUI evidence is in `evidence/codex-sidebar-composer/`; desktop regression remained 40/40.
 
+
+## 2026-12-28 — Codex Plugins/Skills sidebar surfaces
+
+Added real sidebar Plugins and Skills rows backed by core discovery rather than placeholders. The Plugins panel shows scope/components/trust state and can trust/untrust project plugins while correctly treating user plugins as always trusted; the Skills panel lists project/user/trusted-plugin skills and inserts user-invocable slash commands into the focused composer. Linux GUI evidence is in `evidence/codex-extensions/`; desktop regression remained 40/40.
+
