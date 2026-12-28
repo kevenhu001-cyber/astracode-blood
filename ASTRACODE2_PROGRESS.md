@@ -929,3 +929,7 @@ Added Apps SDK Open/Commit topbar icons, expandable per-file session diff rows w
 ## 2026-12-28 — Codex layout proportions and inline Markdown
 
 Adjusted the desktop workbench toward the supplied Codex references: wider sidebar, narrower Codex-proportioned composer, compact topbar truncation when Review is open, fresh session loading on open, and real inline bold/code/link rendering for short Markdown lines. Linux GUI evidence: `evidence/codex-layout-inline-markdown/`. Rich wrapping for long inline-markup lines remains an honest gap.
+
+## 2026-12-28 — Thread-local session change cards
+
+Fixed the Codex-style session change card to derive files, +/- counts, and expandable chunks from the thread's own persisted tool diffs rather than the live workspace diff. Linux GUI validation shows the write-hello thread containing only `hello.txt` while the separate Review panel still shows current workspace changes. Evidence: `evidence/codex-session-change-accuracy/`.

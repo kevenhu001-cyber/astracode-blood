@@ -1962,6 +1962,39 @@ fn session_change_stats(session: core.Session) -> (u64, u64) {
     (added, removed)
 }
 
+fn session_change_summaries(messages: Vec<core.ChatMessage>) -> (Vec<str>, Vec<u64>, Vec<u64>, Vec<str>) {
+    let paths: Vec<str> = []
+    let added: Vec<u64> = []
+    let removed: Vec<u64> = []
+    let chunks: Vec<str> = []
+    for message in messages {
+        if message.role != "tool" { continue }
+        if !(message.name == "write_file" || message.name == "replace_in_file" || message.name == "apply_patch") { continue }
+        let diff = core.json_field_or_empty(message.content, "diff")
+        if diff.is_empty() { continue }
+        for chunk in split_diff_file_chunks(diff) {
+            let path = diff_file_path(chunk)
+            if path.is_empty() { continue }
+            let stats = diff_stats(chunk)
+            let ix = std.u64.MAX
+            for pi in 0..paths.len() {
+                if paths[pi] == path { ix = pi }
+            }
+            if ix == std.u64.MAX {
+                paths.push(path.clone())
+                added.push(stats.0)
+                removed.push(stats.1)
+                chunks.push(chunk.clone())
+            } else {
+                added[ix] += stats.0
+                removed[ix] += stats.1
+                chunks[ix] = chunk.clone()
+            }
+        }
+    }
+    (paths, added, removed, chunks)
+}
+
 fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, running: bool, pinned: bool, s: DesktopState) {
     let theme = s.theme
     let t = chrome_theme(theme)
@@ -2947,21 +2980,27 @@ fn desktop_plan_prompt() -> str {
 }
 
 fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
-    if s.latest_diff.is_empty() { return }
     let t = chrome_theme(s.theme)
-    let stats = diff_stats(s.latest_diff)
-    let summaries = diff_file_summaries(s.latest_diff)
+    let summaries = session_change_summaries(s.history.clone())
     let paths = summaries.0
     let added = summaries.1
     let removed = summaries.2
+    let chunks = summaries.3
     let count = paths.len()
+    if count == 0u64 { return }
+    let stats_added = 0u64
+    let stats_removed = 0u64
+    for stat_i in 0..count {
+        stats_added += added[stat_i]
+        stats_removed += removed[stat_i]
+    }
     let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
     let del_color = if s.theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
     v.col("session-changes-summary", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(10.0, 9.0), style: v.style(ui.Style { bg: .Some(composer_surface_fill(s.theme)), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)), shadow_blur: 8.0, shadow_dy: 1.0, shadow_alpha: 0.03 }) }) { mut v =>
         v.row("session-changes-summary-head", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
             v.text("session-changes-count", if count == 1u64 { "1 file changed" } else { "${count} files changed" }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
-            v.text("session-changes-adds", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(13.0, FONT_MEDIUM) }))
-            v.text("session-changes-dels", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(13.0, FONT_MEDIUM) }))
+            v.text("session-changes-adds", "+${stats_added}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(13.0, FONT_MEDIUM) }))
+            v.text("session-changes-dels", "−${stats_removed}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(13.0, FONT_MEDIUM) }))
             v.spacer("session-changes-head-fill", .Fill, .Fill)
             review_text_action(mut v, "session-changes-review", "Review", false, s, .ToggleReview)
         }
@@ -2979,7 +3018,7 @@ fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
             }
             v.on_click(.ToggleSessionChangeFile { path: path.clone() })
             if session_change_file_expanded(s, path) {
-                let file_diff = diff_chunk_for_path(s.latest_diff, path)
+                let file_diff = if i < chunks.len() { chunks[i].clone() } else { "" }
                 let lines = std.text.split(file_diff, "\n")
                 let shown_lines = 0u64
                 v.col("session-change-diff-$i", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets.xy(6.0, 4.0), style: v.style(ui.Style { bg: .Some(if s.theme is .Dark { ui.Color.from_rgb(0x111213u32, 1.0) } else { ui.Color.from_rgb(0xf7f7f8u32, 1.0) }), radius: 8.0 }) }) { mut v =>
@@ -9613,6 +9652,22 @@ test "session sidebar metadata derives age and real diff counts" {
     let session = core.Session { id: "s", workspace: "/repo", title: "t", model: "m", messages: move messages }
     let stats = session_change_stats(session)
     assert stats.0 == 1u64 && stats.1 == 0u64
+}
+
+test "session change summaries aggregate historical file edits" {
+    let messages: Vec<core.ChatMessage> = []
+    let first_args = core.jobject()
+    core.jput_str(mut first_args, "diff", "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n")
+    messages.push(core.ChatMessage.tool("c1", "write_file", core.jencode(core.jdone(move first_args))))
+    let second_args = core.jobject()
+    core.jput_str(mut second_args, "diff", "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n new\n+more\n")
+    messages.push(core.ChatMessage.tool("c2", "replace_in_file", core.jencode(core.jdone(move second_args))))
+    let summaries = session_change_summaries(messages)
+    assert summaries.0.len() == 1u64
+    assert summaries.0[0u64] == "a.txt"
+    assert summaries.1[0u64] == 2u64
+    assert summaries.2[0u64] == 1u64
+    assert summaries.3[0u64].contains("+more")
 }
 
 test "generated worktree names use sibling paths and unique branches" {
