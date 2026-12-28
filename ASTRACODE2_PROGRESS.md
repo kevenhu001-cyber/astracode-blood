@@ -909,3 +909,7 @@ Reworked the sidebar from project-nested chats into the flat Codex structure sho
 ## 2026-12-28 — Cross-project thread aggregation
 
 The flat Codex sidebar now aggregates persisted sessions across all remembered projects with parallel workspace metadata, pinned-first/recency ordering, and safe cross-project opening: clicking a chat from another project switches the active project and restores that session by stable ID rather than positional state. Linux GUI evidence is in `evidence/codex-cross-project-chats/`; desktop regression remained 40/40.
+
+## 2026-12-28 — Codex-style desktop Automations first slice
+
+Added persistent desktop Automations with a real sidebar entry, creation dialog, Manual/Daily/Weekly frequency, enable/disable/delete, Run now, detached CLI execution, output inspection, and automatic due scheduling on app startup/periodic service. Scheduled runs use the sibling CLI with `--readonly`; Linux GUI validation proved that a mock model write attempt was denied while the automation still completed, and an overdue daily automation started without manual intervention. Evidence: `evidence/automations/`. Honest boundaries: no exact time-of-day/cron UI, write-capable unattended mode, dedicated worktree picker, rich run history, or CLI automation management yet.

@@ -138,8 +138,18 @@ struct DesktopState {
     commit_status: str = ""
     plugins_open: bool = false
     skills_open: bool = false
+    automations_open: bool = false
     plugin_defs: Vec<core.PluginDef> = []
     skill_defs: Vec<core.SkillDef> = []
+    automation_defs: Vec<core.AutomationDef> = []
+    automation_name: ui.TextField = ui.TextField {}
+    automation_prompt: ui.TextField = ui.TextField {}
+    automation_frequency: str = "manual"
+    automation_status: str = ""
+    automation_output_id: str = ""
+    automation_output_lines: Vec<str> = []
+    automation_cli_path: str = ""
+    last_automation_check_ns: u64 = 0
     extension_status: str = ""
     slash_menu_dismissed: bool = false
     workspace_files: Vec<str> = []
@@ -186,6 +196,15 @@ enum Msg {
     CopyWorkspacePath
     TogglePluginsPanel
     ToggleSkillsPanel
+    ToggleAutomationsPanel
+    AutomationName { change: ui.FieldChange }
+    AutomationPrompt { change: ui.FieldChange }
+    CycleAutomationFrequency
+    CreateAutomation
+    RunAutomation { index: u64 }
+    ShowAutomationOutput { index: u64 }
+    DeleteAutomation { index: u64 }
+    ToggleAutomationEnabled { index: u64 }
     TrustPlugin { index: u64 }
     UntrustPlugin { index: u64 }
     InsertSkillCommand { index: u64 }
@@ -382,7 +401,8 @@ priv const ICON_MOON: u64 = 26u64
 priv const ICON_PLUGIN: u64 = 27u64
 priv const ICON_SKILL: u64 = 28u64
 priv const ICON_PIN: u64 = 29u64
-priv const ICON_COUNT: u64 = 30u64
+priv const ICON_CLOCK: u64 = 30u64
+priv const ICON_COUNT: u64 = 31u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -411,6 +431,14 @@ fn file_filter_changed(move change: ui.FieldChange) -> Msg {
 
 fn commit_message_changed(move change: ui.FieldChange) -> Msg {
     .CommitMessage { change: move change }
+}
+
+fn automation_name_changed(move change: ui.FieldChange) -> Msg {
+    .AutomationName { change: move change }
+}
+
+fn automation_prompt_changed(move change: ui.FieldChange) -> Msg {
+    .AutomationPrompt { change: move change }
 }
 
 fn session_search_changed(move change: ui.FieldChange) -> Msg {
@@ -1872,6 +1900,7 @@ fn icon_fallback(icon: u64) -> str {
         ICON_PLUGIN => "▣",
         ICON_SKILL => "✦",
         ICON_PIN => "⌖",
+        ICON_CLOCK => "◷",
         _ => "•",
     }
 }
@@ -3178,6 +3207,99 @@ fn skills_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             }
                             if skill.user_invocable {
                                 secondary_button(mut v, "skill-insert-$i", "Insert", false, s.theme, .InsertSkillCommand { index: i })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn automation_input_row(mut v: ui.View<Msg>, key: str, placeholder: str, field: ui.TextField, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
+        let input_st = v.style(ui.Style {
+            pad: ui.Insets.xy(0.0, 3.0)
+            bg: .Some(ui.Color.clear())
+            color: .Some(if field.value.is_empty() { t.subtle } else { t.text })
+            font: ui.Font.sized(13.0, FONT_REGULAR)
+        })
+        if key == "automation-name-input" {
+            v.text_field("${key}-field", placeholder, field, .{ style: input_st }, |move c| automation_name_changed(move c))
+        } else {
+            v.text_field("${key}-field", placeholder, field, .{ style: input_st }, |move c| automation_prompt_changed(move c))
+        }
+    }
+}
+
+fn automations_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.automations_open { return }
+    let t = chrome_theme(s.theme)
+    let scrim = ui.Color.from_rgb(0x000000u32, 0.42)
+    v.stack("automations-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) }), w: .Fill, h: .Fill }) { mut v =>
+        v.rect("automations-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.ToggleAutomationsPanel)
+        v.decorative()
+        v.col("automations-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("automations-panel", ui.Box { style: extension_panel_style(mut v, s.theme), w: .Fixed(680.0), h: .Fixed(520.0), gap: 12.0 }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .ToggleAutomationsPanel)
+                v.row("automations-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    app_icon(mut v, "automations-icon", s, ICON_CLOCK, 16.0)
+                    v.col("automations-title-wrap", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("automations-title", "Automations", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(16.0, FONT_SEMIBOLD) }))
+                        v.text("automations-subtitle", "${s.automation_defs.len()} saved · scheduled runs use read-only permissions", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                    }
+                    ghost_icon_button(mut v, "automations-close", ICON_CLOSE, false, s, .ToggleAutomationsPanel)
+                }
+                v.col("automation-create-card", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
+                    automation_input_row(mut v, "automation-name-input", "Automation name", s.automation_name, s)
+                    automation_input_row(mut v, "automation-prompt-input", "Prompt to run in this project", s.automation_prompt, s)
+                    v.row("automation-create-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+                        let frequency_label = core.automation_frequency_label(s.automation_frequency)
+                        secondary_button(mut v, "automation-frequency", frequency_label, false, s.theme, .CycleAutomationFrequency)
+                        solid_button(mut v, "create-automation", "Create", 72.0, s.theme, .CreateAutomation)
+                    }
+                }
+                if !s.automation_status.is_empty() {
+                    v.text("automations-status", s.automation_status, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                }
+                v.scroll("automations-list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                    if s.automation_defs.len() == 0u64 {
+                        v.col("automations-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
+                            v.text("automations-empty-title", "No automations yet", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+                            v.text("automations-empty-body", "Create a manual, daily, or weekly prompt. Runs are detached and survive restarts.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                        }
+                    }
+                    for i in 0..s.automation_defs.len() {
+                        let automation = s.automation_defs[i]
+                        v.row("automation-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
+                            v.col("automation-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                                v.row("automation-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                                    v.text("automation-name-$i", automation.name, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                                    let frequency_label = core.automation_frequency_label(automation.frequency)
+                                    v.text("automation-frequency-$i", frequency_label, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
+                                    v.text("automation-enabled-$i", if automation.enabled { "enabled" } else { "disabled" }, v.style(ui.Style { color: .Some(if automation.enabled { ui.Color.from_rgb(0x1e8a3eu32, 1.0) } else { t.subtle }), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+                                }
+                                v.text("automation-prompt-$i", ui.tokens.fit(automation.prompt, 92u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                                let workspace_name = path_basename(automation.workspace)
+                                v.text("automation-state-$i", "${automation.last_status} · $workspace_name", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                            }
+                            secondary_button(mut v, "automation-run-$i", "Run now", false, s.theme, .RunAutomation { index: i })
+                            secondary_button(mut v, "automation-output-$i", "Output", false, s.theme, .ShowAutomationOutput { index: i })
+                            secondary_button(mut v, "automation-toggle-$i", if automation.enabled { "Disable" } else { "Enable" }, false, s.theme, .ToggleAutomationEnabled { index: i })
+                            danger_button(mut v, "automation-delete-$i", "Delete", false, s.theme, .DeleteAutomation { index: i })
+                        }
+                        if s.automation_output_id == automation.id {
+                            v.col("automation-output-card-$i", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(if s.theme is .Dark { ui.Color.from_rgb(0x0f1011u32, 1.0) } else { ui.Color.from_rgb(0xf6f6f6u32, 1.0) }), radius: 10.0 }) }) { mut v =>
+                                if s.automation_output_lines.len() == 0u64 {
+                                    v.text("automation-output-empty-$i", "No output yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                                }
+                                let output_end = if s.automation_output_lines.len() > 10u64 { 10u64 } else { s.automation_output_lines.len() }
+                                for line_i in 0..output_end {
+                                    v.text("automation-output-line-$i-$line_i", s.automation_output_lines[line_i], v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(11.0, ui.FACE_MONO) }))
+                                }
                             }
                         }
                     }
@@ -4807,6 +4929,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 nav_item(mut v, "new-chat-nav", ICON_COMPOSE, "New chat", false, s, .NewSession)
                 nav_item(mut v, "search-nav", ICON_SEARCH, "Search", s.search_open, s, .ToggleSessionSearch)
                 nav_item(mut v, "plugins-nav", ICON_PLUGIN, "Plugins", s.plugins_open, s, .TogglePluginsPanel)
+                nav_item(mut v, "automations-nav", ICON_CLOCK, "Automations", s.automations_open, s, .ToggleAutomationsPanel)
                 nav_item(mut v, "skills-nav", ICON_SKILL, "Skills", s.skills_open, s, .ToggleSkillsPanel)
                 if s.search_open {
                     v.row("session-search-row", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 0.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
@@ -5117,6 +5240,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     session_menu_overlay(mut v, s, sidebar_w, review_w, viewport_w)
     plugins_dialog(mut v, s)
     skills_dialog(mut v, s)
+    automations_dialog(mut v, s)
     commit_dialog(mut v, s)
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
@@ -6629,6 +6753,8 @@ fn on(
         .SessionSearch { change } => { let _ = s.session_search.apply_change(change) }
         .FileFilter { change } => { let _ = s.file_filter.apply_change(change) }
         .CommitMessage { change } => { let _ = s.commit_message.apply_change(change) }
+        .AutomationName { change } => { let _ = s.automation_name.apply_change(change) }
+        .AutomationPrompt { change } => { let _ = s.automation_prompt.apply_change(change) }
         .WorkspacePath { change } => { let _ = s.workspace_path.apply_change(change) }
         .SettingsBaseUrl { change } => { let _ = s.settings_base_url.apply_change(change) }
         .SettingsApiKey { change } => { let _ = s.settings_api_key.apply_change(change) }
@@ -7694,6 +7820,7 @@ fn on(
         .TogglePluginsPanel => {
             s.plugins_open = !s.plugins_open
             s.skills_open = false
+            s.automations_open = false
             s.extension_status = ""
             if s.plugins_open {
                 s.plugin_defs = core.discover_plugins(s.workspace, s.config_root)
@@ -7704,11 +7831,127 @@ fn on(
         .ToggleSkillsPanel => {
             s.skills_open = !s.skills_open
             s.plugins_open = false
+            s.automations_open = false
             s.extension_status = ""
             if s.skills_open {
                 s.skill_defs = core.discover_skills(s.workspace, s.config_root)
                 s.session_menu_open = false
                 s.open_menu_open = false
+            }
+        }
+        .ToggleAutomationsPanel => {
+            s.automations_open = !s.automations_open
+            s.plugins_open = false
+            s.skills_open = false
+            s.automation_status = ""
+            if s.automations_open {
+                let _ = core.sync_automation_statuses_at(s.config_root)
+                s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
+                s.session_menu_open = false
+                s.open_menu_open = false
+            }
+        }
+        .CycleAutomationFrequency => {
+            s.automation_frequency = core.next_automation_frequency(s.automation_frequency)
+        }
+        .CreateAutomation => {
+            if s.automation_prompt.value.trim().is_empty() {
+                s.automation_status = "Enter a prompt for the automation".clone()
+            } else {
+                let automation = core.new_automation(s.automation_name.value, s.automation_prompt.value, s.workspace, s.automation_frequency)
+                let saved: std.Result<(), core.StoreError> = try {
+                    .Ok(core.upsert_automation_at(s.config_root, automation)?)
+                } catch {
+                    err => .Err(err),
+                }
+                if saved is .Err(err) {
+                    s.automation_status = "could not save automation: ${err.message}".clone()
+                } else {
+                    s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
+                    s.automation_name.set("")
+                    s.automation_prompt.set("")
+                    s.automation_status = "Automation saved".clone()
+                }
+            }
+        }
+        .RunAutomation { index } => {
+            if index < s.automation_defs.len() {
+                let result: std.Result<str, core.ToolError> = try {
+                    .Ok(core.run_automation_at(s.config_root, s.automation_defs[index].id, s.automation_cli_path)?)
+                } catch {
+                    err => .Err(err),
+                }
+                if result is .Ok(task_id) {
+                    s.automation_status = "Started background task $task_id".clone()
+                } else if result is .Err(err) {
+                    s.automation_status = "could not run automation: ${err.message}".clone()
+                }
+                s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
+            }
+        }
+        .ShowAutomationOutput { index } => {
+            if index < s.automation_defs.len() {
+                let automation = s.automation_defs[index].clone()
+                if s.automation_output_id == automation.id {
+                    s.automation_output_id = ""
+                    s.automation_output_lines = []
+                } else if automation.last_task_id.is_empty() {
+                    s.automation_output_id = automation.id.clone()
+                    s.automation_output_lines = ["Automation has not run yet.".clone()]
+                } else {
+                    let args = core.jobject()
+                    core.jput_str(mut args, "id", automation.last_task_id.clone())
+                    core.jput_u64(mut args, "max_chars", 6000u64)
+                    let output_text = core.background_output_tool(core.jdone(move args), s.config_root) catch { _ => "" }
+                    let lines: Vec<str> = []
+                    let parsed = std.json.Value.parse(output_text) catch { std.json.Bad { .. } => std.json.Value.Null }
+                    if parsed.get_view("stdout") is .Some(stdout_value) {
+                        let stdout = stdout_value.as_str() ?? ""
+                        for line in std.text.split(stdout, "\n") {
+                            if !line.trim().is_empty() { lines.push(line.clone()) }
+                        }
+                    }
+                    if parsed.get_view("stderr") is .Some(stderr_value) {
+                        let stderr = stderr_value.as_str() ?? ""
+                        for line in std.text.split(stderr, "\n") {
+                            if !line.trim().is_empty() { lines.push(line.clone()) }
+                        }
+                    }
+                    s.automation_output_id = automation.id.clone()
+                    s.automation_output_lines = move lines
+                }
+            }
+        }
+        .DeleteAutomation { index } => {
+            if index < s.automation_defs.len() {
+                let id = s.automation_defs[index].id.clone()
+                let removed: std.Result<(), core.StoreError> = try {
+                    .Ok(core.remove_automation_at(s.config_root, id)?)
+                } catch {
+                    err => .Err(err),
+                }
+                if removed is .Err(err) {
+                    s.automation_status = "could not delete automation: ${err.message}".clone()
+                } else {
+                    s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
+                    s.automation_status = "Automation deleted".clone()
+                }
+            }
+        }
+        .ToggleAutomationEnabled { index } => {
+            if index < s.automation_defs.len() {
+                let automation = s.automation_defs[index].clone()
+                automation.enabled = !automation.enabled
+                let saved: std.Result<(), core.StoreError> = try {
+                    .Ok(core.upsert_automation_at(s.config_root, automation)?)
+                } catch {
+                    err => .Err(err),
+                }
+                if saved is .Err(err) {
+                    s.automation_status = "could not update automation: ${err.message}".clone()
+                } else {
+                    s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
+                }
             }
         }
         .TrustPlugin { index } => {
@@ -8056,6 +8299,7 @@ fn on(
             if s.open_menu_open { s.open_menu_open = false }
             if s.plugins_open { s.plugins_open = false; s.extension_status = "" }
             if s.skills_open { s.skills_open = false; s.extension_status = "" }
+            if s.automations_open { s.automations_open = false; s.automation_status = "" }
             if s.search_open { s.search_open = false; s.session_search.set("") }
             if s.show_settings { s.show_settings = false }
             if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
@@ -8192,11 +8436,35 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let now = std.sys.Clock.now()
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, user_name }
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
     refresh_workspace_worktrees(mut state)
     state
+}
+
+fn companion_cli_path() -> str needs { ExePathSys, std.sys.Fs } {
+    let dir = executable_dir()
+    let exe_name = if std.os.target_os() == 2u8 { "astracode.exe" } else { "astracode" }
+    if !dir.is_empty() {
+        let sibling = std.path.join(dir, exe_name)
+        if std.sys.Fs.exists(sibling) catch { _ => false } { return sibling }
+    }
+    "astracode"
+}
+
+fn service_automations(mut s: DesktopState) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns.to_u64()
+    let interval = 30000000000u64
+    if s.last_automation_check_ns != 0u64 && now < s.last_automation_check_ns + interval { return false }
+    s.last_automation_check_ns = now
+    let statuses_changed = core.sync_automation_statuses_at(s.config_root)
+    let started = core.run_due_automations_at(s.config_root, s.automation_cli_path)
+    if statuses_changed || started > 0u64 || s.automations_open {
+        s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
+        return true
+    }
+    false
 }
 
 fn current_executable_path() -> str needs { ExePathSys } {
@@ -8272,6 +8540,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_PLUGIN => "plugin_puzzle",
         ICON_SKILL => "tools_skills",
         ICON_PIN => "pin",
+        ICON_CLOCK => "clock",
         _ => "plus",
     }
 }
@@ -8397,6 +8666,7 @@ fn run_window(
         if drained > 0u64 { scene.invalidate() }
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
         service_terminal_file_preview(mut state)
+        if service_automations(mut state) { scene.invalidate() }
         if open {
             let kind = scene.step_host_with(state, mut sh, draw)
             if !(kind is ui.engine.FrameKind.Idle) {
@@ -8520,6 +8790,7 @@ pub fn main() -> u8 {
     let http_config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config), ui.WindowHost, ExePathSys, pty.PtySys, std.os.Libc } {
         let state = load_state()
+        state.automation_cli_path = companion_cli_path()
         let root = core.config_home()
         let config = core.load_config_at(root) catch { _ => core.default_config() }
         let selected: std.Result<(core.ProviderConfig, core.ModelConfig), core.ProviderError> = try {

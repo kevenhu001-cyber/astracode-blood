@@ -1,0 +1,259 @@
+namespace core
+
+@derive(std.Json)
+pub struct AutomationDef {
+    pub id: str,
+    pub name: str,
+    pub prompt: str,
+    pub workspace: str,
+    pub frequency: str = "manual",
+    pub enabled: bool = true,
+    pub readonly: bool = true,
+    pub created_at: str = "",
+    pub updated_at: str = "",
+    pub last_run_at: str = "",
+    pub last_task_id: str = "",
+    pub last_status: str = "never",
+}
+
+fn automation_error(message: str, tool: str = "automations") -> ToolError {
+    ToolError { message: message.clone(), tool: tool.clone() }
+}
+
+pub fn automations_path_at(root: str) -> str {
+    std.path.join(root, "automations.json")
+}
+
+pub fn load_automations_at(root: str) -> Vec<AutomationDef> needs { std.sys.Fs } fails { StoreError } {
+    let path = automations_path_at(root)
+    if !(std.sys.Fs.exists(path) catch { e => fail StoreError.io(path, e) }) {
+        return []
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => fail StoreError { message: "I/O error", path: path.clone() },
+        std.Malformed { .. } => fail StoreError { message: "file is not valid UTF-8", path: path.clone() },
+    }
+    std.json.decode<Vec<AutomationDef>>(text) catch { e => fail StoreError.json(path, e) }
+}
+
+pub fn save_automations_at(root: str, automations: Vec<AutomationDef>) needs { std.sys.Fs } fails { StoreError } {
+    std.sys.Fs.make_dir_all(root) catch { e => fail StoreError.io(root, e) }
+    let path = automations_path_at(root)
+    std.sys.write_text(path, std.json.encode_pretty(automations)) catch { e => fail StoreError.io(path, e) }
+}
+
+pub fn automation_frequency_label(frequency: str) -> str {
+    if frequency == "daily" { "Daily" }
+    else if frequency == "weekly" { "Weekly" }
+    else { "Manual" }
+}
+
+pub fn next_automation_frequency(frequency: str) -> str {
+    if frequency == "manual" { "daily".clone() }
+    else if frequency == "daily" { "weekly".clone() }
+    else { "manual".clone() }
+}
+
+fn automation_interval_ns(frequency: str) -> u64 {
+    if frequency == "daily" { 86400u64 * 1000000000u64 }
+    else if frequency == "weekly" { 604800u64 * 1000000000u64 }
+    else { 0u64 }
+}
+
+fn parse_timestamp_ns(text: str) -> u64 {
+    std.num.parse_u64(text) catch { _ => 0u64 }
+}
+
+pub fn automation_due(automation: AutomationDef, now_ns: u64) -> bool {
+    if !automation.enabled { return false }
+    let interval = automation_interval_ns(automation.frequency)
+    if interval == 0u64 { return false }
+    let last = parse_timestamp_ns(automation.last_run_at)
+    if last == 0u64 { return true }
+    now_ns >= last + interval
+}
+
+pub fn upsert_automation_at(root: str, automation: AutomationDef) needs { std.sys.Fs, std.sys.Clock } fails { StoreError } {
+    let items = load_automations_at(root)?
+    let now = "${std.sys.Clock.wall().ns.to_u64()}"
+    let next = automation.clone()
+    if next.created_at.is_empty() { next.created_at = now.clone() }
+    next.updated_at = now.clone()
+    let replaced = false
+    for i in 0..items.len() {
+        if items[i].id == next.id {
+            items[i] = next.clone()
+            replaced = true
+        }
+    }
+    if !replaced { items.push(move next) }
+    save_automations_at(root, items)?
+}
+
+pub fn remove_automation_at(root: str, id: str) needs { std.sys.Fs } fails { StoreError } {
+    let items = load_automations_at(root)?
+    let kept: Vec<AutomationDef> = []
+    for item in items {
+        if item.id != id { kept.push(item.clone()) }
+    }
+    save_automations_at(root, kept)?
+}
+
+pub fn new_automation(name: str, prompt: str, workspace: str, frequency: str) -> AutomationDef needs { std.sys.Clock, std.sys.Fs } {
+    let now = std.sys.Clock.wall().ns.to_u64()
+    let seed = "$name|$prompt|$workspace|${now}"
+    let hexed = hex64(fnv1a64(seed))
+    let normalized_frequency = if frequency == "daily" || frequency == "weekly" { frequency.clone() } else { "manual".clone() }
+    AutomationDef {
+        id: "auto-${hexed[0u64..10u64]}".clone(),
+        name: if name.trim().is_empty() { ui_free_automation_name(prompt) } else { name.trim().clone() },
+        prompt: prompt.trim().clone(),
+        workspace: std.path.resolve(workspace) catch { _ => workspace.clone() },
+        frequency: normalized_frequency.clone(),
+        enabled: true,
+        readonly: true,
+        created_at: "$now".clone(),
+        updated_at: "$now".clone(),
+        // Scheduled automations should not surprise-run the moment they are created;
+        // stamping creation as the baseline makes the first automatic run due after one interval.
+        last_run_at: if normalized_frequency == "manual" { "" } else { "$now".clone() },
+    }
+}
+
+fn ui_free_automation_name(prompt: str) -> str {
+    let cleaned = prompt.trim().clone()
+    if cleaned.len() <= 38u64 { cleaned } else { "${cleaned[0u64..38u64]}…".clone() }
+}
+
+fn automation_shell_single_quote(text: str) -> str {
+    let escaped = std.text.replace(text, "'", "'\\''")
+    "'$escaped'"
+}
+
+fn automation_windows_batch_quote(text: str) -> str {
+    let escaped = std.text.replace(text, "\"", "\"\"")
+    "\"$escaped\""
+}
+
+fn automation_prompt_for_command(prompt: str) -> str {
+    let flattened = std.text.replace(prompt, "\r", " ")
+    std.text.replace(flattened, "\n", " ")
+}
+
+pub fn automation_command(automation: AutomationDef, cli_path: str, config_root: str) -> str {
+    let prompt = automation_prompt_for_command(automation.prompt)
+    let readonly_flag = if automation.readonly { " --readonly" } else { "" }
+    if std.os.target_os() == 2u8 {
+        let command = "set \"ASTRACODE_HOME="
+        command.push(config_root)
+        command.push("\" && ")
+        command.push(automation_windows_batch_quote(cli_path))
+        command.push(" -p ")
+        command.push(automation_windows_batch_quote(prompt))
+        command.push(" --cwd ")
+        command.push(automation_windows_batch_quote(automation.workspace))
+        command.push(readonly_flag)
+        command
+    } else {
+        let command = "ASTRACODE_HOME="
+        command.push(automation_shell_single_quote(config_root))
+        command.push(" ")
+        command.push(automation_shell_single_quote(cli_path))
+        command.push(" -p ")
+        command.push(automation_shell_single_quote(prompt))
+        command.push(" --cwd ")
+        command.push(automation_shell_single_quote(automation.workspace))
+        command.push(readonly_flag)
+        command
+    }
+}
+
+pub fn run_automation_at(root: str, id: str, cli_path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { ToolError } {
+    let items = load_automations_at(root) catch { e => fail automation_error(e.message, "automation_run") }
+    let index = std.u64.MAX
+    for i in 0..items.len() {
+        if items[i].id == id { index = i }
+    }
+    if index == std.u64.MAX { fail automation_error("automation not found: $id", "automation_run") }
+    let automation = items[index].clone()
+    if automation.prompt.trim().is_empty() { fail automation_error("automation prompt must not be empty", "automation_run") }
+    let args = jobject()
+    jput_str(mut args, "command", automation_command(automation.clone(), cli_path, root))
+    let started = background_start_tool(jdone(move args), automation.workspace, root)?
+    let parsed = std.json.Value.parse(started) catch { std.json.Bad { .. } => fail automation_error("background runner returned invalid JSON", "automation_run") }
+    let task_id = if parsed.get_view("id") is .Some(x) { x.as_str() ?? "" } else { "" }
+    let now = "${std.sys.Clock.wall().ns.to_u64()}"
+    items[index].last_run_at = now.clone()
+    items[index].updated_at = now.clone()
+    items[index].last_task_id = task_id.clone()
+    items[index].last_status = if task_id.is_empty() { "failed to start".clone() } else { "running".clone() }
+    save_automations_at(root, items) catch { e => fail automation_error(e.message, "automation_run") }
+    task_id
+}
+
+fn json_object_string(value: view std.json.Value, key: str) -> str {
+    if value.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+pub fn sync_automation_statuses_at(root: str) -> bool needs { std.sys.Fs } {
+    let loaded = load_automations_at(root) catch { _ => return false }
+    let items = loaded
+    let changed = false
+    for i in 0..items.len() {
+        if items[i].last_task_id.is_empty() || items[i].last_status != "running" { continue }
+        let status_args = jobject()
+        jput_str(mut status_args, "id", items[i].last_task_id.clone())
+        let text = background_status_tool(jdone(move status_args), root) catch { _ => continue }
+        let parsed = std.json.Value.parse(text) catch { std.json.Bad { .. } => continue }
+        let state = json_object_string(parsed, "state")
+        if state == "completed" {
+            let exit_code = json_object_string(parsed, "exit_code")
+            items[i].last_status = if exit_code == "0" { "completed".clone() } else { "failed (exit $exit_code)".clone() }
+            changed = true
+        }
+    }
+    if changed {
+        let _ = save_automations_at(root, items) catch { _ => () }
+    }
+    changed
+}
+
+pub fn run_due_automations_at(root: str, cli_path: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let _ = sync_automation_statuses_at(root)
+    let items = load_automations_at(root) catch { _ => return 0u64 }
+    let now = std.sys.Clock.wall().ns.to_u64()
+    let started = 0u64
+    for automation in items {
+        if automation_due(automation.clone(), now) {
+            let result: std.Result<str, ToolError> = try {
+                .Ok(run_automation_at(root, automation.id, cli_path)?)
+            } catch {
+                err => .Err(err),
+            }
+            if result is .Ok(_) { started += 1u64 }
+        }
+    }
+    started
+}
+
+test "automation persistence frequency and command quoting" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let automation = new_automation("Weekly check", "inspect the repo", "/repo", "weekly")
+        upsert_automation_at("/homeastra", automation.clone())?
+        let loaded = load_automations_at("/homeastra")?
+        assert loaded.len() == 1u64
+        assert loaded[0u64].name == "Weekly check"
+        assert automation_frequency_label("weekly") == "Weekly"
+        assert next_automation_frequency("manual") == "daily"
+        let due_probe = loaded[0u64].clone()
+        due_probe.last_run_at = "1000"
+        assert !automation_due(due_probe.clone(), 1u64)
+        assert automation_due(due_probe, 604801u64 * 1000000000u64)
+        let command = automation_command(loaded[0u64].clone(), "/bin/astracode", "/homeastra")
+        assert command.contains("--readonly")
+        assert command.contains("--cwd '/repo'")
+        assert command.contains("ASTRACODE_HOME='/homeastra'")
+        remove_automation_at("/homeastra", loaded[0u64].id)?
+        assert load_automations_at("/homeastra")?.len() == 0u64
+    }
+}
