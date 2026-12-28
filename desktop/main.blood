@@ -495,6 +495,7 @@ enum Msg {
     UndoSessionChanges
     CloseFilePreview
     CloseOverlays
+    CloseMenus
     NewSession
     Quit
     Tick
@@ -5088,7 +5089,7 @@ fn open_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, viewp
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
     v.stack("open-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
         v.rect("open-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
-        v.on_click(.CloseOverlays)
+        v.on_click(.CloseMenus)
         v.col("open-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.spacer("open-menu-top", .Fixed(1.0), .Fixed(42.0))
             v.row("open-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -5128,7 +5129,7 @@ fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, vi
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
     v.stack("session-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
         v.rect("session-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
-        v.on_click(.CloseOverlays)
+        v.on_click(.CloseMenus)
         v.col("session-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.spacer("session-menu-top", .Fixed(1.0), .Fixed(42.0))
             v.row("session-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -5821,7 +5822,7 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
     v.stack("composer-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
         v.rect("composer-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
-        v.on_click(.CloseOverlays)
+        v.on_click(.CloseMenus)
         v.col("composer-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.spacer("composer-menu-top", .Fixed(1.0), .Fixed(menu_top))
             v.row("composer-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -8035,7 +8036,13 @@ fn file_tree_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32)
     let t = chrome_theme(s.theme)
     let menu_w = 192.0
     let menu_x = viewport_w - menu_w - 14.0
-    v.col("file-tree-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+    v.stack("file-tree-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("file-tree-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseMenus),
+            _ => .Pass,
+        })
+        v.col("file-tree-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.spacer("file-tree-menu-top", .Fixed(1.0), .Fixed(156.0))
         v.row("file-tree-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
             v.spacer("file-tree-menu-left", .Fixed(menu_x), .Fixed(1.0))
@@ -8054,8 +8061,8 @@ fn file_tree_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32)
                 file_preview_menu_item(mut v, "file-tree-copy-path", ICON_COPY, "Copy path", false, s, .CopyWorkspacePath)
             }
         }
+        }
     }
-    v.on_click(.CloseOverlays)
 }
 
 fn file_preview_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32) {
@@ -8063,9 +8070,12 @@ fn file_preview_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f
     let t = chrome_theme(s.theme)
     let menu_w = 256.0
     let menu_x = viewport_w - menu_w - 10.0
-    v.stack("file-preview-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+    v.stack("file-preview-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         v.rect("file-preview-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
-        v.on_click(.CloseOverlays)
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseMenus),
+            _ => .Pass,
+        })
         v.col("file-preview-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.spacer("file-preview-menu-top", .Fixed(1.0), .Fixed(86.0))
             v.row("file-preview-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -10749,6 +10759,25 @@ fn feed_terminal_output(mut s: DesktopState, tab_id: u64, move data: Vec<u8>, te
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
     s.terminal_tabs[ix].pane.feed(data, std.sys.Clock.now(), mut actions)
     drain_terminal_pane_actions(mut s, tab_id, mut actions, terminal_req_sink)
+}
+
+fn close_menu_overlays(mut s: DesktopState) {
+    s.file_preview_menu_open = false
+    s.file_tree_menu_open = false
+    s.file_tree_context_open = false
+    s.slash_menu_dismissed = true
+    if s.model_open { s.model_open = false }
+    if s.effort_open { s.effort_open = false }
+    if s.prompt_open { s.prompt_open = false }
+    if s.permission_open { s.permission_open = false }
+    if s.worktree_open { s.worktree_open = false }
+    if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
+    if s.open_menu_open { s.open_menu_open = false }
+    if s.plugins_open { s.plugins_open = false; s.extension_status = "" }
+    if s.skills_open { s.skills_open = false; s.extension_status = "" }
+    if s.automations_open { s.automations_open = false; s.automation_status = "" }
+    if s.search_open { s.search_open = false; s.session_search.set("") }
+    if s.command_center_open { s.command_center_open = false; s.command_center_query.set(""); s.command_center_active = 0u64; s.command_center_expanded.clear() }
 }
 
 fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
@@ -13698,25 +13727,13 @@ fn on(
             s.file_preview_surface = "dialog"
         }
         .CloseOverlays => {
-            s.file_preview_menu_open = false
-            s.file_tree_menu_open = false
-            s.file_tree_context_open = false
-            s.slash_menu_dismissed = true
-            if s.model_open { s.model_open = false }
-            if s.effort_open { s.effort_open = false }
-            if s.prompt_open { s.prompt_open = false }
-            if s.permission_open { s.permission_open = false }
-            if s.worktree_open { s.worktree_open = false }
-            if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
-            if s.open_menu_open { s.open_menu_open = false }
-            if s.plugins_open { s.plugins_open = false; s.extension_status = "" }
-            if s.skills_open { s.skills_open = false; s.extension_status = "" }
-            if s.automations_open { s.automations_open = false; s.automation_status = "" }
-            if s.search_open { s.search_open = false; s.session_search.set("") }
-            if s.command_center_open { s.command_center_open = false; s.command_center_query.set(""); s.command_center_active = 0u64; s.command_center_expanded.clear() }
+            close_menu_overlays(mut s)
             if s.show_settings { s.show_settings = false }
             if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
             if s.commit_open { s.commit_open = false; s.commit_status = "" }
+        }
+        .CloseMenus => {
+            close_menu_overlays(mut s)
         }
         .NewSession => {
             run_desktop_session_end(s, s.session_id.clone(), "clear")
@@ -15399,4 +15416,15 @@ test "icon assets reserve gpu image slots for dynamic previews" {
     assert !icon_asset_upload_needed(ICON_VARIANT_ON_DARK, ICON_FOLDER)
     assert icon_asset_upload_needed(ICON_VARIANT_ON_DARK, ICON_SEND)
     assert icon_asset_upload_needed(ICON_VARIANT_ON_LIGHT, ICON_CHECK)
+}
+
+
+test "menu dismissal does not close the side file preview" {
+    let s = DesktopState {}
+    s.file_preview_open = true
+    s.file_preview_surface = "side"
+    s.file_preview_menu_open = true
+    close_menu_overlays(mut s)
+    assert !s.file_preview_menu_open
+    assert s.file_preview_open
 }

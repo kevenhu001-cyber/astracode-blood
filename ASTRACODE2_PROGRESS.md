@@ -2,6 +2,12 @@
 
 
 
+## 2026-12-28 — ZCode menu dismissal behavior
+
+- File-tree More and Markdown preview-option menus now use ZCode-style modal menu behavior: transparent blocking backdrop, outside pointer-down dismissal, and no click-through to underlying controls.
+- Split menu dismissal from global close-all semantics so closing a floating menu no longer closes the side file preview or commit dialog; regression covered by a desktop test.
+- Real Linux GUI validated file-tree menu outside-click dismissal. Evidence: `evidence/zcode-menu-dismissal/`; desktop tests pass 84/84.
+
 ## 2026-12-28 — ZCode image preview first stage
 
 - Added real raster image preview to the ZCode-style file manager through Blood's official `image` package. PNG/JPEG/GIF/WebP/BMP/QOI/PPM decode to RGBA and upload to the native GPU; aspect ratio, natural-size display, `@Nx` logical pixel ratios, decode errors, and upload failures are handled.
