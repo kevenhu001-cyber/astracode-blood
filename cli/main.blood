@@ -124,6 +124,7 @@ fn render_event(event: core.AgentEvent) -> str {
         core.AgentEvent.Retrying { attempt, .. } => "\n[retrying provider attempt $attempt]\n",
         core.AgentEvent.UserSteered { text } => "\n[user instruction added] $text\n",
         core.AgentEvent.ContextCompacted { before_tokens, after_tokens } => "\n[context compacted: $before_tokens → $after_tokens tokens]\n",
+        core.AgentEvent.PlanModeEntered { .. } => "\n[plan mode entered; write tools are paused]\n",
         core.AgentEvent.PlanModeExited { .. } => "\n[plan approved; implementation started]\n",
         core.AgentEvent.Done => "\n",
         core.AgentEvent.Error { message } => "\n[error] $message\n",
@@ -236,6 +237,11 @@ fn agent_event_json(event: core.AgentEvent, session_id: str) -> str {
             core.jput_str(mut o, "type", "context_compacted")
             core.jput_u64(mut o, "before_tokens", before_tokens)
             core.jput_u64(mut o, "after_tokens", after_tokens)
+        },
+        core.AgentEvent.PlanModeEntered { previous_mode, mode } => {
+            core.jput_str(mut o, "type", "plan_mode_entered")
+            core.jput_str(mut o, "previous_mode", previous_mode)
+            core.jput_str(mut o, "mode", mode)
         },
         core.AgentEvent.PlanModeExited { plan } => {
             core.jput_str(mut o, "type", "plan_mode_exited")

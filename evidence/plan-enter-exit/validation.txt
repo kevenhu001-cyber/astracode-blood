@@ -1,0 +1,71 @@
+# enter_plan_mode / exit_plan_mode validation (2026-12-28)
+
+Scope: first-stage ZCode-style model-driven Enter/Exit Plan protocol in the shared Blood core, Desktop, CLI and TUI.
+
+## Automated checks
+
+- `BLOOD_CC="$HOME/wgpu-cc" blood check core` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check cli` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check tuiapp` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test` passed: 154/154, 0 refused.
+- `python3 -m py_compile scripts/mock_openai.py` passed; generated `scripts/__pycache__` was removed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-ui-planenter` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build cli -o /tmp/astracode-cli-planenter` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build tuiapp -o /tmp/astracode-tui-planenter` passed.
+- Core regression `model-entered plan mode exits back to the previous mode in the same run` proves both the mode transition and the dynamic provider tool surface: after `enter_plan_mode`, the next provider request must offer `exit_plan_mode`; after approval, execution returns to the pre-plan `auto` mode and the write does not depend on host-broker approval.
+
+## Real Linux GUI validation
+
+Environment: real Linux graphical desktop, `/tmp/astracode-ui-planenter /tmp/planpanel-repo`, `ASTRACODE_HOME=/tmp/planpanel-home`, local mock OpenAI provider at `127.0.0.1:18231`, no real API key.
+
+Observed flow:
+
+1. Started in Default mode and submitted `complex implementation task`.
+2. The model proactively called `enter_plan_mode` with `{}`; no user approval was requested for entry.
+3. Desktop switched the composer permission control from `Default` to `Plan`, opened the Plan side pane, showed `entered plan mode; write tools are paused`, then received the streamed implementation plan.
+4. The model called `exit_plan_mode` with the required `plan` argument; Desktop displayed `Review this implementation plan.` with `Approve` / `Reject`.
+5. Clicking `Approve` switched the composer permission control back to `Default`, saved the plan artifact, and continued in the same agent run.
+6. The next `write_file` call produced a separate normal `Allow write_file?` permission card; clicking `Allow once` wrote `/tmp/planpanel-repo/hello.txt` with exact content `hello from integration`.
+7. Final GUI state showed `hello done`, a real `1 file changed +1 -0` card, and the saved Plan tab.
+8. `/tmp/planpanel-home/config.json` ended with `permission_mode: "default"`.
+9. The persisted session message sequence was exactly: user → assistant(`enter_plan_mode`) → tool(`enter_plan_mode`, not error) → assistant(`exit_plan_mode`) → tool(`exit_plan_mode`, not error) → assistant(`write_file`) → tool(`write_file`, not error) → assistant final.
+
+Screenshots:
+
+- `model-entered-plan.png`
+- `approved-plan-write-permission.png`
+- `implementation-complete.png`
+
+## Real CLI validation
+
+Command shape: `printf 'y\ny\n' | astracode -p 'complex implementation task' --cwd /tmp/planpanel-repo` with the same mock provider and config home.
+
+Observed:
+
+- CLI emitted `[tool] enter_plan_mode` and `[plan mode entered; write tools are paused]` without a permission prompt.
+- It then showed the Plan approval prompt. After `y`, it printed `[plan approved; implementation started]` and continued the same run.
+- It separately prompted for `write_file`; after the second `y`, `/tmp/planpanel-repo/hello.txt` existed with exact content `hello from integration` and the command exited 0.
+- A repeated `--output-format stream-json` run emitted structured `plan_mode_entered` (`previous_mode: default`, `mode: plan`) and `plan_mode_exited` events plus structured enter/exit/write tool events; the file was again written. Raw output is preserved in `cli-text.out` and `cli-stream.jsonl`.
+
+## Real TUI validation
+
+Environment: tmux 120x36, `/tmp/astracode-tui-planenter` in `/tmp/planpanel-repo`, same mock provider/config home.
+
+Observed:
+
+- TUI displayed `entered plan mode; write tools are paused` after the real `enter_plan_mode` tool result.
+- It displayed the streamed plan, an `exit_plan_mode` permission prompt, accepted `y`, then displayed `plan approved; implementation started`.
+- It separately prompted for `write_file`; after `y`, the TUI diff review showed `+hello from integration` and the file existed with exact content `hello from integration`.
+- Transcript excerpt is preserved in `tui-transcript.txt`.
+
+## Honest boundaries
+
+- This is a first-stage Astracode-native protocol: provider-visible tools are snake_case `enter_plan_mode` / `exit_plan_mode`, not ZCode's exact PascalCase `EnterPlanMode` / `ExitPlanMode`, and the schemas are close subsets rather than byte-compatible contracts.
+- `allowedPrompts` remains schema-only and is not merged into the permission system.
+- Approval uses the existing generic permission card/prompt. ZCode's richer approval UI with free-form revision feedback is not implemented; rejection still ends as a normal denied tool result rather than converting feedback into a real user message and stopping/restarting the turn with ZCode's exact semantics.
+- The approved plan is persisted as Astracode's existing per-workspace/session Markdown artifact, not ZCode's `.zcode/plans/plan-<session>.md` layout, and compaction does not yet re-inject a plan-file reference.
+- There is still no signed approval artifact, approval metadata, revision history, or rich artifact/task-status system.
+- `enter_plan_mode` currently appears in the host tool surface whenever the run does not start in Plan mode. This matches the first-stage dynamic surface but has not yet been audited against every custom/subagent tool-filtering combination beyond the core regression coverage.
+- Validation used the local mock provider only; no commercial OpenAI/Anthropic/Gemini API key was available.
+- The known CLI ordering race remains: direct interactive permission output can overtake queued streamed text. The successful CLI run in this evidence shows the race in `cli-text.out` (the approval prompt appears before the streamed plan). This is a real UX defect, not a protocol failure.

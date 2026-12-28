@@ -187,6 +187,25 @@ fn compact_if_needed(mut messages: Vec<ChatMessage>, model: str, options: AgentR
     usage
 }
 
+fn set_plan_mode_tool_surface(mut specs: Vec<ToolSpec>, plan_active: bool) {
+    let removal = std.u64.MAX
+    for i in 0..specs.len() {
+        if specs[i].name == "enter_plan_mode" || specs[i].name == "exit_plan_mode" { removal = i }
+    }
+    while removal != std.u64.MAX {
+        let _ = specs.remove(removal) catch { std.NotFound {} => break }
+        removal = std.u64.MAX
+        for i in 0..specs.len() {
+            if specs[i].name == "enter_plan_mode" || specs[i].name == "exit_plan_mode" { removal = i }
+        }
+    }
+    if plan_active {
+        specs.push(exit_plan_mode_tool_spec())
+    } else {
+        specs.push(enter_plan_mode_tool_spec())
+    }
+}
+
 /// Runs the shared autonomous agent loop. The concrete model, host tools and
 /// permission UX are supplied as effects by desktop, CLI, TUI or tests.
 pub fn run_agent_with_control(
@@ -201,7 +220,9 @@ pub fn run_agent_with_control(
 ) -> AgentRunResult needs { ModelProvider, ToolExecutor, PermissionBroker } fails { AgentError } {
     let total_usage = Usage {}
     let final_finish = ""
-    let active_permission_mode = options.permission_mode.clone()
+    let active_permission_mode = if options.permission_mode == "default" { "".clone() } else { options.permission_mode.clone() }
+    let active_plan_return_mode = if options.plan_return_mode == "default" || options.plan_return_mode == "plan" { "".clone() } else { options.plan_return_mode.clone() }
+    let active_tools = options.tools.clone()
     let turn: u64 = 0u64
     loop {
         fail_if_cancelled(cancel_ch, cancel_key, sink)?
@@ -221,7 +242,7 @@ pub fn run_agent_with_control(
             model: model.clone(),
             system_prompt: options.system_prompt.clone(),
             messages: messages.clone(),
-            tools: options.tools.clone(),
+            tools: active_tools.clone(),
             max_output_tokens: options.max_output_tokens,
             temperature: options.temperature,
             reasoning_effort: options.reasoning_effort.clone(),
@@ -251,6 +272,24 @@ pub fn run_agent_with_control(
         for call in assistant.tool_calls {
             fail_if_cancelled(cancel_ch, cancel_key, sink)?
             emit_agent_event(sink, AgentEvent.ToolCallStarted { call: call.clone() })
+            let enter_plan_call = call.name == "enter_plan_mode"
+            if enter_plan_call {
+                if active_permission_mode == "plan" {
+                    let output = "Already in Plan mode; continue read-only exploration and planning.".clone()
+                    emit_agent_event(sink, AgentEvent.ToolCallFinished { call: call.clone(), output: output.clone(), is_error: false })
+                    messages.push(ChatMessage.tool_result(call.id, call.name, output, false))
+                    continue
+                }
+                let previous_mode = if active_permission_mode.is_empty() { "default".clone() } else { active_permission_mode.clone() }
+                active_plan_return_mode = active_permission_mode.clone()
+                active_permission_mode = "plan".clone()
+                set_plan_mode_tool_surface(mut active_tools, true)
+                let output = "Entered Plan mode. Use read-only inspection tools, design the implementation, then call exit_plan_mode with the complete plan when ready for user approval.".clone()
+                emit_agent_event(sink, AgentEvent.PlanModeEntered { previous_mode: previous_mode.clone(), mode: "plan".clone() })
+                emit_agent_event(sink, AgentEvent.ToolCallFinished { call: call.clone(), output: output.clone(), is_error: false })
+                messages.push(ChatMessage.tool_result(call.id, call.name, output, false))
+                continue
+            }
             let exit_plan_call = call.name == "exit_plan_mode"
             if exit_plan_call && active_permission_mode != "plan" {
                 let output = "exit_plan_mode is only available while Plan mode is active".clone()
@@ -281,7 +320,9 @@ pub fn run_agent_with_control(
                 continue
             }
             if exit_plan_call {
-                active_permission_mode = "".clone()
+                active_permission_mode = active_plan_return_mode.clone()
+                active_plan_return_mode = "".clone()
+                set_plan_mode_tool_surface(mut active_tools, false)
                 let output = "Plan approved. Exited plan mode; implementation may proceed.".clone()
                 let argument_plan = json_field_or_empty(call.arguments_json, "plan")
                 let approved_plan = if argument_plan.trim().is_empty() { assistant.content.clone() } else { argument_plan.clone() }
@@ -490,6 +531,94 @@ test "approved exit plan mode continues implementation in the same run" {
             assert !result.messages[4].error
             assert !result.messages[4].content.contains("permission denied")
             assert result.messages[5].content == "implemented"
+        } else {
+            assert false
+        }
+    }
+}
+
+pub layer ExitOnlyTestPermissions: PermissionBroker {
+    fn authorize(call: ToolCall, _workspace: str) -> PermissionDecision {
+        if call.name == "exit_plan_mode" {
+            PermissionDecision.Allow
+        } else {
+            PermissionDecision.Deny { reason: "broker denies writes".clone() }
+        }
+    }
+}
+
+pub layer PlanCycleTestProvider: ModelProvider {
+    fn complete(request: CompletionRequest, sink: std.sync.Sink<AgentEvent>) -> CompletionResult fails { ProviderError } {
+        let saw_enter = false
+        let saw_exit = false
+        let saw_write = false
+        for m in request.messages {
+            if m.role == "tool" && m.name == "enter_plan_mode" { saw_enter = true }
+            if m.role == "tool" && m.name == "exit_plan_mode" { saw_exit = true }
+            if m.role == "tool" && m.name == "write_file" { saw_write = true }
+        }
+        if saw_write {
+            emit_agent_event(sink, AgentEvent.TextDelta { text: "implemented".clone() })
+            CompletionResult {
+                message: ChatMessage.assistant("implemented", []),
+                usage: Usage { input_tokens: 3, output_tokens: 1 },
+                finish_reason: "stop",
+            }
+        } else if saw_exit {
+            CompletionResult {
+                message: ChatMessage.assistant("", [ToolCall { id: "write1", name: "write_file", arguments_json: "{\"path\":\"a.txt\",\"content\":\"implemented\"}" }]),
+                usage: Usage { input_tokens: 2, output_tokens: 1 },
+                finish_reason: "tool_calls",
+            }
+        } else if saw_enter {
+            let offers_exit = false
+            for spec in request.tools {
+                if spec.name == "exit_plan_mode" { offers_exit = true }
+            }
+            if !offers_exit {
+                return CompletionResult {
+                    message: ChatMessage.assistant("missing exit_plan_mode tool", []),
+                    usage: Usage { input_tokens: 2, output_tokens: 1 },
+                    finish_reason: "stop",
+                }
+            }
+            emit_agent_event(sink, AgentEvent.TextDelta { text: "## Plan\n\n1. implement".clone() })
+            CompletionResult {
+                message: ChatMessage.assistant("## Plan\n\n1. implement", [ToolCall { id: "exit1", name: "exit_plan_mode", arguments_json: "{\"plan\":\"## Plan\\n\\n1. implement\"}" }]),
+                usage: Usage { input_tokens: 2, output_tokens: 1 },
+                finish_reason: "tool_calls",
+            }
+        } else {
+            CompletionResult {
+                message: ChatMessage.assistant("", [ToolCall { id: "enter1", name: "enter_plan_mode", arguments_json: "{}" }]),
+                usage: Usage { input_tokens: 2, output_tokens: 1 },
+                finish_reason: "tool_calls",
+            }
+        }
+    }
+}
+
+test "model-entered plan mode exits back to the previous mode in the same run" {
+    provide { PlanCycleTestProvider, EchoTestTools, ExitOnlyTestPermissions } {
+        let ch = std.sync.Channel.new<AgentEvent>(64u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = try {
+            .Ok(run_agent("/repo", "test-model", [ChatMessage.user("go")], AgentRunOptions { permission_mode: "auto" }, sink)?)
+        } catch {
+            err => .Err(err),
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        if outcome is .Ok(result) {
+            assert result.turns == 4u64
+            assert result.messages.len() == 8u64
+            assert result.messages[2].name == "enter_plan_mode"
+            assert !result.messages[2].error
+            assert result.messages[4].name == "exit_plan_mode"
+            assert !result.messages[4].error
+            assert result.messages[6].name == "write_file"
+            assert !result.messages[6].error
+            assert result.messages[7].content == "implemented"
         } else {
             assert false
         }

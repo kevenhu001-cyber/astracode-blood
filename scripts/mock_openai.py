@@ -67,6 +67,14 @@ class H(BaseHTTPRequestHandler):
         elif not saw_tool and 'read missing file' in latest_user_text:
             args='{"path":"missing-hook-target.txt"}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'complex implementation task' in latest_user_text:
+            events=reasoning_events+[{"id":"e1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"enterplan1","type":"function","function":{"name":"enter_plan_mode","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":4}}]
+        elif saw_tool and latest_tool_name=='enter_plan_mode':
+            plan_text='## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.'
+            events=reasoning_events+[
+              {"id":"p","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":plan_text},"finish_reason":None}]},
+              {"id":"p2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"exitplan1","type":"function","function":{"name":"exit_plan_mode","arguments":"{\"plan\":\"## Implementation plan\\n\\n1. Inspect the current workspace and identify the smallest safe change.\\n2. Patch the implementation behind the existing architecture.\\n3. Run focused tests, then broader regression checks.\\n4. Review the diff before committing.\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":18,"completion_tokens":9}},
+            ]
         elif not saw_tool and 'draft implementation plan' in latest_user_text:
             plan_text='## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.'
             events=reasoning_events+[
