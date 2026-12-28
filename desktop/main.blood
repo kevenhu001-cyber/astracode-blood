@@ -19,6 +19,7 @@ struct DesktopTerminalTab {
 
 struct DesktopState {
     theme: ui.tokens.Theme = .Dark
+    theme_preference: str = "auto"
     workspace: str = "."
     workspace_branch: str = ""
     worktree_open: bool = false
@@ -3192,12 +3193,13 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     v.row("settings-theme-row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
                         v.col("settings-theme-copy", ui.Box { gap: 2.0 }) { mut v =>
                             v.text("settings-theme-title", "Theme", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
-                            v.text("settings-theme-note", if s.theme is .Dark { "Neutral dark surfaces" } else { "Neutral light surfaces" }, small_st)
+                            v.text("settings-theme-note", if s.theme_preference == "auto" { "Follow system appearance" } else if s.theme is .Dark { "Neutral dark surfaces" } else { "Neutral light surfaces" }, small_st)
                         }
                         v.spacer("settings-theme-fill", .Fill, .Fill)
-                        v.row("theme-segmented", ui.Box { w: .Fixed(188.0), h: .Fixed(36.0), align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 10.0 }) }) { mut v =>
-                            settings_theme_choice(mut v, "theme-choice-light", ICON_SUN, "Light", "light", s.theme is .Light, s)
-                            settings_theme_choice(mut v, "theme-choice-dark", ICON_MOON, "Dark", "dark", s.theme is .Dark, s)
+                        v.row("theme-segmented", ui.Box { w: .Fixed(270.0), h: .Fixed(36.0), align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 10.0 }) }) { mut v =>
+                            settings_theme_choice(mut v, "theme-choice-auto", ICON_SETTINGS, "Auto", "auto", s.theme_preference == "auto", s)
+                            settings_theme_choice(mut v, "theme-choice-light", ICON_SUN, "Light", "light", s.theme_preference == "light", s)
+                            settings_theme_choice(mut v, "theme-choice-dark", ICON_MOON, "Dark", "dark", s.theme_preference == "dark", s)
                         }
                     }
                     }
@@ -3617,19 +3619,78 @@ fn nth_latest_assistant_message(history: Vec<core.ChatMessage>, nth: u64) -> str
     ""
 }
 
-fn apply_desktop_theme(mut s: DesktopState, theme: ui.tokens.Theme) needs { std.sys.Fs } {
-    s.theme = theme
+fn probe_command_output(program: str, args: Vec<str>) -> (i64, str) needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd.timeout_ns = 800u64 * 1000000u64
+    let out = std.sys.Process.run_status(cmd) catch { _ => return (-1i64, "") }
+    let code = match out.status {
+        .Code(code) => code.to_i64(),
+        .Signal { number } => -(number.to_i64()),
+        .Unknown => -1i64,
+    }
+    (code, out.stdout)
+}
+
+fn linux_color_scheme_is_dark(output: str) -> bool {
+    output.contains("prefer-dark") || output.contains("prefer_dark")
+}
+
+fn detect_system_theme() -> ui.tokens.Theme needs { std.sys.Process } {
+    if std.os.target() is .Linux {
+        let args: Vec<str> = []
+        args.push("get".clone())
+        args.push("org.gnome.desktop.interface".clone())
+        args.push("color-scheme".clone())
+        let result = probe_command_output("gsettings", args)
+        if result.0 == 0i64 { return if linux_color_scheme_is_dark(result.1) { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light } }
+        return ui.tokens.Theme.Light
+    }
+    if std.os.target() is .MacOs {
+        let args: Vec<str> = []
+        args.push("read".clone())
+        args.push("-g".clone())
+        args.push("AppleInterfaceStyle".clone())
+        let result = probe_command_output("defaults", args)
+        if result.0 == 0i64 && result.1.contains("Dark") { return ui.tokens.Theme.Dark }
+        return ui.tokens.Theme.Light
+    }
+    if std.os.target() is .Windows {
+        let args: Vec<str> = []
+        args.push("query".clone())
+        args.push("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize".clone())
+        args.push("/v".clone())
+        args.push("AppsUseLightTheme".clone())
+        let result = probe_command_output("reg", args)
+        if result.0 == 0i64 && result.1.contains("0x0") { return ui.tokens.Theme.Dark }
+    }
+    ui.tokens.Theme.Light
+}
+
+fn resolve_theme_preference(preference: str) -> ui.tokens.Theme needs { std.sys.Process } {
+    if preference == "dark" { return ui.tokens.Theme.Dark }
+    if preference == "light" { return ui.tokens.Theme.Light }
+    detect_system_theme()
+}
+
+fn valid_theme_preference(preference: str) -> bool {
+    preference == "auto" || preference == "dark" || preference == "light"
+}
+
+fn apply_desktop_theme(mut s: DesktopState, preference: str) needs { std.sys.Fs, std.sys.Process } {
+    s.theme_preference = if valid_theme_preference(preference) { preference.clone() } else { "auto".clone() }
+    s.theme = resolve_theme_preference(s.theme_preference)
     for tab in mut s.terminal_tabs {
         tab.pane.set_theme(if s.theme is .Light { .Light } else { .Dark })
     }
     let updated = core.load_config_at(s.config_root) catch { core.StoreError { .. } => core.default_config() }
-    updated.theme = if s.theme is .Light { "light" } else { "dark" }
+    updated.theme = s.theme_preference.clone()
     core.save_config_at(s.config_root, updated) catch { err =>
         s.messages.push("Astracode error: could not save theme: ${err.message}".clone())
     }
 }
 
-fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
     let root = s.config_root.clone()
     if command == "/resume" {
         let sessions = core.list_workspace_sessions_at(root, s.workspace)
@@ -3865,16 +3926,13 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
     }
     if command == "/theme" {
         if argument.is_empty() {
-            apply_desktop_theme(mut s, if s.theme is .Dark { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark })
-            s.messages.push("theme: ${if s.theme is .Dark { "dark" } else { "light" }}".clone())
-        } else if argument == "dark" {
-            apply_desktop_theme(mut s, ui.tokens.Theme.Dark)
-            s.messages.push("theme: dark")
-        } else if argument == "light" {
-            apply_desktop_theme(mut s, ui.tokens.Theme.Light)
-            s.messages.push("theme: light")
+            apply_desktop_theme(mut s, if s.theme is .Dark { "light" } else { "dark" })
+            s.messages.push("theme: ${s.theme_preference}".clone())
+        } else if valid_theme_preference(argument) {
+            apply_desktop_theme(mut s, argument)
+            s.messages.push("theme: ${s.theme_preference}".clone())
         } else {
-            s.messages.push("Astracode error: supported themes: dark, light")
+            s.messages.push("Astracode error: supported themes: auto, dark, light")
         }
         return true
     }
@@ -7007,10 +7065,10 @@ fn on(
             }
         }
         .ToggleTheme => {
-            apply_desktop_theme(mut s, match s.theme { .Dark => .Light, .Light => .Dark })
+            apply_desktop_theme(mut s, if s.theme is .Dark { "light" } else { "dark" })
         }
         .SetTheme { theme } => {
-            apply_desktop_theme(mut s, if theme == "dark" { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+            apply_desktop_theme(mut s, theme)
         }
         .PickSettingsSection { section } => { s.settings_section = section.clone() }
         .ToggleSessionMenu => {
@@ -7319,7 +7377,8 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     }
     let now = std.sys.Clock.now()
     let user_name = std.sys.Env.var("USER") ?? std.sys.Env.var("USERNAME") ?? "Local user"
-    let state = DesktopState { theme: if config.theme == "light" { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, user_name }
+    let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), session_cache: move session_cache, user_name }
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
     refresh_workspace_worktrees(mut state)
@@ -7738,7 +7797,7 @@ test "restored assistant reasoning renders as thinking transcript" {
 }
 
 test "desktop resume restores latest saved session state" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
         std.sys.Env.Test.set("ASTRACODE_HOME", "/homeastra")
         let assistant = core.ChatMessage.assistant("restored answer", [])
         assistant.reasoning = "restored thought"
@@ -7813,7 +7872,7 @@ test "desktop slash command parsing recognizes commands without swallowing paths
 }
 
 test "desktop memory slash commands use persistent memory" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
         let state = DesktopState { config_root: "/homeastra" }
         assert desktop_lookup_command(mut state, "/memory", "")
         assert state.messages[state.messages.len() - 1u64] == "memory: no entries"
@@ -7828,7 +7887,7 @@ test "desktop memory slash commands use persistent memory" {
 }
 
 test "desktop rewind saves backup before truncating history" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
         let state = DesktopState {
             config_root: "/homeastra", workspace: "/repo", session_id: "s1",
             history: [core.ChatMessage.user("one"), core.ChatMessage.assistant("two", []), core.ChatMessage.user("three")],
@@ -7881,7 +7940,7 @@ test "terminal tab labels truncate like ZCode tabs" {
 
 
 test "desktop plugins command shows real trust state" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
         std.sys.Fs.make_dir_all("/repo/.astra/plugins/tools/skills/reviewer")?
         std.sys.write_text("/repo/.astra/plugins/tools/plugin.json", "{\"name\":\"tools\",\"description\":\"plugin tools\"}")?
         std.sys.write_text("/repo/.astra/plugins/tools/skills/reviewer/SKILL.md", "---\nname: reviewer\ndescription: review plugin\n---\nReview body")?
@@ -7892,7 +7951,7 @@ test "desktop plugins command shows real trust state" {
 }
 
 test "desktop copy command copies nth response and writes backup" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
         let state = DesktopState {
             config_root: "/homeastra", workspace: "/repo",
             history: [core.ChatMessage.user("one"), core.ChatMessage.assistant("first answer", []), core.ChatMessage.user("two"), core.ChatMessage.assistant("latest answer", [])],
@@ -7906,7 +7965,7 @@ test "desktop copy command copies nth response and writes backup" {
 }
 
 test "desktop effort command persists reasoning effort" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
         let state = DesktopState { config_root: "/homeastra" }
         assert desktop_lookup_command(mut state, "/effort", "high")
         assert state.reasoning_effort == "high"
@@ -7922,8 +7981,15 @@ test "desktop effort command persists reasoning effort" {
     }
 }
 
+test "linux system theme probes recognize dark preference" {
+    assert linux_color_scheme_is_dark("'prefer-dark'
+")
+    assert !linux_color_scheme_is_dark("'default'
+")
+}
+
 test "desktop theme command persists selected theme" {
-    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Process.Test } {
         let state = DesktopState { config_root: "/homeastra", theme: ui.tokens.Theme.Dark }
         assert desktop_lookup_command(mut state, "/theme", "light")
         assert state.theme is .Light

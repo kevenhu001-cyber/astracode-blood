@@ -69,7 +69,7 @@
 - [ ] todo 原版完整 CLI 参数兼容层
 - [ ] partial TUI 全屏交互界面（多行输入、异步流式、工具时间线、权限审批、多轮会话已实测；命令/会话/主题/终端面板待实现）
 - [ ] partial ZCode/Codex/Apps SDK 风格 Blood 原生桌面 UI（原生窗口、264px 项目/会话侧栏、顶部工作区栏、结构化 composer、密集 Markdown 会话、右侧 Review 面板、真实图标、模型选择、主题切换、异步流式、权限审批卡、动画 diff/permission/settings 面板、浮动菜单、实时 provider/model 设置、多项目切换/添加、真实 @ 文件提及索引/补全/有界内容注入；仍需多轮视觉/交互打磨）
-- [ ] partial 深色/浅色主题、动画、设置页、Diff 面板、终端面板（主题切换（现已持久化并恢复）、Diff 面板、真实终端仿真面板已有；动画细节/完整设置/终端文件链接与更丰富 OSC 待实现）
+- [ ] partial 深色/浅色主题、动画、设置页、Diff 面板、终端面板（Auto/Light/Dark 主题偏好已持久化并在 Linux 用 GNOME 真实探测；macOS/Windows 探测分支未实机验证；Diff 面板、真实终端仿真面板已有；动画细节/完整设置/终端文件链接与更丰富 OSC 待实现）
 
 ## 原版命令迁移（首批清单）
 

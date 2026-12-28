@@ -790,3 +790,11 @@
 - Fixed a real TUI session-loss bug: `/new` previously cleared memory but reused the same session id, so the next run could overwrite the prior session file. It now allocates a fresh unique id and resets title/history/usage.
 - Real validation: `/resume 0000` in tmux restored prompt/Thinking/tool/diff/final answer; the same command in the Linux desktop GUI restored transcript, change card, and Review. Evidence: `evidence/session-resume/`.
 - Regression: core 84/84, desktop 39/39, TUI 4/4. Boundary: TUI still lacks a graphical session picker; validation used the existing local-mock session.
+
+
+## 2026-12-28 — System-following theme preference
+
+- Replaced the hidden light/dark-only fallback with a real three-state preference: Auto, Light, Dark. Auto is persisted and resolved through OS-specific probes (GNOME gsettings on Linux, AppleInterfaceStyle on macOS, AppsUseLightTheme on Windows).
+- Fresh Linux config now resolves to light when GNOME reports `default`, matching the Codex/ChatGPT-style light reference instead of incorrectly forcing dark. Manual Dark and Auto switching were validated live in the Linux GUI.
+- `/theme` accepts auto/dark/light; bare `/theme` still toggles explicit light/dark. Evidence: `evidence/system-theme/`.
+- Regression: desktop 40/40 and `blood check desktop`. Boundary: no live OS theme-change listener yet; Windows/macOS probe branches are implemented but not runtime-validated.
