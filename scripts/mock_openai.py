@@ -26,7 +26,9 @@ class H(BaseHTTPRequestHandler):
                     'saw_plan_profile':'Agent profile: plan' in system_text,
                     'offers_write_file':'write_file' in tool_names,
                 },separators=(',',':'))+'\n')
-        saw_tool=any(m.get('role')=='tool' for m in body.get('messages',[]))
+        tool_messages=[m for m in body.get('messages',[]) if m.get('role')=='tool']
+        saw_tool=len(tool_messages)>0
+        latest_tool_name=tool_messages[-1].get('name','') if tool_messages else ''
         reasoning_events=[]
         if body.get('reasoning_effort'):
             reasoning_events=[
@@ -66,7 +68,13 @@ class H(BaseHTTPRequestHandler):
             args='{"path":"missing-hook-target.txt"}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool and 'draft implementation plan' in latest_user_text:
-            events=reasoning_events+final_events('## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.')
+            plan_text='## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.'
+            events=reasoning_events+[
+              {"id":"p","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":plan_text},"finish_reason":None}]},
+              {"id":"p2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"exitplan1","type":"function","function":{"name":"exit_plan_mode","arguments":"{\"plan\":\"## Implementation plan\\n\\n1. Inspect the current workspace and identify the smallest safe change.\\n2. Patch the implementation behind the existing architecture.\\n3. Run focused tests, then broader regression checks.\\n4. Review the diff before committing.\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":18,"completion_tokens":9}},
+            ]
+        elif saw_tool and latest_tool_name=='exit_plan_mode':
+            events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"callwrite","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":5}}]
         elif not saw_tool:
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         else:

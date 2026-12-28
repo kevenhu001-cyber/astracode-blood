@@ -124,6 +124,7 @@ fn render_event(event: core.AgentEvent) -> str {
         core.AgentEvent.Retrying { attempt, .. } => "\n[retrying provider attempt $attempt]\n",
         core.AgentEvent.UserSteered { text } => "\n[user instruction added] $text\n",
         core.AgentEvent.ContextCompacted { before_tokens, after_tokens } => "\n[context compacted: $before_tokens → $after_tokens tokens]\n",
+        core.AgentEvent.PlanModeExited { .. } => "\n[plan approved; implementation started]\n",
         core.AgentEvent.Done => "\n",
         core.AgentEvent.Error { message } => "\n[error] $message\n",
     }
@@ -236,6 +237,10 @@ fn agent_event_json(event: core.AgentEvent, session_id: str) -> str {
             core.jput_u64(mut o, "before_tokens", before_tokens)
             core.jput_u64(mut o, "after_tokens", after_tokens)
         },
+        core.AgentEvent.PlanModeExited { plan } => {
+            core.jput_str(mut o, "type", "plan_mode_exited")
+            core.jput_str(mut o, "plan", plan)
+        },
         core.AgentEvent.Done => {
             core.jput_str(mut o, "type", "done")
         },
@@ -297,9 +302,13 @@ fn agent_error_text(e: core.AgentError) -> str {
 }
 
 
-pub layer InteractivePermissions(policy: core.PermissionPolicy): core.PermissionBroker needs { std.sys.Stdio } {
-    let session_allowed: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+fn interactive_policy_state(move policy: core.PermissionPolicy) -> std.sync.Mutex<core.PermissionPolicy> {
+    std.sync.Mutex.new<core.PermissionPolicy>(move policy)
+}
 
+pub layer InteractivePermissions(move policy: core.PermissionPolicy): core.PermissionBroker needs { std.sys.Stdio } {
+    let policy_state: std.sync.Mutex<core.PermissionPolicy> = interactive_policy_state(move policy)
+    let session_allowed: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
     fn authorize(call: core.ToolCall, workspace: str) -> core.PermissionDecision {
         let already = std.sync.Mutex.with<Vec<str>, bool>(session_allowed, |mut names: Vec<str>| -> bool {
             let found = false
@@ -308,16 +317,28 @@ pub layer InteractivePermissions(policy: core.PermissionPolicy): core.Permission
             }
             found
         })
-        if already { return core.PermissionDecision.Allow }
-        let base = policy.decision(call)
+        if already && call.name != "exit_plan_mode" { return core.PermissionDecision.Allow }
+        let current_policy = std.sync.Mutex.with<core.PermissionPolicy, core.PermissionPolicy>(policy_state, |mut stored: core.PermissionPolicy| -> core.PermissionPolicy { stored.clone() })
+        let base = current_policy.decision(call)
         if base != core.PermissionDecision.Ask {
             return base
         }
-        let shown = "\n[permission] ${call.name} in $workspace\narguments: ${call.arguments_json}\nAllow once? [y]es / [s]ession / [n]o: "
+        let shown = if call.name == "exit_plan_mode" {
+            "\n[permission] Review this implementation plan.\nApprove and start implementation? [y]es / [n]o: ".clone()
+        } else {
+            "\n[permission] ${call.name} in $workspace\narguments: ${call.arguments_json}\nAllow once? [y]es / [s]ession / [n]o: ".clone()
+        }
         let answer = read_line_prompt(shown) catch { _ => "" }
         if answer == "y" || answer == "yes" || answer == "a" || answer == "allow" {
+            if call.name == "exit_plan_mode" {
+                let return_mode = if current_policy.plan_return_mode.is_empty() || current_policy.plan_return_mode == "plan" { "default".clone() } else { current_policy.plan_return_mode.clone() }
+                let _ = std.sync.Mutex.with<core.PermissionPolicy, bool>(policy_state, |mut stored: core.PermissionPolicy| -> bool {
+                    stored.mode = return_mode.clone()
+                    true
+                })
+            }
             core.PermissionDecision.Allow
-        } else if answer == "s" || answer == "session" {
+        } else if call.name != "exit_plan_mode" && (answer == "s" || answer == "session") {
             let _ = std.sync.Mutex.with<Vec<str>, bool>(session_allowed, |mut names: Vec<str>| -> bool {
                 names.push(call.name.clone())
                 true
@@ -329,7 +350,7 @@ pub layer InteractivePermissions(policy: core.PermissionPolicy): core.Permission
     }
 }
 
-fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, reasoning_effort: str, output_format: str, session_id: str, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
+fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, reasoning_effort: str, output_format: str, session_id: str, agent_permission_mode: str, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
     needs { std.sys.Stdio, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
 {
     let ch = std.sync.Channel.unbounded<core.AgentEvent>()
@@ -350,7 +371,7 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
         }
         let result: std.Result<core.AgentRunResult, core.AgentError> = try {
             prior_messages.push(core.ChatMessage.user(prompt))
-            .Ok(core.run_agent(workspace, model_id, move prior_messages, core.AgentRunOptions { tools: core.host_tool_specs(), max_turns: 24, system_prompt: system_prompt.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_token_limit: (context_window * 8u64) / 10u64, reasoning_effort: reasoning_effort.clone() }, sink)?)
+            .Ok(core.run_agent(workspace, model_id, move prior_messages, core.AgentRunOptions { tools: core.host_tool_specs_for_mode(agent_permission_mode.clone()), max_turns: 24, system_prompt: system_prompt.clone(), permission_mode: agent_permission_mode.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_token_limit: (context_window * 8u64) / 10u64, reasoning_effort: reasoning_effort.clone() }, sink)?)
         } catch {
             err => .Err(err),
         }
@@ -404,7 +425,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
         return 2u8
     }
     let .Ok(api_key) = key_result else { return 2u8 }
-    let mode = if readonly || plan_mode { "readonly" } else if always_approve { "always-approve" } else { "default" }
+    let mode = if readonly { "readonly" } else if plan_mode { "plan" } else if always_approve { "always-approve" } else { "default" }
     let session_id = if resume_id.is_empty() { core.hex64(std.sys.Clock.now()) } else { resume_id.clone() }
     let session_source = if resume_id.is_empty() { "startup" } else { "resume" }
     let session_hook_context = core.session_start_hook_context(session_id.clone(), session_source.clone(), mode.clone(), workspace, root)
@@ -432,7 +453,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
     let policy = core.PermissionPolicy { mode: mode.clone(), allow: merged_allow.clone(), deny: merged_deny.clone() }
     let routed_config = core.ensure_model_route(move config, provider0, model0.clone(), move api_key)
     let resolved_config = core.resolve_config_api_keys(move routed_config)
-    let system_extra = if plan_mode { "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks." } else { "" }
+    let system_extra = if plan_mode { "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the exit_plan_mode tool; after the user approves it, continue implementing the plan in the same run." } else { "" }
     let system_prompt = core.compose_system_prompt_with_session_context(workspace, root, system_extra, session_hook_context)
     let prior_messages: Vec<core.ChatMessage> = []
     let prior_usage = core.Usage {}
@@ -452,9 +473,10 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
         prior_usage = resumed.total_usage.clone()
         resumed_created = resumed.created_at.clone()
     }
+    let agent_permission_mode = if plan_mode { "plan".clone() } else { "".clone() }
     let outcome: std.Result<core.AgentRunResult, core.AgentError> =
-        provide { core.ConfiguredHostTools(root, 0u64), InteractivePermissions(policy), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(resolved_config)) } {
-            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), output_format.clone(), session_id.clone(), move prior_messages, prior_usage)
+        provide { core.ConfiguredHostTools(root, 0u64), InteractivePermissions(move policy), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(resolved_config)) } {
+            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), output_format.clone(), session_id.clone(), agent_permission_mode.clone(), move prior_messages, prior_usage)
         }
     let rc = match outcome {
         .Ok(result) => {

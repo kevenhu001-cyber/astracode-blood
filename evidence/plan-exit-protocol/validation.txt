@@ -1,0 +1,58 @@
+# Model-driven exit_plan_mode validation (2026-12-28)
+
+Scope: first-stage ZCode-style model-driven Plan approval protocol in the shared Blood core, Desktop, CLI and TUI wiring.
+
+## Automated checks
+
+- `BLOOD_CC="$HOME/wgpu-cc" blood check core` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check cli` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check tuiapp` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test` passed: 153/153, 0 refused.
+- `python3 -m py_compile scripts/mock_openai.py` passed; generated `scripts/__pycache__` was removed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-ui-exitplan2` passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build cli -o /tmp/astracode-cli-exitplan` passed.
+
+## Real Linux GUI validation
+
+Environment: real Linux graphical desktop, `/tmp/astracode-ui-exitplan2 /tmp/planpanel-repo`, `ASTRACODE_HOME=/tmp/planpanel-home`, local mock OpenAI provider at `127.0.0.1:18231`, no real API key.
+
+Observed flow:
+
+1. Started in Plan mode and submitted `draft implementation plan`.
+2. The provider streamed a Markdown implementation plan and called `exit_plan_mode` with the required `plan` argument.
+3. Desktop displayed the ZCode-style approval card `Review this implementation plan.` with `Approve` / `Reject`; the Plan side pane showed the live plan.
+4. Clicking `Approve` produced a real `exit_plan_mode` tool result, switched the composer permission control from `Plan` to `Default`, saved the plan artifact, and continued in the same agent run.
+5. The next `write_file` call was not silently allowed: it produced a separate normal `Allow write_file?` permission card.
+6. Clicking `Allow once` wrote `/tmp/planpanel-repo/hello.txt` with exact content `hello from integration`; the final transcript contained `hello done`, the Review/change card showed `+1 -0`, and the Plan tab showed `Saved plan`.
+7. `/tmp/planpanel-home/config.json` ended with `permission_mode: "default"`.
+8. The persisted session message sequence was exactly: user → assistant(`exit_plan_mode` call) → tool(`exit_plan_mode`, not error) → assistant(`write_file` call) → tool(`write_file`, not error) → assistant final. The persisted `exit_plan_mode` arguments contained the full plan string.
+
+Screenshots:
+
+- `approval-card.png`
+- `write-permission-after-approval.png`
+- `implementation-complete.png`
+
+## Real CLI validation
+
+Command shape: `printf 'y\ny\n' | astracode --plan -p 'draft implementation plan' --cwd /tmp/planpanel-repo` with the same mock provider and config home.
+
+Observed:
+
+- CLI printed the plan, then `Review this implementation plan. Approve and start implementation?`.
+- After `y`, it printed `[plan approved; implementation started]` and continued the same run.
+- It then separately prompted for `write_file`; after the second `y`, `/tmp/planpanel-repo/hello.txt` existed with exact content `hello from integration` and the command exited 0.
+- A repeated `--output-format stream-json` run emitted a structured `plan_mode_exited` event containing the approved plan and structured `exit_plan_mode` / `write_file` tool events; the file was again written.
+
+## Honest boundaries
+
+- This is a first-stage Astracode-native protocol: the provider-visible tool is `exit_plan_mode`, not ZCode's exact PascalCase `ExitPlanMode`, and the schema is only a close first-stage subset.
+- `EnterPlanMode` is not implemented yet; users still enter Plan mode through the UI/CLI mode controls.
+- `allowedPrompts` is present in the schema as an array placeholder but is not yet merged into the permission system.
+- The approved plan is persisted as Astracode's existing per-workspace/session Markdown artifact, not ZCode's `.zcode/plans/plan-<session>.md` layout.
+- Approval is a real permission decision and mode transition, but there is still no signed approval artifact, approval metadata, revision history, or compact-continuity re-injection of the approved plan file.
+- If the user rejects exit, core regression coverage verifies that later writes remain denied in Plan mode; interactive rejection was not separately clicked in this GUI pass.
+- TUI is wired through the shared event/protocol path and compiles/tests, but this pass did not separately drive a tmux TUI approval.
+- Validation used the local mock provider only; no commercial OpenAI/Anthropic/Gemini API key was available.
+- In one earlier CLI run the direct interactive permission prompt could overtake queued streamed text because permission output is synchronous while normal stream rendering is on a renderer task; a later run rendered in the correct order. This ordering race remains a known CLI UX issue, not a protocol failure.

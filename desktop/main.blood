@@ -355,6 +355,7 @@ enum Msg {
     Compacted { messages: Vec<core.ChatMessage>, before_tokens: u64, after_tokens: u64, input_tokens: u64, output_tokens: u64, cost_usd: f64, duration_ms: u64 }
     Failed { text: str }
     Diff { text: str }
+    PlanModeExited { plan: str }
     PermissionAllowOnce
     PermissionAllowAlways
     PermissionReject
@@ -2285,6 +2286,7 @@ fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: u
 fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
     let warn = ui.Color.from_rgb(0xf59e0bu32, 1.0)
+    let is_exit_plan = req.call.name == "exit_plan_mode"
     let st = v.style(ui.Style {
         pad: ui.Insets.all(14.0)
         radius: 16.0
@@ -2304,15 +2306,15 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
             v.col("permission-icon", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(warn.with_alpha(0.14)), radius: 10.0 }) }) { mut v =>
                 app_icon(mut v, "permission-glyph-icon", s, ICON_ERROR, 14.0)
             }
-            v.text("permission-title", "Allow ${req.call.name}?", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("permission-title", if is_exit_plan { "Review this implementation plan.".clone() } else { "Allow ${req.call.name}?".clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
         }
         let target = core.json_field_or_empty(req.call.arguments_json, "path")
         let command = core.json_field_or_empty(req.call.arguments_json, "command")
-        let detail = if !target.is_empty() { target.clone() } else if !command.is_empty() { command.clone() } else { "" }
+        let detail = if is_exit_plan { "Approve to exit Plan mode and start implementation.".clone() } else if !target.is_empty() { target.clone() } else if !command.is_empty() { command.clone() } else { "" }
         if !detail.is_empty() {
             v.row("permission-target", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 8.0, border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
-                app_icon(mut v, "permission-target-icon-image", s, ICON_FILE_CODE, 14.0)
-                v.text("permission-target-text", detail, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+                app_icon(mut v, "permission-target-icon-image", s, if is_exit_plan { ICON_CHECK } else { ICON_FILE_CODE }, 14.0)
+                v.text("permission-target-text", detail, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, if is_exit_plan { FONT_MEDIUM } else { ui.FACE_MONO }) }))
             }
         } else {
             v.col("permission-args-box", ui.Box { pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 8.0, border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -2320,9 +2322,11 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
             }
         }
         v.row("permission-actions", ui.Box { w: .Fill, justify: .End, gap: 8.0 }) { mut v =>
-            permission_secondary_button(mut v, "reject", "Deny", true, theme, .PermissionReject)
-            permission_secondary_button(mut v, "allow-always", "Always allow", false, theme, .PermissionAllowAlways)
-            permission_primary_button(mut v, "allow-once", "Allow once", theme, .PermissionAllowOnce)
+            permission_secondary_button(mut v, "reject", if is_exit_plan { "Reject" } else { "Deny" }, true, theme, .PermissionReject)
+            if !is_exit_plan {
+                permission_secondary_button(mut v, "allow-always", "Always allow", false, theme, .PermissionAllowAlways)
+            }
+            permission_primary_button(mut v, "allow-once", if is_exit_plan { "Approve" } else { "Allow once" }, theme, .PermissionAllowOnce)
         }
     }
 }
@@ -3606,7 +3610,7 @@ ${message.content}
 
 fn desktop_plan_prompt() -> str {
 
-    "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks.".clone()
+    "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the exit_plan_mode tool; after the user approves it, continue implementing the plan in the same run.".clone()
 }
 
 fn session_edit_diff_chunks(messages: Vec<core.ChatMessage>) -> (Vec<str>, Vec<str>) {
@@ -7342,6 +7346,9 @@ fn desktop_agent_worker(
                                 let _ = forward_sink.send(Msg.Diff { text: diff_text })
                             }
                         },
+                        core.AgentEvent.PlanModeExited { plan } => {
+                            let _ = forward_sink.send(Msg.PlanModeExited { plan: plan.clone() })
+                        },
                         core.AgentEvent.UserSteered { text } => {
                             let _ = forward_sink.send(Msg.Line { text: "user instruction added: $text".clone() })
                         },
@@ -7354,7 +7361,7 @@ fn desktop_agent_worker(
                 std.sync.Sink.release(move forward_sink)
             }
             let result: std.Result<core.AgentRunResult, core.AgentError> = try {
-                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs(), max_turns: 16, system_prompt: core.compose_system_prompt_with_session_context(req.workspace, req.config_root, req.system_extra, req.session_context), permission_mode: req.permission_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone() }, cancel_ch, req.run_id, steer_ch, event_sink)?)
+                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs_for_mode(req.permission_mode.clone()), max_turns: 16, system_prompt: core.compose_system_prompt_with_session_context(req.workspace, req.config_root, req.system_extra, req.session_context), permission_mode: req.permission_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone() }, cancel_ch, req.run_id, steer_ch, event_sink)?)
             } catch {
                 err => .Err(err),
             }
@@ -7873,6 +7880,27 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
             } else {
                 s.messages.push(text)
             }
+        },
+        .PlanModeExited { plan } => {
+            if !plan.trim().is_empty() {
+                let saved_plan = core.save_plan_at(s.config_root, s.workspace, s.session_id, plan)
+                if saved_plan.is_empty() {
+                    s.messages.push("Astracode error: could not save the plan document".clone())
+                } else {
+                    s.plan_markdown = saved_plan.clone()
+                }
+            }
+            if s.permission_mode == "plan" {
+                let return_mode = if s.plan_return_mode.is_empty() || s.plan_return_mode == "plan" { "default".clone() } else { s.plan_return_mode.clone() }
+                s.permission_mode = return_mode.clone()
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                updated.permission_mode = return_mode.clone()
+                core.save_config_at(s.config_root, updated) catch { err =>
+                    s.messages.push("Astracode error: could not save permission mode: ${err.message}".clone())
+                }
+                close_plan_pane_without_content(mut s)
+            }
+            s.messages.push("plan approved; implementation started".clone())
         },
         .Done { text, input_tokens, output_tokens, cost_usd, messages, duration_ms } => {
             s.history = messages.clone()
@@ -8913,7 +8941,7 @@ fn on(
             }
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 { cmds.after(std.time.millis(80i64), .Tick) }
         }
-        .Stream { .. } | .Reasoning { .. } | .Line { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } => apply_agent_update(mut s, move msg),
+        .Stream { .. } | .Reasoning { .. } | .Line { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } | .PlanModeExited { .. } => apply_agent_update(mut s, move msg),
         .PermissionAllowOnce => {
             answer_permission(mut s, perm, core.PermissionDecision.Allow)
             cmds.after(std.time.millis(80i64), .Tick)

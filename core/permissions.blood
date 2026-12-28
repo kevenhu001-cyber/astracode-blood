@@ -4,6 +4,7 @@ pub struct PermissionPolicy {
     pub mode: str = "default",
     pub allow: Vec<str> = [],
     pub deny: Vec<str> = [],
+    pub plan_return_mode: str = "default",
 }
 
 pub fn is_read_only_tool(name: str) -> bool {
@@ -213,6 +214,9 @@ pub fn PermissionPolicy.decision(policy: PermissionPolicy, call: ToolCall) -> Pe
     if policy.mode == "always-approve" || policy.mode == "yolo" || policy.mode == "dangerously-skip-permissions" {
         return PermissionDecision.Allow
     }
+    if call.name == "exit_plan_mode" {
+        return PermissionDecision.Ask
+    }
     if is_read_only_tool(call.name) {
         return PermissionDecision.Allow
     }
@@ -270,6 +274,14 @@ test "permission policy modes" {
     assert PermissionPolicy { mode: "always-approve" }.decision(shell_call) == PermissionDecision.Allow
     assert PermissionPolicy { mode: "readonly" }.decision(shell_call) is PermissionDecision.Deny { .. }
     assert PermissionPolicy { mode: "always-approve", deny: ["shell"] }.decision(shell_call) is PermissionDecision.Deny { .. }
+}
+
+test "exit plan mode requires explicit approval even in plan mode" {
+    let call = ToolCall { id: "exit", name: "exit_plan_mode", arguments_json: "{}" }
+    assert PermissionPolicy { mode: "plan" }.decision(call) == PermissionDecision.Ask
+    assert PermissionPolicy { mode: "readonly" }.decision(call) == PermissionDecision.Ask
+    assert PermissionPolicy { mode: "always-approve" }.decision(call) == PermissionDecision.Allow
+    assert PermissionPolicy { mode: "plan", deny: ["exit_plan_mode"] }.decision(call) is PermissionDecision.Deny { .. }
 }
 
 test "permission compact rules match tool targets and shell segments" {
@@ -348,6 +360,9 @@ pub fn PermissionChannelEnds.new(
 
 pub fn permission_channel_set_mode(ends: std.sync.Shared<std.sync.Mutex<PermissionChannelEnds>>, mode: str) {
     std.sync.Shared.with_mutex<PermissionChannelEnds, ()>(ends, |mut inner: PermissionChannelEnds| -> () {
+        if mode == "plan" && inner.policy.mode != "plan" {
+            inner.policy.plan_return_mode = inner.policy.mode.clone()
+        }
         inner.policy.mode = mode.clone()
     })
 }
@@ -386,9 +401,13 @@ pub layer ChannelPermissions(
             let decision = inner.responses.recv() catch {
                 std.sync.ChannelClosed { .. } => PermissionDecision.Deny { reason: "permission UI closed".clone() },
             }
+            if call.name == "exit_plan_mode" && (decision == PermissionDecision.Allow || decision == PermissionDecision.AllowForSession) {
+                let return_mode = if inner.policy.plan_return_mode.is_empty() || inner.policy.plan_return_mode == "plan" { "default".clone() } else { inner.policy.plan_return_mode.clone() }
+                inner.policy.mode = return_mode
+            }
             match decision {
                 PermissionDecision.AllowForSession => {
-                    inner.session_allowed.push(call.name.clone())
+                    if call.name != "exit_plan_mode" { inner.session_allowed.push(call.name.clone()) }
                     PermissionDecision.AllowForSession
                 },
                 other => other,

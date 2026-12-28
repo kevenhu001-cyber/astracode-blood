@@ -623,6 +623,10 @@ pub fn tool_spec(name: str, description: str, parameters_json: str) -> ToolSpec 
     ToolSpec { name: name.clone(), description: description.clone(), parameters_json: parameters_json.clone() }
 }
 
+pub fn exit_plan_mode_tool_spec() -> ToolSpec {
+    tool_spec("exit_plan_mode", "Ask the user to approve the implementation plan and exit read-only Plan mode. Call this only when the plan is complete; after approval, continue implementing it.", "{\"type\":\"object\",\"properties\":{\"plan\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20000},\"allowedPrompts\":{\"type\":\"array\",\"items\":{\"type\":\"object\"}}},\"required\":[\"plan\"]}")
+}
+
 pub fn host_tool_specs() -> Vec<ToolSpec> {
     [
         tool_spec("read_file", "Read a UTF-8 file inside the workspace.", "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"max_chars\":{\"type\":\"integer\"}},\"required\":[\"path\"]}"),
@@ -653,6 +657,29 @@ pub fn host_tool_specs() -> Vec<ToolSpec> {
         tool_spec("parallel_tools", "Run up to 8 independent read-only workspace queries concurrently. Calls contain name and arguments; use for parallel file reads/searches/listing.", "{\"type\":\"object\",\"properties\":{\"calls\":{\"type\":\"array\",\"items\":{\"type\":\"object\"}}},\"required\":[\"calls\"]}"),
         tool_spec("spawn_agent", "Run a bounded subagent with its own prompt and tool access, then receive its final result. Use for separable research or implementation subtasks.", "{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\"},\"model\":{\"type\":\"string\"},\"type\":{\"type\":\"string\"},\"max_turns\":{\"type\":\"integer\"}},\"required\":[\"prompt\"]}"),
     ]
+}
+
+pub fn host_tool_specs_for_mode(permission_mode: str) -> Vec<ToolSpec> {
+    let specs = host_tool_specs()
+    if permission_mode == "plan" {
+        specs.push(exit_plan_mode_tool_spec())
+    }
+    specs
+}
+
+test "plan mode tool specs include exit plan mode only in plan mode" {
+    let plain = host_tool_specs_for_mode("default")
+    let plan = host_tool_specs_for_mode("plan")
+    let plain_has_exit = false
+    for spec in plain {
+        if spec.name == "exit_plan_mode" { plain_has_exit = true }
+    }
+    let plan_has_exit = false
+    for spec in plan {
+        if spec.name == "exit_plan_mode" { plan_has_exit = true }
+    }
+    assert !plain_has_exit
+    assert plan_has_exit
 }
 
 test "workspace paths cannot escape root" {
