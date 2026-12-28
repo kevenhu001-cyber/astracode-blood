@@ -957,3 +957,7 @@ Restructured the desktop chrome so the session topbar spans the full workspace a
 ## 2026-12-28 — Quiet Codex review grouping
 
 Simplified Review Unstaged/Staged grouping into quiet Codex-style text controls instead of an extra pill surface, reducing visual nesting while preserving real staged/unstaged switching. Validated in the Linux GUI and desktop tests 45/45.
+
+## 2026-12-28 — Codex composer control order
+
+Moved model and reasoning controls into the left control cluster shown in the supplied Codex references, leaving only send isolated at the right. Reduced the composer shell radius from a pill-like 20pt to a closer Codex-like 14pt. Linux GUI evidence updated; desktop tests 45/45.
