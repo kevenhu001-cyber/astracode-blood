@@ -1201,7 +1201,7 @@ fn composer_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
 }
 
 fn composer_surface_bottom(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x2b2c31u32, 1.0) } else { ui.Color.from_rgb(0xf5f7fbu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x292e38u32, 1.0) } else { ui.Color.from_rgb(0xeff4f9u32, 1.0) }
 }
 
 fn review_pill_fill(theme: ui.tokens.Theme) -> ui.Color {
@@ -1213,7 +1213,7 @@ fn main_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
 }
 
 fn main_surface_bottom(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x15161au32, 1.0) } else { ui.Color.from_rgb(0xf6f8fbu32, 1.0) }
+    if theme is .Dark { ui.Color.from_rgb(0x121824u32, 1.0) } else { ui.Color.from_rgb(0xeef3f8u32, 1.0) }
 }
 
 fn panel_surface_bottom(theme: ui.tokens.Theme) -> ui.Color {
@@ -2111,6 +2111,16 @@ fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme, s: De
     }
 }
 
+fn latest_assistant_markdown(messages: [str]) -> str {
+    let i = messages.len()
+    while i > 0u64 {
+        i -= 1u64
+        let parts = message_parts(messages[i])
+        if parts.0 == "assistant" { return parts.2.clone() }
+    }
+    ""
+}
+
 fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme, s: DesktopState, content_width: f32) {
     let t = chrome_theme(theme)
     let parts = message_parts(text)
@@ -2539,6 +2549,7 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
         ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteComposer { line: 0u64, lines_parent }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else { .Send(Msg.InputHistoryMove { forward: true }) },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else { .Send(Msg.InputHistoryMove { forward: false }) },
+        ui.InputEvent { kind: .Key { key: .Tab, .. }, .. } => if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Enter, .. }, mods, .. } => if mods.shift { .Send(Msg.InsertComposerNewline { line: 0u64, target: newline_target }) } else if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Send(Msg.Send) },
         ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else if slash_open { .Send(Msg.DismissSlashMenu) } else { .Pass },
         _ => .Pass,
@@ -2568,6 +2579,7 @@ fn composer_line_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Th
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else if line > 0u64 { .Send(Msg.MoveComposerLine { line, forward: false, target: up_id }) } else if draft_blank { .Send(Msg.InputHistoryMove { forward: false }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergeComposerLine { line, forward: false, target: up_id }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergeComposerLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Tab, .. }, .. } => if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Enter, .. }, mods, .. } => if mods.shift { .Send(Msg.InsertComposerNewline { line, target: newline_target }) } else if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Send(Msg.Send) },
         ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else if slash_open { .Send(Msg.DismissSlashMenu) } else { .Pass },
         _ => .Pass,
@@ -5777,6 +5789,30 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn plan_side_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    let t = chrome_theme(s.theme)
+    let plan = latest_assistant_markdown(s.messages.view_of())
+    v.col("plan-panel-body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(14.0, 12.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        if plan.trim().is_empty() {
+            v.spacer("plan-empty-top", .Fixed(1.0), .Fill)
+            v.col("plan-empty-state", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.row("plan-empty-icon", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 11.0, bg: .Some(cool_accent_violet(s.theme).with_alpha(0.12)) }) }) { mut v =>
+                    app_icon(mut v, "plan-empty-icon-image", s, ICON_COMPOSE, 16.0)
+                }
+                v.text("plan-empty-title", "No plan yet", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+                v.text("plan-empty-body", "Ask a question in Plan mode. The latest assistant plan will appear here for side-by-side review.", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR), text_align: .Some(ui.TextAlign.Center) }))
+            }
+            v.spacer("plan-empty-bottom", .Fixed(1.0), .Fill)
+        } else {
+            v.scroll("plan-markdown-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("plan-markdown-content", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    markdown_blocks(mut v, plan, s.theme, s, width - 30.0)
+                }
+            }
+        }
+    }
+}
+
 fn review_actions_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: false })
     v.col("review-actions-position", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(0.0, 16.0), style: overlay_st }) { mut v =>
@@ -6175,7 +6211,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let viewport_w = v.width()
     let viewport_h = v.height()
     let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 272.0 } else { 0.0 }, ui.motion.SETTLE)
-    let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab != "files"
+    let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab == "review"
     let show_manual_side_pane = s.side_pane_manual_open
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.49
@@ -6509,6 +6545,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             v.row("side-pane-tabs-files", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 8.0 }) }) { mut v =>
                                 side_pane_tab_button(mut v, "side-tab-review-files", "Review", false, s, .PickSidePaneTab { tab: "review" })
                                 side_pane_tab_button(mut v, "side-tab-files-files", "Files", true, s, .PickSidePaneTab { tab: "files" })
+                                if s.permission_mode == "plan" || s.side_pane_tab == "plan" {
+                                    side_pane_tab_button(mut v, "side-tab-plan-files", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
+                                }
                             }
                             v.spacer("workspace-files-fill", .Fill, .Fill)
                             v.text("workspace-files-count", "${s.workspace_files.len()} files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
@@ -6517,6 +6556,21 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.rect("workspace-files-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                         file_tree_panel(mut v, s)
                     }
+                }
+            } else if s.side_pane_tab == "plan" {
+                v.col("workspace-plan-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), gradient: .Some(ui.Gradient { from: hero_surface_secondary(s.theme), to: panel_surface_bottom(s.theme), vertical: true }), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.row("workspace-plan-head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        v.row("side-pane-tabs-plan", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 8.0 }) }) { mut v =>
+                            side_pane_tab_button(mut v, "side-tab-review-plan", "Review", false, s, .PickSidePaneTab { tab: "review" })
+                            side_pane_tab_button(mut v, "side-tab-files-plan", "Files", false, s, .PickSidePaneTab { tab: "files" })
+                            side_pane_tab_button(mut v, "side-tab-plan-plan", "Plan", true, s, .PickSidePaneTab { tab: "plan" })
+                        }
+                        v.spacer("workspace-plan-fill", .Fill, .Fill)
+                        v.text("workspace-plan-label", "Latest assistant plan", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                        ghost_icon_button(mut v, "side-pane-close-plan", ICON_CLOSE, false, s, .CloseSidePane)
+                    }
+                    v.rect("workspace-plan-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                    plan_side_panel(mut v, s, review_w)
                 }
             } else {
             v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
@@ -6532,6 +6586,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     v.row("side-pane-tabs-review", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 8.0 }) }) { mut v =>
                         side_pane_tab_button(mut v, "side-tab-review-review", "Review", true, s, .PickSidePaneTab { tab: "review" })
                         side_pane_tab_button(mut v, "side-tab-files-review", "Files", false, s, .PickSidePaneTab { tab: "files" })
+                        if s.permission_mode == "plan" || s.side_pane_tab == "plan" {
+                            side_pane_tab_button(mut v, "side-tab-plan-review", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
+                        }
                     }
                     v.spacer("review-panel-topbar-fill", .Fill, .Fill)
                     v.row("review-group-tabs", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(2.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -9842,6 +9899,13 @@ fn on(
             core.save_config_at(s.config_root, updated) catch { err =>
                 s.messages.push("Astracode error: could not save permission mode: ${err.message}".clone())
             }
+            if mode == "plan" {
+                s.side_pane_tab = "plan".clone()
+                s.side_pane_manual_open = true
+            } else if s.side_pane_tab == "plan" {
+                s.side_pane_tab = "review".clone()
+                s.side_pane_manual_open = false
+            }
         }
         .ToggleSidebar => { s.show_sidebar = !s.show_sidebar }
         .ToggleSteps => { s.show_steps = !s.show_steps }
@@ -9881,7 +9945,7 @@ fn on(
         }
         .PickSidePaneTab { tab } => {
             s.side_pane_tab = tab.clone()
-            if tab == "files" { s.side_pane_manual_open = true }
+            if tab == "files" || tab == "plan" { s.side_pane_manual_open = true }
         }
         .ToggleFilesPane => {
             if s.side_pane_tab == "files" && s.side_pane_manual_open {
@@ -10192,6 +10256,10 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
     let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
+    if state.permission_mode == "plan" {
+        state.side_pane_tab = "plan".clone()
+        state.side_pane_manual_open = true
+    }
     state.session_hook_context = core.session_start_hook_context(state.session_id.clone(), "startup", state.permission_mode.clone(), state.workspace, root)
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
@@ -11240,4 +11308,13 @@ test "multiline composer helpers preserve empty lines and cap visible height" {
     set_composer_text(mut s, "1\n2\n3\n4\n5\n6\n7")
     assert composer_line_count(s) == 7u64
     assert composer_visible_line_count(s) == 5u64
+}
+
+test "plan side panel uses the latest assistant markdown" {
+    let messages: Vec<str> = []
+    messages.push("You: make a plan")
+    messages.push("Astracode: first plan")
+    messages.push("• tool read_file")
+    messages.push("Astracode: ## Final plan\n1. inspect\n2. patch")
+    assert latest_assistant_markdown(messages.view_of()) == "## Final plan\n1. inspect\n2. patch"
 }

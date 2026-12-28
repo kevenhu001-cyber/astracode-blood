@@ -63,6 +63,8 @@ class H(BaseHTTPRequestHandler):
         elif not saw_tool and 'read missing file' in user_text:
             args='{"path":"missing-hook-target.txt"}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'draft implementation plan' in user_text:
+            events=reasoning_events+final_events('## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.')
         elif not saw_tool:
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         else:
