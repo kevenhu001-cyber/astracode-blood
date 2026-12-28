@@ -2450,6 +2450,23 @@ fn nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, active: bool, 
     v.on_click(move msg)
 }
 
+fn unmodified_gap_count(old_next: u64, new_next: u64, old_start: u64, new_start: u64) -> u64 {
+    if old_start <= old_next || new_start <= new_next { return 0u64 }
+    let old_gap = old_start - old_next
+    let new_gap = new_start - new_next
+    if old_gap < new_gap { old_gap } else { new_gap }
+}
+
+fn unmodified_lines_row(mut v: ui.View<Msg>, key: str, count: u64, theme: ui.tokens.Theme) {
+    let t = chrome_theme(theme)
+    let label = if count == 1u64 { "1 unmodified line" } else { "$count unmodified lines" }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(10.0, 4.0) }) { mut v =>
+        v.row("${key}-pill", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_segment(theme)), radius: 8.0 }) }) { mut v =>
+            v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
+    }
+}
+
 fn diff_stats(diff: str) -> (u64, u64) {
     let added = 0u64
     let removed = 0u64
@@ -5508,9 +5525,10 @@ fn syntax_color(kind: u8, base: ui.Color, theme: ui.tokens.Theme) -> ui.Color {
     ui.Color.over_srgb(base, accent, 0.28)
 }
 
-fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme) {
+fn syntax_highlighted_segment(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color) {
     let tokens = syntax_tokens(line)
-    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+    let fill = if highlighted { highlight_fill } else { ui.Color.clear() }
+    v.row(key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { bg: .Some(fill), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
         if tokens.len() == 0u64 {
             v.text("part-empty", " ", v.style(ui.Style { color: .Some(base), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
         }
@@ -5519,6 +5537,94 @@ fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Co
             v.text("part$j", part, v.style(ui.Style { color: .Some(syntax_color(kind, base, theme)), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
         }
     }
+}
+
+fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlight_changed: bool, change_prefix: u64, change_suffix: u64, change_fill: ui.Color) {
+    let valid_highlight = highlight_changed && change_prefix <= line.len && change_suffix <= line.len && change_prefix + change_suffix < line.len
+    v.row(key, ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+        if !valid_highlight {
+            syntax_highlighted_segment(mut v, "all", line, base, theme, false, ui.Color.clear())
+        } else {
+            let mid_end = line.len - change_suffix
+            if change_prefix > 0u64 {
+                syntax_highlighted_segment(mut v, "prefix", line[0u64..change_prefix].clone(), base, theme, false, ui.Color.clear())
+            }
+            syntax_highlighted_segment(mut v, "changed", line[change_prefix..mid_end].clone(), base, theme, true, change_fill)
+            if change_suffix > 0u64 {
+                syntax_highlighted_segment(mut v, "suffix", line[mid_end..line.len].clone(), base, theme, false, ui.Color.clear())
+            }
+        }
+    }
+}
+
+fn ascii_text(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) >= 128u8 { return false }
+    }
+    true
+}
+
+fn changed_affixes(a: str, b: str) -> (u64, u64) {
+    if !ascii_text(a) || !ascii_text(b) { return (0u64, 0u64) }
+    let prefix = 0u64
+    let max_prefix = if a.len < b.len { a.len } else { b.len }
+    while prefix < max_prefix && a.byte(prefix) == b.byte(prefix) { prefix += 1u64 }
+    let suffix = 0u64
+    loop {
+        if suffix >= a.len - prefix || suffix >= b.len - prefix { break }
+        let ac = a.byte(a.len - suffix - 1u64)
+        let bc = b.byte(b.len - suffix - 1u64)
+        if ac != bc { break }
+        suffix += 1u64
+    }
+    (prefix, suffix)
+}
+
+fn diff_addition_marker(line: str) -> bool {
+    line.starts_with("+") && !line.starts_with("+++")
+}
+
+fn diff_deletion_marker(line: str) -> bool {
+    line.starts_with("-") && !line.starts_with("---")
+}
+
+fn diff_marker_content(line: str) -> str {
+    if line.len() > 1u64 { line[1u64..line.len].clone() } else { "".clone() }
+}
+
+fn paired_diff_content(lines: Vec<str>, index: u64) -> (bool, str) {
+    if index >= lines.len() { return (false, "") }
+    let line = lines[index]
+    if diff_deletion_marker(line) {
+        let block_start = index
+        while block_start > 0u64 && diff_deletion_marker(lines[block_start - 1u64]) { block_start -= 1u64 }
+        let position = index - block_start
+        let add_start = block_start
+        while add_start < lines.len() && diff_deletion_marker(lines[add_start]) { add_start += 1u64 }
+        let pair = add_start + position
+        if pair < lines.len() && diff_addition_marker(lines[pair]) {
+            return (true, diff_marker_content(lines[pair]))
+        }
+    } else if diff_addition_marker(line) {
+        let block_start = index
+        while block_start > 0u64 && diff_addition_marker(lines[block_start - 1u64]) { block_start -= 1u64 }
+        let position = index - block_start
+        let deletion_start = block_start
+        while deletion_start > 0u64 && diff_deletion_marker(lines[deletion_start - 1u64]) { deletion_start -= 1u64 }
+        let pair = deletion_start + position
+        if pair < block_start && diff_deletion_marker(lines[pair]) {
+            return (true, diff_marker_content(lines[pair]))
+        }
+    }
+    (false, "")
+}
+
+fn diff_addition_inline_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x2f554cu32, 1.0) } else { ui.Color.from_rgb(0xc7ead6u32, 1.0) }
+}
+
+fn diff_deletion_inline_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x672b26u32, 1.0) } else { ui.Color.from_rgb(0xf3d0ccu32, 1.0) }
 }
 
 fn review_file_extension_label(path: str) -> str {
@@ -5573,6 +5679,12 @@ fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_in
         let is_hunk = line.starts_with("@@")
         if is_hunk {
             let starts = parse_hunk_starts(line)
+            if in_hunk {
+                let gap = unmodified_gap_count(old_line, new_line, starts.0, starts.1)
+                if gap > 0u64 {
+                    unmodified_lines_row(mut v, "unmodified-$file_index-$i", gap, s.theme)
+                }
+            }
             old_line = starts.0
             new_line = starts.1
             in_hunk = true
@@ -5615,7 +5727,10 @@ fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_in
                 v.text("dlno-$file_index-$i", display_no, v.style(ui.Style { color: .Some(if display_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
             }
             v.spacer("dlcontentpad-$file_index-$i", .Fixed(8.0), .Fixed(1.0))
-            syntax_highlighted_text(mut v, "dl-$file_index-$i", display_line, color, s.theme)
+            let paired = paired_diff_content(diff_lines, i)
+            let affixes = if paired.0 { changed_affixes(display_line, paired.1) } else { (0u64, 0u64) }
+            let inline_fill = if is_add { diff_addition_inline_fill(s.theme) } else { diff_deletion_inline_fill(s.theme) }
+            syntax_highlighted_text(mut v, "dl-$file_index-$i", display_line, color, s.theme, paired.0 && (is_add || is_del), affixes.0, affixes.1, inline_fill)
         }
     }
 }
@@ -10090,6 +10205,19 @@ test "permission trigger labels follow Codex wording" {
 test "hunk parser reads old and new starts" {
     assert parse_hunk_starts("@@ -12,4 +13,5 @@") == (12u64, 13u64)
     assert parse_hunk_starts("@@ -0,0 +1 @@") == (0u64, 1u64)
+    assert unmodified_gap_count(8u64, 8u64, 18u64, 18u64) == 10u64
+    assert unmodified_gap_count(8u64, 9u64, 18u64, 20u64) == 10u64
+    assert unmodified_gap_count(18u64, 18u64, 18u64, 18u64) == 0u64
+}
+
+test "paired diff lines expose changed affixes for inline highlights" {
+    let lines: Vec<str> = [" context", "-padding: 0.5rem;", "+padding: calc(0.5rem - 1px);", " after"]
+    let deleted = paired_diff_content(lines, 1u64)
+    let added = paired_diff_content(lines, 2u64)
+    assert deleted.0 && deleted.1 == "padding: calc(0.5rem - 1px);"
+    assert added.0 && added.1 == "padding: 0.5rem;"
+    assert changed_affixes("padding: 0.5rem;", "padding: calc(0.5rem - 1px);") == (9u64, 1u64)
+    assert changed_affixes("line 2", "line 2 changed") == (6u64, 0u64)
 }
 
 test "diff file summaries track per-file statistics" {
