@@ -30,6 +30,7 @@ struct TuiState {
     current_run_id: u64 = 0
     session_seq: u64 = 0
     automation_cli_path: str = ""
+    session_hook_context: str = ""
 }
 
 struct AgentRequest {
@@ -48,6 +49,7 @@ struct AgentRequest {
     permission_mode: str = ""
     operation: str = "run"
     reasoning_effort: str = ""
+    session_context: str = ""
 }
 
 linear struct PermissionUi {
@@ -196,7 +198,7 @@ priv fn agent_worker(
                 std.sync.Sink.release(move forward_sink)
             }
             let result: std.Result<core.AgentRunResult, core.AgentError> = try {
-                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs(), max_turns: 16, system_prompt: core.compose_system_prompt(req.workspace, req.config_root, req.system_extra), permission_mode: req.permission_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone() }, cancel_ch, req.run_id, steer_ch, event_sink)?)
+                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs(), max_turns: 16, system_prompt: core.compose_system_prompt_with_session_context(req.workspace, req.config_root, req.system_extra, req.session_context), permission_mode: req.permission_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone() }, cancel_ch, req.run_id, steer_ch, event_sink)?)
             } catch {
                 err => .Err(err),
             }
@@ -786,6 +788,10 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
     false
 }
 
+priv fn refresh_session_start_context(mut s: TuiState, source: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    s.session_hook_context = core.session_start_hook_context(s.session_id.clone(), source, s.permission_mode.clone(), s.workspace, core.config_home())
+}
+
 priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, steer_sink: std.sync.Sink<str>) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client } {
     let prompt = s.input.text().trim()
     if prompt.is_empty() { return }
@@ -826,6 +832,11 @@ priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, st
         return
     }
     if prompt.starts_with("/") && handle_slash_command(mut s, prompt) {
+        if prompt == "/new" {
+            refresh_session_start_context(mut s, "clear")
+        } else if prompt == "/resume" || prompt.starts_with("/resume ") {
+            refresh_session_start_context(mut s, "resume")
+        }
         s.input.set_text("")
         return
     }
@@ -852,7 +863,7 @@ priv fn submit_prompt(mut s: TuiState, req_sink: std.sync.Sink<AgentRequest>, st
     let req = AgentRequest {
         prompt: prompt.clone(), model_id: s.model_id.clone(), workspace: s.workspace.clone(),
         session_id: s.session_id.clone(), session_title: s.session_title.clone(), config_root: root, messages: s.history.clone(), input_cost_per_million: s.input_cost_per_million, output_cost_per_million: s.output_cost_per_million, context_window: s.context_window, run_id: s.next_run_id,
-        system_extra: if s.permission_mode == "plan" { tui_plan_prompt() } else { "".clone() }, permission_mode: if s.permission_mode == "default" { "".clone() } else { s.permission_mode.clone() }, reasoning_effort: s.reasoning_effort.clone(),
+        system_extra: if s.permission_mode == "plan" { tui_plan_prompt() } else { "".clone() }, permission_mode: if s.permission_mode == "default" { "".clone() } else { s.permission_mode.clone() }, reasoning_effort: s.reasoning_effort.clone(), session_context: s.session_hook_context.clone(),
     }
     if req_sink.try_send(move req) is .Ok(_) {
         s.current_run_id = s.next_run_id
@@ -1070,7 +1081,7 @@ priv fn on_event(mut s: TuiState, ev: terminal.Event, _rx: [u8], req_sink: std.s
     .None
 }
 
-priv fn initial_state() -> TuiState needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+priv fn initial_state() -> TuiState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client } {
     let root = core.config_home()
     let config = core.load_config_at(root) catch { _ => core.default_config() }
     let workspace = std.path.resolve(".") catch { _ => "." }
@@ -1092,7 +1103,9 @@ priv fn initial_state() -> TuiState needs { std.sys.Env, std.sys.Fs, std.sys.Clo
         }
     }
     let now = std.sys.Clock.now()
-    TuiState { workspace, model_id: model, session_id: "s$now".clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_window }
+    let state = TuiState { workspace, model_id: model, session_id: "s$now".clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_window }
+    state.session_hook_context = core.session_start_hook_context(state.session_id.clone(), "startup", state.permission_mode.clone(), state.workspace, root)
+    state
 }
 
 priv fn run_tui(mut state: TuiState, move perm: PermissionUi) -> u8

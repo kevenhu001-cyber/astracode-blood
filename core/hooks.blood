@@ -47,6 +47,8 @@ fn hook_u64(v: view std.json.Value, key: str, fallback: u64) -> u64 {
 }
 
 fn hook_event_canonical(event: str) -> str {
+    if event == "sessionStart" || event == "session_start" { return "SessionStart".clone() }
+    if event == "sessionEnd" || event == "session_end" { return "SessionEnd".clone() }
     if event == "preToolUse" || event == "pre_tool_use" { return "PreToolUse".clone() }
     if event == "postToolUse" || event == "post_tool_use" { return "PostToolUse".clone() }
     if event == "postToolUseFailure" || event == "post_tool_use_failure" { return "PostToolUseFailure".clone() }
@@ -55,7 +57,7 @@ fn hook_event_canonical(event: str) -> str {
 }
 
 fn hook_event_supported(event: str) -> bool {
-    event == "PreToolUse" || event == "PostToolUse" || event == "PostToolUseFailure" || event == "UserPromptSubmit"
+    event == "SessionStart" || event == "SessionEnd" || event == "PreToolUse" || event == "PostToolUse" || event == "PostToolUseFailure" || event == "UserPromptSubmit"
 }
 
 fn hook_event_snake(event: str) -> str {
@@ -522,10 +524,32 @@ fn lifecycle_hook_matches(event: str, matcher: str, input: HookLifecycleInput) -
     hook_matcher_matches_one(matcher, target)
 }
 
-/// Runs non-tool lifecycle hooks. Currently `UserPromptSubmit` is the only
-/// event wired by hosts; the matcher/payload shape is shared so later session,
-/// stop, compaction, notification, and subagent events do not need another
-/// transport implementation.
+fn hook_utf8_prefix_len(text: str, max_bytes: u64) -> u64 {
+    if max_bytes >= text.len { return text.len }
+    let end = max_bytes
+    while end > 0u64 && (text.byte(end) & 0xc0u8) == 0x80u8 { end -= 1u64 }
+    end
+}
+
+fn bounded_session_context(text: str, max_bytes: u64) -> str {
+    if text.len <= max_bytes { return text.clone() }
+    let end = hook_utf8_prefix_len(text, max_bytes)
+    let out = text[0u64..end].clone()
+    out.push("...")
+    out
+}
+
+/// Runs trusted `SessionStart` hooks and returns their combined additional
+/// context. Session-start hooks are observational here: unlike prompt hooks,
+/// a deny decision does not prevent the UI or CLI session from opening.
+pub fn session_start_hook_context(session_id: str, source: str, permission_mode: str, workspace: str, config_root: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    let decision = run_lifecycle_hooks("SessionStart", HookLifecycleInput { session_id: session_id.clone(), source: source.clone(), permission_mode: permission_mode.clone() }, workspace, config_root)
+    bounded_session_context(decision.context, 4000u64)
+}
+
+/// Runs non-tool lifecycle hooks. Hosts currently wire `UserPromptSubmit` and
+/// `SessionStart`; the matcher/payload shape is shared so later stop,
+/// compaction, notification, and subagent events do not need another transport.
 pub fn run_lifecycle_hooks(event: str, input: HookLifecycleInput, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let combined = HookDecision {}
     let hooks = discover_hooks(config_root, workspace)
@@ -677,6 +701,22 @@ test "user prompt hook discovery payload and matcher semantics" {
     assert payload.contains("\"hookEventName\":\"user_prompt_submit\"")
     assert payload.contains("\"prompt\":\"hello\"")
     assert payload.contains("\"sessionId\":\"s1\"")
+}
+
+test "session lifecycle hook discovery supports canonical aliases and matchers" {
+    let hooks: Vec<HookCommand> = []
+    parse_hook_file("{\"hooks\":{\"sessionStart\":[{\"matcher\":\"startup\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo start\"}]}],\"session_end\":[{\"matcher\":\"prompt_input_exit\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo end\"}]}]}}", "lifecycle.json", mut hooks)
+    assert hooks.len() == 2u64
+    assert hooks[0u64].event == "SessionStart"
+    assert hooks[1u64].event == "SessionEnd"
+    assert lifecycle_hook_matches("SessionStart", "startup", HookLifecycleInput { source: "startup" })
+    assert !lifecycle_hook_matches("SessionStart", "startup", HookLifecycleInput { source: "resume" })
+    assert lifecycle_hook_matches("SessionEnd", "prompt_input_exit", HookLifecycleInput { reason: "prompt_input_exit" })
+    assert bounded_session_context("abcdef", 3u64) == "abc..."
+    assert bounded_session_context("éx", 1u64) == "..."
+    let payload = lifecycle_hook_payload("SessionStart", HookLifecycleInput { session_id: "s1", source: "resume" }, "/repo", 42u64)
+    assert payload.contains("\"hookEventName\":\"session_start\"")
+    assert payload.contains("\"source\":\"resume\"")
 }
 
 test "hook custom env parses and reserved keys are stripped" {

@@ -78,7 +78,7 @@ pub fn load_project_instructions(workspace: str, config_root: str) -> ProjectIns
 /// Composes the runtime system prompt from the product baseline, project
 /// instructions, and an optional caller-supplied suffix. The baseline stays
 /// concise because detailed tool schemas are sent through the tool API.
-pub fn compose_system_prompt(workspace: str, config_root: str, extra: str) -> str needs { std.sys.Fs } {
+fn compose_system_prompt_impl(workspace: str, config_root: str, extra: str, session_context: str) -> str needs { std.sys.Fs } {
     let instructions = load_project_instructions(workspace, config_root)
     let prompt = "You are Astracode, an autonomous coding agent. Use tools deliberately, keep changes inside the workspace, verify work with tests or commands when useful, and report concrete outcomes.".clone()
     let memory = memory_prompt_excerpt(load_memory_at(config_root), 12u64, 500u64)
@@ -106,12 +106,25 @@ These are durable user/project facts stored by Astracode. Use them when relevant
         prompt.push("\n\n")
         prompt.push(instructions.text)
     }
+    if !session_context.is_empty() {
+        prompt.push("\n\n<session_start_hook_context>\n")
+        prompt.push(session_context)
+        prompt.push("\n</session_start_hook_context>")
+    }
     if !extra.is_empty() {
         prompt.push("\n\n<human_rules>\n")
         prompt.push(extra)
         prompt.push("\n</human_rules>")
     }
     prompt
+}
+
+pub fn compose_system_prompt(workspace: str, config_root: str, extra: str) -> str needs { std.sys.Fs } {
+    compose_system_prompt_impl(workspace, config_root, extra, "")
+}
+
+pub fn compose_system_prompt_with_session_context(workspace: str, config_root: str, extra: str, session_context: str) -> str needs { std.sys.Fs } {
+    compose_system_prompt_impl(workspace, config_root, extra, session_context)
 }
 
 test "project instructions load home rules then deeper project rules" {
@@ -184,5 +197,13 @@ Hidden")?
         assert prompt.contains("review carefully")
         assert prompt.contains("use_skill")
         assert !prompt.contains("hidden")
+    }
+}
+
+test "session start hook context is included in composed system prompt" {
+    provide { std.sys.MemFs } {
+        let prompt = compose_system_prompt_with_session_context("/repo", "/home", "", "hook supplied project fact")
+        assert prompt.contains("<session_start_hook_context>")
+        assert prompt.contains("hook supplied project fact")
     }
 }

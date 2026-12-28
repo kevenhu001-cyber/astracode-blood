@@ -1,0 +1,11 @@
+SessionStart hook validation
+Validated: 2026-12-28 on Linux with the real CLI, a command hook, and a local OpenAI-compatible mock.
+
+1. The trusted global hook in `hook.json` fired before the first agent request.
+2. `payload.json` is the real stdin payload received by the hook. It contains `hookEventName: session_start`, `source: startup`, the real session id, workspace, cwd, permission mode, and wall-clock timestamp.
+3. `mock-requests.jsonl` shows both provider requests contained `<session_start_hook_context>` with `session hook context marker`, proving hook `additionalContext` reached the composed system prompt rather than only being logged.
+4. The normal agent flow still completed: `write_file` ran, `hello.txt` was created, and the final answer printed.
+
+Host wiring: CLI computes SessionStart context for startup/resume; Desktop computes it at startup, New chat, and session resume; TUI computes it at startup, `/new`, and `/resume`. The context is carried in the agent request and injected by the shared system-prompt composer.
+
+Boundary: SessionEnd is parsed as a lifecycle event but is not wired by hosts yet. Stop/StopFailure/StopCancelled, compaction, notification, and subagent lifecycle hooks also remain pending. Hook context is bounded to 4000 bytes per session before prompt injection.
