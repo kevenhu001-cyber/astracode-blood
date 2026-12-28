@@ -7635,6 +7635,11 @@ fn workspace_relative_display_path(workspace: str, path: str) -> str {
     }
 }
 
+fn file_preview_syntax_enabled(path: str) -> bool {
+    let lower = ascii_lower(path)
+    lower.ends_with(".js") || lower.ends_with(".jsx") || lower.ends_with(".ts") || lower.ends_with(".tsx") || lower.ends_with(".json") || lower.ends_with(".css") || lower.ends_with(".html") || lower.ends_with(".py") || lower.ends_with(".rs") || lower.ends_with(".blood") || lower.ends_with(".sh") || lower.ends_with(".bash") || lower.ends_with(".zsh") || lower.ends_with(".c") || lower.ends_with(".h") || lower.ends_with(".cpp") || lower.ends_with(".hpp") || lower.ends_with(".java") || lower.ends_with(".go") || lower.ends_with(".md") || lower.ends_with(".toml") || lower.ends_with(".yaml") || lower.ends_with(".yml")
+}
+
 fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     if !s.file_preview_error.is_empty() {
@@ -7654,7 +7659,13 @@ fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState) {
             let line_no = i + 1u64
             v.row("file-manager-preview-line-$i", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
                 v.text("file-manager-preview-line-no-$i", file_line_number_label(line_no), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
-                v.text("file-manager-preview-line-text-$i", if lines[i].is_empty() { " " } else { lines[i].clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+                v.row("file-manager-preview-line-syntax-$i", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                    if file_preview_syntax_enabled(s.file_preview_path) {
+                        syntax_highlighted_segment(mut v, "code", if lines[i].is_empty() { " " } else { lines[i].clone() }, t.text, s.theme, false, ui.Color.clear())
+                    } else {
+                        v.text("plain", if lines[i].is_empty() { " " } else { lines[i].clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+                    }
+                }
             }
         }
         if total > end {
@@ -7865,8 +7876,8 @@ fn syntax_tokens(line: str) -> Vec<(str, u8)> {
 }
 
 fn syntax_color(kind: u8, base: ui.Color, theme: ui.tokens.Theme) -> ui.Color {
-    let accent = if kind == 1u8 {
-        if theme is .Dark { ui.Color.from_rgb(0xd2a8ffu32, 1.0) } else { ui.Color.from_rgb(0x8250dfu32, 1.0) }
+    if kind == 1u8 {
+        if theme is .Dark { ui.Color.from_rgb(0xff7b72u32, 1.0) } else { ui.Color.from_rgb(0xcf222eu32, 1.0) }
     } else if kind == 2u8 {
         if theme is .Dark { ui.Color.from_rgb(0xa5d6ffu32, 1.0) } else { ui.Color.from_rgb(0x0a3069u32, 1.0) }
     } else if kind == 3u8 {
@@ -7876,9 +7887,8 @@ fn syntax_color(kind: u8, base: ui.Color, theme: ui.tokens.Theme) -> ui.Color {
     } else if kind == 5u8 {
         if theme is .Dark { ui.Color.from_rgb(0xffa657u32, 1.0) } else { ui.Color.from_rgb(0x953800u32, 1.0) }
     } else {
-        return base
+        base
     }
-    ui.Color.over_srgb(base, accent, 0.28)
 }
 
 fn syntax_highlighted_segment(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color) {
