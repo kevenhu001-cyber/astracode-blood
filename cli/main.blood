@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [list|search QUERY|show ID] [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -287,8 +287,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
                 workspace: workspace.clone(),
                 title: prompt.clone(),
                 model: model_id.clone(),
-                created_at: if resumed_created.is_empty() { "$now".clone() } else { resumed_created.clone() },
-                updated_at: "$now",
+                created_at: resumed_created.clone(),
                 messages: result.messages.clone(),
                 total_usage: core.Usage.add(prior_usage, result.usage),
             }
@@ -562,8 +561,72 @@ fn sync_models_command(provider: str) -> u8 needs { std.sys.Env, std.sys.Fs, std
     0u8
 }
 
+fn cli_ascii_lower(text: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65u8 && b <= 90u8 { out.push_byte(b + 32u8) } else { out.push_byte(b) }
+    }
+    out.into_str_lossy()
+}
+
+fn join_cli_args(args: Vec<str>, start: u64) -> str {
+    let text = ""
+    let skip_value = false
+    for i in start..args.len() {
+        if skip_value {
+            skip_value = false
+            continue
+        }
+        if args[i] == "--cwd" {
+            skip_value = true
+            continue
+        }
+        if args[i].starts_with("--") { continue }
+        if !text.is_empty() { text.push(" ") }
+        text.push(args[i])
+    }
+    text
+}
+
+fn print_session_line(session: core.Session) needs { std.sys.Stdio } {
+    out_ignore("${session.id}\t${session.updated_at}\t${session.title}\n")
+}
+
 fn sessions_command(workspace: str, args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let root = core.config_home()
+    if args.len() > 2u64 && args[1] == "show" {
+        let session = core.load_session_at(root, workspace, args[2]) catch {
+            err => {
+                std.sys.Stdio.eprintln("astracode: could not load session '${args[2]}': ${err.message}")
+                return 1u8
+            },
+        }
+        out_ignore("id: ${session.id}\ntitle: ${session.title}\nmodel: ${session.model}\nworkspace: ${session.workspace}\ncreated: ${session.created_at}\nupdated: ${session.updated_at}\nmessages: ${session.messages.len()}\n\n")
+        for message in session.messages {
+            out_ignore("[${message.role}]\n${message.content}\n\n")
+        }
+        return 0u8
+    }
+    if args.len() > 1u64 && args[1] == "search" {
+        let query = cli_ascii_lower(join_cli_args(args, 2u64).trim())
+        if query.is_empty() {
+            std.sys.Stdio.eprintln("astracode: sessions search requires a query")
+            return 2u8
+        }
+        let sessions = core.list_workspace_sessions_at(root, workspace)
+        let matches = 0u64
+        for session in sessions {
+            let haystack = cli_ascii_lower("${session.title} ${session.id} ${session.model}")
+            let pos = haystack.find(query) ?? haystack.len + 1u64
+            if pos <= haystack.len {
+                print_session_line(session)
+                matches += 1u64
+            }
+        }
+        if matches == 0u64 { out_ignore("No matching sessions for this workspace.\n") }
+        return 0u8
+    }
     if args.len() > 2u64 && args[1] == "fork" {
         let source = core.load_session_at(root, workspace, args[2]) catch {
             err => {
@@ -578,8 +641,6 @@ fn sessions_command(workspace: str, args: Vec<str>) -> u8 needs { std.sys.Env, s
             workspace: source.workspace.clone(),
             title: "${source.title} (fork)",
             model: source.model.clone(),
-            created_at: "$now",
-            updated_at: "$now",
             messages: source.messages.clone(),
             total_usage: source.total_usage.clone(),
         }
@@ -622,7 +683,6 @@ fn sessions_command(workspace: str, args: Vec<str>) -> u8 needs { std.sys.Env, s
         }
         core.save_session_at(root, backup) catch { _ => () }
         session.messages.truncate(keep)
-        session.updated_at = "${std.sys.Clock.now()}"
         core.save_session_at(root, session) catch {
             err => {
                 std.sys.Stdio.eprintln("astracode: could not save rewound session: ${err.message}")
@@ -632,13 +692,13 @@ fn sessions_command(workspace: str, args: Vec<str>) -> u8 needs { std.sys.Env, s
         out_ignore("rewound ${args[2]} to $keep messages; backup: $backup_id\n")
         return 0u8
     }
-    let ids = core.list_session_ids_at(root, workspace) catch { _ => [] }
-    if ids.len() == 0u64 {
+    let sessions = core.list_workspace_sessions_at(root, workspace)
+    if sessions.len() == 0u64 {
         out_ignore("No sessions for this workspace.\n")
         return 0u8
     }
-    for id in ids {
-        out_ignore("$id\n")
+    for session in sessions {
+        print_session_line(session)
     }
     0u8
 }

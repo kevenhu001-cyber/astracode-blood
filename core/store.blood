@@ -83,11 +83,15 @@ pub fn session_path_at(root: str, workspace: str, session_id: str) -> str {
     std.path.join(sessions_dir_at(root, workspace), "$session_id.json")
 }
 
-pub fn save_session_at(root: str, session: Session) needs { std.sys.Fs } fails { StoreError } {
-    let dir = sessions_dir_at(root, session.workspace)
+pub fn save_session_at(root: str, session: Session) needs { std.sys.Fs, std.sys.Clock } fails { StoreError } {
+    let stamped = session.clone()
+    let now = "${std.sys.Clock.wall().ns.to_u64()}"
+    if stamped.created_at.is_empty() { stamped.created_at = now.clone() }
+    stamped.updated_at = now.clone()
+    let dir = sessions_dir_at(root, stamped.workspace)
     std.sys.Fs.make_dir_all(dir) catch { e => fail StoreError.io(dir, e) }
-    let path = session_path_at(root, session.workspace, session.id)
-    std.sys.write_text(path, std.json.encode_pretty(session)) catch { e => fail StoreError.io(path, e) }
+    let path = session_path_at(root, stamped.workspace, stamped.id)
+    std.sys.write_text(path, std.json.encode_pretty(stamped)) catch { e => fail StoreError.io(path, e) }
 }
 
 pub fn load_session_at(root: str, workspace: str, session_id: str) -> Session needs { std.sys.Fs } fails { StoreError } {
@@ -282,7 +286,7 @@ pub fn remove_mcp_server(move config: AstraConfig, id: str) -> AstraConfig {
 
 
 test "remembered workspaces merge with session-derived workspaces" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         let root = "/homeastra"
         let config = remember_workspace_in_config(AstraConfig {}, "/configured")
         save_config_at(root, config)?
@@ -301,7 +305,7 @@ test "workspace keys are stable and hex shaped" {
 }
 
 test "config and session json roundtrip in memory fs" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         let root = "/astra-test"
         let provider = ProviderConfig { id: "openai", kind: "openai", base_url: "https://api.openai.com/v1", api_key_env: "OPENAI_API_KEY" }
         let model = ModelConfig { id: "gpt", provider_id: "openai", model: "gpt-test" }

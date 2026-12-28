@@ -862,3 +862,8 @@
 - Renamed the primary action to New chat and removed the duplicate Open workspace navigation row; workspace creation remains through the Projects plus control.
 - Linux GUI evidence: `evidence/codex-sidebar-clean/`.
 - Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
+
+## 2026-12-28 — CLI session inspection and timestamp repair
+
+Implemented real CLI session inspection (`sessions` list details, `sessions search QUERY`, `sessions show ID`) and fixed a cross-surface persistence bug where TUI/Desktop-created sessions could retain blank timestamps and CLI timestamps used monotonic time. `core.save_session_at` now centrally stamps wall-clock nanosecond `created_at`/`updated_at`, preserving original creation time across resumed rewrites. Real CLI validation is in `evidence/cli-sessions/validation.txt`. Regression: core/reaching 88/88, TUI 4/4, desktop 40/40; `blood check` passed for core, CLI, TUI, and desktop.
+
