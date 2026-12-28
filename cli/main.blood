@@ -11,7 +11,7 @@ fn out_ignore(s: str) needs { std.sys.Stdio } {
 }
 
 fn help_text() -> str {
-    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [list|search QUERY|show ID] [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode permissions list|allow RULE|deny RULE|remove RULE\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n      --allow RULE[,RULE]    Allow compact permission rule (repeatable)\n      --deny RULE[,RULE]     Deny compact permission rule (repeatable)\n  -h, --help                 Show help\n"
+    "Astracode 2.0 (Blood rewrite)\n\nUsage:\n  astracode [options] <prompt>\n  astracode -p <prompt> [--model ID] [--cwd DIR] [--always-approve]\n  astracode configure\n  astracode models\n  astracode sessions [list|search QUERY|show ID] [--cwd DIR]\n  astracode tasks list|start|status|output|cancel [ID] [COMMAND...]\n  astracode workspace list|add DIR|remove DIR|current\n  astracode permissions list|allow RULE|deny RULE|remove RULE\n  astracode plugin list|trust PLUGIN|untrust PLUGIN\n  astracode agents list [--json]\n  astracode mcp list|add URL|add-stdio CMD|tools SERVER|call SERVER TOOL [JSON]\n  astracode lsp SERVER PATH [--operation OP] [--line N] [--character N]\n  astracode trust [DIR] / untrust [DIR]\n  astracode sessions fork SESSION_ID [NEW_ID] [--cwd DIR]\n  astracode sessions rewind SESSION_ID KEEP_MESSAGES [--cwd DIR]\n  astracode doctor\n  astracode version [--json]\n  astracode completions bash|zsh|fish\n\nCore options:\n  -p, --print <prompt>       Run one autonomous coding prompt\n  -m, --model <id>           Override configured default model\n  -c, --continue             Continue the most recently modified session\n      --resume <id>          Resume a specific session\n      --cwd <dir>            Workspace directory\n      --always-approve       Approve host tools without prompting\n      --readonly             Deny write, shell and git tools\n      --trust                Trust this workspace for project hooks/MCP/LSP\n      --allow RULE[,RULE]    Allow compact permission rule (repeatable)\n      --deny RULE[,RULE]     Deny compact permission rule (repeatable)\n  -h, --help                 Show help\n"
 }
 
 fn arg_value(args: Vec<str>, flag: str) -> str {
@@ -57,6 +57,7 @@ fn positional_prompt(args: Vec<str>) -> str {
             skip = true
             continue
         }
+        if a == "-c" { continue }
         if a.starts_with("--") { continue }
         parts.push(a.clone())
     }
@@ -1438,6 +1439,15 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
             },
         }
     }
+    let resume_id = arg_value(args, "--resume")
+    if resume_id.is_empty() && (has_flag(args, "--continue") || has_flag(args, "-c")) {
+        let sessions = core.list_workspace_sessions_at(core.config_home(), workspace)
+        if sessions.len() == 0u64 {
+            std.sys.Stdio.eprintln("astracode: no previous session to continue")
+            return 2u8
+        }
+        resume_id = sessions[0].id.clone()
+    }
     run_prompt(
         prompt,
         model,
@@ -1445,7 +1455,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
         has_flag(args, "--always-approve") || has_flag(args, "--yolo") || has_flag(args, "--dangerously-skip-permissions"),
         has_flag(args, "--readonly") || has_flag(args, "--no-write"),
         has_flag(args, "--plan"),
-        arg_value(args, "--resume"),
+        resume_id,
         arg_value(args, "--effort"),
         rule_values(args, "--allow", "--allowedTools"),
         rule_values(args, "--deny", "--disallowedTools"),
