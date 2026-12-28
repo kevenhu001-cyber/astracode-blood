@@ -497,7 +497,7 @@ enum Msg {
     FileTreeContextCopyAbsolute
     FileTreeContextCopyRelative
     FileTreeContextAddToChat
-    FileTreeDrag { path: str, kind: ui.DragKind, x: f32, y: f32 }
+    FileTreeDrag { path: str, directory: bool, kind: ui.DragKind, x: f32, y: f32 }
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
     ToolStarted { id: str, name: str, arguments_json: str }
@@ -2316,13 +2316,40 @@ fn moved_mention_index(current: u64, len: u64, forward: bool) -> u64 {
     }
 }
 
+fn markdown_escape_label(text: str) -> str {
+    let out = std.text.replace(text, "\\", "\\\\")
+    out = std.text.replace(out, "[", "\\[")
+    out = std.text.replace(out, "]", "\\]")
+    out
+}
+
+fn markdown_escape_destination(text: str) -> str {
+    let out = std.text.replace(text, "\\", "\\\\")
+    out = std.text.replace(out, ">", "\\>")
+    out
+}
+
+fn file_mention_markdown(path: str, directory: bool) -> str {
+    let rel = path.clone()
+    if directory && !rel.ends_with("/") { rel.push("/") }
+    let label = markdown_escape_label(path_basename(path))
+    let destination = markdown_escape_destination(rel)
+    "[$label](./$destination)"
+}
+
+fn file_mention_present(prompt: str, path: str, directory: bool) -> bool {
+    if mention_token_present(prompt, "@$path") { return true }
+    let rel = path.clone()
+    if directory && !rel.ends_with("/") { rel.push("/") }
+    prompt.contains("](./$rel)")
+}
+
 fn replace_trailing_mention(text: str, path: str) -> str {
     let token = trailing_mention_token(text)
     let prefix = if token.0 { text[0u64..token.1].clone() } else { text.clone() }
     let out = prefix
     if !out.is_empty() && !out.ends_with(" ") && !out.ends_with("\n") { out.push(" ") }
-    out.push("@")
-    out.push(path)
+    out.push(file_mention_markdown(path, false))
     out.push(" ")
     out
 }
@@ -2357,7 +2384,7 @@ fn expand_file_mentions(prompt: str, workspace: str, candidates: Vec<str>) -> st
     for rel in candidates {
         if attached >= 3u64 { break }
         let token = "@$rel"
-        if !mention_token_present(prompt, token) { continue }
+        if !mention_token_present(prompt, token) && !file_mention_present(prompt, rel, false) { continue }
         let path = std.path.join_in(std.path.host_flavor(), workspace, rel)
         if read_text_optional_desktop(path) is .Some(text) {
             expanded.push("\n\n--- Attached file: ")
@@ -2412,9 +2439,9 @@ fn move_composer_caret_end(mut s: DesktopState) {
     }
 }
 
-fn append_file_mention_to_composer(mut s: DesktopState, path: str) {
-    let token = "@$path"
-    if !mention_token_present(s.composer_text, token) {
+fn append_file_mention_to_composer(mut s: DesktopState, path: str, directory: bool) {
+    let token = file_mention_markdown(path, directory)
+    if !file_mention_present(s.composer_text, path, directory) {
         let current = s.composer_text.clone()
         if current.is_empty() {
             set_composer_text(mut s, token.clone())
@@ -7923,7 +7950,7 @@ fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: 
     })
     let drag_dir = dir.clone()
     v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
-        .Some(Msg.FileTreeDrag { path: drag_dir.clone(), kind: ev.kind, x: ev.x, y: ev.y })
+        .Some(Msg.FileTreeDrag { path: drag_dir.clone(), directory: true, kind: ev.kind, x: ev.x, y: ev.y })
     })
 }
 
@@ -7957,7 +7984,7 @@ fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str,
     if !deleted {
         let drag_path = path.clone()
         v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
-            .Some(Msg.FileTreeDrag { path: drag_path.clone(), kind: ev.kind, x: ev.x, y: ev.y })
+            .Some(Msg.FileTreeDrag { path: drag_path.clone(), directory: false, kind: ev.kind, x: ev.x, y: ev.y })
         })
     }
 }
@@ -13807,12 +13834,12 @@ fn on(
             s.file_tree_context_open = false
         }
         .FileTreeContextAddToChat => {
-            append_file_mention_to_composer(mut s, s.file_tree_context_path.clone())
+            append_file_mention_to_composer(mut s, s.file_tree_context_path.clone(), s.file_tree_context_directory)
             push_desktop_toast(mut s, mut cmds, "File added to chat", "default", "top-center")
             s.file_tree_context_open = false
             cmds.focus(composer_focus_id(s))
         }
-        .FileTreeDrag { path, kind, x, y } => {
+        .FileTreeDrag { path, directory, kind, x, y } => {
             if kind is .Start || kind is .Move {
                 s.file_drag_active = true
                 s.file_drag_path = path.clone()
@@ -13821,7 +13848,7 @@ fn on(
             } else if kind is .End {
                 let drop = file_drag_over_composer(s, x, y)
                 if drop {
-                    append_file_mention_to_composer(mut s, path.clone())
+                    append_file_mention_to_composer(mut s, path.clone(), directory)
                     cmds.focus(composer_focus_id(s))
                 }
                 s.file_drag_active = false
@@ -15166,12 +15193,15 @@ test "mention token replacement and expansion attach real file contents" {
         std.sys.write_text("/repo/src/lib.txt", "library body")?
         let token = trailing_mention_token("explain @sr")
         assert token.0 && token.2 == "sr"
-        assert replace_trailing_mention("explain @sr", "src/lib.txt") == "explain @src/lib.txt "
+        assert replace_trailing_mention("explain @sr", "src/lib.txt") == "explain [lib.txt](./src/lib.txt) "
         assert mention_token_present("explain @src/lib.txt now", "@src/lib.txt")
         assert !mention_token_present("explain @src/lib.txt-extra", "@src/lib.txt")
         let expanded = expand_file_mentions("explain @src/lib.txt now", "/repo", ["src/lib.txt"])
         assert expanded.contains("--- Attached file: src/lib.txt ---")
         assert expanded.contains("library body")
+        let markdown_expanded = expand_file_mentions("explain [lib.txt](./src/lib.txt)", "/repo", ["src/lib.txt"])
+        assert markdown_expanded.contains("--- Attached file: src/lib.txt ---")
+        assert markdown_expanded.contains("library body")
     }
 }
 
@@ -15541,17 +15571,17 @@ test "cross type tool groups count consecutive structured rows" {
 
 test "file tree add to chat appends a mention once" {
     let s = DesktopState {}
-    append_file_mention_to_composer(mut s, "src/demo.txt")
-    assert s.composer_text == "@src/demo.txt"
-    append_file_mention_to_composer(mut s, "src/demo.txt")
-    assert s.composer_text == "@src/demo.txt"
+    append_file_mention_to_composer(mut s, "src/demo.txt", false)
+    assert s.composer_text == "[demo.txt](./src/demo.txt)"
+    append_file_mention_to_composer(mut s, "src/demo.txt", false)
+    assert s.composer_text == "[demo.txt](./src/demo.txt)"
 }
 
 test "file tree add to chat separates mentions with whitespace" {
     let s = DesktopState {}
     set_composer_text(mut s, "explain this")
-    append_file_mention_to_composer(mut s, "src/demo.txt")
-    assert s.composer_text == "explain this @src/demo.txt"
+    append_file_mention_to_composer(mut s, "src/demo.txt", false)
+    assert s.composer_text == "explain this [demo.txt](./src/demo.txt)"
 }
 
 
@@ -15632,4 +15662,14 @@ test "composer drop rect accepts points inside the composer card" {
     assert rect.3 > 40.0
     assert file_drag_over_composer(s, rect.0 + 10.0, rect.1 + 10.0)
     assert !file_drag_over_composer(s, rect.0 - 20.0, rect.1 + 10.0)
+}
+
+
+test "markdown file mention expands like zcode payload" {
+    let mention = file_mention_markdown("src/demo.txt", false)
+    assert mention == "[demo.txt](./src/demo.txt)"
+    assert file_mention_present("please inspect [renamed label](./src/demo.txt)", "src/demo.txt", false)
+    let dir_mention = file_mention_markdown("src", true)
+    assert dir_mention == "[src](./src/)"
+    assert file_mention_present("use [src](./src/)", "src", true)
 }
