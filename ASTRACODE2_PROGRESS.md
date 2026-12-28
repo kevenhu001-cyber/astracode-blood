@@ -2,6 +2,11 @@
 
 
 
+## 2026-12-28 — Blood 0.0.24 toolchain migration
+
+- Moved the pinned workspace, package lockfile, CI image setup, and build documentation from Blood 0.0.23 to 0.0.24 because the 0.0.23 Linux X11 host dropped right/middle mouse presses before they reached `pkg/ui`.
+- Migrated the desktop motion references to the newly separate official `motion` package and verified the complete workspace: 183/183 tests passed.
+
 ## 2026-12-28 — Typed agent profiles
 
 - `spawn_agent` now accepts `type` and resolves built-in `general-purpose`/`explore`/`plan`, project `.astra/agents`, user agents, and trusted plugin `plugin:agent` markdown profiles. Project profiles can shadow built-ins; user profiles cannot, preserving visible=callable behavior.

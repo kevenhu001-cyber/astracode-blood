@@ -1,0 +1,40 @@
+ZCode file-tree context-menu validation (real Linux GUI)
+=========================================================
+
+Environment
+- Binary: /tmp/astracode-context24 built from the working tree
+- Workspace: /tmp/planpanel-repo
+- ASTRACODE_HOME: /tmp/planpanel-home
+- Blood toolchain: 0.0.24
+
+Why the toolchain changed
+- The pinned Blood 0.0.23 Linux X11 host drops non-left mouse presses in x11_linux.c (`bp->detail == 1` only), so real right-click context menus cannot reach the app at all.
+- Blood 0.0.24 carries mouse-button identity through the Linux host; the updated cached package contains UI_BUTTON_RIGHT handling.
+- The workspace, CI workflow, README, progress notes, migration notes, and package lockfile were moved to 0.0.24. Full workspace tests passed after the migration.
+
+Validated behavior
+- Right-clicking a file row opens a ZCode-style 256px context menu at the pointer.
+- The menu contains Open, Reveal in file manager, Copy absolute path, Copy relative path, and Add to chat, with separators and 28px rows.
+- Add to chat closes the menu, inserts `@wrap-demo.md` into the composer once, focuses the composer, and shows a real toast.
+- Copy relative path closes the menu, shows a toast, and writes `wrap-demo.md` to the host clipboard; this was verified by pasting into the composer.
+- Open closes the menu and opens the file preview in the right-side preview pane.
+- Right-clicking a directory row opens the same menu; selecting Open toggles the real directory expansion state (the expanded src directory collapsed).
+- Clicking outside the menu dismisses it without activating the underlying row or control.
+
+Evidence
+- file-menu.png: file context menu.
+- add-to-chat.png: composer mention and toast after Add to chat.
+- copy-relative-toast.png: toast after Copy relative path.
+- clipboard-paste-check.png: pasted clipboard contents in composer.
+- open-preview.png: file preview opened through the context menu.
+- directory-menu.png: directory context menu.
+- directory-collapsed.png: directory collapsed through the context-menu Open action.
+
+Automated checks
+- Full workspace after the Blood 0.0.24 migration: 183/183 tests passed.
+- Desktop suite after adding context-menu mention tests: see final validation in the commit era.
+
+Honest boundaries
+- This is the first ZCode context-menu stage. ZCode's Open with application chooser, Save as, Open in browser, drag-to-chat, remote/WSL behavior, and exact Lucide PanelRight/FolderOpen/MessageSquarePlus glyph set are not complete.
+- Reveal uses the system opener on the containing directory; Linux does not provide a portable cross-desktop "select this file" equivalent to Windows Explorer or macOS Finder.
+- Context-menu state is not keyboard-driven yet, and there is no ZCode-style typeahead/shortcut labels in the menu.

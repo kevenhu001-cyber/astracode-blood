@@ -31,7 +31,7 @@ Known gaps are tracked honestly in `docs/MIGRATION.md` and `ASTRACODE2_PROGRESS.
 
 ## Build from source
 
-Install Blood 0.0.23, then:
+Install Blood 0.0.24, then:
 
 ```sh
 blood pkg fetch

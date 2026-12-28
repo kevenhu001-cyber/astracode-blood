@@ -94,6 +94,6 @@
 
 ## 已知技术风险
 
-1. Blood v0.0.23 是 pre-alpha，官方明确在 1.0 前不保证兼容；`pkg/tls`/crypto 未经审计。最终发布说明必须如实披露，必要时用平台成熟 TLS 后端隔离。
+1. Blood v0.0.24 是 pre-alpha，官方明确在 1.0 前不保证兼容；`pkg/tls`/crypto 未经审计。最终发布说明必须如实披露，必要时用平台成熟 TLS 后端隔离。
 2. Blood Windows x64 支持仍为 experimental；Windows/macOS 安装包必须用真实 Runner 验证，不能仅按交叉编译成功声称通过。
 3. Linux 原生 UI 需要 Vulkan/wgpu-native v29 与 Wayland/XCB/xkbcommon/FreeType/HarfBuzz/Fontconfig 开发包。

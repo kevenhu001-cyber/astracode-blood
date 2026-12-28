@@ -250,6 +250,14 @@ struct DesktopState {
     file_tree_selected_dir: str = ""
     file_tree_changed_only: bool = false
     file_tree_menu_open: bool = false
+    file_tree_context_open: bool = false
+    file_tree_context_path: str = ""
+    file_tree_context_directory: bool = false
+    file_tree_context_deleted: bool = false
+    file_tree_context_search_mode: bool = false
+    file_tree_context_wide: bool = true
+    file_tree_context_x: f32 = 0.0
+    file_tree_context_y: f32 = 0.0
     file_filter: ui.TextField = ui.TextField {}
     mention_open: bool = false
     mention_query: str = ""
@@ -468,6 +476,13 @@ enum Msg {
     ToggleFileTreeChangedOnly
     RefreshFileTree
     ToggleFileTreeMenu
+    OpenFileTreeContext { path: str, directory: bool, deleted: bool, search_mode: bool, wide: bool, x: f32, y: f32 }
+    CloseFileTreeContext
+    FileTreeContextOpen
+    FileTreeContextReveal
+    FileTreeContextCopyAbsolute
+    FileTreeContextCopyRelative
+    FileTreeContextAddToChat
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
     ToolStarted { id: str, name: str, arguments_json: str }
@@ -1546,7 +1561,7 @@ fn secondary_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, the
         border_w: 0.0
         border: .Some(hero_separator(theme).with_alpha(0.65))
         color: .Some(t.text)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
@@ -1565,7 +1580,7 @@ fn danger_button(mut v: ui.View<Msg>, key: str, label: str, confirm: bool, theme
         border_w: 0.0
         border: .Some(danger.with_alpha(0.28))
         color: .Some(danger)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
@@ -1955,7 +1970,7 @@ fn steps_toggle(mut v: ui.View<Msg>, expanded: bool, count: u64, duration_ms: u6
         pressed_bg: .Some(ui.Color.clear())
         color: .Some(t.muted)
         hover_color: .Some(t.text)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.button_box("steps-toggle", "$action $count $noun$duration  ⌄", .Hug, .Fixed { pt: 22.0 }, st, .ToggleSteps)
@@ -2362,6 +2377,21 @@ fn move_composer_caret_end(mut s: DesktopState) {
     }
 }
 
+fn append_file_mention_to_composer(mut s: DesktopState, path: str) {
+    let token = "@$path"
+    if !mention_token_present(s.composer_text, token) {
+        let current = s.composer_text.clone()
+        if current.is_empty() {
+            set_composer_text(mut s, token.clone())
+        } else if current.ends_with(" ") || current.ends_with("\n") {
+            set_composer_text(mut s, "$current$token")
+        } else {
+            set_composer_text(mut s, "$current $token")
+        }
+    }
+    move_composer_caret_end(mut s)
+}
+
 fn tool_icon(text: str, failed: bool) -> u64 {
     if failed { return ICON_ERROR }
     if text.contains("shell") || text.contains("terminal") { ICON_TERMINAL }
@@ -2594,7 +2624,7 @@ fn markdown_code_block(mut v: ui.View<Msg>, key: str, lines: Vec<str>, language:
             v.text("language", if language.is_empty() { "code" } else { language }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
             v.spacer("fill", .Fill, .Fill)
             let copy_id = v.scope_id().child("copy")
-            v.row("copy", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(theme)), pressed_bg: .Some(hero_pressed_fill(theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: copy_id }) }) { mut v =>
+            v.row("copy", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(theme)), pressed_bg: .Some(hero_pressed_fill(theme)), transition: .Curve(motion.SNAP.enter), focus_for: copy_id }) }) { mut v =>
                 app_icon(mut v, "copy-icon", s, ICON_COPY, 12.0)
             }
             v.on_click(.CopyCodeBlock { text: code_text.clone() })
@@ -2890,7 +2920,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             bg: .Some(ui.Color.clear())
             hover_bg: .Some(if can_expand { hero_hover_fill(theme) } else { ui.Color.clear() })
             pressed_bg: .Some(if can_expand { hero_pressed_fill(theme) } else { ui.Color.clear() })
-            transition: .Curve(ui.motion.SNAP.enter)
+            transition: .Curve(motion.SNAP.enter)
             focus_for: row_id
         })
         v.row("${key}-summary", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
@@ -3008,7 +3038,7 @@ fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, c
             bg: .Some(ui.Color.clear())
             hover_bg: .Some(hero_hover_fill(theme))
             pressed_bg: .Some(hero_pressed_fill(theme))
-            transition: .Curve(ui.motion.SNAP.enter)
+            transition: .Curve(motion.SNAP.enter)
             focus_for: row_id
         })
         v.row("${key}-summary", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
@@ -3155,7 +3185,7 @@ fn permission_secondary_button(mut v: ui.View<Msg>, key: str, label: str, danger
         border_w: 0.0
         border: .Some(if danger { red.with_alpha(0.18) } else { hero_separator(theme) })
         color: .Some(if danger { red } else { t.text })
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
@@ -3171,7 +3201,7 @@ fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: u
         hover_bg: .Some(strong_action_hover(theme))
         pressed_bg: .Some(strong_action_active(theme))
         color: .Some(hero_primary_text(theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
@@ -3308,7 +3338,7 @@ fn nav_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, theme: ui
         hover_bg: .Some(hero_hover_fill(theme))
         pressed_bg: .Some(hero_pressed_fill(theme))
         color: .Some(if active { t.text } else { t.muted })
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.button_box(key, label, .Fixed { pt: 32.0 }, .Fixed { pt: 32.0 }, st, move msg)
@@ -3328,13 +3358,13 @@ fn theme_switch(mut v: ui.View<Msg>, key: str, on: bool, theme: ui.tokens.Theme,
         hover_bg: .Some(if on { on_face } else { off_hover })
         pressed_bg: .Some(if on { on_face } else { off_hover })
         color: .Some(t.text)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     let knob_st = v.style(ui.Style {
         radius: 999.0
         bg: .Some(thumb_face)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.stack(key, ui.Box { w: .Fixed(32.0), h: .Fixed(18.0) }) { mut v =>
         v.button_box("switch-action", "", .Fill, .Fill, track_st, move msg)
@@ -3437,7 +3467,7 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
         bg: .Some(if current { sidebar_selected_fill(theme) } else { ui.Color.clear() })
         hover_bg: .Some(if current { sidebar_selected_hover_fill(theme) } else { sidebar_hover_fill(theme) })
         pressed_bg: .Some(sidebar_pressed_fill(theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         clip_children: true
         focus_for: id
     })
@@ -3484,7 +3514,7 @@ fn suggestion_card(mut v: ui.View<Msg>, key: str, glyph: str, accent: ui.Color, 
         shadow_dy: 2.0
         shadow_alpha: if theme is .Dark { 0.08 } else { 0.07 }
         fade_enter: true
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.col(key, ui.Box { style: st, w: .Fill, h: .Fixed(88.0), gap: 8.0 }) { mut v =>
@@ -3509,7 +3539,7 @@ fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s:
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(sidebar_hover_fill(s.theme))
         pressed_bg: .Some(sidebar_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -3666,7 +3696,7 @@ fn send_button(mut v: ui.View<Msg>, s: DesktopState) {
         shadow_blur: if ready { 7.0 } else { 0.0 }
         shadow_dy: 2.0
         shadow_alpha: if ready { if s.theme is .Dark { 0.20 } else { 0.16 } } else { 0.0 }
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row("send", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: st }) { mut v =>
         app_icon_inverted(mut v, if s.running { "send-stop-icon" } else { "send-icon" }, s, if s.running { ICON_STOP } else { ICON_SEND }, if s.running { 12.0 } else { 16.0 })
@@ -3685,7 +3715,7 @@ fn toolbar_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, theme
         hover_bg: .Some(if active { active_hover_fill(theme) } else { hero_hover_fill(theme) })
         pressed_bg: .Some(hero_pressed_fill(theme))
         color: .Some(t.text)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
@@ -3701,7 +3731,7 @@ fn toolbar_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, act
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         color: .Some(t.text)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, style: st }) { mut v =>
@@ -3722,7 +3752,7 @@ fn toolbar_plain_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, label: st
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         color: .Some(t.text)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, style: st }) { mut v =>
@@ -3740,7 +3770,7 @@ fn nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, active: bool, 
         bg: .Some(if active { sidebar_selected_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { sidebar_selected_hover_fill(s.theme) } else { sidebar_hover_fill(s.theme) })
         pressed_bg: .Some(sidebar_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
         v.row("${key}-icon-slot", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, pad: ui.Insets.zero() }) { mut v =>
@@ -3899,7 +3929,7 @@ fn effort_menu_item(mut v: ui.View<Msg>, key: str, effort: str, label: str, s: D
         bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -3951,7 +3981,7 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                         bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
                         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
                         color: .Some(t.text)
-                        transition: .Curve(ui.motion.SNAP.enter)
+                        transition: .Curve(motion.SNAP.enter)
                         focus_for: id
                     })
                     v.row("model-item-$i", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: item_st }) { mut v =>
@@ -3981,7 +4011,7 @@ fn sidebar_round_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: b
         bg: .Some(if active { sidebar_selected_fill(s.theme) } else { hero_segment(s.theme) })
         hover_bg: .Some(if active { sidebar_selected_hover_fill(s.theme) } else { active_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row(key, ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: st }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 15.0)
@@ -3995,7 +4025,7 @@ fn ghost_icon_button_tip(mut v: ui.View<Msg>, key: str, icon: u64, active: bool,
         bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 18.0)
@@ -4017,7 +4047,7 @@ fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row("model-trigger", ui.Box { h: .Fixed(32.0), align: .Center, gap: 5.0, style: st }) { mut v =>
         v.text("model-trigger-label", selected_label, v.style(ui.Style { color: .Some(if s.model_open { t.text } else { t.muted }), font: ui.Font.sized(14.0, if s.model_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
@@ -4077,7 +4107,7 @@ fn composer_effort_select(mut v: ui.View<Msg>, s: DesktopState) {
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row("effort-trigger", ui.Box { h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
         v.text("effort-trigger-label", label, v.style(ui.Style { color: .Some(if s.effort_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.effort_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
@@ -4111,7 +4141,7 @@ fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row("permission-trigger", ui.Box { h: .Fixed(32.0), align: .Center, gap: 5.0, style: st }) { mut v =>
         v.text("permission-trigger-label", permission_mode_short_label(s.permission_mode), v.style(ui.Style { color: .Some(if s.permission_open { t.text } else { t.muted }), font: ui.Font.sized(14.0, if s.permission_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
@@ -4132,7 +4162,7 @@ fn permission_menu_item(mut v: ui.View<Msg>, key: str, label: str, mode: str, s:
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         color: .Some(t.text)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -4193,7 +4223,7 @@ fn prompt_menu_action_item(mut v: ui.View<Msg>, key: str, icon: u64, title: str,
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -4255,7 +4285,7 @@ fn session_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, dange
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -4635,7 +4665,7 @@ fn command_center_rows(s: DesktopState) -> Vec<CommandCenterRow> {
 fn command_center_scope_button(mut v: ui.View<Msg>, key: str, label: str, icon: u64, scope: str, active: bool, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let row_id = v.scope_id().child(key)
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), border_w: 0.5, border: .Some(if active { t.border } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), border_w: 0.5, border: .Some(if active { t.border } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 12.0)
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
     }
@@ -4755,7 +4785,7 @@ fn command_center_history_chip(mut v: ui.View<Msg>, key: str, entry: CommandCent
     let t = chrome_theme(s.theme)
     let prefix = command_center_scope_prefix(entry.scope)
     let chip_id = v.scope_id().child(key)
-    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(20.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), border_w: 0.5, border: .Some(t.border), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: chip_id }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(20.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), border_w: 0.5, border: .Some(t.border), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: chip_id }) }) { mut v =>
         if !prefix.is_empty() {
             v.text("${key}-prefix", prefix, v.style(ui.Style { color: .Some(interactive_accent(s.theme)), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
         }
@@ -4943,7 +4973,7 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                 let row_id = v.scope_id().child("command-center-row-$row_i")
                                 let row_h = if is_more_row { 28.0 } else if !row.snippet.is_empty() { 44.0 } else { 32.0 }
                                 let row_pad = if is_more_row { ui.Insets { left: 32.0, top: 0.0, right: 10.0, bottom: 0.0 } } else { ui.Insets.xy(10.0, 0.0) }
-                                v.row("command-center-row-$row_i", ui.Box { w: .Fill, h: .Fixed(row_h), align: .Center, gap: 8.0, pad: row_pad, style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+                                v.row("command-center-row-$row_i", ui.Box { w: .Fill, h: .Fixed(row_h), align: .Center, gap: 8.0, pad: row_pad, style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
                                     if is_more_row {
                                         v.text("command-center-row-title-$row_i", row.title, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
                                         app_icon(mut v, "command-center-row-icon-$row_i", s, row.icon, 14.0)
@@ -4998,7 +5028,7 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                 v.text("command-center-history-title", "History", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                                 v.spacer("command-center-history-title-fill", .Fill, .Fill)
                                 let clear_id = v.scope_id().child("command-center-history-clear")
-                                v.row("command-center-history-clear", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: clear_id }) }) { mut v =>
+                                v.row("command-center-history-clear", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: clear_id }) }) { mut v =>
                                     app_icon(mut v, "command-center-history-clear-icon", s, ICON_TRASH, 14.0)
                                 }
                                 v.on_click(.ClearCommandCenterHistory)
@@ -5023,7 +5053,7 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                         v.spacer("command-center-history-expand-left", .Fill, .Fill)
                                         v.col("command-center-history-expand-column", ui.Box { w: .Fixed(36.0), h: .Fill, pad: ui.Insets { left: 0.0, top: 4.0, right: 12.0, bottom: 0.0 } }) { mut v =>
                                             let expand_id = v.scope_id().child("command-center-history-expand")
-                                            v.row("command-center-history-expand", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: expand_id }) }) { mut v =>
+                                            v.row("command-center-history-expand", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: expand_id }) }) { mut v =>
                                                 app_icon(mut v, "command-center-history-expand-icon", s, if s.command_center_history_expanded { ICON_CHEVRON_UP } else { ICON_CHEVRON_DOWN }, 14.0)
                                             }
                                             v.on_click(.ToggleCommandCenterHistoryExpanded)
@@ -5264,7 +5294,7 @@ priv fn terminal_scroll_button(mut v: ui.View<Msg>, key: str, label: str, left: 
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row(key, ui.Box { w: .Fixed(22.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.aligned(14.0, FONT_MEDIUM, .Center) }))
@@ -5285,7 +5315,7 @@ priv fn terminal_tab_button(mut v: ui.View<Msg>, s: DesktopState, id: u64, label
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         clip_children: true
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     }) }) { mut v =>
         app_icon(mut v, "terminal-tab-icon-$id", s, ICON_TERMINAL, 12.0)
         v.text("terminal-tab-label-$id", ui.tokens.fit(label, 18u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(if selected { t.text } else { t.muted }), font: ui.Font.sized(13.0, if selected { FONT_MEDIUM } else { FONT_REGULAR }) }))
@@ -5557,7 +5587,7 @@ fn session_changes_card(mut v: ui.View<Msg>, s: DesktopState) {
         for i in 0..shown {
             let path = paths[i].clone()
             let row_id = v.scope_id().child("session-change-row-$i")
-            let row_st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id })
+            let row_st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id })
             v.row("session-change-row-$i", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(6.0, 0.0), style: row_st }) { mut v =>
                 v.text("session-change-path-$i", ui.tokens.fit(path, 48u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                 v.spacer("session-change-fill-$i", .Fill, .Fill)
@@ -5732,7 +5762,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row("composer-work-strip", ui.Box { w: .Fixed(width), h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
         v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 5.0, style: control_st }) { mut v =>
@@ -5830,7 +5860,7 @@ fn settings_provider_choice(mut v: ui.View<Msg>, index: u64, label: str, active:
         bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -5853,7 +5883,7 @@ fn settings_new_provider_choice(mut v: ui.View<Msg>, active: bool, s: DesktopSta
         bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row("provider-choice-new", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -5877,7 +5907,7 @@ fn managed_provider_row(mut v: ui.View<Msg>, index: u64, label: str, active: boo
         bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -5904,7 +5934,7 @@ fn catalog_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.CatalogModelIn
         hover_bg: .Some(hero_hover_fill(theme))
         pressed_bg: .Some(hero_pressed_fill(theme))
         pad: ui.Insets.xy(8.0, 5.0)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row("catalog-entry-$index", ui.Box { w: .Fill, align: .Center, gap: 8.0, style: st }) { mut v =>
         v.on_click(.PickCatalogModel { index })
@@ -5937,7 +5967,7 @@ fn settings_back_button(mut v: ui.View<Msg>, key: str, s: DesktopState) {
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         color: .Some(t.text)
         font: ui.Font.sized(14.0, FONT_MEDIUM)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -5959,7 +5989,7 @@ fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s:
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         color: .Some(if active { t.text } else { t.muted })
         font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR })
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 10.0, style: st }) { mut v =>
@@ -5979,7 +6009,7 @@ fn settings_theme_choice(mut v: ui.View<Msg>, key: str, icon: u64, label: str, t
         shadow_blur: if active { 5.0 } else { 0.0 }
         shadow_dy: 1.0
         shadow_alpha: if active { 0.04 } else { 0.0 }
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, justify: .Center, gap: 7.0, style: st }) { mut v =>
@@ -5998,7 +6028,7 @@ fn settings_permission_row(mut v: ui.View<Msg>, key: str, mode: str, title: str,
         bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(62.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 6.0), style: st }) { mut v =>
@@ -6761,7 +6791,7 @@ fn worktree_menu_item(mut v: ui.View<Msg>, index: u64, path: str, branch: str, a
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         pad: ui.Insets.xy(8.0, 4.0)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -6784,7 +6814,7 @@ fn worktree_create_item(mut v: ui.View<Msg>, s: DesktopState) {
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         pad: ui.Insets.xy(8.0, 4.0)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row("worktree-create", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -6846,7 +6876,7 @@ fn mention_menu_item(mut v: ui.View<Msg>, index: u64, path: str, active: bool, s
         hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         pad: ui.Insets.xy(8.0, 4.0)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -6903,7 +6933,7 @@ fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, acti
         hover_bg: .Some(if active { active_hover_fill(theme) } else { hero_hover_fill(theme) })
         pressed_bg: .Some(hero_pressed_fill(theme))
         pad: ui.Insets.xy(8.0, 4.0)
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
@@ -7610,7 +7640,7 @@ fn review_text_action(mut v: ui.View<Msg>, key: str, label: str, danger: bool, s
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center, style: st }) { mut v =>
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(if danger { red } else { t.text }), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
@@ -7790,7 +7820,7 @@ fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: 
     let row_id = v.scope_id().child(key)
     let selected = s.file_tree_selected_dir == dir
     let label = if search_mode { dir.clone() } else { path_basename(dir) }
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), border_w: if selected { 1.0 } else { 0.0 }, border: .Some(if selected { interactive_accent(s.theme).with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), border_w: if selected { 1.0 } else { 0.0 }, border: .Some(if selected { interactive_accent(s.theme).with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
         file_tree_hierarchy_guides(mut v, "${key}-guides", depth, s.theme)
         app_icon(mut v, "${key}-chevron", s, if collapsed { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN }, 12.0)
         v.text("${key}-label", ui.tokens.fit(label, 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if dir_status.is_empty() { t.text } else { git_status_color(s.theme, dir_status) }), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
@@ -7806,6 +7836,7 @@ fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: 
     }
     let key_dir = dir.clone()
     v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Right, .. }, x, y, rect, .. } => .Send(Msg.OpenFileTreeContext { path: key_dir.clone(), directory: true, deleted: false, search_mode, wide: true, x: rect.x + x, y: rect.y + y }),
         ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if search_mode { .Send(Msg.RevealFileTreeDir { path: key_dir.clone() }) } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) },
         ui.InputEvent { kind: .Key { key: .Right, .. }, .. } => if collapsed || search_mode { if search_mode { .Send(Msg.RevealFileTreeDir { path: key_dir.clone() }) } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) } } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Left, .. }, .. } => if collapsed || search_mode { .Pass } else { .Send(Msg.ToggleFileTreeDir { path: key_dir.clone() }) },
@@ -7818,10 +7849,10 @@ fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str,
     let row_id = v.scope_id().child(key)
     let file_status = workspace_file_git_status(s, path)
     let file_color = git_status_color(s.theme, file_status)
-    let selected = s.file_preview_open && (s.file_preview_path == path || s.file_preview_path.ends_with("/$path"))
+    let selected = (s.file_preview_open && (s.file_preview_path == path || s.file_preview_path.ends_with("/$path"))) || (s.file_tree_context_open && s.file_tree_context_path == path)
     let label = if search_mode { path.clone() } else { path_basename(path) }
     let indicator = file_tree_git_indicator(file_status)
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), border_w: if selected { 1.0 } else { 0.0 }, border: .Some(if selected { interactive_accent(s.theme).with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), border_w: if selected { 1.0 } else { 0.0 }, border: .Some(if selected { interactive_accent(s.theme).with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
         file_tree_hierarchy_guides(mut v, "${key}-guides", depth, s.theme)
         app_icon(mut v, "${key}-icon", s, command_center_file_icon(path), 16.0)
         v.text("${key}-label", ui.tokens.fit(label, 34u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if file_status.is_empty() { t.text } else { file_color }), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
@@ -7832,12 +7863,14 @@ fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str,
     }
     if file_status != "deleted" {
         v.on_click(.OpenWorkspaceFile { path: path.clone(), wide })
-        let key_path = path.clone()
-        v.on_input(|move e| match move e {
-            ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.OpenWorkspaceFile { path: key_path.clone(), wide }),
-            _ => .Pass,
-        })
     }
+    let key_path = path.clone()
+    let deleted = file_status == "deleted"
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Right, .. }, x, y, rect, .. } => .Send(Msg.OpenFileTreeContext { path: key_path.clone(), directory: false, deleted, search_mode, wide, x: rect.x + x, y: rect.y + y }),
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if deleted { .Pass } else { .Send(Msg.OpenWorkspaceFile { path: key_path.clone(), wide }) },
+        _ => .Pass,
+    })
 }
 
 fn workspace_relative_display_path(workspace: str, path: str) -> str {
@@ -7862,7 +7895,7 @@ fn file_preview_is_markdown(path: str) -> bool {
 fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
     let t = chrome_theme(s.theme)
     let row_id = v.scope_id().child(key)
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 16.0)
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
         v.spacer("${key}-fill", .Fill, .Fill)
@@ -7871,6 +7904,66 @@ fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, 
         }
     }
     v.on_click(move msg)
+}
+
+fn file_tree_context_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, enabled: bool, s: DesktopState, move msg: Msg) {
+    let t = chrome_theme(s.theme)
+    let row_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(if enabled { hero_hover_fill(s.theme) } else { ui.Color.clear() }), pressed_bg: .Some(if enabled { hero_pressed_fill(s.theme) } else { ui.Color.clear() }), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if enabled { t.text } else { t.subtle.with_alpha(0.55) }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+    }
+    if enabled {
+        v.on_click(move msg)
+    }
+}
+
+fn file_tree_context_separator(mut v: ui.View<Msg>, key: str, s: DesktopState) {
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+}
+
+fn file_tree_context_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.file_tree_context_open { return }
+    let t = chrome_theme(s.theme)
+    let menu_w = 256.0
+    let menu_h = 196.0
+    let max_x = viewport_w - menu_w - 8.0
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_x = if s.file_tree_context_x < 8.0 { 8.0 } else if s.file_tree_context_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { s.file_tree_context_x }
+    let menu_y = if s.file_tree_context_y < 8.0 { 8.0 } else if s.file_tree_context_y > max_y { if max_y < 8.0 { 8.0 } else { max_y } } else { s.file_tree_context_y }
+    v.stack("file-tree-context-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("file-tree-context-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseFileTreeContext),
+            _ => .Pass,
+        })
+        v.col("file-tree-context-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("file-tree-context-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("file-tree-context-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("file-tree-context-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("file-tree-context-menu", ui.Box { w: .Fixed(menu_w), gap: 2.0, style: v.style(ui.Style {
+                    pad: ui.Insets.all(4.0)
+                    radius: 8.0
+                    bg: .Some(t.surface)
+                    border_w: 1.0
+                    border: .Some(glass_control_border(s.theme))
+                    shadow_alpha: if s.theme is .Dark { 0.38 } else { 0.14 }
+                    shadow_blur: 18.0
+                    shadow_dy: 8.0
+                    glass_rim: .Some(subtle_glass_rim())
+                }) }) { mut v =>
+                    let can_open = !s.file_tree_context_deleted
+                    file_tree_context_item(mut v, "file-tree-context-open", if s.file_tree_context_directory { ICON_FOLDER } else { ICON_OPEN }, "Open", can_open, s, .FileTreeContextOpen)
+                    file_tree_context_separator(mut v, "file-tree-context-separator-open", s)
+                    file_tree_context_item(mut v, "file-tree-context-reveal", ICON_FOLDER, "Reveal in file manager", can_open, s, .FileTreeContextReveal)
+                    file_tree_context_item(mut v, "file-tree-context-copy-absolute", ICON_COPY, "Copy absolute path", true, s, .FileTreeContextCopyAbsolute)
+                    file_tree_context_item(mut v, "file-tree-context-copy-relative", ICON_COPY, "Copy relative path", true, s, .FileTreeContextCopyRelative)
+                    file_tree_context_separator(mut v, "file-tree-context-separator-chat", s)
+                    file_tree_context_item(mut v, "file-tree-context-add-chat", ICON_MESSAGE, "Add to chat", true, s, .FileTreeContextAddToChat)
+                }
+            }
+        }
+    }
 }
 
 fn file_tree_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32) {
@@ -8577,7 +8670,7 @@ fn review_file_stage_args(group: str, path: str) -> Vec<str> {
 
 fn review_file_stage_button(mut v: ui.View<Msg>, key: str, staged: bool, s: DesktopState, move msg: Msg) {
     let t = chrome_theme(s.theme)
-    v.row(key, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter) }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         v.row("${key}-box", ui.Box { w: .Fixed(13.0), h: .Fixed(13.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if staged { strong_action_fill(s.theme) } else { ui.Color.clear() }), radius: 3.0, border_w: 1.0, border: .Some(if staged { strong_action_fill(s.theme) } else { t.subtle }) }) }) { mut v =>
             if staged {
                 app_icon_inverted(mut v, "${key}-check", s, ICON_CHECK, 9.0)
@@ -8588,7 +8681,7 @@ fn review_file_stage_button(mut v: ui.View<Msg>, key: str, staged: bool, s: Desk
 }
 
 fn review_file_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, s: DesktopState, move msg: Msg) {
-    v.row(key, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter) }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 13.0)
     }
     v.on_click(move msg)
@@ -8795,7 +8888,7 @@ fn background_panel(mut v: ui.View<Msg>, s: DesktopState) {
                 let active = task.id == s.background_selected
                 let row_id = v.scope_id().child("background-task-$i")
                 let state_color = if task.state == "running" { ui.Color.from_rgb(0x2f80edu32, 1.0) } else if task.exit_code == "0" { ui.Color.from_rgb(0x22883eu32, 1.0) } else { ui.Color.from_rgb(0xd97706u32, 1.0) }
-                v.row("background-task-$i", ui.Box { w: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(9.0, 8.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(if active { hero_default_fill(s.theme) } else { sidebar_fill(s.theme) }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+                v.row("background-task-$i", ui.Box { w: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(9.0, 8.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(if active { hero_default_fill(s.theme) } else { sidebar_fill(s.theme) }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
                     v.col("background-task-copy-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                         v.text("background-task-command-$i", ui.tokens.fit(task.command, 54u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_MEDIUM), text_trim: .Cap }))
                         v.text("background-task-meta-$i", "${path_basename(task.workspace)} · pid ${task.pid}", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
@@ -8831,7 +8924,7 @@ fn background_panel(mut v: ui.View<Msg>, s: DesktopState) {
 fn side_pane_tab_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, s: DesktopState, move msg: Msg) {
     let t = chrome_theme(s.theme)
     let icon = if label == "Review" { ICON_BRANCH } else if label == "Files" { ICON_FOLDER } else if label == "Plan" { ICON_COMPOSE } else { ICON_CLOCK }
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter) }) }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 13.0)
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
     }
@@ -8846,7 +8939,7 @@ fn review_group_tab(mut v: ui.View<Msg>, key: str, label: str, count: u64, activ
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(ui.motion.SNAP.enter)
+        transition: .Curve(motion.SNAP.enter)
         focus_for: tab_id
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(3.0, 0.0), style: st }) { mut v =>
@@ -8875,7 +8968,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let small_st = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) })
     let viewport_w = v.width()
     let viewport_h = v.height()
-    let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 272.0 } else { 0.0 }, ui.motion.SETTLE)
+    let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 272.0 } else { 0.0 }, motion.SETTLE)
     let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab == "review"
     let show_manual_side_pane = s.side_pane_manual_open
     let upper_w = viewport_w - sidebar_w
@@ -8883,13 +8976,13 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let review_panel_w = if s.side_pane_width > 0.0 { clamp_side_pane_width(s.side_pane_width, upper_w) } else if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
     let right_panel_available = upper_w >= 760.0
     let right_panel_target = if (show_review || show_manual_side_pane) && right_panel_available { review_panel_w } else { 0.0 }
-    let review_spring_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
+    let review_spring_w = v.spring("review-panel-width", right_panel_target, motion.SETTLE)
     let review_w = if s.side_pane_dragging { right_panel_target } else { review_spring_w }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
     let empty_composer_w = if content_w < 680.0 { content_w } else { 680.0 }
     let active_composer_ratio_w = content_w
     let active_composer_w = if active_composer_ratio_w < 520.0 { active_composer_ratio_w } else if active_composer_ratio_w > 680.0 { 680.0 } else { active_composer_ratio_w }
-    let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, ui.motion.SETTLE)
+    let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, motion.SETTLE)
 
     v.stack("root-stack", ui.Box.fill()) { mut v =>
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
@@ -9000,7 +9093,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             }
                             if nested_total > 4u64 {
                                 let expand_label = if s.project_sessions_expanded { "Show less" } else { "Show more" }
-                                v.row("project-sessions-expand", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets { left: 28.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(sidebar_hover_fill(s.theme)), pressed_bg: .Some(sidebar_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter) }) }) { mut v =>
+                                v.row("project-sessions-expand", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets { left: 28.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(sidebar_hover_fill(s.theme)), pressed_bg: .Some(sidebar_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
                                     v.text("project-sessions-expand-label", expand_label, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(13.0, FONT_REGULAR) }))
                                 }
                                 v.on_click(.ToggleProjectSessions)
@@ -9153,7 +9246,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.row("empty-input-hint", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
                             v.text("empty-input-hint-label", "Enter to send  ·  Shift+Enter for a new line  ·  @ to mention files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
                         }
-                        let empty_perm_h = v.spring("empty-permission-height", permission_card_target_height(s), ui.motion.SETTLE)
+                        let empty_perm_h = v.spring("empty-permission-height", permission_card_target_height(s), motion.SETTLE)
                         if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                             v.spacer("empty-composer-permission-space", .Fixed(1.0), .Fixed(12.0))
                             v.col("empty-permission-shell", ui.Box { w: .Fill, h: .Fixed(empty_perm_h) }) { mut v =>
@@ -9171,7 +9264,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             let history_start = transcript_window_start(s.messages.len(), s.show_full_history)
                             if history_start > 0u64 {
                                 let row_id = v.scope_id().child("previous-messages")
-                                let row_st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id })
+                                let row_st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id })
                                 v.row("previous-messages", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
                                     let label = if history_start == 1u64 { "1 previous message ›" } else { "${history_start} previous messages ›" }
                                     v.text("previous-messages-label", label, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
@@ -9212,7 +9305,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.spacer("conversation-right", .Fill, .Fill)
                     }
                 }
-                let perm_h = v.spring("permission-height", permission_card_target_height(s), ui.motion.SETTLE)
+                let perm_h = v.spring("permission-height", permission_card_target_height(s), motion.SETTLE)
                 if perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                     v.row("permission-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("permission-left", .Fill, .Fill)
@@ -9298,7 +9391,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 let unstaged_count = split_diff_file_chunks(s.latest_diff).len()
                 let staged_count = split_diff_file_chunks(s.staged_diff).len()
                 let review_header_id = v.scope_id().child("review-panel-topbar")
-                v.row("review-panel-topbar", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { border_w: 0.0, border: .Some(hero_separator(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: review_header_id }) }) { mut v =>
+                v.row("review-panel-topbar", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { border_w: 0.0, border: .Some(hero_separator(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: review_header_id }) }) { mut v =>
                     v.row("side-pane-tabs-review", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 1.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 8.0 }) }) { mut v =>
                         side_pane_tab_button(mut v, "side-tab-review-review", "Review", true, s, .PickSidePaneTab { tab: "review" })
                         side_pane_tab_button(mut v, "side-tab-files-review", "Files", false, s, .PickSidePaneTab { tab: "files" })
@@ -9389,6 +9482,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     session_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
     file_preview_menu_overlay(mut v, s, viewport_w)
     file_tree_menu_overlay(mut v, s, viewport_w)
+    file_tree_context_overlay(mut v, s, viewport_w, viewport_h)
     plugins_dialog(mut v, s)
     skills_dialog(mut v, s)
     automations_dialog(mut v, s)
@@ -11136,7 +11230,8 @@ fn on(
     cancel_sink: std.sync.Sink<u64>,
     steer_sink: std.sync.Sink<str>,
 ) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, http.Client } {
-    match msg {
+    let agent_msg = msg.clone()
+    match move msg {
         .Composer { change } => {
             let _ = s.composer.apply_change(change)
             s.composer_text = s.composer.value.clone()
@@ -11996,7 +12091,7 @@ fn on(
             }
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 || (tasks_pane_live && any_background_running) { cmds.after(std.time.millis(80i64), .Tick) }
         }
-        .Stream { .. } | .Reasoning { .. } | .Line { .. } | .ToolStarted { .. } | .ToolFinished { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } | .PlanModeEntered { .. } | .PlanModeExited { .. } => apply_agent_update(mut s, move msg),
+        .Stream { .. } | .Reasoning { .. } | .Line { .. } | .ToolStarted { .. } | .ToolFinished { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } | .PlanModeEntered { .. } | .PlanModeExited { .. } => apply_agent_update(mut s, move agent_msg),
         .PermissionAllowOnce => {
             answer_permission(mut s, perm, core.PermissionDecision.Allow)
             cmds.after(std.time.millis(80i64), .Tick)
@@ -13357,6 +13452,64 @@ fn on(
         .ToggleFileTreeMenu => {
             s.file_tree_menu_open = !s.file_tree_menu_open
         }
+        .OpenFileTreeContext { path, directory, deleted, search_mode, wide, x, y } => {
+            s.file_tree_context_open = true
+            s.file_tree_context_path = path.clone()
+            s.file_tree_context_directory = directory
+            s.file_tree_context_deleted = deleted
+            s.file_tree_context_search_mode = search_mode
+            s.file_tree_context_wide = wide
+            s.file_tree_context_x = x
+            s.file_tree_context_y = y
+            if directory { s.file_tree_selected_dir = path.clone() }
+            s.file_tree_menu_open = false
+            s.file_preview_menu_open = false
+        }
+        .CloseFileTreeContext => {
+            s.file_tree_context_open = false
+        }
+        .FileTreeContextOpen => {
+            if !s.file_tree_context_deleted {
+                let path = s.file_tree_context_path.clone()
+                if s.file_tree_context_directory {
+                    if s.file_tree_context_search_mode {
+                        cmds.send(.RevealFileTreeDir { path })
+                    } else {
+                        cmds.send(.ToggleFileTreeDir { path })
+                    }
+                } else {
+                    cmds.send(.OpenWorkspaceFile { path, wide: s.file_tree_context_wide })
+                }
+            }
+            s.file_tree_context_open = false
+        }
+        .FileTreeContextReveal => {
+            if !s.file_tree_context_deleted {
+                let resolved = resolve_terminal_file_path(s.file_tree_context_path.clone(), "", s.workspace)
+                let target = if s.file_tree_context_directory { resolved.clone() } else { path_parent_dir(resolved) }
+                let open_target = if target.is_empty() { s.workspace.clone() } else { target }
+                if !spawn_system_opener(open_target) {
+                    s.messages.push("Astracode error: could not reveal the path in the system file manager")
+                }
+            }
+            s.file_tree_context_open = false
+        }
+        .FileTreeContextCopyAbsolute => {
+            s.clipboard_write_request = resolve_terminal_file_path(s.file_tree_context_path.clone(), "", s.workspace)
+            push_desktop_toast(mut s, mut cmds, "Absolute path copied", "default", "top-center")
+            s.file_tree_context_open = false
+        }
+        .FileTreeContextCopyRelative => {
+            s.clipboard_write_request = s.file_tree_context_path.clone()
+            push_desktop_toast(mut s, mut cmds, "Relative path copied", "default", "top-center")
+            s.file_tree_context_open = false
+        }
+        .FileTreeContextAddToChat => {
+            append_file_mention_to_composer(mut s, s.file_tree_context_path.clone())
+            push_desktop_toast(mut s, mut cmds, "File added to chat", "default", "top-center")
+            s.file_tree_context_open = false
+            cmds.focus(composer_focus_id(s))
+        }
         .ToggleSessionChangeFile { path } => {
             toggle_session_change_file(mut s, path)
         }
@@ -13418,6 +13571,8 @@ fn on(
         }
         .CloseOverlays => {
             s.file_preview_menu_open = false
+            s.file_tree_menu_open = false
+            s.file_tree_context_open = false
             s.slash_menu_dismissed = true
             if s.model_open { s.model_open = false }
             if s.effort_open { s.effort_open = false }
@@ -15064,4 +15219,20 @@ test "cross type tool groups count consecutive structured rows" {
     assert stats.1 == 1u64
     assert stats.2 == 1u64
     assert tool_group_summary(messages.view_of(), 0u64, 3u64) == "Explore 1 item, Run 1 command, Change 1 file"
+}
+
+
+test "file tree add to chat appends a mention once" {
+    let s = DesktopState {}
+    append_file_mention_to_composer(mut s, "src/demo.txt")
+    assert s.composer_text == "@src/demo.txt"
+    append_file_mention_to_composer(mut s, "src/demo.txt")
+    assert s.composer_text == "@src/demo.txt"
+}
+
+test "file tree add to chat separates mentions with whitespace" {
+    let s = DesktopState {}
+    set_composer_text(mut s, "explain this")
+    append_file_mention_to_composer(mut s, "src/demo.txt")
+    assert s.composer_text == "explain this @src/demo.txt"
 }
