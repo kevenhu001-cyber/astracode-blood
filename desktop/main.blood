@@ -7600,20 +7600,24 @@ fn path_parent_dir(path: str) -> str {
 }
 
 
-fn git_status_in_diff(diff: str, path: str) -> str {
-    for chunk in split_diff_file_chunks(diff) {
-        let plus_path = diff_file_path(chunk)
-        let deleted = chunk.contains("deleted file mode ")
-        let added = chunk.contains("new file mode ")
-        let chunk_path = plus_path
-        if deleted {
-            for line in std.text.split(chunk, "\n") {
-                if line.starts_with("--- a/") {
-                    chunk_path = line[6u64..line.len()].clone()
-                    break
-                }
+fn diff_chunk_worktree_path(chunk: str) -> str {
+    let chunk_path = diff_file_path(chunk)
+    if chunk.contains("deleted file mode ") {
+        for line in std.text.split(chunk, "\n") {
+            if line.starts_with("--- a/") {
+                chunk_path = line[6u64..line.len()].clone()
+                break
             }
         }
+    }
+    chunk_path
+}
+
+fn git_status_in_diff(diff: str, path: str) -> str {
+    for chunk in split_diff_file_chunks(diff) {
+        let deleted = chunk.contains("deleted file mode ")
+        let added = chunk.contains("new file mode ")
+        let chunk_path = diff_chunk_worktree_path(chunk)
         if chunk_path == path {
             if added { return "added" }
             if deleted { return "deleted" }
@@ -7758,12 +7762,14 @@ fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str,
             v.text("${key}-git", indicator, v.style(ui.Style { color: .Some(file_color.with_alpha(0.7)), font: ui.Font.sized(14.0, FONT_BOLD) }))
         }
     }
-    v.on_click(.OpenWorkspaceFile { path: path.clone() })
-    let key_path = path.clone()
-    v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.OpenWorkspaceFile { path: key_path.clone() }),
-        _ => .Pass,
-    })
+    if file_status != "deleted" {
+        v.on_click(.OpenWorkspaceFile { path: path.clone() })
+        let key_path = path.clone()
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.OpenWorkspaceFile { path: key_path.clone() }),
+            _ => .Pass,
+        })
+    }
 }
 
 fn workspace_relative_display_path(workspace: str, path: str) -> str {
@@ -7846,9 +7852,40 @@ fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn file_tree_deleted_paths(s: DesktopState) -> Vec<str> {
+    let out: Vec<str> = []
+    for chunk in split_diff_file_chunks(s.latest_diff) {
+        let path = diff_chunk_worktree_path(chunk)
+        if chunk.contains("deleted file mode ") && !file_tree_vec_contains(out, path) {
+            out.push(path.clone())
+        }
+    }
+    for chunk in split_diff_file_chunks(s.staged_diff) {
+        let path = diff_chunk_worktree_path(chunk)
+        if chunk.contains("deleted file mode ") && !file_tree_vec_contains(out, path) {
+            out.push(path.clone())
+        }
+    }
+    out
+}
+
+fn file_tree_all_dirs(s: DesktopState) -> Vec<str> {
+    let dirs = s.workspace_dirs.clone()
+    for path in file_tree_deleted_paths(s) {
+        let depth = file_tree_slash_count(path)
+        for level in 1..(depth + 1u64) {
+            let dir = file_tree_prefix_segments(path, level)
+            if dir != path && !file_tree_vec_contains(dirs, dir) {
+                dirs.push(dir.clone())
+            }
+        }
+    }
+    dirs
+}
+
 fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, depth: u64, mut shown: u64) {
     if shown >= 240u64 { return }
-    let dirs = s.workspace_dirs.clone()
+    let dirs = file_tree_all_dirs(s)
     dirs.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
     for i in 0..dirs.len() {
         if shown >= 240u64 { return }
@@ -7861,6 +7898,11 @@ fn file_tree_render_level(mut v: ui.View<Msg>, s: DesktopState, prefix: str, dep
         }
     }
     let files = s.workspace_files.clone()
+    for deleted_path in file_tree_deleted_paths(s) {
+        if !file_tree_vec_contains(files, deleted_path) {
+            files.push(deleted_path.clone())
+        }
+    }
     files.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
     for i in 0..files.len() {
         if shown >= 240u64 { return }
@@ -14076,6 +14118,19 @@ test "file tree helpers derive zcode hierarchy and collapse visibility" {
     assert file_tree_git_indicator("added") == "A"
     assert file_tree_git_indicator("untracked") == "U"
     assert file_tree_git_indicator("deleted") == "D"
+    s.latest_diff = "diff --git a/src/gone.txt b/src/gone.txt
+deleted file mode 100644
+index 1..0 100644
+--- a/src/gone.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-old
+"
+    let deleted = file_tree_deleted_paths(s)
+    assert deleted.len() == 1u64
+    assert deleted[0u64] == "src/gone.txt"
+    let dirs = file_tree_all_dirs(s)
+    assert file_tree_vec_contains(dirs, "src")
 }
 
 test "git diff status detection classifies add modify and delete" {
