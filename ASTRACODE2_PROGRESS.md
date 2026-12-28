@@ -850,3 +850,9 @@
 - Removed the redundant conversation top-bar title and replaced the filled changed-files Review pill with Codex-style quiet text action.
 - Linux GUI evidence: `evidence/codex-transcript-clean/`.
 - Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
+
+## 2026-12-28 — Codex settings cleanup
+
+- Replaced inconsistent settings-nav icons with Codex-style quiet text rows and split the dense model form from the models.dev catalog into separate cards.
+- Linux GUI evidence in light and dark themes: `evidence/codex-settings-clean/`.
+- Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
