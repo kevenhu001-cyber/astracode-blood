@@ -60,6 +60,9 @@ class H(BaseHTTPRequestHandler):
         if not saw_tool and 'delegate to plan agent' in user_text:
             args='{"type":"plan","prompt":"plan child task","max_turns":1}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"spawn_agent","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'read missing file' in user_text:
+            args='{"path":"missing-hook-target.txt"}'
+            events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool:
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         else:

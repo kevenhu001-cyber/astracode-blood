@@ -595,7 +595,7 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
         match outcome {
             .Ok(text) => {
                 audit_tool_execution(config_root, effective_call, workspace, "ok")
-                let post_hook = run_hooks("PostToolUse", effective_call, workspace, config_root)
+                let post_hook = run_hooks("PostToolUse", effective_call, workspace, config_root, text, false)
                 let base_text = if post_hook.replacement_output.is_empty() { text } else { post_hook.replacement_output.clone() }
                 if post_hook.context.is_empty() {
                     base_text
@@ -608,6 +608,11 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
             },
             .Err(err) => {
                 audit_tool_execution(config_root, effective_call, workspace, "error")
+                let failure_hook = run_hooks("PostToolUseFailure", effective_call, workspace, config_root, err.message, true)
+                if !failure_hook.context.is_empty() {
+                    err.message.push("\n[hook context]\n")
+                    err.message.push(failure_hook.context)
+                }
                 fail err
             },
         }

@@ -2,6 +2,7 @@ namespace core
 
 pub struct HookCommand {
     pub event: str,
+    pub name: str = "",
     pub matcher: str = "",
     pub kind: str = "command",
     pub command: str = "",
@@ -28,13 +29,89 @@ fn hook_u64(v: view std.json.Value, key: str, fallback: u64) -> u64 {
     if v.get_view(key) is .Some(x) { x.as_u64() ?? fallback } else { fallback }
 }
 
-fn hook_matcher_matches(matcher: str, tool: str) -> bool {
-    if matcher.is_empty() || matcher == "*" { return true }
-    if matcher == tool { return true }
+fn hook_event_supported(event: str) -> bool {
+    event == "PreToolUse" || event == "PostToolUse" || event == "PostToolUseFailure"
+}
+
+fn hook_event_snake(event: str) -> str {
+    if event == "SessionStart" { return "session_start".clone() }
+    if event == "SessionEnd" { return "session_end".clone() }
+    if event == "Stop" { return "stop".clone() }
+    if event == "StopFailure" { return "stop_failure".clone() }
+    if event == "StopCancelled" { return "stop_cancelled".clone() }
+    if event == "PreToolUse" { return "pre_tool_use".clone() }
+    if event == "PostToolUse" { return "post_tool_use".clone() }
+    if event == "PostToolUseFailure" { return "post_tool_use_failure".clone() }
+    if event == "PermissionDenied" { return "permission_denied".clone() }
+    if event == "UserPromptSubmit" { return "user_prompt_submit".clone() }
+    if event == "Notification" { return "notification".clone() }
+    if event == "SubagentStart" { return "subagent_start".clone() }
+    if event == "SubagentStop" { return "subagent_stop".clone() }
+    if event == "PreCompact" { return "pre_compact".clone() }
+    if event == "PostCompact" { return "post_compact".clone() }
+    event.clone()
+}
+
+fn hook_matcher_matches_one(matcher: str, candidate: str) -> bool {
+    if matcher == candidate { return true }
     let compiled = regex.Matcher.compile(matcher, regex.CompileOptions { budget: regex.BudgetMode.Runtime }) catch {
         regex.Refused { .. } => return false,
     }
-    regex.is_match(compiled, tool)
+    regex.is_match(compiled, candidate)
+}
+
+fn hook_alias_matches(matcher: str, tool: str, alias: str) -> bool {
+    if alias.is_empty() { return false }
+    hook_matcher_matches_one(matcher, alias)
+}
+
+fn hook_matcher_matches(matcher: str, tool: str) -> bool {
+    if matcher.is_empty() || matcher == "*" { return true }
+    if hook_matcher_matches_one(matcher, tool) { return true }
+    if tool == "shell" {
+        return hook_alias_matches(matcher, tool, "Bash") || hook_alias_matches(matcher, tool, "run_terminal_command")
+    }
+    if tool == "read_file" {
+        return hook_alias_matches(matcher, tool, "Read")
+    }
+    if tool == "write_file" || tool == "replace_in_file" || tool == "apply_patch" {
+        return hook_alias_matches(matcher, tool, "Write") || hook_alias_matches(matcher, tool, "Edit") || hook_alias_matches(matcher, tool, "MultiEdit") || hook_alias_matches(matcher, tool, "search_replace")
+    }
+    if tool == "search_files" {
+        return hook_alias_matches(matcher, tool, "Grep") || hook_alias_matches(matcher, tool, "grep")
+    }
+    if tool == "list_dir" {
+        return hook_alias_matches(matcher, tool, "Glob") || hook_alias_matches(matcher, tool, "ListDir")
+    }
+    if tool == "web_search" {
+        return hook_alias_matches(matcher, tool, "WebSearch")
+    }
+    if tool == "spawn_agent" {
+        return hook_alias_matches(matcher, tool, "Task") || hook_alias_matches(matcher, tool, "spawn_subagent")
+    }
+    false
+}
+
+fn hook_timeout_seconds(handler: view std.json.Value, event: str) -> u64 {
+    if handler.get_view("timeout") is .Some(x) {
+        let configured = x.as_u64() ?? 0u64
+        if configured > 0u64 { return configured }
+    }
+    if event == "PostToolUse" { 600u64 } else { 5u64 }
+}
+
+fn hook_source_label(source: str) -> str {
+    let start = 0u64
+    for i in 0..source.len() {
+        let b = source.byte(i)
+        if b == 47u8 || b == 92u8 { start = i + 1u64 }
+    }
+    let base = if start >= source.len() { source.clone() } else { source[start..source.len()].clone() }
+    if base.ends_with(".json") && base.len() > 5u64 {
+        base[0u64..base.len() - 5u64].clone()
+    } else {
+        base
+    }
 }
 
 fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
@@ -42,7 +119,7 @@ fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
     if root.get_view("hooks") is .Some(events) {
         for i in 0..object_len(events) {
             let event = object_key_at(events, i)
-            if event != "PreToolUse" && event != "PostToolUse" { continue }
+            if !hook_event_supported(event) { continue }
             if object_value_at(events, i) is .Some(groups) {
                 for gi in 0..groups.len() {
                     if groups.at_view(gi) is .Some(group) {
@@ -54,12 +131,12 @@ fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
                                     if kind == "command" {
                                         let command = hook_str(handler, "command")
                                         if !command.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), matcher: matcher.clone(), kind, command, timeout_seconds: hook_u64(handler, "timeout", 5u64), source: source.clone() })
+                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, command, timeout_seconds: hook_timeout_seconds(handler, event), source: source.clone() })
                                         }
                                     } else if kind == "http" {
                                         let url = hook_str(handler, "url")
                                         if !url.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), matcher: matcher.clone(), kind, url, timeout_seconds: hook_u64(handler, "timeout", 5u64), source: source.clone() })
+                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, url, timeout_seconds: hook_timeout_seconds(handler, event), source: source.clone() })
                                         }
                                     }
                                 }
@@ -165,6 +242,7 @@ fn discover_plugin_hooks(config_root: str, workspace: str, mut out: Vec<HookComm
         for i in before..out.len() {
             out[i].plugin_root = plugin.path.clone()
             out[i].plugin_name = plugin.name.clone()
+            out[i].name = "${plugin.name}:${out[i].name}".clone()
         }
     }
 }
@@ -182,15 +260,34 @@ pub fn discover_hooks(config_root: str, workspace: str) -> Vec<HookCommand> need
     out
 }
 
-fn hook_payload(event: str, call: ToolCall, workspace: str) -> str {
+fn hook_json_or_string(text: str) -> std.json.Value {
+    if text.trim().starts_with("{") || text.trim().starts_with("[") {
+        let parsed: std.Result<std.json.Value, std.json.Bad> = try {
+            .Ok(std.json.Value.parse(text)?)
+        } catch {
+            err => .Err(err),
+        }
+        if parsed is .Ok(value) { return value }
+    }
+    jstr(text)
+}
+
+fn hook_payload(event: str, call: ToolCall, workspace: str, tool_output: str, tool_failed: bool, timestamp_ns: u64) -> str {
     let o = jobject()
     jput_str(mut o, "hook_event_name", event)
-    jput_str(mut o, "hookEventName", event)
+    jput_str(mut o, "hookEventName", hook_event_snake(event))
     jput_str(mut o, "workspaceRoot", workspace)
     jput_str(mut o, "cwd", workspace)
+    jput_u64(mut o, "timestamp_ns", timestamp_ns)
     jput_str(mut o, "toolName", call.name)
+    jput_str(mut o, "toolUseId", call.id)
+    jput_bool(mut o, "toolInputTruncated", false)
     let input = std.json.Value.parse(call.arguments_json) catch { _ => jdone(jobject()) }
     jput_value(mut o, "toolInput", input)
+    if event == "PostToolUse" || event == "PostToolUseFailure" {
+        jput_value(mut o, "toolResponse", hook_json_or_string(tool_output))
+        if tool_failed { jput_str(mut o, "toolError", tool_output) }
+    }
     jencode(jdone(move o))
 }
 
@@ -240,11 +337,11 @@ fn parse_hook_decision(stdout: str, move decision: HookDecision) -> HookDecision
     decision
 }
 
-fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, config_root: str, tool_output: str, tool_failed: bool) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let decision = HookDecision {}
     if hook.kind == "http" {
         let headers: Vec<(str, str)> = [("content-type", "application/json")]
-        let response = http.Client.post(hook.url, http.ClientBody.Json { data: hook_payload(event, call, workspace) }, http.RequestOptions { headers: move headers, max_response_bytes: .Some(200000u64) }) catch {
+        let response = http.Client.post(hook.url, http.ClientBody.Json { data: hook_payload(event, call, workspace, tool_output, tool_failed, std.sys.Clock.wall().ns.to_u64()) }, http.RequestOptions { headers: move headers, max_response_bytes: .Some(200000u64) }) catch {
             _ => return decision,
         }
         if response.status < 200u16 || response.status >= 300u16 { return decision }
@@ -254,7 +351,7 @@ fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, c
     let dir = std.path.join(config_root, "tmp")
     std.sys.Fs.make_dir_all(dir) catch { _ => return decision }
     let payload_path = std.path.join(dir, "hook-${hex64(std.sys.Clock.now())}-${hex64(fnv1a64(call.arguments_json))}.json")
-    std.sys.write_text(payload_path, hook_payload(event, call, workspace)) catch { _ => return decision }
+    std.sys.write_text(payload_path, hook_payload(event, call, workspace, tool_output, tool_failed, std.sys.Clock.wall().ns.to_u64())) catch { _ => return decision }
     let cmd = if std.os.target_os() == 2u8 {
         std.sys.Command.win_shell("cmd.exe", "type \"${payload_path}\" | ${hook.command}")
     } else {
@@ -263,7 +360,8 @@ fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, c
         std.sys.arg(mut c, "cat \"$1\" | eval \"$2\"")
         std.sys.arg(mut c, "astra-hook")
         std.sys.arg(mut c, payload_path.clone())
-        let hook_command = "export ASTRA_HOOK_EVENT=${shell_single_quote(event)} ASTRA_WORKSPACE_ROOT=${shell_single_quote(workspace)} CLAUDE_PROJECT_DIR=${shell_single_quote(workspace)}; "
+        let hook_name = if hook.name.is_empty() { event.clone() } else { hook.name.clone() }
+        let hook_command = "export ASTRA_HOOK_EVENT=${shell_single_quote(hook_event_snake(event))} ASTRA_HOOK_NAME=${shell_single_quote(hook_name)} ASTRA_WORKSPACE_ROOT=${shell_single_quote(workspace)} CLAUDE_PROJECT_DIR=${shell_single_quote(workspace)}; "
         if !hook.plugin_root.is_empty() {
             let data_dir = plugin_hook_data_dir(config_root, hook.plugin_name)
             std.sys.Fs.make_dir_all(data_dir) catch { _ => () }
@@ -288,11 +386,11 @@ fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, c
     parse_hook_decision(ran.stdout, move decision)
 }
 
-pub fn run_hooks(event: str, call: ToolCall, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+pub fn run_hooks(event: str, call: ToolCall, workspace: str, config_root: str, tool_output: str = "", tool_failed: bool = false) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let combined = HookDecision {}
     for hook in discover_hooks(config_root, workspace) {
         if hook.event == event && hook_matcher_matches(hook.matcher, call.name) {
-            let decision = run_one_hook(hook, event, call, workspace, config_root)
+            let decision = run_one_hook(hook, event, call, workspace, config_root, tool_output, tool_failed)
             if !decision.context.is_empty() {
                 if !combined.context.is_empty() { combined.context.push("\n") }
                 combined.context.push(decision.context)
@@ -320,6 +418,15 @@ test "hook matcher supports exact wildcard and alternatives" {
     assert !hook_matcher_matches("write_file|replace_in_file", "shell")
 }
 
+test "hook matcher understands original tool-name aliases" {
+    assert hook_matcher_matches("Bash", "shell")
+    assert hook_matcher_matches("run_terminal_command", "shell")
+    assert hook_matcher_matches("Write|Edit", "write_file")
+    assert hook_matcher_matches("Read", "read_file")
+    assert hook_matcher_matches("Task", "spawn_agent")
+    assert !hook_matcher_matches("Bash", "read_file")
+}
+
 test "hook json discovery parses command handlers" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/home/hooks")?
@@ -328,6 +435,9 @@ test "hook json discovery parses command handlers" {
         assert hooks.len() == 1u64
         assert hooks[0].command == "echo guard"
         assert hooks[0].timeout_seconds == 3u64
+        let post_hooks: Vec<HookCommand> = []
+        parse_hook_file("{\"hooks\":{\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo post\"}]}]}}", "test", mut post_hooks)
+        assert post_hooks[0].timeout_seconds == 600u64
     }
 }
 
@@ -383,6 +493,16 @@ test "hook json discovery parses http handlers" {
     assert hooks.len() == 1u64
     assert hooks[0].kind == "http"
     assert hooks[0].url == "http://127.0.0.1/hook"
+}
+
+test "tool hook payload carries snake event and response details" {
+    let payload = hook_payload("PostToolUseFailure", ToolCall { id: "call1", name: "read_file", arguments_json: "{\"path\":\"missing.txt\"}" }, "/repo", "I/O error", true, 42u64)
+    assert payload.contains("\"hook_event_name\":\"PostToolUseFailure\"")
+    assert payload.contains("\"hookEventName\":\"post_tool_use_failure\"")
+    assert payload.contains("\"toolUseId\":\"call1\"")
+    assert payload.contains("\"toolError\":\"I/O error\"")
+    assert payload.contains("\"timestamp_ns\":42")
+    assert hook_source_label("/tmp/guard.json") == "guard"
 }
 
 test "hook decision parses nested rewrite and replacement" {

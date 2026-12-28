@@ -798,3 +798,11 @@
 - Fresh Linux config now resolves to light when GNOME reports `default`, matching the Codex/ChatGPT-style light reference instead of incorrectly forcing dark. Manual Dark and Auto switching were validated live in the Linux GUI.
 - `/theme` accepts auto/dark/light; bare `/theme` still toggles explicit light/dark. Evidence: `evidence/system-theme/`.
 - Regression: desktop 40/40 and `blood check desktop`. Boundary: no live OS theme-change listener yet; Windows/macOS probe branches are implemented but not runtime-validated.
+
+
+## 2026-12-28 — Tool failure hooks and truthful post-tool payloads
+
+- Added real `PostToolUseFailure` execution for tool dispatch/execution failures. Hook `additionalContext` is appended to the model-visible tool error and was verified in the persisted session after a real missing-file `read_file` turn.
+- Post-tool hook payloads now carry split Pascal/snake event names, wall-clock `timestamp_ns`, `toolUseId`, `toolInputTruncated`, parsed `toolInput`, and structured-or-text `toolResponse`; successful `write_file` validation showed the real path/diff object reaching the trusted project hook.
+- Command hooks now receive snake-case `ASTRA_HOOK_EVENT` and generated source/event-specific `ASTRA_HOOK_NAME`; matchers understand original Claude/Astra tool aliases and omitted PostToolUse timeouts default to 600 seconds. Unsupported non-tool lifecycle events remain ignored at discovery instead of pretending to fire.
+- Evidence: `evidence/tool-hooks/`. Regression: hook-focused core tests 8/8. Honest boundaries: hook execution still occurs after the permission decision; full lifecycle events, ask/defer, and ISO timestamp strings remain pending.
