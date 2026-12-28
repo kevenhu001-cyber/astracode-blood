@@ -3757,6 +3757,8 @@ fn persist_current_desktop_session(s: DesktopState) -> bool needs { std.sys.Fs, 
     }
     if session.model.is_empty() { session.model = s.model_id.clone() }
     session.messages = s.history.clone()
+    session.permission_mode = s.permission_mode.clone()
+    session.plan_return_mode = s.plan_return_mode.clone()
     let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_session_at(s.config_root, session)?) } catch { err => .Err(err) }
     saved is .Ok(_)
 }
@@ -5354,6 +5356,13 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
         refresh_sidebar_sessions(mut s)
         s.session_id = loaded.id.clone()
         if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
+        if !loaded.permission_mode.is_empty() {
+            if loaded.permission_mode == "plan" && s.permission_mode != "plan" { s.plan_return_mode = s.permission_mode.clone() }
+            s.permission_mode = loaded.permission_mode.clone()
+            if !loaded.plan_return_mode.is_empty() { s.plan_return_mode = loaded.plan_return_mode.clone() }
+        } else if s.permission_mode == "plan" {
+            s.permission_mode = "default".clone()
+        }
         s.history = loaded.messages.clone()
         s.total_input_tokens = loaded.total_usage.input_tokens
         s.total_output_tokens = loaded.total_usage.output_tokens
@@ -7315,9 +7324,20 @@ fn desktop_agent_worker(
                         let cost_usd = (compaction.usage.input_tokens.to_f64() * req.input_cost_per_million + compaction.usage.output_tokens.to_f64() * req.output_cost_per_million) / 1000000.0
                         let compact_usage = compaction.usage.clone()
                         compact_usage.cost_usd = cost_usd
+                        let existing_permission_mode = ""
+                        let existing_session: std.Result<core.Session, core.StoreError> = try {
+                            .Ok(core.load_session_at(req.config_root, req.workspace, req.session_id)?)
+                        } catch { err => .Err(err) }
+                        let existing_plan_return_mode = ""
+                        if existing_session is .Ok(existing) {
+                            existing_permission_mode = existing.permission_mode.clone()
+                            existing_plan_return_mode = existing.plan_return_mode.clone()
+                        }
                         let session = core.Session {
                             id: req.session_id.clone(), workspace: req.workspace.clone(), title, model: req.model_id.clone(),
                             messages: compaction.messages.clone(), total_usage: accumulated_session_usage(req.config_root, req.workspace, req.session_id, compact_usage),
+                            permission_mode: existing_permission_mode.clone(),
+                            plan_return_mode: existing_plan_return_mode.clone(),
                         }
                         let save_result: std.Result<(), core.StoreError> = try {
                             .Ok(core.save_session_at(req.config_root, session)?)
@@ -7415,6 +7435,8 @@ fn desktop_agent_worker(
                 let session = core.Session {
                     id: req.session_id.clone(), workspace: req.workspace.clone(), title: if req.session_title.is_empty() { req.prompt.clone() } else { req.session_title.clone() }, model: req.model_id.clone(),
                     messages: result.messages.clone(), total_usage: accumulated_session_usage(req.config_root, req.workspace, req.session_id, usage),
+                    permission_mode: core.infer_permission_mode_after_run(req.permission_mode.clone(), req.plan_return_mode.clone(), core.chat_messages_since(result.messages.clone(), req.messages.len())),
+                    plan_return_mode: core.infer_plan_return_mode_after_run(req.permission_mode.clone(), req.plan_return_mode.clone(), core.chat_messages_since(result.messages.clone(), req.messages.len())),
                 }
                 let _ = try { core.save_session_at(req.config_root, session)? } catch { core.StoreError { .. } => () }
                 let duration_ms = (std.sys.Clock.now() - started_ns) / 1000000u64
@@ -7985,6 +8007,8 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
                 model: s.model_id.clone(),
                 messages: messages.clone(),
                 total_usage: core.Usage { input_tokens: s.total_input_tokens, output_tokens: s.total_output_tokens, cost_usd: s.total_cost_usd },
+                permission_mode: s.permission_mode.clone(),
+                plan_return_mode: s.plan_return_mode.clone(),
             }
             let existing = false
             for si in 0..s.sessions.len() {
@@ -8018,6 +8042,8 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
                 model: s.model_id.clone(),
                 messages: messages.clone(),
                 total_usage: core.Usage { input_tokens: s.total_input_tokens, output_tokens: s.total_output_tokens, cost_usd: s.total_cost_usd },
+                permission_mode: s.permission_mode.clone(),
+                plan_return_mode: s.plan_return_mode.clone(),
             }
             let existing = false
             for si in 0..s.sessions.len() {
@@ -9165,8 +9191,15 @@ fn on(
                         run_desktop_session_end(s, s.session_id.clone(), "other")
                     }
                     s.session_id = loaded.id.clone()
-                    s.session_hook_context = core.session_start_hook_context(s.session_id.clone(), "resume", s.permission_mode.clone(), target_workspace, s.config_root)
                     if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
+                    if !loaded.permission_mode.is_empty() {
+                        if loaded.permission_mode == "plan" && s.permission_mode != "plan" { s.plan_return_mode = s.permission_mode.clone() }
+                        s.permission_mode = loaded.permission_mode.clone()
+                        if !loaded.plan_return_mode.is_empty() { s.plan_return_mode = loaded.plan_return_mode.clone() }
+                    } else if s.permission_mode == "plan" {
+                        s.permission_mode = "default".clone()
+                    }
+                    s.session_hook_context = core.session_start_hook_context(s.session_id.clone(), "resume", s.permission_mode.clone(), target_workspace, s.config_root)
                     s.history = loaded.messages.clone()
                     s.total_input_tokens = loaded.total_usage.input_tokens
                     s.total_output_tokens = loaded.total_usage.output_tokens
@@ -9274,7 +9307,7 @@ fn on(
                             }
                             let snapshot = core.Session {
                                 id: s.session_id.clone(), workspace: s.workspace.clone(), title,
-                                model: s.model_id.clone(), messages: s.history.clone(),
+                                model: s.model_id.clone(), messages: s.history.clone(), permission_mode: s.permission_mode.clone(), plan_return_mode: s.plan_return_mode.clone(),
                             }
                             let _ = try { core.save_session_at(s.config_root, snapshot)? } catch { core.StoreError { .. } => () }
                         }
@@ -9980,6 +10013,8 @@ fn on(
                 id: fork_id.clone(), workspace: s.workspace.clone(), title: "Fork: ${session_display_title(s)}",
                 model: s.model_id.clone(), messages: s.history.clone(),
                 total_usage: core.Usage { input_tokens: s.total_input_tokens, output_tokens: s.total_output_tokens, cost_usd: s.total_cost_usd },
+                permission_mode: s.permission_mode.clone(),
+                plan_return_mode: s.plan_return_mode.clone(),
             }
             let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_session_at(s.config_root, forked)?) } catch { err => .Err(err) }
             if saved is .Ok(_) {
@@ -10001,6 +10036,8 @@ fn on(
                     id: s.session_id.clone(), workspace: s.workspace.clone(), title: session_display_title(s),
                     model: s.model_id.clone(), messages: s.history.clone(),
                     total_usage: core.Usage { input_tokens: s.total_input_tokens, output_tokens: s.total_output_tokens, cost_usd: s.total_cost_usd },
+                    permission_mode: s.permission_mode.clone(),
+                    plan_return_mode: s.plan_return_mode.clone(),
                 }
             }
             session.pinned = !session.pinned
@@ -10961,6 +10998,7 @@ test "desktop resume restores latest saved session state" {
             id: "resume-target", workspace: "/repo", title: "restored title", model: "restored-model",
             messages: [core.ChatMessage.user("restored prompt"), assistant],
             total_usage: core.Usage { input_tokens: 9u64, output_tokens: 4u64, cost_usd: 0.5f64 },
+            permission_mode: "plan", plan_return_mode: "always-approve",
         }
         core.save_session_at("/homeastra", session)?
         let state = DesktopState { config_root: "/homeastra", workspace: "/repo", session_id: "fresh", model_id: "other" }
@@ -10970,6 +11008,8 @@ test "desktop resume restores latest saved session state" {
         assert state.history.len() == 2u64
         assert state.total_input_tokens == 9u64
         assert state.total_cost_usd == 0.5f64
+        assert state.permission_mode == "plan"
+        assert state.plan_return_mode == "always-approve"
         assert state.messages[1] == "Thinking: restored thought"
         assert state.messages[state.messages.len() - 1u64].contains("resumed session resume-target")
     }

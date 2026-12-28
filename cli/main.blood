@@ -436,7 +436,7 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
     outcome
 }
 
-fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: bool, readonly: bool, plan_mode: bool, resume_id: str, effort_override: str, output_format: str, allow_rules: Vec<str>, deny_rules: Vec<str>) -> u8
+fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: bool, readonly: bool, plan_mode: bool, no_plan: bool, resume_id: str, effort_override: str, output_format: str, allow_rules: Vec<str>, deny_rules: Vec<str>) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, http.Client }
 {
     let root = core.config_home()
@@ -477,7 +477,30 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
         return 2u8
     }
     let .Ok(api_key) = key_result else { return 2u8 }
-    let mode = if readonly { "readonly" } else if plan_mode { "plan" } else if always_approve { "always-approve" } else { "default" }
+    let prior_messages: Vec<core.ChatMessage> = []
+    let prior_usage = core.Usage {}
+    let resumed_created = ""
+    let resumed_permission_mode = ""
+    let resumed_plan_return_mode = ""
+    if !resume_id.is_empty() {
+        let resumed_result: std.Result<core.Session, core.StoreError> = try {
+            .Ok(core.load_session_at(root, workspace, resume_id)?)
+        } catch {
+            err => .Err(err),
+        }
+        if resumed_result is .Err(err) {
+            std.sys.Stdio.eprintln("astracode: could not resume session $resume_id: ${err.message}")
+            return 2u8
+        }
+        let .Ok(resumed) = resumed_result else { return 2u8 }
+        prior_messages = resumed.messages.clone()
+        prior_usage = resumed.total_usage.clone()
+        resumed_created = resumed.created_at.clone()
+        resumed_permission_mode = resumed.permission_mode.clone()
+        resumed_plan_return_mode = resumed.plan_return_mode.clone()
+    }
+    let effective_plan_mode = (plan_mode || resumed_permission_mode == "plan") && !no_plan && !readonly
+    let mode = if readonly { "readonly" } else if effective_plan_mode { "plan" } else if always_approve { "always-approve" } else { "default" }
     let session_id = if resume_id.is_empty() { core.hex64(std.sys.Clock.now()) } else { resume_id.clone() }
     let session_source = if resume_id.is_empty() { "startup" } else { "resume" }
     let session_hook_context = core.session_start_hook_context(session_id.clone(), session_source.clone(), mode.clone(), workspace, root)
@@ -505,27 +528,10 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
     let policy = core.PermissionPolicy { mode: mode.clone(), allow: merged_allow.clone(), deny: merged_deny.clone() }
     let routed_config = core.ensure_model_route(move config, provider0, model0.clone(), move api_key)
     let resolved_config = core.resolve_config_api_keys(move routed_config)
-    let system_extra = if plan_mode { "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the exit_plan_mode tool; after the user approves it, continue implementing the plan in the same run." } else { "" }
+    let system_extra = if effective_plan_mode { "PLAN MODE: do not modify files or execute mutating commands. Inspect the repository as needed, then produce a concrete ordered implementation plan with file-level changes, verification steps and risks. When the plan is complete, call the exit_plan_mode tool; after the user approves it, continue implementing the plan in the same run." } else { "" }
     let system_prompt = core.compose_system_prompt_with_session_context(workspace, root, system_extra, session_hook_context)
-    let prior_messages: Vec<core.ChatMessage> = []
-    let prior_usage = core.Usage {}
-    let resumed_created = ""
-    if !resume_id.is_empty() {
-        let resumed_result: std.Result<core.Session, core.StoreError> = try {
-            .Ok(core.load_session_at(root, workspace, resume_id)?)
-        } catch {
-            err => .Err(err),
-        }
-        if resumed_result is .Err(err) {
-            std.sys.Stdio.eprintln("astracode: could not resume session $resume_id: ${err.message}")
-            return 2u8
-        }
-        let .Ok(resumed) = resumed_result else { return 2u8 }
-        prior_messages = resumed.messages.clone()
-        prior_usage = resumed.total_usage.clone()
-        resumed_created = resumed.created_at.clone()
-    }
-    let agent_permission_mode = if plan_mode { "plan".clone() } else { "".clone() }
+    let agent_permission_mode = if effective_plan_mode { "plan".clone() } else { "".clone() }
+    let prior_message_count = prior_messages.len()
     let permission_ready = std.sync.Channel.unbounded<str>()
     let permission_ready_sink = permission_ready.sink()
     let outcome: std.Result<core.AgentRunResult, core.AgentError> =
@@ -543,6 +549,8 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
                 created_at: resumed_created.clone(),
                 messages: result.messages.clone(),
                 total_usage: core.Usage.add(prior_usage, result.usage),
+                permission_mode: core.infer_permission_mode_after_run(mode.clone(), resumed_plan_return_mode.clone(), core.chat_messages_since(result.messages.clone(), prior_message_count)),
+                plan_return_mode: core.infer_plan_return_mode_after_run(mode.clone(), resumed_plan_return_mode.clone(), core.chat_messages_since(result.messages.clone(), prior_message_count)),
             }
             core.save_session_at(root, session) catch { _ => () }
             if output_format == "text" {
@@ -1686,6 +1694,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proce
         has_flag(args, "--always-approve") || has_flag(args, "--yolo") || has_flag(args, "--dangerously-skip-permissions"),
         has_flag(args, "--readonly") || has_flag(args, "--no-write"),
         has_flag(args, "--plan"),
+        has_flag(args, "--no-plan"),
         resume_id,
         arg_value(args, "--effort"),
         if arg_value(args, "--output-format").is_empty() { "text".clone() } else { arg_value(args, "--output-format") },

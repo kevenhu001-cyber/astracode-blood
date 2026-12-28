@@ -77,11 +77,11 @@ Astracode 当前已有底部终端 resize，右侧也已形成统一的 Review /
 | --- | --- | --- | --- |
 | 核心 runtime | CLI/TUI/Desktop/Web/Server 共享 runtime | ✅ CLI/TUI/Desktop 共享 core | Web/Server 因既有“不开发 Web 版本”排除；先继续加强三端共享 |
 | 远程工作区 | SSH/WSL remote workspace、远程 continuity、手机远控 | — | 大型后续方向；手机/Web 远控与“不开发 Web 版本”冲突 |
-| 会话 | SQLite/FTS、恢复、目标、快照、归档、搜索、跨端同步 | ◐ JSON 会话、恢复/fork/export/pin/rename/delete/search 已有 | 无 SQLite/FTS、目标模式、归档、快照；跨端同步排除 |
+| 会话 | SQLite/FTS、恢复、目标、快照、归档、搜索、跨端同步 | ◐ JSON 会话、恢复/fork/export/pin/rename/delete/search 已有；CLI/Desktop/TUI 已持久化并恢复 per-session permission/Plan mode（含 Plan return mode） | 无 SQLite/FTS、目标模式、归档、快照；跨端同步排除 |
 | Composer | 多行输入、输入历史、附件、图片/语音、编辑模式、slash/@ 建议 | ◐ slash/@、菜单、模型/effort、权限控件、多行编辑和持久化输入历史已有 | 无外部附件、图片/语音；多行仍是应用组合式第一阶段而非 upstream 完整编辑器 |
 | 消息/工具呈现 | 富 Markdown、工具块 renderer、ask-user、side question、selection copy | ◐ Markdown/工具行/代码复制/reasoning 已有 | 工具块不够结构化；无 ask-user/side-question/选择复制体系 |
 | 终端 | 完整终端、tab、后台输出 side pane、profile/font/shell 设置、keepalive | ◐ 真 PTY、多 tab、剪贴板、文件链接、cwd 跟踪、跨 workspace 保活 | 无 font/palette 继承、完整 profile 编辑 UI、后台输出 side-pane tab、bell/更多 OSC；登录 shell 环境继承已有第一阶段 |
-| Side Pane | tabbed files/diff/plans/artifacts/browser/background/plugins | ◐ Review/Files/Plan 已在统一 Side Pane frame 中运行，Plan 可保存/恢复 Markdown artifact；已有 UI 驱动 Approve/Implement/Revise，并有模型调用 `enter_plan_mode` / `exit_plan_mode` 的第一阶段协议（主动进入只读规划、required `plan` 参数、审批卡、动态工具面、同 run 继续实现、恢复进入 Plan 前的模式） | 仍缺 artifacts、browser、后台输出、插件页面和 workflow tabs；Plan 的 `allowedPrompts` 已完成第一阶段（schema 约束、输出/事件保留、CLI/Desktop 审批投影），但仍不自动写入权限规则；已完成拒绝即结束当前 turn 的第一阶段；Desktop 审批卡已有内嵌反馈输入，拒绝后会把反馈自动提交为真实下一用户消息，空反馈仍会预填 `Revise the plan:`；仍缺多行反馈、审批状态元数据、富 artifact 系统和 ZCode 精确 schema/命名兼容；已批准 Plan 已写入 workspace `.astracode/plans`，手动 `/compact` 会把路径和完整内容重新注入压缩历史，但自动阈值 compact 的即时注入仍未保证 |
+| Side Pane | tabbed files/diff/plans/artifacts/browser/background/plugins | ◐ Review/Files/Plan 已在统一 Side Pane frame 中运行，Plan 可保存/恢复 Markdown artifact；已有 UI 驱动 Approve/Implement/Revise，并有模型调用 `enter_plan_mode` / `exit_plan_mode` 的第一阶段协议（主动进入只读规划、required `plan` 参数、审批卡、动态工具面、同 run 继续实现、恢复进入 Plan 前的模式） | 仍缺 artifacts、browser、后台输出、插件页面和 workflow tabs；Plan 的 `allowedPrompts` 已完成第一阶段（schema 约束、输出/事件保留、CLI/Desktop 审批投影），但仍不自动写入权限规则；已完成拒绝即结束当前 turn 的第一阶段；Desktop 审批卡已有内嵌反馈输入，拒绝后会把反馈自动提交为真实下一用户消息，空反馈仍会预填 `Revise the plan:`；仍缺多行反馈、审批状态元数据、富 artifact 系统和 ZCode 精确 schema/命名兼容；已批准 Plan 已写入 workspace `.astracode/plans`，手动 `/compact` 会把路径和完整内容重新注入压缩历史；CLI/Desktop/TUI 已持久化/恢复 per-session Plan mode 和 return mode，但自动阈值 compact 的即时注入仍未保证 |
 | Git | Git pane、review、上下文菜单、作者统计 | ◐ diff/stage/unstage/revert/copy/open/file preview | 无完整 Git pane、提交历史、文件上下文菜单、blame/author stats |
 | Workflow | workflow mode、artifacts、todo、expert workflow、workflow linking | —/◐ typed subagent 已有 | 核心大型缺口；需实现任务分解、artifact、后台完成通知和 UI |
 | Subagent | typed agent、后台运行、完成通知、目录/会话 side pane | ◐ typed profile、只读 explore/plan | 无后台完成通知、subagent transcript/artifact UI |
@@ -94,7 +94,7 @@ Astracode 当前已有底部终端 resize，右侧也已形成统一的 Review /
 | Automations | cron/off-peak scheduler、限制、后台 workflow | ◐ manual/daily/weekly/loop、只读后台运行 | 无精确时间/cron/off-peak/write worktree/daemon、上限策略不完整 |
 | Browser/CUA | browser-use、CUA、browser side pane | — | 缺失；可做本地 browser-use，但 CUA 安全模型需单独设计 |
 | Attachments | `--attach`、本地媒体、图片粘贴、composer attachments | ◐ workspace `@` 文件 mention | 无任意文件/图片/语音附件和模型多模态输入 |
-| CLI | `--output-format`、`--continue`、`--target`、workflow mode、batch eval、browser state、locale | ◐ prompt/resume、`--continue`、`--output-format text|json|stream-json` 已有 | `--target`、workflow mode、batch/eval/browser-state/locale、机器可读权限协议仍缺；但 json/stream-json 模式下权限提示已移到 stderr，stdout 保持可解析 |
+| CLI | `--output-format`、`--continue`、`--target`、workflow mode、batch eval、browser state、locale | ◐ prompt/resume、`--continue`、durable Plan mode/`--no-plan`、`--output-format text|json|stream-json` 已有 | `--target`、workflow mode、batch/eval/browser-state/locale、机器可读权限协议仍缺；但 json/stream-json 模式下权限提示已移到 stderr，stdout 保持可解析 |
 | Settings | scoped settings、search、sync/import、terminal profile、i18n | ◐ model/provider/permissions/appearance 基础 | 无 settings search/scope/sync/import、完整终端 profile、语言系统；终端登录环境继承已有第一阶段 |
 | Notifications | system notifications、sounds、global notice | — | 缺失 |
 | Share/cloud | share UI、web-share、login/rewards/payment/highspeed quota | — / ⊘ | 与无强制登录/BYOK 冲突；本地 export/share 可补，云商业模式不复制 |

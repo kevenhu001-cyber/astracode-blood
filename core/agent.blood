@@ -213,6 +213,55 @@ fn compact_if_needed(mut messages: Vec<ChatMessage>, model: str, options: AgentR
     usage
 }
 
+pub fn chat_messages_since(messages: Vec<ChatMessage>, start_index: u64) -> Vec<ChatMessage> {
+    let out: Vec<ChatMessage> = []
+    if start_index >= messages.len() { return out }
+    for i in start_index..messages.len() {
+        out.push(messages[i].clone())
+    }
+    out
+}
+
+pub fn infer_permission_mode_after_run(initial_mode: str, initial_return_mode: str, messages: Vec<ChatMessage>) -> str {
+    let current_mode = if initial_mode.is_empty() { "default".clone() } else { initial_mode.clone() }
+    let return_mode = if initial_return_mode.is_empty() || initial_return_mode == "plan" { "default".clone() } else { initial_return_mode.clone() }
+    let plan_active = current_mode == "plan"
+    for message in messages {
+        if message.role == "tool" && !message.error {
+            if message.name == "enter_plan_mode" && !plan_active && !message.content.contains("Already in Plan mode") {
+                return_mode = current_mode.clone()
+                current_mode = "plan".clone()
+                plan_active = true
+            }
+            if message.name == "exit_plan_mode" && plan_active {
+                current_mode = return_mode.clone()
+                plan_active = false
+            }
+        }
+    }
+    current_mode
+}
+
+pub fn infer_plan_return_mode_after_run(initial_mode: str, initial_return_mode: str, messages: Vec<ChatMessage>) -> str {
+    let current_mode = if initial_mode.is_empty() { "default".clone() } else { initial_mode.clone() }
+    let return_mode = if initial_return_mode.is_empty() || initial_return_mode == "plan" { "default".clone() } else { initial_return_mode.clone() }
+    let plan_active = current_mode == "plan"
+    for message in messages {
+        if message.role == "tool" && !message.error {
+            if message.name == "enter_plan_mode" && !plan_active && !message.content.contains("Already in Plan mode") {
+                return_mode = current_mode.clone()
+                current_mode = "plan".clone()
+                plan_active = true
+            }
+            if message.name == "exit_plan_mode" && plan_active {
+                current_mode = return_mode.clone()
+                plan_active = false
+            }
+        }
+    }
+    return_mode
+}
+
 fn set_plan_mode_tool_surface(mut specs: Vec<ToolSpec>, plan_active: bool) {
     let removal = std.u64.MAX
     for i in 0..specs.len() {
@@ -905,4 +954,37 @@ test "manual compaction reinjects approved plan reference and content" {
         assert compaction.messages[1].content.contains("A plan file exists from plan mode at: /repo/.astracode/plans/plan-s1.md")
         assert compaction.messages[1].content.contains("Plan contents:\n\n## Plan")
     }
+}
+
+test "permission mode inference survives rejection and approved return" {
+    let rejected: Vec<ChatMessage> = [
+        ChatMessage.user("task"),
+        ChatMessage.tool_result("e1", "enter_plan_mode", "Entered Plan mode", false),
+        ChatMessage.tool_result("x1", "exit_plan_mode", "permission denied", true),
+    ]
+    assert infer_permission_mode_after_run("auto", "", rejected) == "plan"
+    let approved: Vec<ChatMessage> = [
+        ChatMessage.user("task"),
+        ChatMessage.tool_result("e1", "enter_plan_mode", "Entered Plan mode", false),
+        ChatMessage.tool_result("x1", "exit_plan_mode", "Plan approved", false),
+    ]
+    assert infer_permission_mode_after_run("auto", "", approved) == "auto"
+    assert infer_permission_mode_after_run("plan", "always-approve", [ChatMessage.tool_result("x1", "exit_plan_mode", "Plan approved", false)]) == "always-approve"
+}
+
+test "plan return mode inference preserves pre-plan mode" {
+    let messages: Vec<ChatMessage> = [ChatMessage.tool_result("e1", "enter_plan_mode", "Entered Plan mode", false)]
+    assert infer_plan_return_mode_after_run("auto", "", messages) == "auto"
+    assert infer_plan_return_mode_after_run("plan", "always-approve", []) == "always-approve"
+}
+
+test "chat messages since isolates current run transitions" {
+    let messages: Vec<ChatMessage> = [
+        ChatMessage.tool_result("old-enter", "enter_plan_mode", "Entered Plan mode", false),
+        ChatMessage.user("feedback"),
+        ChatMessage.tool_result("new-exit", "exit_plan_mode", "Plan approved", false),
+    ]
+    let delta = chat_messages_since(messages, 1u64)
+    assert delta.len() == 2u64
+    assert infer_permission_mode_after_run("plan", "default", delta) == "default"
 }

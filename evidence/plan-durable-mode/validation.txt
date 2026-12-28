@@ -1,0 +1,36 @@
+# Durable Plan-mode session validation
+
+Commit context: uncommitted work after `60897f9`, validating session-persistent permission modes.
+
+## Real CLI validation
+
+Validation home/repo: `/tmp/durable5-home`, `/tmp/durable5-repo`; mock OpenAI `127.0.0.1:18231`, key `mock-key` only.
+
+1. Built `/tmp/astracode-cli-sessionmode` with `BLOOD_CC="$HOME/wgpu-cc" blood build cli`.
+2. Ran `printf 'n\n' | ASTRACODE_HOME=/tmp/durable5-home /tmp/astracode-cli-sessionmode -p 'complex implementation task' --cwd /tmp/durable5-repo`.
+   - Model entered Plan mode, emitted `exit_plan_mode`, and the user rejected it.
+   - `session-after-reject.txt` records persisted `permission_mode plan`, `plan_return_mode default`, 5 messages.
+3. Ran `printf 'y\ny\n' | ASTRACODE_HOME=/tmp/durable5-home /tmp/astracode-cli-sessionmode -p 'keep it smaller' --continue --cwd /tmp/durable5-repo` **without `--plan`**.
+   - The resumed run still exposed `exit_plan_mode`, proving Plan mode survived `--continue`.
+   - The revised plan was approved, implementation continued in the same run, `write_file` still required separate approval, and `/tmp/durable5-repo/hello.txt` contained `hello from integration`.
+   - `session-after-continue.txt` records final `permission_mode default`, `plan_return_mode default`, 11 messages.
+4. Separate `--no-plan` validation used `/tmp/durable4-home` and `/tmp/durable4-repo`.
+   - After the same rejection setup, `--continue --no-plan` did not resume Plan mode.
+   - The model's stale `exit_plan_mode` call was rejected as unavailable, implementation proceeded under normal permissioning, and the final session was `permission_mode default`.
+   - Output excerpt is in `no-plan-continue.out`.
+
+## Automated validation
+
+- `core`: 112/112 tests passed, including permission/plan-return inference across rejection and approval and current-run-only transition scanning.
+- `cli`: 3/3 tests passed.
+- `tuiapp`: 5/5 tests passed, including `/resume` restoring `permission_mode=plan` and `plan_return_mode=always-approve`.
+- `desktop`: 57/57 tests passed, including `/resume` restoring `permission_mode=plan` and `plan_return_mode=always-approve`.
+- `blood check` passed for `core`, `cli`, `desktop`, and `tuiapp` during development.
+
+## Honest boundaries
+
+- Session mode persistence now covers CLI/Desktop/TUI saved sessions, but older sessions without these fields still fall back to the current/default UI mode.
+- `--continue` remains the workspace-scoped one-shot CLI resume mechanism, not a full interactive session picker.
+- The inference scans only messages added by the current run, so a manual `/auto` or `--no-plan` override is not accidentally undone by stale Plan transitions earlier in the transcript.
+- Automatic compaction inside the provider loop still does not guarantee immediate injection of a just-approved mid-run Plan artifact; manual `/compact` continuity is implemented separately.
+- This is still Astracode-native snake_case Plan tooling, not byte/protocol-compatible ZCode PascalCase tooling.

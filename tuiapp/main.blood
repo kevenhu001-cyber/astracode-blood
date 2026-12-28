@@ -122,9 +122,20 @@ priv fn agent_worker(
                         let cost_usd = (compaction.usage.input_tokens.to_f64() * req.input_cost_per_million + compaction.usage.output_tokens.to_f64() * req.output_cost_per_million) / 1000000.0
                         let compact_usage = compaction.usage.clone()
                         compact_usage.cost_usd = cost_usd
+                        let existing_permission_mode = ""
+                        let existing_session: std.Result<core.Session, core.StoreError> = try {
+                            .Ok(core.load_session_at(req.config_root, req.workspace, req.session_id)?)
+                        } catch { err => .Err(err) }
+                        let existing_plan_return_mode = ""
+                        if existing_session is .Ok(existing) {
+                            existing_permission_mode = existing.permission_mode.clone()
+                            existing_plan_return_mode = existing.plan_return_mode.clone()
+                        }
                         let session = core.Session {
                             id: req.session_id.clone(), workspace: req.workspace.clone(), title: if req.session_title.is_empty() { "Compacted session" } else { req.session_title.clone() }, model: req.model_id.clone(),
                             messages: compaction.messages.clone(), total_usage: accumulated_session_usage(req.config_root, req.workspace, req.session_id, compact_usage),
+                            permission_mode: existing_permission_mode.clone(),
+                            plan_return_mode: existing_plan_return_mode.clone(),
                         }
                         let save_result: std.Result<(), core.StoreError> = try {
                             .Ok(core.save_session_at(req.config_root, session)?)
@@ -234,6 +245,8 @@ priv fn agent_worker(
                 let session = core.Session {
                     id: req.session_id.clone(), workspace: req.workspace.clone(), title: if req.session_title.is_empty() { req.prompt.clone() } else { req.session_title.clone() }, model: req.model_id.clone(),
                     messages: result.messages.clone(), total_usage: accumulated_session_usage(req.config_root, req.workspace, req.session_id, usage),
+                    permission_mode: core.infer_permission_mode_after_run(req.permission_mode.clone(), req.plan_return_mode.clone(), core.chat_messages_since(result.messages.clone(), req.messages.len())),
+                    plan_return_mode: core.infer_plan_return_mode_after_run(req.permission_mode.clone(), req.plan_return_mode.clone(), core.chat_messages_since(result.messages.clone(), req.messages.len())),
                 }
                 let _ = try { core.save_session_at(req.config_root, session)? } catch { core.StoreError { .. } => () }
                 let _ = ui_sink.send(Msg.Done { text, input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, cost_usd: usage.cost_usd, messages: result.messages.clone() })
@@ -458,6 +471,13 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
         s.session_id = loaded.id.clone()
         s.session_title = loaded.title.clone()
         if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
+        if !loaded.permission_mode.is_empty() {
+            if loaded.permission_mode == "plan" && s.permission_mode != "plan" { s.plan_return_mode = s.permission_mode.clone() }
+            s.permission_mode = loaded.permission_mode.clone()
+            if !loaded.plan_return_mode.is_empty() { s.plan_return_mode = loaded.plan_return_mode.clone() }
+        } else if s.permission_mode == "plan" {
+            s.permission_mode = "default".clone()
+        }
         s.history = loaded.messages.clone()
         s.total_input_tokens = loaded.total_usage.input_tokens
         s.total_output_tokens = loaded.total_usage.output_tokens
@@ -724,7 +744,7 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
             return true
         }
         s.session_title = title.clone()
-        let session = core.Session { id: s.session_id.clone(), workspace: s.workspace.clone(), title: title.clone(), model: s.model_id.clone(), messages: s.history.clone() }
+        let session = core.Session { id: s.session_id.clone(), workspace: s.workspace.clone(), title: title.clone(), model: s.model_id.clone(), messages: s.history.clone(), permission_mode: s.permission_mode.clone(), plan_return_mode: s.plan_return_mode.clone() }
         core.save_session_at(root, session) catch {
             err => {
                 s.messages.push("error: could not rename session: ${err.message}".clone())
@@ -778,7 +798,7 @@ priv fn handle_slash_command(mut s: TuiState, prompt: str) -> bool needs { std.s
     if prompt == "/fork" {
         let now = std.sys.Clock.now()
         let fork_id = "${s.session_id}-fork-$now"
-        let session = core.Session { id: fork_id.clone(), workspace: s.workspace.clone(), title: "forked TUI session", model: s.model_id.clone(), messages: s.history.clone() }
+        let session = core.Session { id: fork_id.clone(), workspace: s.workspace.clone(), title: "forked TUI session", model: s.model_id.clone(), messages: s.history.clone(), permission_mode: s.permission_mode.clone(), plan_return_mode: s.plan_return_mode.clone() }
         core.save_session_at(root, session) catch {
             err => {
                 s.messages.push("error: could not fork session: ${err.message}".clone())
@@ -1401,6 +1421,7 @@ test "tui slash commands use real memory and session state" {
             id: "resume-target", workspace: "/repo", title: "restored title", model: "restored-model",
             messages: [core.ChatMessage.user("restored prompt"), assistant],
             total_usage: core.Usage { input_tokens: 12u64, output_tokens: 5u64, cost_usd: 0.25f64 },
+            permission_mode: "plan", plan_return_mode: "always-approve",
         }
         core.save_session_at("/homeastra", session)?
         assert handle_slash_command(mut state, "/resume resu")
@@ -1409,6 +1430,8 @@ test "tui slash commands use real memory and session state" {
         assert state.history.len() == 2u64
         assert state.total_input_tokens == 12u64
         assert state.total_output_tokens == 5u64
+        assert state.permission_mode == "plan"
+        assert state.plan_return_mode == "always-approve"
         assert state.messages[1] == "✦ thinking: restored thought"
         assert state.messages[state.messages.len() - 1u64].contains("resumed session resume-target")
         let old_id = state.session_id.clone()
