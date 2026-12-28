@@ -39,6 +39,7 @@ struct CommandCenterRow {
     meta: str = ""
     shortcut: str = ""
     trailing: str = ""
+    snippet: str = ""
     icon: u64 = 0
     action: str = ""
     payload: str = ""
@@ -4295,6 +4296,93 @@ fn command_center_section_is_expanded(s: DesktopState, section: str) -> bool {
     false
 }
 
+fn collapse_search_text(text: str, max_bytes: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(if text.len() < max_bytes { text.len() } else { max_bytes })
+    let pending_space = false
+    let started = false
+    let limit = if text.len() < max_bytes { text.len() } else { max_bytes }
+    for i in 0..limit {
+        let b = text.byte(i)
+        let whitespace = b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+        if whitespace {
+            if started { pending_space = true }
+        } else {
+            if pending_space {
+                out.push_byte(32u8)
+                pending_space = false
+            }
+            out.push_byte(b)
+            started = true
+        }
+    }
+    out.into_str_lossy().trim().clone()
+}
+
+fn utf8_boundary_forward(text: str, index: u64) -> u64 {
+    let i = index
+    while i < text.len() {
+        let b = text.byte(i)
+        if b < 128u8 || b >= 192u8 { break }
+        i += 1u64
+    }
+    i
+}
+
+fn command_center_session_search_text(session: core.Session) -> str {
+    let out = ""
+    for message in session.messages {
+        if !message.content.is_empty() {
+            if !out.is_empty() { out.push(" ") }
+            out.push(message.content)
+        }
+        if !message.reasoning.is_empty() {
+            if !out.is_empty() { out.push(" ") }
+            out.push(message.reasoning)
+        }
+        if out.len() >= 60000u64 { break }
+    }
+    collapse_search_text(out, 60000u64)
+}
+
+fn command_center_push_snippet(mut snippets: Vec<str>, snippet: str) {
+    let normalized = ascii_lower(snippet.trim())
+    if normalized.is_empty() { return }
+    for existing in snippets {
+        if ascii_lower(existing.trim()) == normalized { return }
+    }
+    snippets.push(snippet.clone())
+}
+
+fn command_center_session_snippets(session: core.Session, query: str, title_matches: bool) -> Vec<str> {
+    let snippets: Vec<str> = []
+    let needle = ascii_lower(query.trim())
+    let searchable = command_center_session_search_text(session)
+    if needle.is_empty() || searchable.is_empty() { return snippets }
+    let haystack = ascii_lower(searchable)
+    let search_start = 0u64
+    while snippets.len() < 4u64 && search_start < haystack.len() {
+        let tail = haystack[search_start..haystack.len()]
+        let rel = tail.find(needle) ?? (tail.len() + 1u64)
+        if rel > tail.len() { break }
+        let match_pos = search_start + rel
+        let raw_start = if match_pos > 20u64 { match_pos - 20u64 } else { 0u64 }
+        let raw_end = if match_pos + needle.len() + 72u64 > searchable.len() { searchable.len() } else { match_pos + needle.len() + 72u64 }
+        let start = utf8_boundary_forward(searchable, raw_start)
+        let end = utf8_boundary_forward(searchable, raw_end)
+        if end > start {
+            let mut_text = searchable[start..end].clone()
+            let capped = ui.tokens.fit(mut_text, 140u64, ui.tokens.Cut.Right)
+            let snippet = "${if start > 0u64 { "..." } else { "" }}${capped}${if end < searchable.len() { "..." } else { "" }}"
+            command_center_push_snippet(mut snippets, snippet)
+        }
+        search_start = match_pos + needle.len()
+    }
+    if snippets.len() == 0u64 && title_matches {
+        command_center_push_snippet(mut snippets, ui.tokens.fit(searchable, 140u64, ui.tokens.Cut.Right))
+    }
+    snippets
+}
+
 fn command_center_file_icon(path: str) -> u64 {
     let leaf = ascii_lower(path_basename(path))
     if leaf == ".gitignore" || leaf == ".gitattributes" { return ICON_FILE_GIT }
@@ -4402,16 +4490,30 @@ fn command_center_rows(s: DesktopState) -> Vec<CommandCenterRow> {
         let expanded = scope == "conversations" || command_center_section_is_expanded(s, "conversations")
         let limit = if has_query { if expanded { 80u64 } else { 3u64 } } else if scope == "conversations" { 80u64 } else { 3u64 }
         for i in 0..s.sessions.len() {
+            if total >= 80u64 { break }
             if !has_query && s.sessions[i] == s.session_id { continue }
             let title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
             let workspace_name = if i < s.session_cache.len() { path_basename(s.session_cache[i].workspace) } else { "" }
             let updated_label = if i < s.session_cache.len() { session_age_label(s.session_cache[i].updated_at, s.now_ns) } else { "" }
             let search_text = "$title $workspace_name"
-            if !command_center_matches(query, search_text) { continue }
-            total += 1u64
-            if shown < limit {
-                conversation_rows.push(CommandCenterRow { id: "session-$i", section: if has_query { "Conversations" } else { "Recent tasks" }, title, meta: workspace_name, trailing: updated_label, icon: ICON_MESSAGE, action: "session", index: i })
-                shown += 1u64
+            let title_matches = command_center_matches(query, search_text)
+            let snippets: Vec<str> = if has_query && i < s.session_cache.len() { command_center_session_snippets(s.session_cache[i], query, title_matches) } else { [] }
+            if snippets.len() == 0u64 {
+                if !title_matches { continue }
+                total += 1u64
+                if shown < limit {
+                    conversation_rows.push(CommandCenterRow { id: "session-$i", section: if has_query { "Conversations" } else { "Recent tasks" }, title: title.clone(), meta: workspace_name.clone(), trailing: updated_label.clone(), icon: ICON_MESSAGE, action: "session", index: i })
+                    shown += 1u64
+                }
+            } else {
+                for snippet_i in 0..snippets.len() {
+                    if total >= 80u64 { break }
+                    total += 1u64
+                    if shown < limit {
+                        conversation_rows.push(CommandCenterRow { id: "session-$i-snippet-$snippet_i", section: "Conversations", title: title.clone(), meta: workspace_name.clone(), trailing: updated_label.clone(), snippet: snippets[snippet_i].clone(), icon: ICON_MESSAGE, action: "session", index: i })
+                        shown += 1u64
+                    }
+                }
             }
         }
         if has_query && scope == "all" && !expanded && total > 3u64 {
@@ -4482,7 +4584,7 @@ fn command_center_list_height(rows: Vec<CommandCenterRow>) -> f32 {
             last_section = row.section.clone()
             total += 40.0
         }
-        total += 32.0
+        total += if row.action == "expand-section" { 28.0 } else if !row.snippet.is_empty() { 44.0 } else { 32.0 }
     }
     if total > 440.0 { 440.0 } else { total }
 }
@@ -4520,7 +4622,7 @@ fn command_center_highlighted_text(mut v: ui.View<Msg>, key: str, text: str, que
     for marked in marks {
         if marked { any_match = true }
     }
-    v.row(key, ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 0.0 }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 0.0 }) { mut v =>
         if !any_match {
             v.text("${key}-single", text, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
         } else {
@@ -4676,7 +4778,7 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                 let active = row_i == s.command_center_active
                                 let is_more_row = row.action == "expand-section"
                                 let row_id = v.scope_id().child("command-center-row-$row_i")
-                                let row_h = if is_more_row { 28.0 } else { 32.0 }
+                                let row_h = if is_more_row { 28.0 } else if !row.snippet.is_empty() { 44.0 } else { 32.0 }
                                 let row_pad = if is_more_row { ui.Insets { left: 32.0, top: 0.0, right: 10.0, bottom: 0.0 } } else { ui.Insets.xy(10.0, 0.0) }
                                 v.row("command-center-row-$row_i", ui.Box { w: .Fill, h: .Fixed(row_h), align: .Center, gap: 8.0, pad: row_pad, style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
                                     if is_more_row {
@@ -4684,7 +4786,18 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                         app_icon(mut v, "command-center-row-icon-$row_i", s, row.icon, 14.0)
                                     } else {
                                         app_icon(mut v, "command-center-row-icon-$row_i", s, row.icon, 14.0)
-                                        command_center_highlighted_text(mut v, "command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), highlight_query, t.text, s.theme)
+                                        if !row.snippet.is_empty() {
+                                            v.col("command-center-row-text-$row_i", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 0.0 }) { mut v =>
+                                                v.row("command-center-row-title-line-$row_i", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, gap: 0.0 }) { mut v =>
+                                                    command_center_highlighted_text(mut v, "command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), highlight_query, t.text, s.theme)
+                                                }
+                                                v.row("command-center-row-snippet-line-$row_i", ui.Box { w: .Fill, h: .Fixed(16.0), align: .Center, gap: 0.0 }) { mut v =>
+                                                    command_center_highlighted_text(mut v, "command-center-row-snippet-$row_i", ui.tokens.fit(row.snippet, 52u64, ui.tokens.Cut.Right), highlight_query, t.muted, s.theme)
+                                                }
+                                            }
+                                        } else {
+                                            command_center_highlighted_text(mut v, "command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), highlight_query, t.text, s.theme)
+                                        }
                                         v.spacer("command-center-row-fill-$row_i", .Fill, .Fill)
                                         if !row.meta.is_empty() {
                                             if row.meta.starts_with("+") {
@@ -13470,6 +13583,31 @@ test "command center match marks highlight every query part occurrence" {
     assert overlap[0u64] && overlap[1u64] && overlap[2u64] && overlap[3u64]
     let none = command_center_match_marks("alpha", "")
     assert !none[0u64]
+}
+
+test "command center conversation search produces zcode style snippets" {
+    let s = DesktopState {}
+    s.command_center_query.set("needle")
+    s.sessions.push("session-one")
+    let session = core.Session { id: "session-one", workspace: "/repo", title: "Investigate integration" }
+    session.messages.push(core.ChatMessage { role: "user", content: "First setup\nplease investigate the service" })
+    session.messages.push(core.ChatMessage { role: "assistant", content: "The important needle is hidden here after enough surrounding text" })
+    s.session_cache.push(session.clone())
+    let rows = command_center_rows(s)
+    let snippet_rows = 0u64
+    for row in rows {
+        if row.action == "session" && !row.snippet.is_empty() {
+            snippet_rows += 1u64
+            assert row.snippet.contains("needle")
+        }
+    }
+    assert snippet_rows == 1u64
+    let snippets = command_center_session_snippets(session, "needle", false)
+    assert snippets.len() == 1u64
+    assert snippets[0u64].starts_with("...")
+    let fallback = command_center_session_snippets(session, "unmatched-title", true)
+    assert fallback.len() == 1u64
+    assert fallback[0u64].contains("First setup")
 }
 
 test "command center search history persists dedupes and clears per workspace" {
