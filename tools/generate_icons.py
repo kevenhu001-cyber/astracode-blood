@@ -14,6 +14,7 @@ from PIL import Image
 
 OUT = Path(__file__).resolve().parents[1] / 'assets' / 'icons'
 SRC = OUT / 'source'
+LUCIDE_SRC = OUT / 'lucide-source'
 SIZE = 48
 
 ICONS = {
@@ -57,6 +58,12 @@ ICONS = {
     'refresh': 'ArrowRotateCw.tsx',
 }
 
+LUCIDE_ICONS = {
+    'panel_right': 'panel-right.svg',
+    'folder_open': 'folder-open.svg',
+    'message_square_plus': 'message-square-plus.svg',
+}
+
 VARIANTS = {
     # Apps SDK UI dark primary text is effectively white; light primary is near-black.
     'dark': '#ededed',
@@ -93,18 +100,34 @@ def svg_from_tsx(path: Path, color: str) -> str:
     return svg
 
 
+def svg_from_lucide(path: Path, color: str) -> str:
+    svg = path.read_text()
+    svg = svg.replace('stroke="currentColor"', f'stroke="{color}"')
+    svg = re.sub(r'width="24"', f'width="{SIZE}"', svg, count=1)
+    svg = re.sub(r'height="24"', f'height="{SIZE}"', svg, count=1)
+    return svg
+
+
+def write_icon(stem: str, variant: str, svg: str) -> None:
+    png = cairosvg.svg2png(bytestring=svg.encode(), output_width=SIZE, output_height=SIZE)
+    image = Image.open(io.BytesIO(png)).convert('RGBA')
+    if image.size != (SIZE, SIZE):
+        raise ValueError((stem, variant, image.size))
+    (OUT / f'{stem}-{variant}.rgba').write_bytes(image.tobytes())
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for stem, filename in ICONS.items():
         source = SRC / filename
         for variant, color in VARIANTS.items():
             svg = svg_from_tsx(source, color)
-            png = cairosvg.svg2png(bytestring=svg.encode(), output_width=SIZE, output_height=SIZE)
-            image = Image.open(io.BytesIO(png)).convert('RGBA')
-            if image.size != (SIZE, SIZE):
-                raise ValueError((stem, variant, image.size))
-            (OUT / f'{stem}-{variant}.rgba').write_bytes(image.tobytes())
-    print(f'wrote {len(ICONS) * len(VARIANTS)} icons to {OUT}')
+            write_icon(stem, variant, svg)
+    for stem, filename in LUCIDE_ICONS.items():
+        source = LUCIDE_SRC / filename
+        for variant, color in VARIANTS.items():
+            write_icon(stem, variant, svg_from_lucide(source, color))
+    print(f'wrote {(len(ICONS) + len(LUCIDE_ICONS)) * len(VARIANTS)} icons to {OUT}')
 
 if __name__ == '__main__':
     main()

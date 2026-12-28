@@ -2,6 +2,11 @@
 
 
 
+## 2026-12-28 — ZCode exact context-menu icons
+
+- Vendored Lucide `panel-right`, `folder-open`, and `message-square-plus` SVG sources and rasterized them through the existing 48px RGBA asset pipeline; Windows packaging explicitly includes the new assets.
+- File-tree context menu now uses the exact ZCode icon choices for Open, directory Open/Reveal, and Add to chat. Real Linux GUI evidence: `evidence/zcode-context-icons/`; desktop tests pass 85/85.
+
 ## 2026-12-28 — ZCode menu dismissal behavior
 
 - File-tree More, Markdown preview-option, composer model/reasoning/permission, Open, and session menus now use ZCode-style modal menu behavior: transparent blocking backdrop, outside pointer-down dismissal, and no click-through to underlying controls.
