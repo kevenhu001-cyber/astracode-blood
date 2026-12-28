@@ -81,6 +81,16 @@ pub fn load_project_instructions(workspace: str, config_root: str) -> ProjectIns
 pub fn compose_system_prompt(workspace: str, config_root: str, extra: str) -> str needs { std.sys.Fs } {
     let instructions = load_project_instructions(workspace, config_root)
     let prompt = "You are Astracode, an autonomous coding agent. Use tools deliberately, keep changes inside the workspace, verify work with tests or commands when useful, and report concrete outcomes.".clone()
+    let memory = memory_prompt_excerpt(load_memory_at(config_root), 12u64, 500u64)
+    if !memory.is_empty() {
+        prompt.push("
+
+<persistent_user_memory>
+These are durable user/project facts stored by Astracode. Use them when relevant, but the current user message and project instructions take precedence.
+")
+        prompt.push(memory)
+        prompt.push("</persistent_user_memory>")
+    }
     let skills = discover_skills(workspace, config_root)
     if skills.len() > 0u64 {
         prompt.push("\n\n<available_skills>\n")
@@ -142,6 +152,17 @@ test "workspace chain walks upward" {
     }
 }
 
+
+test "system prompt includes bounded persistent memory" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home")?
+        std.sys.write_text("/home/memory.jsonl", "{\"id\":\"mem-1\",\"created_ns\":1,\"text\":\"User prefers concise answers\",\"tags\":[\"preference\"]}\n")?
+        let prompt = compose_system_prompt("/repo", "/home", "")
+        assert prompt.contains("<persistent_user_memory>")
+        assert prompt.contains("[preference] User prefers concise answers")
+        assert prompt.contains("current user message")
+    }
+}
 
 test "system prompt advertises model invocable skills only" {
     provide { std.sys.MemFs } {

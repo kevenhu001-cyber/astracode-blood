@@ -76,12 +76,12 @@
 来源：`xai-grok-pager/src/app/cli.rs` 与用户指南。目标是逐项映射或明确替代。
 
 - [ ] partial `agent`, `inspect`, `doctor`, `leader`, `configure`, `mcp`, `plugin`, `memory`, `models`, `sessions`, `usage`, `setup`, `share`, `wrap`, `export`, `trace`, `update`, `version`, `completions`, `worktree`, `disk-usage`, `workspace`, `dashboard`（已迁移 inspect/doctor/configure/models/sessions/usage/export/version/disk-usage(du) 的核心形态；其余待实现；`mcp` 已有 list/add/add-stdio/remove；`workspace` 已有持久化 list/add/remove/current；`plugin` 已有 list/trust/untrust；`agents` 已有 list/--json；`mcp`/`lsp` 另有真实调试命令；`memory` 已有 list/add/search/remove 与 agent 工具；`--plan` 已实现为强制只读+计划系统提示）
-- [x] partial memory 系统（持久 JSONL 用户记忆、CLI list/add/search/remove、agent memory_write/search/list/delete 已验证；向量检索、自动注入、`/remember`/`/dream`/`/flush` 与内存整理工作流待实现）
+- [x] partial memory 系统（持久 JSONL 用户记忆、CLI list/add/search/remove、agent memory_write/search/list/delete 已验证；向量检索、`/remember`/`/dream`/`/flush` 与内存整理工作流待实现；持久 memory 现在有界注入 system prompt（最新 12 条、每条最多 500 字节、跨行扁平化），并明确低于当前用户消息/项目指令）
 - [ ] partial slash commands：`/new` `/resume` `/dashboard` `/compact` `/session-info` `/edit-prompt` `/copy` `/export` `/quit` `/home` `/delete` `/rename` `/always-approve` `/auto` `/multiline` `/history` `/compact-mode` `/vim-mode` `/minimal` `/fullscreen` `/plan` `/view-plan` `/flush` `/dream` `/hooks` `/plugins` `/marketplace` `/skills` `/imagine` `/imagine-video` `/loop` `/goal` `/deep-research` `/workflow` `/workflows` `/theme` `/feedback` `/btw` `/release-notes` `/docs` `/tutorial` `/import-claude`（TUI 已实装 `/new` `/resume` `/model` `/memory` `/remember` `/mcps` `/doctor` `/context` `/export` `/fork` `/rewind` `/compact` `/plan` `/auto` `/always-approve` `/ask` `/session-info` `/usage` `/history` `/rename` `/delete` `/quit` `/loop`；Desktop 已实装 memory/tasks/skills/MCP/hooks/session/context/rewind/compact/effort 检查与会话命令及 `/loop`；`/loop` 当前是持久化 read-only interval automation，已验证立即运行与 TUI 周期调度，但不是原版模型中介 `scheduler_create`/detached subagent 架构，也没有独立后台 daemon；`/dashboard` `/edit-prompt` `/feedback` `/docs` 等其余命令待实现；Desktop `/copy`、`/theme` 与 `/effort` 已实装，TUI `/effort` 已实装，CLI 支持 `--effort`）
 
 ## 测试、发行与证据
 
-- [x] done Blood workspace 单元测试（73 个当前通过）
+- [x] done Blood workspace 单元测试（core 93、desktop 48 等当前通过；具体数量随实现增长）
 - [x] done Linux CLI 编译与 smoke test（version/doctor/configure/models/sessions）
 - [ ] partial 真实模型 API 端到端测试（三种协议本地集成与桌面端到端已通过；真实商业 API key 尚未配置/验证）
 - [ ] todo TUI/Desktop headless + GUI 测试

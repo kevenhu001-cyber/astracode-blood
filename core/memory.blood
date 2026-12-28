@@ -78,6 +78,57 @@ pub fn search_memory_entries(entries: Vec<MemoryEntry>, query: str, max_results:
     out
 }
 
+fn utf8_prefix_len(text: str, max_bytes: u64) -> u64 {
+    if max_bytes >= text.len { return text.len }
+    let end = max_bytes
+    while end > 0u64 && (text.byte(end) & 0xc0u8) == 0x80u8 { end -= 1u64 }
+    end
+}
+
+fn flattened_memory_text(text: str, max_bytes: u64) -> str {
+    let flat = "".clone()
+    for line in text.lines() {
+        let clean = line.trim()
+        if clean.is_empty() { continue }
+        if !flat.is_empty() { flat.push(" / ") }
+        flat.push(clean)
+    }
+    let end = utf8_prefix_len(flat, max_bytes)
+    if end < flat.len {
+        let clipped = flat[0u64..end].clone()
+        clipped.push("...")
+        clipped
+    } else {
+        flat
+    }
+}
+
+/// Bounded prompt rendering for durable memory. Memory is user/agent stored
+/// context, not a substitute for the current prompt or project instructions.
+pub fn memory_prompt_excerpt(entries: Vec<MemoryEntry>, max_entries: u64, per_entry_bytes: u64) -> str {
+    if entries.len() == 0u64 || max_entries == 0u64 { return "".clone() }
+    let start = if entries.len() > max_entries { entries.len() - max_entries } else { 0u64 }
+    let out = "".clone()
+    for i in start..entries.len() {
+        let entry = entries[i]
+        let text = flattened_memory_text(entry.text, per_entry_bytes)
+        if text.is_empty() { continue }
+        out.push("- ")
+        if entry.tags.len() > 0u64 {
+            out.push("[")
+            for ti in 0..entry.tags.len() {
+                if ti > 0u64 { out.push(", ") }
+                out.push(entry.tags[ti])
+            }
+            out.push("] ")
+        }
+        out.push(text)
+        out.push("
+")
+    }
+    out
+}
+
 pub fn memory_entries_json(entries: Vec<MemoryEntry>) -> str {
     let items = std.buf.new<std.json.Value>()
     for entry in entries {
@@ -109,8 +160,8 @@ fn string_vec_arg(args: view std.json.Value, key: str) -> Vec<str> {
     out
 }
 
-/// Agent-facing memory write. This is persistent user memory, not a hidden
-/// prompt injection: sessions inspect it only through explicit tools for now.
+/// Agent-facing memory write. Entries may be included in later prompts as
+/// bounded user memory, so write only durable user/project facts.
 pub fn memory_write_tool(args: view std.json.Value, config_root: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { ToolError } {
     let text = required_arg(args, "text", "memory_write")?
     let entry = add_memory_at(config_root, text, string_vec_arg(args, "tags")) catch {
@@ -142,6 +193,20 @@ pub fn memory_read_tool(name: str, args: view std.json.Value, config_root: str) 
         let max_results = if args.get_view("max_results") is .Some(v) { v.as_u64() ?? 20u64 } else { 20u64 }
         memory_entries_json(search_memory_entries(entries, query, max_results))
     }
+}
+
+test "memory prompt excerpt is bounded flattened and tagged" {
+    let entries: Vec<MemoryEntry> = [
+        MemoryEntry { id: "a", text: "first fact", tags: ["preference"] },
+        MemoryEntry { id: "b", text: "line one\nline two", tags: ["project"] },
+        MemoryEntry { id: "c", text: "third fact", tags: [] },
+    ]
+    let excerpt = memory_prompt_excerpt(entries, 2u64, 80u64)
+    assert !excerpt.contains("first fact")
+    assert excerpt.contains("[project] line one / line two")
+    assert excerpt.contains("- third fact")
+    assert utf8_prefix_len("éx", 1u64) == 0u64
+    assert utf8_prefix_len("éx", 2u64) == 2u64
 }
 
 test "memory add search remove jsonl" {
