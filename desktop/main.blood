@@ -1973,7 +1973,7 @@ fn session_change_summaries(messages: Vec<core.ChatMessage>) -> (Vec<str>, Vec<u
     let removed: Vec<u64> = []
     let chunks: Vec<str> = []
     for message in messages {
-        if message.role == "undo" || (message.role == "assistant" && message.name == "undo_changes") {
+        if message.role == "undo" || (message.role == "user" && message.name == "undo_changes") {
             for undo_path in std.text.split(message.content, "\n") {
                 let clean = undo_path.trim()
                 if clean.starts_with("Astracode undo marker") { continue }
@@ -2563,6 +2563,7 @@ fn permission_mode_short_label(mode: str) -> str {
     else if mode == "always-approve" { "Full" }
     else { "Default" }
 }
+
 
 fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
@@ -6918,9 +6919,9 @@ fn desktop_agent_error_text(e: core.AgentError) -> str {
 fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
     s.messages.clear()
     for m in messages {
-        if m.role == "user" {
+        if m.role == "user" && m.name != "undo_changes" {
             s.messages.push("You: ${m.content}")
-        } else if m.role == "assistant" && m.name != "undo_changes" {
+        } else if m.role == "assistant" {
             if !m.reasoning.is_empty() {
                 s.messages.push("Thinking: ${m.reasoning}")
             }
@@ -6930,7 +6931,7 @@ fn append_history_view(mut s: DesktopState, messages: Vec<core.ChatMessage>) {
             for call in m.tool_calls {
                 s.messages.push("• tool ${call.name}".clone())
             }
-        } else if m.role == "undo" || (m.role == "assistant" && m.name == "undo_changes") {
+        } else if m.role == "undo" || (m.role == "user" && m.name == "undo_changes") {
             let undo_count = 0u64
             for undo_line in std.text.split(m.content, "\n") {
                 let clean = undo_line.trim()
@@ -8832,7 +8833,7 @@ fn on(
                 let undo = undo_session_file_changes(s.workspace, s.config_root, s.history.clone())
                 if undo.0 {
                     let undo_content = "Astracode undo marker; the user reverted changes to these files:\n${undo.2}"
-                    s.history.push(core.ChatMessage { role: "assistant".clone(), name: "undo_changes".clone(), content: undo_content })
+                    s.history.push(core.ChatMessage { role: "user".clone(), name: "undo_changes".clone(), content: undo_content })
                     if persist_current_desktop_session(s) {
                         refresh_sidebar_sessions(mut s)
                     } else {
@@ -9894,7 +9895,7 @@ test "session change summaries aggregate historical file edits" {
     let edits = session_edit_diff_chunks(messages)
     assert edits.0.len() == 2u64
     assert edits.1.len() == 2u64
-    messages.push(core.ChatMessage { role: "assistant".clone(), name: "undo_changes".clone(), content: "Astracode undo marker; the user reverted changes to these files:\na.txt".clone() })
+    messages.push(core.ChatMessage { role: "user".clone(), name: "undo_changes".clone(), content: "Astracode undo marker; the user reverted changes to these files:\na.txt".clone() })
     let after_undo = session_change_summaries(messages)
     assert after_undo.0.len() == 0u64
     assert diff_chunk_creates_file("--- a/new.txt\n+++ b/new.txt\n@@ -0,0 +1 @@\n+new\n")
