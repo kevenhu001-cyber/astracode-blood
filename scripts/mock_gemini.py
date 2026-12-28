@@ -19,6 +19,8 @@ class H(BaseHTTPRequestHandler):
               {'candidates':[{'content':{'role':'model','parts':[{'text':'gemini '}]}}]},
               {'candidates':[{'content':{'role':'model','parts':[{'text':'done'}]},'finishReason':'STOP'}],'usageMetadata':{'promptTokenCount':22,'candidatesTokenCount':4}},
             ]
+        if body.get('generationConfig',{}).get('thinkingConfig',{}).get('includeThoughts'):
+            events.insert(0,{'candidates':[{'content':{'role':'model','parts':[{'text':'Summarizing the safest next action. ','thought':True},{'text':'Approval may be required.','thought':True}]}}]})
         payload=b''.join(sse(x) for x in events)
         self.send_response(200)
         self.send_header('content-type','text/event-stream')

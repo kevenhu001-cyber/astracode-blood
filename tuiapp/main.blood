@@ -55,6 +55,7 @@ linear struct PermissionUi {
 
 enum Msg {
     Stream { text: str }
+    Reasoning { text: str }
     Line { text: str }
     Done { text: str, input_tokens: u64, output_tokens: u64, cost_usd: f64, messages: Vec<core.ChatMessage> }
     Compacted { messages: Vec<core.ChatMessage>, before_tokens: u64, after_tokens: u64, input_tokens: u64, output_tokens: u64 }
@@ -140,14 +141,24 @@ priv fn agent_worker(
             let forwarder = fork {
                 let forward_sink = ui_sink.share()
                 let stream = ""
+                let reasoning = ""
                 loop {
                     let event = events.recv() catch {
                         std.sync.ChannelClosed { .. } => break,
                     }
                     match event {
+                        core.AgentEvent.TurnStarted { .. } => {
+                            stream = ""
+                            reasoning = ""
+                        },
                         core.AgentEvent.TextDelta { text } => {
                             stream.push(text)
                             let _ = forward_sink.send(Msg.Stream { text: stream.clone() })
+                            let _ = waker.wake()
+                        },
+                        core.AgentEvent.ReasoningDelta { text } => {
+                            reasoning.push(text)
+                            let _ = forward_sink.send(Msg.Reasoning { text: reasoning.clone() })
                             let _ = waker.wake()
                         },
                         core.AgentEvent.ToolCallStarted { call } => {
@@ -773,6 +784,14 @@ priv fn on(mut s: TuiState, move msg: Msg) -> tui.Action {
             } else {
                 s.messages.push("✻ $text")
                 s.stream_open = true
+            }
+            .Redraw
+        },
+        .Reasoning { text } => {
+            if s.messages.len() > 0u64 && s.messages[s.messages.len() - 1u64].starts_with("✦ thinking: ") {
+                s.messages[s.messages.len() - 1u64] = "✦ thinking: $text"
+            } else {
+                s.messages.push("✦ thinking: $text")
             }
             .Redraw
         },

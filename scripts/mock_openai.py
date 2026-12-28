@@ -25,12 +25,18 @@ class H(BaseHTTPRequestHandler):
                     'offers_write_file':'write_file' in tool_names,
                 },separators=(',',':'))+'\n')
         saw_tool=any(m.get('role')=='tool' for m in body.get('messages',[]))
+        reasoning_events=[]
+        if body.get('reasoning_effort'):
+            reasoning_events=[
+              {"id":"r1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"Considering the workspace and safest next step. "},"finish_reason":None}]},
+              {"id":"r2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":"I will verify before editing."},"finish_reason":None}]},
+            ]
         def final_events(text):
             return [
               {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":text},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":4}},
             ]
         if 'Agent profile: plan' in system_text:
-            events=final_events('plan agent response')
+            events=reasoning_events+final_events('plan agent response')
             payload=b''.join(sse(x) for x in events)+b'data: [DONE]\n\n'
             self.send_response(200)
             self.send_header('content-type','text/event-stream')
@@ -53,11 +59,11 @@ class H(BaseHTTPRequestHandler):
             return
         if not saw_tool and 'delegate to plan agent' in user_text:
             args='{"type":"plan","prompt":"plan child task","max_turns":1}'
-            events=[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"spawn_agent","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+            events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"spawn_agent","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool:
-            events=[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+            events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         else:
-            events=[
+            events=reasoning_events+[
               {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hello "},"finish_reason":None}]},
               {"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":4}},
             ]

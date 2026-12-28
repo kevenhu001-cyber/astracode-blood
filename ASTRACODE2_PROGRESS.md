@@ -754,3 +754,12 @@
 - Name allocation checks both sibling path existence and local branch existence, avoiding collisions without exposing long clock identifiers in the UI. Creation is blocked during an active agent run and reports real git errors if the repository cannot create a worktree.
 - Linux GUI validation used a real repository with `main`/`feature` worktrees: clicking New worktree created `/tmp/desktop-worktree-repo-wt-26962` on branch `astracode/wt-26962`, switched the composer branch label, and showed the new row selected on reopening the menu. Evidence: `evidence/ui-worktree-create/`; desktop tests pass 36/36.
 - Boundary: creation is automatic from current HEAD and does not copy uncommitted changes; custom branch/path input, deletion, and pruning are still unimplemented graphically.
+
+
+## 2026-12-28 — Cross-provider reasoning summaries
+
+- Implemented real reasoning-summary streaming across the shared agent contract: OpenAI-compatible `reasoning_content`, Anthropic `thinking_delta`, and Gemini `thought=true` parts now surface as unified `ReasoningDelta` events instead of being dropped or mixed into final answers.
+- CLI prints labeled `[thinking]` sections, TUI renders `✦ thinking` rows, and Desktop renders separate muted Thinking blocks with a brain icon. A real Linux GUI iteration exposed duplicated cross-turn reasoning; accumulators now reset on every `TurnStarted`, fixing the defect before commit.
+- Researched current official Anthropic/Gemini thinking documentation before implementation. Anthropic now uses `output_config.effort` plus adaptive summarized thinking for Claude 4.6+/4.7+ style models, with bounded legacy `budget_tokens` fallback for Claude 4.5 and older. Gemini uses `thinkingBudget` for 2.x models and `thinkingLevel` for 3+/4-style models with conservative xhigh fallback.
+- Real local protocol validation: production CLI completed write_file flows against OpenAI-compatible, Anthropic, and Gemini mocks while displaying reasoning in all three. Evidence: `evidence/reasoning/`; automated tests pass core 82/82, CLI 1/1, TUI 4/4, desktop 37/37.
+- Boundary: no commercial Anthropic/Gemini/OpenAI credential is available, so exact production-provider acceptance remains unverified; reasoning summaries are live-only and not yet persisted into restored sessions.

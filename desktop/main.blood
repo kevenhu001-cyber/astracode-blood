@@ -255,6 +255,7 @@ enum Msg {
     Quit
     Tick
     Stream { text: str }
+    Reasoning { text: str }
     Line { text: str }
     Done { text: str, input_tokens: u64, output_tokens: u64, cost_usd: f64, messages: Vec<core.ChatMessage>, duration_ms: u64 }
     Compacted { messages: Vec<core.ChatMessage>, before_tokens: u64, after_tokens: u64, input_tokens: u64, output_tokens: u64, cost_usd: f64, duration_ms: u64 }
@@ -1112,6 +1113,8 @@ fn message_parts(text: str) -> (str, str, str) {
         ("error", "Error", strip_prefix(text, "error:"))
     } else if text.starts_with("Astracode: ") {
         ("assistant", "Astracode", strip_prefix(text, "Astracode: "))
+    } else if text.starts_with("Thinking: ") {
+        ("thinking", "Thinking", strip_prefix(text, "Thinking: "))
     } else if text.starts_with("• tool ") {
         ("tool", "Tool running", strip_prefix(text, "• tool "))
     } else if text.starts_with("✓ ") {
@@ -1458,7 +1461,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
     let red = ui.Color.from_rgb(0xef4444u32, 1.0)
     let amber = ui.Color.from_rgb(0xf59e0bu32, 1.0)
     let color = if user { accent } else if kind == "tool-done" { green } else if kind == "error" { red } else if kind == "tool" { amber } else if kind == "system" { t.muted } else { accent }
-    let tool_name = tool_display_name(parts.2, kind == "error")
+    let tool_name = if kind == "thinking" { parts.1.clone() } else { tool_display_name(parts.2, kind == "error") }
     if user {
         v.row(key, ui.Box { w: .Fill, justify: .End }) { mut v =>
             let st = v.style(ui.Style {
@@ -1502,7 +1505,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
         v.col(key, ui.Box { style: st, w: .Fill, h: .Hug, max_w: 696.0, gap: 4.0 }) { mut v =>
             if kind != "assistant" && kind != "system" && kind != "step" {
                 v.row("meta", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                    app_icon(mut v, "tool-icon-image", s, tool_icon(parts.2, kind == "error"), 14.0)
+                    app_icon(mut v, "tool-icon-image", s, if kind == "thinking" { ICON_BRAIN } else { tool_icon(parts.2, kind == "error") }, 14.0)
                     v.text("tool-label", tool_name, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
                 }
             }
@@ -1527,6 +1530,8 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
                 }
             } else if kind == "assistant" {
                 markdown_blocks(mut v, parts.2, theme)
+            } else if kind == "thinking" {
+                v.text("text", parts.2, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
             } else if kind != "tool" {
                 v.text("text", parts.2, v.style(ui.Style { color: .Some(if kind == "system" || kind == "step" { t.muted } else { t.text }), font: ui.Font.sized(if mono || kind == "system" || kind == "step" { 12.0 } else { 14.0 }, if mono { ui.FACE_MONO } else { FONT_REGULAR }) }))
             }
@@ -4900,14 +4905,23 @@ fn desktop_agent_worker(
             let forwarder = fork {
                 let forward_sink = ui_sink.share()
                 let stream = ""
+                let reasoning = ""
                 loop {
                     let event = events.recv() catch {
                         std.sync.ChannelClosed { .. } => break,
                     }
                     match event {
+                        core.AgentEvent.TurnStarted { .. } => {
+                            stream = ""
+                            reasoning = ""
+                        },
                         core.AgentEvent.TextDelta { text } => {
                             stream.push(text)
                             let _ = forward_sink.send(Msg.Stream { text: stream.clone() })
+                        },
+                        core.AgentEvent.ReasoningDelta { text } => {
+                            reasoning.push(text)
+                            let _ = forward_sink.send(Msg.Reasoning { text: reasoning.clone() })
                         },
                         core.AgentEvent.ToolCallStarted { call } => {
                             let _ = forward_sink.send(Msg.Line { text: "• tool ${call.name}".clone() })
@@ -5416,6 +5430,13 @@ fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, st
             } else {
                 s.messages.push("Astracode: $text")
                 s.stream_open = true
+            }
+        },
+        .Reasoning { text } => {
+            if s.messages.len() > 0u64 && s.messages[s.messages.len() - 1u64].starts_with("Thinking: ") {
+                s.messages[s.messages.len() - 1u64] = "Thinking: $text"
+            } else {
+                s.messages.push("Thinking: $text")
             }
         },
         .Line { text } => {
@@ -6283,7 +6304,7 @@ fn on(
             }
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 { cmds.after(std.time.millis(80i64), .Tick) }
         }
-        .Stream { .. } | .Line { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } => apply_agent_update(mut s, move msg),
+        .Stream { .. } | .Reasoning { .. } | .Line { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } => apply_agent_update(mut s, move msg),
         .PermissionAllowOnce => {
             answer_permission(mut s, perm, core.PermissionDecision.Allow)
             cmds.after(std.time.millis(80i64), .Tick)
@@ -7981,6 +8002,13 @@ test "mention keyboard selection wraps within filtered files" {
     assert moved_mention_index(0u64, 0u64, true) == 0u64
 }
 
+
+test "message parts identify streaming reasoning blocks" {
+    let parts = message_parts("Thinking: compare options")
+    assert parts.0 == "thinking"
+    assert parts.1 == "Thinking"
+    assert parts.2 == "compare options"
+}
 
 test "generated worktree names use sibling paths and unique branches" {
     let names = generated_worktree_names("/tmp/repo", 123456789u64)

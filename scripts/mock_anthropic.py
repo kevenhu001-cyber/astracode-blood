@@ -38,6 +38,16 @@ class H(BaseHTTPRequestHandler):
               ('message_delta',{'type':'message_delta','delta':{'stop_reason':'end_turn'},'usage':{'output_tokens':4}}),
               ('message_stop',{'type':'message_stop'}),
             ]
+        if isinstance(body.get('thinking'),dict) and body['thinking'].get('type') in ('enabled','adaptive'):
+            for _,ev in events:
+                if 'index' in ev: ev['index']+=1
+            thinking_events=[
+              ('content_block_start',{'type':'content_block_start','index':0,'content_block':{'type':'thinking','thinking':''}}),
+              ('content_block_delta',{'type':'content_block_delta','index':0,'delta':{'type':'thinking_delta','thinking':'Checking constraints before acting. '}}),
+              ('content_block_delta',{'type':'content_block_delta','index':0,'delta':{'type':'thinking_delta','thinking':'The write requires approval.'}}),
+              ('content_block_stop',{'type':'content_block_stop','index':0}),
+            ]
+            events=events[:1]+thinking_events+events[1:]
         payload=emit(events)
         self.send_response(200)
         self.send_header('content-type','text/event-stream')

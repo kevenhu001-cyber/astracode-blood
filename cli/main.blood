@@ -115,6 +115,26 @@ fn render_event(event: core.AgentEvent) -> str {
     }
 }
 
+fn render_event_with_reasoning(event: core.AgentEvent, mut reasoning_open: bool) -> str {
+    match event {
+        core.AgentEvent.ReasoningDelta { text } => {
+            let out = if reasoning_open { "" } else { "
+[thinking] " }
+            reasoning_open = true
+            out.push(text)
+            out
+        },
+        _ => {
+            let rendered = render_event(event)
+            let out = if reasoning_open && !rendered.is_empty() { "
+" } else { "" }
+            reasoning_open = false
+            out.push(rendered)
+            out
+        },
+    }
+}
+
 fn agent_error_text(e: core.AgentError) -> str {
     match e {
         core.AgentError.Provider { error } => error.message.clone(),
@@ -164,11 +184,12 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
     let sink = ch.sink()
     let outcome: std.Result<core.AgentRunResult, core.AgentError> = scope {
         let renderer = fork {
+            let reasoning_open = false
             loop {
                 let event = ch.recv() catch {
                     std.sync.ChannelClosed { .. } => break,
                 }
-                out_ignore(render_event(event))
+                out_ignore(render_event_with_reasoning(event, mut reasoning_open))
             }
         }
         let result: std.Result<core.AgentRunResult, core.AgentError> = try {
@@ -1275,4 +1296,19 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http_config) } {
         dispatch(std.os.args())
     }
+}
+
+
+test "cli reasoning renderer labels once and closes before answer" {
+    let open = false
+    let first = render_event_with_reasoning(core.AgentEvent.ReasoningDelta { text: "think" }, mut open)
+    assert open
+    assert first == "
+[thinking] think"
+    let second = render_event_with_reasoning(core.AgentEvent.ReasoningDelta { text: " more" }, mut open)
+    assert second == " more"
+    let answer = render_event_with_reasoning(core.AgentEvent.TextDelta { text: "answer" }, mut open)
+    assert answer == "
+answer"
+    assert !open
 }

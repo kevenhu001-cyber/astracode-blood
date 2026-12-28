@@ -53,6 +53,21 @@ pub fn anthropic_tool_json(t: ToolSpec) -> std.json.Value {
     jdone(move o)
 }
 
+pub fn anthropic_uses_adaptive_thinking(model: str) -> bool {
+    !(model.contains("claude-3") || model.contains("-3-") || model.contains("4-0") || model.contains("4.0") || model.contains("4-1") || model.contains("4.1") || model.contains("4-2") || model.contains("4.2") || model.contains("4-3") || model.contains("4.3") || model.contains("4-4") || model.contains("4.4") || model.contains("4-5") || model.contains("4.5"))
+}
+
+pub fn anthropic_thinking_budget(effort: str, max_output_tokens: u64) -> u64 {
+    let base = if effort == "low" { 1024u64 }
+        else if effort == "medium" { 2048u64 }
+        else if effort == "high" { 4096u64 }
+        else if effort == "xhigh" { 8192u64 }
+        else { 0u64 }
+    if base == 0u64 || max_output_tokens < 2048u64 { return 0u64 }
+    let max_budget = max_output_tokens - 1024u64
+    if max_budget < 1024u64 { 0u64 } else if base > max_budget { max_budget } else { base }
+}
+
 pub fn anthropic_request_json(request: CompletionRequest) -> str {
     let messages = std.buf.new<std.json.Value>()
     for m in request.messages {
@@ -75,15 +90,35 @@ pub fn anthropic_request_json(request: CompletionRequest) -> str {
     }
     jput_u64(mut root, "max_tokens", request.max_output_tokens)
     jput_bool(mut root, "stream", request.stream)
-    if request.temperature is .Some(t) {
-        jput_value(mut root, "temperature", jf64(t))
+    let effort = request.reasoning_effort.clone()
+    if effort == "low" || effort == "medium" || effort == "high" || effort == "xhigh" {
+        let output_config = jobject()
+        jput_str(mut output_config, "effort", effort)
+        jput_value(mut root, "output_config", jdone(move output_config))
+        let thinking = jobject()
+        if anthropic_uses_adaptive_thinking(request.model) {
+            jput_str(mut thinking, "type", "adaptive")
+            jput_str(mut thinking, "display", "summarized")
+        } else {
+            let thinking_budget = anthropic_thinking_budget(request.reasoning_effort, request.max_output_tokens)
+            if thinking_budget == 0u64 {
+                jput_str(mut thinking, "type", "disabled")
+            } else {
+                jput_str(mut thinking, "type", "enabled")
+                jput_u64(mut thinking, "budget_tokens", thinking_budget)
+            }
+        }
+        jput_value(mut root, "thinking", jdone(move thinking))
     }
+    // The current Anthropic Messages API version rejects sampling fields when
+    // thinking is configured; Astracode does not expose a temperature control,
+    // so they are intentionally omitted even if a caller supplies one.
     jencode(jdone(move root))
 }
 
 pub fn anthropic_http_request(base_url: str, api_key: str, body: str) -> http.ClientRequest fails { ProviderError } {
     let req = http.ClientRequest.post(anthropic_endpoint(base_url)).with_json_body(body)
-    let req = req.with_header("anthropic-version", "2023-06-01") catch {
+    let req = req.with_header("anthropic-version", "2026-10-21") catch {
         _ => fail provider_error("could not construct Anthropic version header"),
     }
     let req = if api_key.is_empty() {
@@ -295,4 +330,59 @@ test "anthropic final parser extracts text and tool use" {
     assert result.message.tool_calls.len() == 1u64
     assert result.message.tool_calls[0].arguments_json.contains("\"path\":\"a\"")
     assert result.usage.input_tokens == 7u64
+}
+
+
+test "anthropic adaptive thinking uses output effort and summarized display" {
+    let body = anthropic_request_json(CompletionRequest {
+        model: "claude-opus-4-7",
+        system_prompt: "",
+        messages: [ChatMessage.user("hello")],
+        tools: [],
+        max_output_tokens: 3000,
+        temperature: .Some(0.2),
+        reasoning_effort: "high",
+        stream: true,
+    })
+    let parsed = std.json.decode<std.json.Value>(body)?
+    if parsed.get_view("thinking") is .Some(t) {
+        assert (value_str_at(t, "type") ?? "") == "adaptive"
+        assert (value_str_at(t, "display") ?? "") == "summarized"
+        assert t.get_view("budget_tokens") is .None
+    } else {
+        assert false
+    }
+    if parsed.get_view("output_config") is .Some(o) {
+        assert (value_str_at(o, "effort") ?? "") == "high"
+    } else {
+        assert false
+    }
+    assert parsed.get_view("temperature") is .None
+}
+
+test "anthropic legacy thinking keeps bounded token budget" {
+    assert !anthropic_uses_adaptive_thinking("claude-opus-4-5")
+    assert anthropic_uses_adaptive_thinking("claude-opus-4-7")
+    let body = anthropic_request_json(CompletionRequest {
+        model: "claude-opus-4-5",
+        system_prompt: "",
+        messages: [ChatMessage.user("hello")],
+        tools: [],
+        max_output_tokens: 3000,
+        temperature: .Some(0.2),
+        reasoning_effort: "xhigh",
+        stream: true,
+    })
+    let parsed = std.json.decode<std.json.Value>(body)?
+    if parsed.get_view("thinking") is .Some(t) {
+        assert (value_str_at(t, "type") ?? "") == "enabled"
+        if t.get_view("budget_tokens") is .Some(v) {
+            assert (v.as_u64() ?? 0u64) == 1976u64
+        } else {
+            assert false
+        }
+    } else {
+        assert false
+    }
+    assert parsed.get_view("temperature") is .None
 }

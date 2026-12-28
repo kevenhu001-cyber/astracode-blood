@@ -53,6 +53,30 @@ pub fn gemini_tool_json(t: ToolSpec) -> std.json.Value {
     jdone(move o)
 }
 
+pub fn gemini_thinking_budget(model: str, effort: str) -> u64 {
+    if !model.contains("gemini-2") { return 0u64 }
+    if effort == "low" { 1024u64 }
+    else if effort == "medium" { 4096u64 }
+    else if effort == "high" { 8192u64 }
+    else if effort == "xhigh" {
+        if model.contains("pro") { 32768u64 } else { 24576u64 }
+    } else { 0u64 }
+}
+
+pub fn gemini_thinking_level(model: str, effort: str) -> str {
+    if model.contains("gemini-2") { return "" }
+    if model.contains("gemini-3-pro") && !model.contains("gemini-3-1-pro") {
+        if effort == "low" { return "LOW" }
+        return "HIGH"
+    }
+    if effort == "low" { "LOW" }
+    else if effort == "medium" { "MEDIUM" }
+    else if effort == "high" { "HIGH" }
+    else if effort == "xhigh" {
+        if model.contains("gemini-4") || model.contains("helium") || model.contains("neon") || model.contains("hydrogen") { "XHIGH" } else { "HIGH" }
+    } else { "" }
+}
+
 pub fn gemini_request_json(request: CompletionRequest) -> str {
     let contents = std.buf.new<std.json.Value>()
     for m in request.messages {
@@ -83,6 +107,19 @@ pub fn gemini_request_json(request: CompletionRequest) -> str {
     if request.temperature is .Some(t) {
         jput_value(mut generation, "temperature", jf64(t))
     }
+    if request.reasoning_effort == "low" || request.reasoning_effort == "medium" || request.reasoning_effort == "high" || request.reasoning_effort == "xhigh" {
+        let thinking = jobject()
+        jput_bool(mut thinking, "includeThoughts", true)
+        let level = gemini_thinking_level(request.model, request.reasoning_effort)
+        if !level.is_empty() {
+            jput_str(mut thinking, "thinkingLevel", level)
+        }
+        let budget = gemini_thinking_budget(request.model, request.reasoning_effort)
+        if budget > 0u64 {
+            jput_u64(mut thinking, "thinkingBudget", budget)
+        }
+        jput_value(mut generation, "thinkingConfig", jdone(move thinking))
+    }
     jput_value(mut root, "generationConfig", jdone(move generation))
     jencode(jdone(move root))
 }
@@ -105,6 +142,7 @@ pub fn gemini_usage(v: view std.json.Value) -> Usage {
             input_tokens: if u.get_view("promptTokenCount") is .Some(x) { x.as_u64() ?? 0u64 } else { 0u64 },
             output_tokens: if u.get_view("candidatesTokenCount") is .Some(x) { x.as_u64() ?? 0u64 } else { 0u64 },
             cached_input_tokens: if u.get_view("cachedContentTokenCount") is .Some(x) { x.as_u64() ?? 0u64 } else { 0u64 },
+            reasoning_tokens: if u.get_view("thoughtsTokenCount") is .Some(x) { x.as_u64() ?? 0u64 } else { 0u64 },
         }
     } else {
         Usage {}
@@ -113,6 +151,7 @@ pub fn gemini_usage(v: view std.json.Value) -> Usage {
 
 pub struct GeminiParseState {
     pub content: str = "",
+    pub reasoning: str = "",
     pub calls: Vec<ToolCall> = [],
     pub usage: Usage = Usage {},
     pub finish_reason: str = "",
@@ -132,9 +171,17 @@ pub fn apply_gemini_chunk(v: view std.json.Value, mut state: GeminiParseState, s
                     for i in 0..parts.len() {
                         if parts.at_view(i) is .Some(part) {
                             if value_str_at(part, "text") is .Some(text) {
-                                state.content.push(text)
-                                if !text.is_empty() {
-                                    emit_agent_event(sink, AgentEvent.TextDelta { text: text.clone() })
+                                let thought = if part.get_view("thought") is .Some(flag) { flag.as_bool() ?? false } else { false }
+                                if thought {
+                                    state.reasoning.push(text)
+                                    if !text.is_empty() {
+                                        emit_agent_event(sink, AgentEvent.ReasoningDelta { text: text.clone() })
+                                    }
+                                } else {
+                                    state.content.push(text)
+                                    if !text.is_empty() {
+                                        emit_agent_event(sink, AgentEvent.TextDelta { text: text.clone() })
+                                    }
                                 }
                             }
                             if part.get_view("functionCall") is .Some(call) {
@@ -251,4 +298,71 @@ test "gemini request and final parser" {
     assert result.message.content == "hi"
     assert result.message.tool_calls.len() == 1u64
     assert result.usage.input_tokens == 9u64
+}
+
+
+test "gemini thinking config and thought parts are parsed separately" {
+    let request = CompletionRequest {
+        model: "gemini-3.5-flash",
+        system_prompt: "",
+        messages: [ChatMessage.user("hello")],
+        tools: [],
+        reasoning_effort: "high",
+        stream: true,
+    }
+    let parsed = std.json.Value.parse(gemini_request_json(request))?
+    assert parsed.get_view("generationConfig") is .Some(_)
+    if parsed.get_view("generationConfig") is .Some(generation) {
+        if generation.get_view("thinkingConfig") is .Some(thinking) {
+            assert (value_str_at(thinking, "thinkingLevel") ?? "") == "HIGH"
+            assert thinking.get_view("thinkingBudget") is .None
+        } else {
+            assert false
+        }
+    }
+    let chunk = std.json.Value.parse("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"summary part\",\"thought\":true},{\"text\":\"answer\"}]}}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":2,\"thoughtsTokenCount\":3}}")?
+    let state = GeminiParseState {}
+    let ch = std.sync.Channel.unbounded<AgentEvent>()
+    let sink = ch.sink()
+    apply_gemini_chunk(chunk, mut state, sink)
+    std.sync.Sink.release(move sink)
+    std.sync.Channel.close(ch)
+    let _ = std.sync.Channel.into_vec(move ch)
+    assert state.reasoning == "summary part"
+    assert state.content == "answer"
+    assert state.usage.reasoning_tokens == 3u64
+}
+
+test "gemini thinking config is model aware" {
+    assert gemini_thinking_budget("gemini-2.5-flash", "high") == 8192u64
+    assert gemini_thinking_budget("gemini-2.5-pro", "xhigh") == 32768u64
+    assert gemini_thinking_level("gemini-2.5-pro", "high").is_empty()
+    assert gemini_thinking_level("gemini-3-pro-preview", "medium") == "HIGH"
+    assert gemini_thinking_level("gemini-3.5-flash", "medium") == "MEDIUM"
+    assert gemini_thinking_level("gemini-3.5-flash", "xhigh") == "HIGH"
+    assert gemini_thinking_level("gemini-4-hydrogen", "xhigh") == "XHIGH"
+
+    let legacy = CompletionRequest {
+        model: "gemini-2.5-flash",
+        system_prompt: "",
+        messages: [ChatMessage.user("hello")],
+        tools: [],
+        reasoning_effort: "low",
+        stream: true,
+    }
+    let parsed = std.json.Value.parse(gemini_request_json(legacy))?
+    if parsed.get_view("generationConfig") is .Some(generation) {
+        if generation.get_view("thinkingConfig") is .Some(thinking) {
+            if thinking.get_view("thinkingBudget") is .Some(v) {
+                assert (v.as_u64() ?? 0u64) == 1024u64
+            } else {
+                assert false
+            }
+            assert thinking.get_view("thinkingLevel") is .None
+        } else {
+            assert false
+        }
+    } else {
+        assert false
+    }
 }

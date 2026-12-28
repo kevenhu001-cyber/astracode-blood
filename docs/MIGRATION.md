@@ -7,7 +7,7 @@
 - [x] done 共享核心类型：供应商、模型、消息、工具、用量、会话、权限、Agent 事件
 - [x] done 事件驱动 Agent 循环（多轮、工具调用、权限决策、错误消息、用量累计）
 - [x] done 流式文本事件通道（核心）
-- [ ] partial 推理摘要事件（已定义并由 OpenAI-compatible delta 解析，尚未全协议验证）
+- [x] partial 推理摘要事件（OpenAI-compatible `reasoning_content`、Anthropic `thinking_delta`、Gemini `thought=true` parts 均已解析为统一 `ReasoningDelta`；CLI/TUI/Desktop 实时显示推理摘要并用本地三协议 mock 验证；Anthropic 使用当前 adaptive thinking/output effort 或旧模型 budget fallback，Gemini 按 2.x/3+/4 模型选择 budget/level；尚未用商业供应商真实密钥验收，且推理摘要暂不持久化到 session）
 - [ ] partial 任务取消（turn/tool 安全点协作取消与 Desktop/TUI 取消 UI 已实测；无法中断单个阻塞 HTTP/工具调用）
 - [x] partial 追加指令 / steer（Desktop/TUI 运行中输入会经 steer channel 在安全点加入对话；CLI 单轮模式尚无交互 steer）
 - [ ] partial 自动重试与错误恢复策略（retryable provider error 自动重试已测试；更完整分类/退避待实现）
@@ -26,8 +26,8 @@
 - [x] done OpenAI-compatible SSE 流式增量、工具调用增量、usage 解析
 - [x] done API key 环境变量解析，不把密钥打印到输出
 - [x] done models 配置管理与默认模型
-- [x] done Anthropic Messages 适配器（请求、非流式、SSE 文本/工具调用增量；本地协议集成通过）
-- [x] done Gemini generateContent/streamGenerateContent 适配器（文本与 functionCall；本地协议集成通过）
+- [x] done Anthropic Messages 适配器（请求、非流式、SSE 文本/工具调用/thinking 增量；adaptive thinking 与 legacy budget fallback 已按官方文档实现；本地协议集成通过）
+- [x] done Gemini generateContent/streamGenerateContent 适配器（文本、functionCall、thought parts 与 thoughtsTokenCount；2.x budget 与 3+/4 level 配置已按官方文档实现；本地协议集成通过）
 - [x] partial models.dev 目录同步与本地缓存（CLI `sync-models` 已真实下载 api.json、缓存并导入 OpenAI 工具模型；Anthropic/Google 路径已实现但尚未逐 provider 实测）
 - [x] partial 自定义供应商/模型删除、切换 UI/命令（CLI providers/models add/remove/use 与 models.dev 元数据已实现；Desktop 选择器映射真实 model id，Settings 可新增/编辑/删除模型并即时生效，新增模型可选择既有 provider 或新建 provider；provider 也可独立新增、编辑、启用/禁用和删除（删除时级联清理其 model routes）；models.dev OpenAI/Anthropic/Gemini 目录同步已在桌面端实测；图形化缓存目录浏览、筛选、成本/上下文元数据、选择性导入并切换模型已在 Linux GUI 实测）
 - [ ] partial 安全凭据存储（Desktop 供应商可编辑 API key 环境变量、从明文 key 迁移到 env 引用并显示 key source；OS keychain/加密存储仍未实现）
