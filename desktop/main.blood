@@ -17,6 +17,13 @@ struct BackgroundTaskItem {
     pid: u64 = 0
 }
 
+struct DesktopToast {
+    id: u64 = 0
+    message: str = ""
+    variant: str = "default"
+    position: str = "top-center"
+}
+
 struct ToolMessageInfo {
     valid: bool = false
     id: str = ""
@@ -115,6 +122,8 @@ struct DesktopState {
     command_center_expanded: Vec<str> = []
     command_center_history: Vec<CommandCenterHistoryEntry> = []
     command_center_history_expanded: bool = false
+    toasts: Vec<DesktopToast> = []
+    next_toast_id: u64 = 0
     settings_base_url: ui.TextField = ui.TextField {}
     settings_api_key: ui.TextField = ui.TextField {}
     settings_model: ui.TextField = ui.TextField {}
@@ -296,6 +305,7 @@ enum Msg {
     PickCommandCenterHistory { index: u64 }
     ToggleCommandCenterHistoryExpanded
     ClearCommandCenterHistory
+    DismissToast { id: u64 }
     ToggleSessionMenu
     ToggleOpenMenu
     RevealWorkspace
@@ -4703,6 +4713,61 @@ fn command_center_history_chip(mut v: ui.View<Msg>, key: str, entry: CommandCent
     v.on_click(.PickCommandCenterHistory { index })
 }
 
+fn zai_toast_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x2b2b2bu32, 0.60) } else { ui.Color.from_rgb(0xffffffu32, 0.60) }
+}
+
+fn toast_message_view(mut v: ui.View<Msg>, key: str, toast: DesktopToast, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { radius: 16.0, bg: .Some(zai_toast_fill(s.theme)), frost: 0.60, glass: .Surface, glass_rim: .Some(subtle_glass_rim()), border_w: 1.0, border: .Some(glass_control_border(s.theme)), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: if s.theme is .Dark { 0.28 } else { 0.16 }, fade_enter: true, enter_dy: -4.0, fade_exit: true, clip_children: true }) }) { mut v =>
+        v.text("${key}-message", toast.message, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+    }
+}
+
+fn toast_overlay(mut v: ui.View<Msg>, s: DesktopState) {
+    if s.toasts.len() == 0u64 { return }
+    let top_count = 0u64
+    let bottom_count = 0u64
+    for toast in s.toasts.view_of() {
+        if toast.position == "bottom-left" { bottom_count += 1u64 } else { top_count += 1u64 }
+    }
+    if top_count > 0u64 {
+        v.col("toast-top-center", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 0.0, top: 64.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            v.row("toast-top-row", ui.Box { w: .Fill, h: .Hug, justify: .Center, gap: 8.0 }) { mut v =>
+                v.col("toast-top-stack", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    for i in 0..s.toasts.len() {
+                        if s.toasts[i].position != "bottom-left" {
+                            toast_message_view(mut v, "toast-top-$i", s.toasts[i].clone(), s)
+                        }
+                    }
+                }
+            }
+            v.spacer("toast-top-rest", .Fixed(1.0), .Fill)
+        }
+    }
+    if bottom_count > 0u64 {
+        v.col("toast-bottom-left", ui.Box { w: .Fill, h: .Fill, justify: .End, gap: 8.0, pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 16.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            v.col("toast-bottom-stack", ui.Box { w: .Hug, h: .Hug, align: .Start, gap: 8.0 }) { mut v =>
+                for i in 0..s.toasts.len() {
+                    if s.toasts[i].position == "bottom-left" {
+                        toast_message_view(mut v, "toast-bottom-$i", s.toasts[i].clone(), s)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn push_desktop_toast(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, message: str, variant: str, position: str) {
+    s.next_toast_id += 1u64
+    let id = s.next_toast_id
+    while s.toasts.len() >= 4u64 {
+        let _ = s.toasts.remove(0u64) catch { std.NotFound {} => break }
+    }
+    s.toasts.push(DesktopToast { id, message: message.clone(), variant: variant.clone(), position: position.clone() })
+    cmds.after(std.time.millis(3000i64), .DismissToast { id })
+}
+
 fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.command_center_open { return }
     let t = chrome_theme(s.theme)
@@ -8832,6 +8897,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     commit_dialog(mut v, s)
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
+    toast_overlay(mut v, s)
     }
     v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Send)
     v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
@@ -12284,14 +12350,26 @@ fn on(
         }
         .CopyWorkspacePath => {
             s.clipboard_write_request = s.workspace.clone()
+            push_desktop_toast(mut s, mut cmds, "Workspace path copied", "default", "top-center")
             s.open_menu_open = false
         }
         .CopyCodeBlock { text } => {
             s.clipboard_write_request = move text
+            push_desktop_toast(mut s, mut cmds, "Code copied", "default", "top-center")
         }
         .OpenExternalLink { url } => {
             if !spawn_system_opener(url) {
                 s.messages.push("Astracode error: could not open link".clone())
+            }
+        }
+        .DismissToast { id } => {
+            let i = 0u64
+            while i < s.toasts.len() {
+                if s.toasts[i].id == id {
+                    let _ = s.toasts.remove(i) catch { std.NotFound {} => DesktopToast {} }
+                    break
+                }
+                i += 1u64
             }
         }
         .ToggleSessionMenu => {

@@ -101,6 +101,11 @@ class H(BaseHTTPRequestHandler):
             ]
         elif saw_tool and latest_tool_name in ('exit_plan_mode','ExitPlanMode'):
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"callwrite","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":5}}]
+        elif not saw_tool and 'show markdown code' in latest_user_text:
+            markdown='Here is a copyable example.\n\n```python\nprint("toast validation")\n```'
+            events=reasoning_events+[
+              {"id":"md1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":markdown},"finish_reason":"stop"}],"usage":{"prompt_tokens":18,"completion_tokens":9}},
+            ]
         elif not saw_tool:
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"hello.txt\",\"content\":\"hello from integration\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         else:
