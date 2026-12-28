@@ -277,6 +277,8 @@ struct DesktopState {
     file_manager_nav_dragging: bool = false
     file_manager_nav_drag_width: f32 = 0.0
     file_manager_nav_drag_container_w: f32 = 0.0
+    file_preview_menu_open: bool = false
+    file_preview_markdown_mode: str = "preview"
 }
 
 enum Msg {
@@ -453,6 +455,8 @@ enum Msg {
     OpenChangedFile { path: str }
     OpenWorkspaceFile { path: str, wide: bool }
     ToggleFileManagerNav
+    ToggleFilePreviewMenu
+    SetFilePreviewMarkdownMode { mode: str }
     ToggleFileTreeDir { path: str }
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
@@ -614,7 +618,8 @@ priv const ICON_FILE_YARN: u64 = 72u64
 priv const ICON_FILE_NODEJS: u64 = 73u64
 priv const ICON_FILE_TSCONFIG: u64 = 74u64
 priv const ICON_FILE_SVG: u64 = 75u64
-priv const ICON_COUNT: u64 = 76u64
+priv const ICON_EYE: u64 = 76u64
+priv const ICON_COUNT: u64 = 77u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -7833,12 +7838,76 @@ fn file_preview_syntax_enabled(path: str) -> bool {
     lower.ends_with(".js") || lower.ends_with(".jsx") || lower.ends_with(".ts") || lower.ends_with(".tsx") || lower.ends_with(".json") || lower.ends_with(".css") || lower.ends_with(".html") || lower.ends_with(".py") || lower.ends_with(".rs") || lower.ends_with(".blood") || lower.ends_with(".sh") || lower.ends_with(".bash") || lower.ends_with(".zsh") || lower.ends_with(".c") || lower.ends_with(".h") || lower.ends_with(".cpp") || lower.ends_with(".hpp") || lower.ends_with(".java") || lower.ends_with(".go") || lower.ends_with(".md") || lower.ends_with(".toml") || lower.ends_with(".yaml") || lower.ends_with(".yml")
 }
 
-fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState) {
+fn file_preview_is_markdown(path: str) -> bool {
+    let lower = ascii_lower(path)
+    lower.ends_with(".md") || lower.ends_with(".markdown")
+}
+
+fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
+    let t = chrome_theme(s.theme)
+    let row_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+        v.spacer("${key}-fill", .Fill, .Fill)
+        if selected {
+            app_icon(mut v, "${key}-selected", s, ICON_CHECK, 14.0)
+        }
+    }
+    v.on_click(move msg)
+}
+
+fn file_preview_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32) {
+    if !s.file_preview_menu_open { return }
+    let t = chrome_theme(s.theme)
+    let menu_w = 256.0
+    let menu_x = viewport_w - menu_w - 10.0
+    v.stack("file-preview-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.rect("file-preview-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseOverlays)
+        v.col("file-preview-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("file-preview-menu-top", .Fixed(1.0), .Fixed(86.0))
+            v.row("file-preview-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("file-preview-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("file-preview-menu", ui.Box { w: .Fixed(menu_w), style: v.style(ui.Style {
+                    pad: ui.Insets.all(4.0)
+                    radius: 8.0
+                    bg: .Some(t.surface)
+                    border_w: 0.0
+                    border: .Some(hero_separator(s.theme))
+                    shadow_blur: 15.0
+                    shadow_dy: 8.0
+                    shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                    fade_enter: true
+                    enter_dy: -4.0
+                    fade_exit: true
+                }), gap: 2.0 }) { mut v =>
+                    v.text("file-preview-menu-heading", "MARKDOWN", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                    file_preview_menu_item(mut v, "markdown-preview", ICON_EYE, "Preview", s.file_preview_markdown_mode == "preview", s, .SetFilePreviewMarkdownMode { mode: "preview" })
+                    file_preview_menu_item(mut v, "markdown-source", ICON_FILE_CODE, "Source", s.file_preview_markdown_mode == "code", s, .SetFilePreviewMarkdownMode { mode: "code" })
+                }
+                v.spacer("file-preview-menu-right", .Fill, .Fixed(1.0))
+            }
+        }
+    }
+}
+
+fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState, content_width: f32) {
     let t = chrome_theme(s.theme)
     if !s.file_preview_error.is_empty() {
         v.col("file-manager-preview-error", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
             app_icon(mut v, "file-manager-preview-error-icon", s, ICON_ERROR, 20.0)
             v.text("file-manager-preview-error-text", s.file_preview_error, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+        }
+        return
+    }
+    if file_preview_is_markdown(s.file_preview_path) && s.file_preview_markdown_mode == "preview" {
+        let markdown_width = content_width - 20.0
+        v.scroll("file-manager-markdown-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+            markdown_blocks(mut v, s.file_preview_text, s.theme, s, markdown_width)
+        }
+        if s.file_preview_truncated {
+            v.text("file-manager-preview-truncated", "Preview truncated to the first 256 KiB", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
         }
         return
     }
@@ -7942,6 +8011,9 @@ fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             v.rect("file-manager-header-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(12.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
             if side_preview {
                 file_preview_breadcrumb(mut v, "file-manager-preview-breadcrumb", s)
+                if file_preview_is_markdown(s.file_preview_path) {
+                    ghost_icon_button_tip(mut v, "file-preview-view-menu", ICON_MORE, s.file_preview_menu_open, s, "Preview options", .ToggleFilePreviewMenu)
+                }
             } else {
                 v.text("file-manager-title", "Files", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                 v.spacer("file-manager-title-fill", .Fill, .Fill)
@@ -7952,7 +8024,7 @@ fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             if s.file_manager_nav_open {
                 file_tree_panel(mut v, s, wide_layout)
             } else if side_preview {
-                file_manager_preview_content(mut v, s)
+                file_manager_preview_content(mut v, s, width)
             } else {
                 v.col("file-manager-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 16.0) }) { mut v =>
                     app_icon(mut v, "file-manager-empty-icon", s, ICON_FOLDER, 24.0)
@@ -7970,7 +8042,8 @@ fn file_manager_body(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 }
                 v.col("file-manager-wide-preview", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     if side_preview {
-                        file_manager_preview_content(mut v, s)
+                        let preview_content_w = if s.file_manager_nav_open { width - clamp_file_nav_width(s.file_manager_nav_width, width) - 4.0 } else { width }
+                        file_manager_preview_content(mut v, s, preview_content_w)
                     } else {
                         v.col("file-manager-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 16.0) }) { mut v =>
                             app_icon(mut v, "file-manager-empty-icon", s, ICON_FOLDER, 24.0)
@@ -9154,6 +9227,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, terminal_h, empty_composer_w, active_composer_w)
     open_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
     session_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
+    file_preview_menu_overlay(mut v, s, viewport_w)
     plugins_dialog(mut v, s)
     skills_dialog(mut v, s)
     automations_dialog(mut v, s)
@@ -10214,6 +10288,10 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
 }
 
 fn load_file_preview(mut s: DesktopState, path: str, line: u64, col: u64) needs { std.sys.Fs } {
+    if s.file_preview_path != path {
+        s.file_preview_markdown_mode = "preview"
+        s.file_preview_menu_open = false
+    }
     let bytes_result: std.Result<Vec<u8>, std.sys.IoError> = try {
         .Ok(std.sys.Fs.read(path)?)
     } catch {
@@ -13088,6 +13166,13 @@ fn on(
         .ToggleFileManagerNav => {
             s.file_manager_nav_open = !s.file_manager_nav_open
         }
+        .ToggleFilePreviewMenu => {
+            s.file_preview_menu_open = !s.file_preview_menu_open
+        }
+        .SetFilePreviewMarkdownMode { mode } => {
+            s.file_preview_markdown_mode = mode.clone()
+            s.file_preview_menu_open = false
+        }
         .OpenChangedFile { path } => {
             s.file_preview_surface = "dialog"
             s.terminal_file_request = resolve_terminal_file_path(path, "", s.workspace)
@@ -13121,6 +13206,7 @@ fn on(
             s.file_preview_surface = "dialog"
         }
         .CloseOverlays => {
+            s.file_preview_menu_open = false
             s.slash_menu_dismissed = true
             if s.model_open { s.model_open = false }
             if s.effort_open { s.effort_open = false }
@@ -13441,6 +13527,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_FILE_NODEJS => "fileicon_nodejs_alt",
         ICON_FILE_TSCONFIG => "fileicon_tsconfig",
         ICON_FILE_SVG => "fileicon_svg",
+        ICON_EYE => "eye",
         _ => "plus",
     }
 }
@@ -14131,7 +14218,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 76u64
+    assert ICON_COUNT == 77u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -14656,6 +14743,13 @@ test "side pane width clamp preserves usable conversation width" {
     assert clamp_side_pane_width(700.0, 1000.0) == 580.0
     assert clamp_side_pane_width(500.0, 1000.0) == 500.0
     assert clamp_side_pane_width(900.0, 1600.0) == 760.0
+}
+
+test "file preview detects markdown extensions" {
+    assert file_preview_is_markdown("README.md")
+    assert file_preview_is_markdown("docs/guide.markdown")
+    assert !file_preview_is_markdown("demo.js")
+    assert !file_preview_is_markdown("markdown.txt")
 }
 
 test "file manager navigation width follows zcode split constraints" {
