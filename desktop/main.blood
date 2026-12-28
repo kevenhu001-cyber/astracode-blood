@@ -229,6 +229,7 @@ struct DesktopState {
     extension_status: str = ""
     slash_menu_dismissed: bool = false
     workspace_files: Vec<str> = []
+    file_tree_collapsed_dirs: Vec<str> = []
     file_filter: ui.TextField = ui.TextField {}
     mention_open: bool = false
     mention_query: str = ""
@@ -421,6 +422,7 @@ enum Msg {
     WorkspaceFilesChanged { paths: Vec<str>, count: u64, overflow: bool }
     WorkspaceWatchFailed { text: str }
     OpenChangedFile { path: str }
+    ToggleFileTreeDir { path: str }
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
     ToolStarted { id: str, name: str, arguments_json: str }
@@ -7524,51 +7526,130 @@ fn git_status_color(theme: ui.tokens.Theme, status: str) -> ui.Color {
     }
 }
 
+fn file_tree_slash_count(path: str) -> u64 {
+    let count = 0u64
+    for i in 0..path.len() {
+        if path.byte(i) == 47u8 { count += 1u64 }
+    }
+    count
+}
+
+fn file_tree_prefix_segments(path: str, count: u64) -> str {
+    if count == 0u64 { return "" }
+    let seen = 0u64
+    for i in 0..path.len() {
+        if path.byte(i) == 47u8 {
+            seen += 1u64
+            if seen == count { return path[0u64..i].clone() }
+        }
+    }
+    path.clone()
+}
+
+fn file_tree_dir_collapsed(s: DesktopState, dir: str) -> bool {
+    for existing in s.file_tree_collapsed_dirs {
+        if existing == dir { return true }
+    }
+    false
+}
+
+fn file_tree_has_collapsed_prefix(s: DesktopState, path: str, max_level_exclusive: u64) -> bool {
+    for level in 1..max_level_exclusive {
+        let prefix = file_tree_prefix_segments(path, level)
+        if prefix == path { break }
+        if file_tree_dir_collapsed(s, prefix) { return true }
+    }
+    false
+}
+
+fn file_tree_git_indicator(status: str) -> str {
+    if status == "modified" { "M" } else if status == "added" { "A" } else if status == "deleted" { "D" } else if status == "renamed" { "R" } else if status == "untracked" { "U" } else { "" }
+}
+
+fn file_tree_vec_contains(paths: Vec<str>, needle: str) -> bool {
+    for path in paths {
+        if path == needle { return true }
+    }
+    false
+}
+
+fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: str, depth: u64) {
+    let t = chrome_theme(s.theme)
+    let collapsed = file_tree_dir_collapsed(s, dir)
+    let indent = 8.0 + depth.to_f32() * 12.0
+    let row_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets { left: indent, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+        app_icon(mut v, "${key}-chevron", s, if collapsed { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN }, 12.0)
+        v.text("${key}-label", ui.tokens.fit(path_basename(dir), 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if workspace_dir_has_change(s, dir) { git_status_color(s.theme, "modified") } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fill)
+        if workspace_dir_has_change(s, dir) {
+            v.rect("${key}-git-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(git_status_color(s.theme, "modified").with_alpha(0.6)), pad: ui.Insets.zero() }) })
+        }
+    }
+    v.on_click(.ToggleFileTreeDir { path: dir.clone() })
+}
+
+fn file_tree_file_row(mut v: ui.View<Msg>, key: str, s: DesktopState, path: str, depth: u64, search_mode: bool) {
+    let t = chrome_theme(s.theme)
+    let indent = 8.0 + depth.to_f32() * 12.0
+    let row_id = v.scope_id().child(key)
+    let file_status = workspace_file_git_status(s, path)
+    let file_color = git_status_color(s.theme, file_status)
+    let selected = s.file_preview_open && (s.file_preview_path == path || s.file_preview_path.ends_with("/$path"))
+    let label = if search_mode { path.clone() } else { path_basename(path) }
+    let indicator = file_tree_git_indicator(file_status)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets { left: indent, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), border_w: if selected { 1.0 } else { 0.0 }, border: .Some(if selected { interactive_accent(s.theme).with_alpha(0.55) } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, command_center_file_icon(path), 16.0)
+        v.text("${key}-label", ui.tokens.fit(label, 34u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if file_status.is_empty() { t.text } else { file_color }), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fill)
+        if !indicator.is_empty() {
+            v.text("${key}-git", indicator, v.style(ui.Style { color: .Some(file_color.with_alpha(0.7)), font: ui.Font.sized(14.0, FONT_BOLD) }))
+        }
+    }
+    v.on_click(.OpenChangedFile { path: path.clone() })
+}
+
 fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
-    v.col("file-tree-panel", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 10.0, top: 8.0, right: 8.0, bottom: 8.0 }, gap: 6.0, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)) }) }) { mut v =>
-        v.row("file-tree-filter-row", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 7.0 }) }) { mut v =>
-            app_icon(mut v, "file-tree-filter-icon", s, ICON_SEARCH, 12.0)
+    v.col("file-tree-panel", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 8.0 }, gap: 4.0, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)) }) }) { mut v =>
+        v.row("file-tree-filter-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(composer_surface_fill(s.theme)), radius: 16.0, border_w: 0.5, border: .Some(glass_control_border(s.theme)) }) }) { mut v =>
+            app_icon(mut v, "file-tree-filter-icon", s, ICON_SEARCH, 14.0)
             let filter_st = v.style(ui.Style {
                 pad: ui.Insets.xy(0.0, 2.0)
                 bg: .Some(ui.Color.clear())
                 color: .Some(if s.file_filter.value.is_empty() { t.subtle } else { t.text })
-                font: ui.Font.sized(11.0, FONT_REGULAR)
+                font: ui.Font.sized(14.0, FONT_REGULAR)
             })
-            v.text_field("file-filter", "Filter files...", s.file_filter, .{ style: filter_st }, |move c| file_filter_changed(move c))
+            v.text_field("file-filter", "Search files...", s.file_filter, .{ style: filter_st }, |move c| file_filter_changed(move c))
         }
-        v.scroll("file-tree-scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+        v.scroll("file-tree-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
             let query = ascii_lower(s.file_filter.value.trim())
             let shown = 0u64
-            let last_dir = ""
-            for i in 0..s.workspace_files.len() {
-                if shown >= 120u64 { break }
-                let path = s.workspace_files[i].clone()
-                let haystack = ascii_lower(path)
-                let pos = haystack.find(query) ?? haystack.len + 1u64
-                if !query.is_empty() && pos > haystack.len { continue }
-                let dir = path_parent_dir(path)
-                if dir != last_dir {
-                    last_dir = dir.clone()
-                    if !dir.is_empty() {
-                        v.row("file-tree-dir-$i", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-                            app_icon(mut v, "file-tree-dir-icon-$i", s, ICON_FOLDER, 12.0)
-                            v.text("file-tree-dir-label-$i", ui.tokens.fit(dir, 28u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(if workspace_dir_has_change(s, dir) { git_status_color(s.theme, "modified") } else { t.subtle }), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
-                        }
+            let emitted_dirs: Vec<str> = []
+            let files = s.workspace_files.clone()
+            files.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
+            for i in 0..files.len() {
+                if shown >= 240u64 { break }
+                let path = files[i].clone()
+                if !query.is_empty() && !ascii_lower(path).contains(query) { continue }
+                let depth = file_tree_slash_count(path)
+                if query.is_empty() {
+                    for level in 1..(depth + 1u64) {
+                        let dir = file_tree_prefix_segments(path, level)
+                        if dir == path || file_tree_vec_contains(emitted_dirs, dir) { continue }
+                        if file_tree_has_collapsed_prefix(s, dir, level) { continue }
+                        emitted_dirs.push(dir.clone())
+                        file_tree_directory_row(mut v, "file-tree-dir-$i-$level", s, dir, level - 1u64)
                     }
+                    if file_tree_has_collapsed_prefix(s, path, depth + 1u64) { continue }
+                    file_tree_file_row(mut v, "file-tree-row-$i", s, path, depth, false)
+                } else {
+                    file_tree_file_row(mut v, "file-tree-row-$i", s, path, 0u64, true)
                 }
-                let row_id = v.scope_id().child("file-tree-row-$i")
-                v.row("file-tree-row-$i", ui.Box { w: .Fill, h: .Fixed(25.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
-                    app_icon(mut v, "file-tree-file-icon-$i", s, ICON_FILE_CODE, 12.0)
-                    let file_status = workspace_file_git_status(s, path)
-                    let file_color = git_status_color(s.theme, file_status)
-                    v.text("file-tree-file-label-$i", ui.tokens.fit(path_basename(path), 28u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if file_status.is_empty() { t.muted } else { file_color }), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                }
-                v.on_click(.OpenChangedFile { path: path.clone() })
                 shown += 1u64
             }
             if shown == 0u64 {
-                v.text("file-tree-empty", if query.is_empty() { "No files indexed" } else { "No matching files" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 8.0) }))
+                v.text("file-tree-empty", if query.is_empty() { "No files indexed" } else { "No matching files" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 12.0) }))
             }
         }
     }
@@ -12511,6 +12592,17 @@ fn on(
         .WorkspaceWatchFailed { text } => {
             s.messages.push("Astracode: $text".clone())
         }
+        .ToggleFileTreeDir { path } => {
+            let existing_index = std.u64.MAX
+            for i in 0..s.file_tree_collapsed_dirs.len() {
+                if s.file_tree_collapsed_dirs[i] == path { existing_index = i }
+            }
+            if existing_index != std.u64.MAX {
+                let _ = s.file_tree_collapsed_dirs.remove(existing_index) catch { std.NotFound {} => "" }
+            } else {
+                s.file_tree_collapsed_dirs.push(path.clone())
+            }
+        }
         .ToggleSessionChangeFile { path } => {
             toggle_session_change_file(mut s, path)
         }
@@ -13676,6 +13768,23 @@ test "command center file section offers and applies more results expansion" {
     }
     assert expanded_file_count == 5u64
     assert expanded_more_count == 0u64
+}
+
+test "file tree helpers derive zcode hierarchy and collapse visibility" {
+    assert file_tree_slash_count("README.md") == 0u64
+    assert file_tree_slash_count("src/app.js") == 1u64
+    assert file_tree_slash_count("src/nested/app.js") == 2u64
+    assert file_tree_prefix_segments("src/nested/app.js", 1u64) == "src"
+    assert file_tree_prefix_segments("src/nested/app.js", 2u64) == "src/nested"
+    let s = DesktopState {}
+    s.file_tree_collapsed_dirs.push("src")
+    assert file_tree_dir_collapsed(s, "src")
+    assert file_tree_has_collapsed_prefix(s, "src/nested/app.js", 3u64)
+    assert !file_tree_has_collapsed_prefix(s, "other/app.js", 2u64)
+    assert file_tree_git_indicator("modified") == "M"
+    assert file_tree_git_indicator("added") == "A"
+    assert file_tree_git_indicator("untracked") == "U"
+    assert file_tree_git_indicator("deleted") == "D"
 }
 
 test "git diff status detection classifies add modify and delete" {
