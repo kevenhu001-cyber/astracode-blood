@@ -1,0 +1,32 @@
+# Automatic Plan continuity validation
+
+Commit context: uncommitted work after `c3f5a7a`.
+
+## What changed
+
+- `AgentRunOptions` now carries a workspace Plan reference/content into the core agent loop.
+- Automatic threshold compaction uses the same Plan reinjection contract as manual `/compact`.
+- When `exit_plan_mode` is approved, the core loop immediately treats that approved Markdown as the active Plan content, so a later automatic compaction in the same run cannot lose it.
+- CLI, Desktop, and TUI pass `.astracode/plans/plan-<session>.md` plus any existing artifact content into the core loop.
+- CLI and TUI now also persist approved Plan artifacts; Desktop already did.
+
+## Automated validation
+
+- Added a core regression in which a model enters Plan mode, receives approval for `exit_plan_mode`, crosses the automatic compaction threshold afterward, and then finishes.
+- The compacted provider-visible state contains `plan_file_reference`, `/repo/.astracode/plans/plan-s1.md`, and the exact `## Dynamic Plan` Markdown approved earlier in the same run.
+- Existing automatic compaction cost/token accounting and manual `/compact` Plan reinjection tests remain covered.
+
+## Real CLI artifact validation
+
+Validation home/repo: `/tmp/autoplan-home`, `/tmp/autoplan-repo`; mock OpenAI only.
+
+- Built `/tmp/astracode-cli-autoplan`.
+- Ran `printf 'y\ny\n' | ASTRACODE_HOME=/tmp/autoplan-home /tmp/astracode-cli-autoplan -p 'complex implementation task' --cwd /tmp/autoplan-repo`.
+- The Plan approval and implementation completed; output is in `cli-run.out`.
+- CLI wrote the real workspace artifact `.astracode/plans/plan-00008790496167d9.md`; contents are copied to `approved-plan.md`.
+
+## Honest boundaries
+
+- The same-run automatic injection is validated by deterministic core regression, not by a commercial provider long-context run.
+- CLI/TUI artifact persistence is real code and CLI was run end-to-end; TUI artifact writing is compile/test covered but not separately tmux-validated in this increment.
+- The artifact path remains Astracode-native `.astracode`, not literal `.zcode` compatibility.

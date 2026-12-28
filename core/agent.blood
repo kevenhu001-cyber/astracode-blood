@@ -192,12 +192,12 @@ pub fn compact_conversation_with_plan(messages: Vec<ChatMessage>, model: str, ta
 /// Compacts the conversation when the approximate context crosses the
 /// configured threshold. Compaction failure is deliberately non-fatal: the
 /// agent continues with the uncompacted history rather than losing user work.
-fn compact_if_needed(mut messages: Vec<ChatMessage>, model: str, options: AgentRunOptions, sink: std.sync.Sink<AgentEvent>) -> Usage needs { ModelProvider } {
+fn compact_if_needed(mut messages: Vec<ChatMessage>, model: str, options: AgentRunOptions, plan_reference: str, plan_content: str, sink: std.sync.Sink<AgentEvent>) -> Usage needs { ModelProvider } {
     if options.context_token_limit == 0u64 { return Usage {} }
     let before = approximate_tokens(messages)
     if before <= options.context_token_limit { return Usage {} }
     let outcome: std.Result<ConversationCompaction, ProviderError> = try {
-        .Ok(compact_conversation(messages, model, options.compaction_target_tokens)?)
+        .Ok(compact_conversation_with_plan(messages, model, options.compaction_target_tokens, plan_reference, plan_content)?)
     } catch {
         err => .Err(err),
     }
@@ -297,12 +297,14 @@ pub fn run_agent_with_control(
     let final_finish = ""
     let active_permission_mode = if options.permission_mode == "default" { "".clone() } else { options.permission_mode.clone() }
     let active_plan_return_mode = if options.plan_return_mode == "default" || options.plan_return_mode == "plan" { "".clone() } else { options.plan_return_mode.clone() }
+    let active_plan_reference = options.plan_reference.clone()
+    let active_plan_content = options.plan_content.clone()
     let active_tools = options.tools.clone()
     let turn: u64 = 0u64
     loop {
         fail_if_cancelled(cancel_ch, cancel_key, sink)?
         drain_steered_messages(steer_ch, mut messages, sink)
-        let compaction_usage = compact_if_needed(mut messages, model, options, sink)
+        let compaction_usage = compact_if_needed(mut messages, model, options, active_plan_reference.clone(), active_plan_content.clone(), sink)
         if compaction_usage.input_tokens > 0u64 || compaction_usage.output_tokens > 0u64 {
             total_usage = Usage.add(total_usage, compaction_usage)
             emit_agent_event(sink, AgentEvent.UsageUpdated { usage: total_usage.clone() })
@@ -413,6 +415,7 @@ Requested command permissions:
                 let argument_plan = json_field_or_empty(call.arguments_json, "plan")
                 let approved_plan = if argument_plan.trim().is_empty() { assistant.content.clone() } else { argument_plan.clone() }
                 let allowed_prompts_json = json_field_value_encoded_or_empty(call.arguments_json, "allowedPrompts")
+                active_plan_content = approved_plan.clone()
                 emit_agent_event(sink, AgentEvent.PlanModeExited { plan: approved_plan, allowed_prompts_json: allowed_prompts_json.clone() })
                 emit_agent_event(sink, AgentEvent.ToolCallFinished { call: call.clone(), output: output.clone(), is_error: false })
                 messages.push(ChatMessage.tool_result(call.id, call.name, output, false))
@@ -892,7 +895,7 @@ test "agent compacts oversized context before completion" {
         for _i in 0..400u64 { filler.push("xxxxxxxxxx") }
         let messages: Vec<ChatMessage> = [ChatMessage.user("do task"), ChatMessage.assistant(filler, [])]
         let outcome: std.Result<AgentRunResult, AgentError> = try {
-            .Ok(run_agent("/repo", "test-model", move messages, AgentRunOptions { context_token_limit: 80u64, compaction_target_tokens: 256u64, input_cost_per_million: 1000000.0, output_cost_per_million: 1000000.0 }, sink)?)
+            .Ok(run_agent("/repo", "test-model", move messages, AgentRunOptions { context_token_limit: 80u64, compaction_target_tokens: 256u64, input_cost_per_million: 1000000.0, output_cost_per_million: 1000000.0, plan_reference: "/repo/.astracode/plans/plan-s1.md", plan_content: "## Plan\n\n1. inspect" }, sink)?)
         } catch {
             err => .Err(err),
         }
@@ -906,6 +909,8 @@ test "agent compacts oversized context before completion" {
         assert result.messages.len() == 3u64
         assert result.messages[0].content == "do task"
         assert result.messages[1].content.contains("Compacted conversation state")
+        assert result.messages[1].content.contains("plan-s1.md")
+        assert result.messages[1].content.contains("## Plan")
         assert result.usage.input_tokens == 103u64
         assert result.usage.output_tokens == 11u64
         assert result.usage.cost_usd == 114.0
@@ -914,6 +919,77 @@ test "agent compacts oversized context before completion" {
             if event is AgentEvent.ContextCompacted { .. } { saw_compact = true }
         }
         assert saw_compact
+    }
+}
+
+
+pub layer PlanCompactTestProvider: ModelProvider {
+    fn complete(request: CompletionRequest, _sink: std.sync.Sink<AgentEvent>) -> CompletionResult fails { ProviderError } {
+        if request.system_prompt.contains("compact coding-agent") {
+            return CompletionResult {
+                message: ChatMessage.assistant("SUMMARY: preserve approved plan", []),
+                usage: Usage { input_tokens: 20, output_tokens: 4 },
+                finish_reason: "stop",
+            }
+        }
+        let saw_enter = false
+        let saw_exit = false
+        let compacted = false
+        for message in request.messages {
+            if message.role == "tool" && message.name == "enter_plan_mode" && !message.error { saw_enter = true }
+            if message.role == "tool" && message.name == "exit_plan_mode" && !message.error { saw_exit = true }
+            if message.role == "assistant" && message.content.contains("Compacted conversation state") { compacted = true }
+        }
+        if compacted {
+            return CompletionResult {
+                message: ChatMessage.assistant("finished", []),
+                usage: Usage { input_tokens: 3, output_tokens: 1 },
+                finish_reason: "stop",
+            }
+        }
+        if !saw_enter {
+            return CompletionResult {
+                message: ChatMessage.assistant("", [ToolCall { id: "enter1", name: "enter_plan_mode", arguments_json: "{}" }]),
+                usage: Usage { input_tokens: 2, output_tokens: 1 },
+                finish_reason: "tool_calls",
+            }
+        }
+        if !saw_exit {
+            return CompletionResult {
+                message: ChatMessage.assistant("## Dynamic Plan\n\n1. inspect repository\n2. implement\n3. verify", [ToolCall { id: "exit1", name: "exit_plan_mode", arguments_json: "{\"plan\":\"## Dynamic Plan\\n\\n1. inspect repository\\n2. implement\\n3. verify\"}" }]),
+                usage: Usage { input_tokens: 4, output_tokens: 3 },
+                finish_reason: "tool_calls",
+            }
+        }
+        CompletionResult {
+            message: ChatMessage.assistant("finished", []),
+            usage: Usage { input_tokens: 3, output_tokens: 1 },
+            finish_reason: "stop",
+        }
+    }
+}
+
+test "automatic compaction reinjects a plan approved earlier in the same run" {
+    provide { PlanCompactTestProvider, EchoTestTools, AllowTestPermissions } {
+        let ch = std.sync.Channel.new<AgentEvent>(64u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = try {
+            .Ok(run_agent("/repo", "test-model", [ChatMessage.user("go")], AgentRunOptions { context_token_limit: 80u64, compaction_target_tokens: 256u64, plan_reference: "/repo/.astracode/plans/plan-s1.md" }, sink)?)
+        } catch {
+            err => .Err(err),
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        let .Ok(result) = outcome else {
+            assert false
+            return
+        }
+        assert result.finish_reason == "stop"
+        assert result.messages.len() == 3u64
+        assert result.messages[1].content.contains("plan_file_reference")
+        assert result.messages[1].content.contains("/repo/.astracode/plans/plan-s1.md")
+        assert result.messages[1].content.contains("## Dynamic Plan")
+        assert result.messages[2].content == "finished"
     }
 }
 

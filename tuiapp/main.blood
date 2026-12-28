@@ -224,7 +224,7 @@ priv fn agent_worker(
                 std.sync.Sink.release(move forward_sink)
             }
             let result: std.Result<core.AgentRunResult, core.AgentError> = try {
-                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs_for_mode(req.permission_mode.clone()), max_turns: 16, system_prompt: core.compose_system_prompt_with_session_context(req.workspace, req.config_root, req.system_extra, req.session_context), permission_mode: req.permission_mode.clone(), plan_return_mode: req.plan_return_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone() }, cancel_ch, req.run_id, steer_ch, event_sink)?)
+                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs_for_mode(req.permission_mode.clone()), max_turns: 16, system_prompt: core.compose_system_prompt_with_session_context(req.workspace, req.config_root, req.system_extra, req.session_context), permission_mode: req.permission_mode.clone(), plan_return_mode: req.plan_return_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone(), plan_reference: core.workspace_plan_path(req.workspace, req.session_id), plan_content: core.load_workspace_plan(req.workspace, req.session_id) }, cancel_ch, req.run_id, steer_ch, event_sink)?)
             } catch {
                 err => .Err(err),
             }
@@ -1046,7 +1046,7 @@ priv fn draw(mut s: TuiState, mut v: tui.View<Msg>) {
     }
 }
 
-priv fn on(mut s: TuiState, move msg: Msg) -> tui.Action {
+priv fn on(mut s: TuiState, move msg: Msg) -> tui.Action needs { std.sys.Fs } {
     match msg {
         .Stream { text } => {
             if s.stream_open && s.messages.len() > 0u64 {
@@ -1072,7 +1072,8 @@ priv fn on(mut s: TuiState, move msg: Msg) -> tui.Action {
             s.messages.push("entered plan mode; write tools are paused".clone())
             .Redraw
         },
-        .PlanModeExited { .. } => {
+        .PlanModeExited { plan } => {
+            let _workspace_plan_path = core.save_workspace_plan(s.workspace, s.session_id, plan)
             if s.permission_mode == "plan" {
                 let return_mode = if s.plan_return_mode.is_empty() || s.plan_return_mode == "plan" { "default".clone() } else { s.plan_return_mode.clone() }
                 s.permission_mode = return_mode.clone()

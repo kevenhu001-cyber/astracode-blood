@@ -394,8 +394,8 @@ pub layer InteractivePermissions(move policy: core.PermissionPolicy, move permis
     }
 }
 
-fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, reasoning_effort: str, output_format: str, session_id: str, agent_permission_mode: str, move permission_ready_sink: std.sync.Sink<str>, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
-    needs { std.sys.Stdio, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
+fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, output_cost: f64, system_prompt: str, context_window: u64, reasoning_effort: str, output_format: str, session_id: str, agent_permission_mode: str, plan_reference: str, plan_content: str, move permission_ready_sink: std.sync.Sink<str>, move prior_messages: Vec<core.ChatMessage>, prior_usage: core.Usage) -> std.Result<core.AgentRunResult, core.AgentError>
+    needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks, core.ModelProvider, core.ToolExecutor, core.PermissionBroker }
 {
     let ch = std.sync.Channel.unbounded<core.AgentEvent>()
     let sink = ch.sink()
@@ -410,6 +410,9 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
                 if event is core.AgentEvent.PermissionRequested { call } {
                     permission_call_id = call.id.clone()
                 }
+                if event is core.AgentEvent.PlanModeExited { plan, .. } {
+                    let _workspace_plan_path = core.save_workspace_plan(workspace, session_id, plan)
+                }
                 if output_format == "text" {
                     out_ignore(render_event_with_reasoning(event, mut reasoning_open))
                 } else if output_format == "stream-json" {
@@ -422,7 +425,7 @@ fn invoke_agent(prompt: str, model_id: str, workspace: str, input_cost: f64, out
         }
         let result: std.Result<core.AgentRunResult, core.AgentError> = try {
             prior_messages.push(core.ChatMessage.user(prompt))
-            .Ok(core.run_agent(workspace, model_id, move prior_messages, core.AgentRunOptions { tools: core.host_tool_specs_for_mode(agent_permission_mode.clone()), max_turns: 24, system_prompt: system_prompt.clone(), permission_mode: agent_permission_mode.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_token_limit: (context_window * 8u64) / 10u64, reasoning_effort: reasoning_effort.clone() }, sink)?)
+            .Ok(core.run_agent(workspace, model_id, move prior_messages, core.AgentRunOptions { tools: core.host_tool_specs_for_mode(agent_permission_mode.clone()), max_turns: 24, system_prompt: system_prompt.clone(), permission_mode: agent_permission_mode.clone(), input_cost_per_million: input_cost, output_cost_per_million: output_cost, context_token_limit: (context_window * 8u64) / 10u64, reasoning_effort: reasoning_effort.clone(), plan_reference: plan_reference.clone(), plan_content: plan_content.clone() }, sink)?)
         } catch {
             err => .Err(err),
         }
@@ -536,7 +539,7 @@ fn run_prompt(prompt: str, model_override: str, workspace: str, always_approve: 
     let permission_ready_sink = permission_ready.sink()
     let outcome: std.Result<core.AgentRunResult, core.AgentError> =
         provide { core.ConfiguredHostTools(root, 0u64), InteractivePermissions(move policy, move permission_ready, output_format != "text"), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(resolved_config)) } {
-            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), output_format.clone(), session_id.clone(), agent_permission_mode.clone(), move permission_ready_sink, move prior_messages, prior_usage)
+            invoke_agent(prompt, model_id, workspace, input_cost, output_cost, system_prompt, model0.context_window, reasoning_effort.clone(), output_format.clone(), session_id.clone(), agent_permission_mode.clone(), core.workspace_plan_path(workspace, session_id), core.load_workspace_plan(workspace, session_id), move permission_ready_sink, move prior_messages, prior_usage)
         }
     let rc = match outcome {
         .Ok(result) => {
