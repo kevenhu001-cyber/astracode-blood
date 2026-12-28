@@ -837,3 +837,10 @@
 - Linux GUI evidence: `evidence/codex-composer-group/`.
 - Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
 - Honest boundary: true multiline input remains blocked upstream; no nonfunctional microphone placeholder was added.
+
+## 2026-12-28 — Codex terminal chrome cleanup
+
+- Simplified the bottom terminal header to a Codex-style workspace tab pill plus add/close controls, moving the terminal icon into the tab and removing redundant title/shell/running labels.
+- Kept the drag-resize handle but made its hairline separator visible for structure.
+- Linux GUI evidence: `evidence/codex-terminal-clean/`.
+- Validation: `blood check desktop` passed; `blood test desktop` 40/40 passed.
