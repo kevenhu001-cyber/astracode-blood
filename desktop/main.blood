@@ -245,6 +245,7 @@ struct DesktopState {
     slash_menu_dismissed: bool = false
     workspace_files: Vec<str> = []
     workspace_dirs: Vec<str> = []
+    workspace_untracked_files: Vec<str> = []
     file_tree_collapsed_dirs: Vec<str> = []
     file_filter: ui.TextField = ui.TextField {}
     mention_open: bool = false
@@ -875,10 +876,10 @@ fn append_git_diff_piece(mut text: str, piece: str) {
     text.push(piece)
 }
 
-fn workspace_git_snapshot(workspace: str) -> (bool, bool, str, str) needs { std.sys.Process } {
+fn workspace_git_snapshot(workspace: str) -> (bool, bool, str, str, Vec<str>) needs { std.sys.Process } {
     let probe_args: Vec<str> = ["rev-parse", "--is-inside-work-tree"]
     let probe = run_workspace_git(workspace, probe_args)
-    if probe.0 != 0i64 || probe.1.trim() != "true" { return (false, false, "", "") }
+    if probe.0 != 0i64 || probe.1.trim() != "true" { return (false, false, "", "", []) }
 
     let status_args: Vec<str> = ["status", "--porcelain"]
     let status = run_workspace_git(workspace, status_args)
@@ -895,23 +896,27 @@ fn workspace_git_snapshot(workspace: str) -> (bool, bool, str, str) needs { std.
 
     let untracked_args: Vec<str> = ["ls-files", "--others", "--exclude-standard"]
     let untracked = run_workspace_git(workspace, untracked_args)
+    let untracked_paths: Vec<str> = []
     if untracked.0 == 0i64 {
         let paths = std.text.split(untracked.1, "\n")
         let added = 0u64
         for path in paths {
             let clean = path.trim()
-            if !clean.is_empty() && added < 12u64 {
-                let file_args: Vec<str> = ["diff", "--no-index", "--unified=3", "--", "/dev/null", clean]
-                let file_diff = run_workspace_git(workspace, file_args)
-                if file_diff.0 == 0i64 || file_diff.0 == 1i64 {
-                    append_git_diff_piece(mut combined, file_diff.1)
+            if !clean.is_empty() {
+                if untracked_paths.len() < 400u64 { untracked_paths.push(clean.clone()) }
+                if added < 12u64 {
+                    let file_args: Vec<str> = ["diff", "--no-index", "--unified=3", "--", "/dev/null", clean]
+                    let file_diff = run_workspace_git(workspace, file_args)
+                    if file_diff.0 == 0i64 || file_diff.0 == 1i64 {
+                        append_git_diff_piece(mut combined, file_diff.1)
+                    }
+                    added += 1u64
                 }
-                added += 1u64
             }
         }
     }
 
-    (true, dirty, truncate_diff_lines(combined, 600u64), truncate_diff_lines(staged_diff, 600u64))
+    (true, dirty, truncate_diff_lines(combined, 600u64), truncate_diff_lines(staged_diff, 600u64), untracked_paths)
 }
 
 fn review_group_has_diff(s: DesktopState, group: str) -> bool {
@@ -964,11 +969,13 @@ fn refresh_workspace_review(mut s: DesktopState) needs { std.sys.Fs, std.sys.Pro
     if snapshot.0 {
         s.latest_diff = snapshot.2.clone()
         s.staged_diff = snapshot.3.clone()
+        s.workspace_untracked_files = snapshot.4.clone()
         s.review_visible = snapshot.1 && (!snapshot.2.is_empty() || !snapshot.3.is_empty())
         normalize_review_group(mut s)
     } else {
         s.latest_diff = ""
         s.staged_diff = ""
+        s.workspace_untracked_files = []
         s.review_visible = false
     }
     s.confirm_revert_all = false
@@ -7629,23 +7636,55 @@ fn git_status_in_diff(diff: str, path: str) -> str {
 }
 
 fn workspace_file_git_status(s: DesktopState, path: str) -> str {
+    if file_tree_vec_contains(s.workspace_untracked_files, path) { return "untracked" }
     let unstaged = git_status_in_diff(s.latest_diff, path)
     if !unstaged.is_empty() { return unstaged }
     git_status_in_diff(s.staged_diff, path)
 }
 
-fn workspace_dir_has_change(s: DesktopState, dir: str) -> bool {
-    if dir.is_empty() { return false }
+fn workspace_dir_git_status(s: DesktopState, dir: str) -> str {
+    if dir.is_empty() { return "" }
     let prefix = "$dir/"
+    let has_modified = false
+    let has_added = false
+    let has_deleted = false
+    let has_renamed = false
+    let has_untracked = false
+    for path in s.workspace_untracked_files {
+        if path.starts_with(prefix) { has_untracked = true }
+    }
     for chunk in split_diff_file_chunks(s.latest_diff) {
-        let path = diff_file_path(chunk)
-        if path.starts_with(prefix) { return true }
+        let path = diff_chunk_worktree_path(chunk)
+        if path.starts_with(prefix) {
+            let status = git_status_in_diff(s.latest_diff, path)
+            if status == "modified" { has_modified = true }
+            if status == "added" { has_added = true }
+            if status == "deleted" { has_deleted = true }
+            if status == "renamed" { has_renamed = true }
+            if status == "untracked" { has_untracked = true }
+        }
     }
     for chunk in split_diff_file_chunks(s.staged_diff) {
-        let path = diff_file_path(chunk)
-        if path.starts_with(prefix) { return true }
+        let path = diff_chunk_worktree_path(chunk)
+        if path.starts_with(prefix) {
+            let status = git_status_in_diff(s.staged_diff, path)
+            if status == "modified" { has_modified = true }
+            if status == "added" { has_added = true }
+            if status == "deleted" { has_deleted = true }
+            if status == "renamed" { has_renamed = true }
+            if status == "untracked" { has_untracked = true }
+        }
     }
-    false
+    if has_modified { return "modified" }
+    if has_added { return "added" }
+    if has_deleted { return "deleted" }
+    if has_renamed { return "renamed" }
+    if has_untracked { return "untracked" }
+    ""
+}
+
+fn workspace_dir_has_change(s: DesktopState, dir: str) -> bool {
+    !workspace_dir_git_status(s, dir).is_empty()
 }
 
 fn git_status_color(theme: ui.tokens.Theme, status: str) -> ui.Color {
@@ -7725,14 +7764,15 @@ fn file_tree_hierarchy_guides(mut v: ui.View<Msg>, key: str, depth: u64, theme: 
 fn file_tree_directory_row(mut v: ui.View<Msg>, key: str, s: DesktopState, dir: str, depth: u64) {
     let t = chrome_theme(s.theme)
     let collapsed = file_tree_dir_collapsed(s, dir)
+    let dir_status = workspace_dir_git_status(s, dir)
     let row_id = v.scope_id().child(key)
     v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { radius: 8.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(ui.motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
         file_tree_hierarchy_guides(mut v, "${key}-guides", depth, s.theme)
         app_icon(mut v, "${key}-chevron", s, if collapsed { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN }, 12.0)
-        v.text("${key}-label", ui.tokens.fit(path_basename(dir), 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if workspace_dir_has_change(s, dir) { git_status_color(s.theme, "modified") } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-label", ui.tokens.fit(path_basename(dir), 30u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if dir_status.is_empty() { t.text } else { git_status_color(s.theme, dir_status) }), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
         v.spacer("${key}-fill", .Fill, .Fill)
-        if workspace_dir_has_change(s, dir) {
-            v.rect("${key}-git-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(git_status_color(s.theme, "modified").with_alpha(0.6)), pad: ui.Insets.zero() }) })
+        if !dir_status.is_empty() {
+            v.rect("${key}-git-dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { radius: 3.0, bg: .Some(git_status_color(s.theme, dir_status).with_alpha(0.6)), pad: ui.Insets.zero() }) })
         }
     }
     v.on_click(.ToggleFileTreeDir { path: dir.clone() })
@@ -14131,6 +14171,14 @@ index 1..0 100644
     assert deleted[0u64] == "src/gone.txt"
     let dirs = file_tree_all_dirs(s)
     assert file_tree_vec_contains(dirs, "src")
+    assert workspace_dir_git_status(s, "src") == "deleted"
+    s.latest_diff = "${s.latest_diff}diff --git a/src/live.txt b/src/live.txt\nindex 1..2 100644\n--- a/src/live.txt\n+++ b/src/live.txt\n@@ -1 +1 @@\n-old\n+new\n"
+    assert workspace_dir_git_status(s, "src") == "modified"
+    s.workspace_untracked_files.push("src/new-untracked.txt")
+    assert workspace_file_git_status(s, "src/new-untracked.txt") == "untracked"
+    assert workspace_dir_git_status(s, "src") == "modified"
+    s.latest_diff = ""
+    assert workspace_dir_git_status(s, "src") == "untracked"
 }
 
 test "git diff status detection classifies add modify and delete" {
