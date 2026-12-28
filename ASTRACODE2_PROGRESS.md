@@ -763,3 +763,12 @@
 - Researched current official Anthropic/Gemini thinking documentation before implementation. Anthropic now uses `output_config.effort` plus adaptive summarized thinking for Claude 4.6+/4.7+ style models, with bounded legacy `budget_tokens` fallback for Claude 4.5 and older. Gemini uses `thinkingBudget` for 2.x models and `thinkingLevel` for 3+/4-style models with conservative xhigh fallback.
 - Real local protocol validation: production CLI completed write_file flows against OpenAI-compatible, Anthropic, and Gemini mocks while displaying reasoning in all three. Evidence: `evidence/reasoning/`; automated tests pass core 82/82, CLI 1/1, TUI 4/4, desktop 37/37.
 - Boundary: no commercial Anthropic/Gemini/OpenAI credential is available, so exact production-provider acceptance remains unverified; reasoning summaries are live-only and not yet persisted into restored sessions.
+
+
+## 2026-12-28 — Codex composer and work-strip alignment
+
+- Reworked the composer into a taller Codex-style input card: text starts at the top, toolbar controls sit at the bottom, the empty placeholder advertises `@` file mentions, and the send button keeps Codex's gray-empty/black-ready state behavior.
+- Separated the work-location strip visually from the composer card. In real git workspaces it now shows aligned `Work locally` and current-branch controls with chevrons, closer to Codex's composer footer.
+- Removed the always-visible blank right placeholder panel when no Review content exists. The right pane now appears only for a real active Review diff, reducing noise while preserving the Codex three-region layout when it matters.
+- Real Linux GUI validation covered typing, Enter submit, permission approval, write_file completion, session change summary, model/effort menu anchoring, light Review, and dark Review. Evidence: `evidence/ui-codex-composer/`; desktop tests pass 37/37.
+- Boundary: the composer still uses Blood's single-line TextField despite its multiline-like height; true Shift+Enter multiline input and Linux client-side window decorations remain unimplemented. Dark Review contrast still needs polish.

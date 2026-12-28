@@ -2627,13 +2627,12 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     })
     let shell_id = v.scope_id().child("composer-shell")
     let empty_draft = s.messages.len() == 0u64
-    let shell_h = if empty_draft { 88.0 } else if width < 640.0 { 70.0 } else { 76.0 }
-    let shell_pad_y = if empty_draft { 13.0 } else { 8.0 }
-    let shell_gap = if empty_draft { 8.0 } else { 4.0 }
-    let shell_total_h = shell_h + 30.0
-    v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_total_h), pad: ui.Insets { left: 0.0, top: shell_pad_y, right: 0.0, bottom: 0.0 }, gap: shell_gap }) { mut v =>
-        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
-            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything" } else { "Ask for follow-up changes" }, s.mention_open, slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed).len() > 0u64)
+    let shell_h = if width < 640.0 { 112.0 } else { 124.0 }
+    let shell_pad_y = if empty_draft { 14.0 } else { 10.0 }
+    let shell_gap = if empty_draft { 8.0 } else { 6.0 }
+    v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets { left: 0.0, top: shell_pad_y, right: 0.0, bottom: 0.0 }, gap: shell_gap }) { mut v =>
+        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(52.0), align: .Start, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything, @ to mention files" } else { "Ask for follow-up changes" }, s.mention_open, slash_menu_matches(s.composer.value.clone(), s.slash_menu_dismissed).len() > 0u64)
         }
         v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
@@ -2642,22 +2641,23 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             composer_model_select(mut v, s)
             send_button(mut v, s)
         }
-        v.spacer("composer-strip-gap", .Fixed(1.0), .Fixed(5.0))
-        v.row("composer-work-strip", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 22.0, pad: ui.Insets.xy(16.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 0.0, radii: .Some(ui.CornerRadii.new(0.0, 0.0, 20.0, 20.0)), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
-            v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 14.0)
-                v.text("composer-workspace", "Work locally", v.style(ui.Style { color: .Some(if s.worktree_open { t.text } else { t.muted }), font: ui.Font.sized(13.0, if s.worktree_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
-                app_icon(mut v, "composer-workspace-chevron", s, ICON_CHEVRON_DOWN, 12.0)
-            }
-            if !s.workspace_branch.is_empty() {
-                v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                    app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 14.0)
-                    v.text("composer-branch", s.workspace_branch, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
-                }
+    }
+    v.spacer("composer-strip-gap", .Fixed(1.0), .Fixed(3.0))
+    v.row("composer-work-strip", ui.Box { w: .Fixed(width), h: .Fixed(28.0), align: .Center, gap: 22.0, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 14.0)
+            v.text("composer-workspace", "Work locally", v.style(ui.Style { color: .Some(if s.worktree_open { t.text } else { t.muted }), font: ui.Font.sized(13.0, if s.worktree_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
+            app_icon(mut v, "composer-workspace-chevron", s, ICON_CHEVRON_DOWN, 12.0)
+        }
+        if !s.workspace_branch.is_empty() {
+            v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 14.0)
+                v.text("composer-branch", s.workspace_branch, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
+                app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 12.0)
             }
         }
-        v.on_click(.ToggleWorktreeMenu)
     }
+    v.on_click(.ToggleWorktreeMenu)
     v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(8.0))
 }
 fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
@@ -4166,9 +4166,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.36
     let review_panel_w = if review_auto_w < 320.0 { 320.0 } else if review_auto_w > 460.0 { 460.0 } else { review_auto_w }
-    let workspace_auto_w = upper_w - 784.0
-    let workspace_panel_w = if workspace_auto_w < 340.0 { 340.0 } else if workspace_auto_w > 520.0 { 520.0 } else { workspace_auto_w }
-    let right_panel_target = if show_review { review_panel_w } else if upper_w >= 920.0 { workspace_panel_w } else { 0.0 }
+    let right_panel_target = if show_review { review_panel_w } else { 0.0 }
     let review_w = v.spring("review-panel-width", right_panel_target, ui.motion.SETTLE)
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 40.0)
     let empty_composer_w = if content_w < 720.0 { content_w } else { 720.0 }
