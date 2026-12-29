@@ -118,6 +118,7 @@ struct DesktopState {
     sessions: Vec<str> = []
     selected_model: u64 = 0
     model_open: bool = false
+    model_search: ui.TextField = ui.TextField {}
     effort_open: bool = false
     context_open: bool = false
     permission_open: bool = false
@@ -456,6 +457,8 @@ enum Msg {
     CancelRun
     ToggleAgentMode
     ToggleModelMenu
+    ModelSearch { change: ui.FieldChange }
+    ClearModelSearch
     ToggleEffortMenu
     ToggleContextMenu
     TogglePermissionMenu
@@ -4864,6 +4867,19 @@ fn effort_slider(mut v: ui.View<Msg>, s: DesktopState) {
     })
 }
 
+fn model_matches_search(name: str, query: str) -> bool {
+    let trimmed = query.trim()
+    trimmed.is_empty() || ascii_lower(name).contains(ascii_lower(trimmed))
+}
+
+fn count_matching_models(models: Vec<str>, query: str) -> u64 {
+    let count = 0u64
+    for model in models {
+        if model_matches_search(model, query) { count += 1u64 }
+    }
+    count
+}
+
 fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     if !s.model_open || s.models.len() == 0u64 { return }
     let t = chrome_theme(s.theme)
@@ -4889,11 +4905,37 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 enter_dy: 6.0
                 fade_exit: true
             })
-            let model_menu_h = 34.0 + (32.0 * s.models.len().to_f32()) + 78.0
+            let visible_models = count_matching_models(s.models.clone(), s.model_search.value)
+            let model_menu_h = 34.0 + 34.0 + (32.0 * visible_models.to_f32()) + 78.0
             let capped_model_menu_h = if model_menu_h > 360.0 { 360.0 } else { model_menu_h }
             v.scroll("model-menu", ui.Box { style: menu_st, w: .Fixed(288.0), h: .Fixed(capped_model_menu_h), gap: 2.0 }) { mut v =>
-                v.text("model-menu-label", "Models", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 6.0) }))
+                v.row("model-menu-models-heading", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, pad: ui.Insets { left: 8.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+                    v.text("model-menu-label", "Models", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
+                    v.row("model-search-shell", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 14.0, border_w: 1.0, border: .Some(if s.model_search.value.is_empty() { ui.Color.clear() } else { glass_control_border(s.theme) }), bg: .Some(ui.Color.clear()), hover_border: .Some(glass_control_border(s.theme)) }) }) { mut v =>
+                        app_icon(mut v, "model-search-icon", s, ICON_SEARCH, 14.0)
+                        let search_style = v.style(ui.Style {
+                            pad: ui.Insets.xy(0.0, 1.0)
+                            bg: .Some(ui.Color.clear())
+                            hover_bg: .Some(ui.Color.clear())
+                            pressed_bg: .Some(ui.Color.clear())
+                            border: .Some(ui.Color.clear())
+                            hover_border: .Some(ui.Color.clear())
+                            pressed_border: .Some(ui.Color.clear())
+                            color: .Some(if s.model_search.value.is_empty() { t.subtle } else { t.text })
+                            font: ui.Font.sized(12.0, FONT_REGULAR)
+                        })
+                        v.text_field("model-search-input", "Search models", s.model_search, .{ style: search_style }, |move c| Msg.ModelSearch { change: move c })
+                        if !s.model_search.value.is_empty() {
+                            app_icon(mut v, "model-search-clear-icon", s, ICON_CLOSE, 12.0)
+                        }
+                    }
+                    v.on_input(|move e| match move e {
+                        ui.InputEvent { kind: .Down { .. }, x, rect, .. } => if x >= rect.w - 22.0 { .Send(Msg.ClearModelSearch) } else { .Pass },
+                        _ => .Pass,
+                    })
+                }
                 for i in 0..s.models.len() {
+                    if !model_matches_search(s.models[i], s.model_search.value) { continue }
                     let active = i == s.selected_model
                     let id = v.scope_id().child("model-item-$i")
                     let item_st = v.style(ui.Style {
@@ -13975,8 +14017,13 @@ fn on(
         }
         .ToggleModelMenu => {
             s.model_open = !s.model_open
-            if s.model_open { s.prompt_open = false; s.effort_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false }
+            if s.model_open {
+                s.prompt_open = false; s.effort_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false
+                s.model_search.set("")
+            }
         }
+        .ModelSearch { change } => { let _ = s.model_search.apply_change(change) }
+        .ClearModelSearch => { s.model_search.set("") }
         .ToggleEffortMenu => {
             s.effort_open = !s.effort_open
             if s.effort_open { s.prompt_open = false; s.model_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false }
@@ -16476,6 +16523,9 @@ test "desktop usage summary compacts tokens and rounds cost" {
     assert mention_query_score("src", "src") == 4u64
     assert mention_query_score("src/alpha-one.txt", "src") == 2u64
     assert mention_query_score("src/alpha-one.txt", "alpha") == 4u64
+    assert model_matches_search("Mock GPT", "mock")
+    assert !model_matches_search("Mock GPT", "claude")
+    assert count_matching_models(["Mock GPT", "Claude"], "gpt") == 1u64
     assert format_cost_usd(0.046f64) == "$0.05"
     assert desktop_usage_summary(s) == "1.2k in · 860 out · $0.05"
 }
