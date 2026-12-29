@@ -1,0 +1,55 @@
+ZCode provider detail migration validation
+==========================================
+
+Scope
+-----
+- Added a repeatable `provider-detail` converter stage pinned to the real ZCode checkout.
+- The stage parses `InlineEditableProviderCard.tsx`, `ProviderCardSections.tsx`, `ApiKeyInput.tsx`, and shared `components/ui/input.tsx` through the TypeScript AST/Tailwind pipeline.
+- Generated artifact: `desktop/zcode_provider_detail_generated.blood`.
+- Report: `tools/zcode-ui-port/reports/provider-detail-report.json`.
+- Integrated the generated header, label, input, section rhythm, and API-key geometry into the real provider settings detail. This is still connected to the same real Astracode provider config; no mock provider data was introduced.
+- Extended the Tailwind mapper so positional spacing utilities such as `right-1.5` are extracted instead of silently dropped.
+
+Real Linux GUI validation
+-------------------------
+Environment: real X11 Linux desktop, `/tmp/zcodevisual-repo`, `ASTRACODE_HOME=/tmp/providermodeldialog-home`, `ASTRACODE_UI_SCALE=1.6`, no commercial API key.
+
+Validated visible state:
+- Provider header uses the extracted 12px row gap, 8px title-row gap, 20px logo box, and 16px semibold title.
+- Provider kind, API base URL, and API key environment variable use label+input groups with the extracted 4px label gap and 32px `input-lg` controls.
+- API key uses the extracted 36px `min-h-9` control and 40px right padding reservation.
+- The existing real provider enabled switch, explicit Save/Delete controls, and provider model table remain functional; no behavior was replaced with static UI.
+
+Measurement
+-----------
+Measured the real Blood window screenshot using:
+- `tools/zcode-ui-port/validation/measure_blood_provider_detail.py`
+- `tools/zcode-ui-port/validation/compare_provider_detail_measurement.py`
+
+Result: 7/7 checks passed.
+- Three standard provider inputs measured 32.5 logical px vs ZCode input-lg 32 px.
+- API key input measured 36.25 logical px vs ZCode `min-h-9` 36 px.
+- Label/input/section vertical rhythm measured exactly 65 logical px. The 65px expectation is 17px browser `line-height: normal` label box + 4px label gap + 32px input + 12px section gap; the 17px browser normal line box was independently measured in Chromium for the same 14px system-ui sans stack.
+- Standard input border centers are exact browser-composited rgb(64,64,64), correcting Blood's linear-space alpha wash-out by using encoded-sRGB compositing.
+- The API key border is fractionally rasterized at 1.6x and remains in the same composited dark edge range.
+
+Files:
+- `provider-detail-dark.png`
+- `measurement.json`
+- `measurement-comparison.json`
+
+Automated checks
+----------------
+- Converter unit tests including the deterministic provider-detail fixture: passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop`: passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop`: 139/139 passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-pdetail2`: passed.
+- CI workflow now regenerates and diffs `desktop/zcode_provider_detail_generated.blood` with the other generated artifacts.
+
+Explicit adapter boundaries
+---------------------------
+These are also recorded in the machine-readable report:
+1. ZCode uses a More dropdown for provider rename/delete. Astracode still keeps explicit Save/Delete controls because Blood text fields do not yet expose reliable blur-commit callbacks for ZCode-style autosave, and provider rename semantics are not yet implemented.
+2. ZCode uses a typed API format select. Astracode still exposes provider kind as real editable text so openai/anthropic/gemini/openai-compatible configurability is not lost before a native select is generated.
+3. Blood TextField currently has no password masking mode, so the API key visibility eye/eye-off overlay is not faked.
+4. ZCode saves connection edits on blur/keyboard commit. Astracode still requires explicit Save because Blood TextField does not currently emit blur commit messages.

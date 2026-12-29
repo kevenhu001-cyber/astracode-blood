@@ -18,6 +18,7 @@ import { writeGeneratedSettingsFrame } from '../src/settingsFrameBloodgen.mjs';
 import { generateBloodMemorySettings } from '../src/memorySettingsBloodgen.mjs';
 import { generateBloodProviderModels } from '../src/providerModelsBloodgen.mjs';
 import { generateBloodProviderModelDialog } from '../src/providerModelDialogBloodgen.mjs';
+import { generateBloodProviderDetail } from '../src/providerDetailBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -358,4 +359,25 @@ test('provider model dialog generation extracts shell body feedback and footer g
   assert.equal(generated.spec.footerActionsGap, 8);
   assert.equal(generated.boundaries.length, 4);
   assert.match(generated.blood, /dialog_max_width: f32 = 672\.0/);
+});
+test('provider detail generation extracts connection header input and api key geometry', () => {
+  const generated = generateBloodProviderDetail(path.join(here, 'fixtures/provider-detail'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.spec.sectionGap, 12);
+  assert.equal(generated.spec.headerGap, 12);
+  assert.equal(generated.spec.titleRowGap, 8);
+  assert.equal(generated.spec.titleFont, 16);
+  assert.equal(generated.spec.actionRowGap, 8);
+  assert.equal(generated.spec.labelMarginBottom, 4);
+  assert.equal(generated.spec.labelFont, 14);
+  assert.equal(generated.spec.inputHeight, 32);
+  assert.equal(generated.spec.inputRadius, 8);
+  assert.equal(generated.spec.inputPaddingX, 12);
+  assert.equal(generated.spec.inputPaddingY, 6);
+  assert.equal(generated.spec.apiKeyMinHeight, 36);
+  assert.equal(generated.spec.apiKeyPaddingRight, 40);
+  assert.equal(generated.spec.apiKeyButtonRight, 6);
+  assert.equal(generated.spec.apiKeyIconSize, 14);
+  assert.equal(generated.boundaries.length, 4);
+  assert.match(generated.blood, /api_key_min_height: f32 = 36\.0/);
 });

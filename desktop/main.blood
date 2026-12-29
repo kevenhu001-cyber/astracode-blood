@@ -2072,6 +2072,15 @@ fn ztheme(theme: ui.tokens.Theme) -> ZCodeTheme {
     if theme is .Dark { zcode_theme_zai_dark() } else { zcode_theme_zai_light() }
 }
 
+fn zcode_border_over(theme: ui.tokens.Theme, bg: ui.Color, hover: bool) -> ui.Color {
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    ui.Color.over_srgb(bg, ink, if hover { 0.15 } else { 0.10 })
+}
+
+fn zcode_border_over_input(theme: ui.tokens.Theme, hover: bool) -> ui.Color {
+    zcode_border_over(theme, ztheme(theme).input, hover)
+}
+
 fn zcode_button_with_spec(mut v: ui.View<Msg>, key: str, label: str, width: f32, spec: ZCodeButtonSpec, move msg: Msg) {
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
@@ -8165,9 +8174,25 @@ fn settings_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool
         bg: .Some(z.input)
         radius: 8.0
         border_w: 1.0
-        border: .Some(z.input_border)
-        hover_border: .Some(z.input_border_hover)
+        border: .Some(zcode_border_over_input(theme, false))
+        hover_border: .Some(zcode_border_over_input(theme, true))
         pad: ui.Insets.xy(12.0, 6.0)
+        transition: .Curve(motion.SNAP.enter)
+    })
+}
+
+fn provider_detail_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool, right_padding: f32) -> ui.StyleId {
+    let z = ztheme(theme)
+    let spec = zcode_provider_detail_spec()
+    v.style(ui.Style {
+        color: .Some(if empty { z.foreground_subtlest } else { z.foreground })
+        font: ui.Font.sized(spec.input_font, FONT_REGULAR)
+        bg: .Some(z.input)
+        radius: spec.input_radius
+        border_w: 1.0
+        border: .Some(zcode_border_over_input(theme, false))
+        hover_border: .Some(zcode_border_over_input(theme, true))
+        pad: ui.Insets { left: spec.input_padding_x, top: spec.input_padding_y, right: right_padding, bottom: spec.input_padding_y }
         transition: .Curve(motion.SNAP.enter)
     })
 }
@@ -9583,8 +9608,8 @@ fn provider_model_dialog_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme
         bg: .Some(z.input)
         radius: 8.0
         border_w: 1.0
-        border: .Some(z.input_border)
-        hover_border: .Some(z.input_border_hover)
+        border: .Some(zcode_border_over_input(theme, false))
+        hover_border: .Some(zcode_border_over_input(theme, true))
         pad: ui.Insets.xy(12.0, 6.0)
         transition: .Curve(motion.SNAP.enter)
     })
@@ -9611,7 +9636,7 @@ fn provider_model_row(mut v: ui.View<Msg>, index: u64, s: DesktopState) {
     v.row(key, ui.Box { w: .Fill, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         v.row("${key}-title-line", ui.Box { w: .Fill, align: .Center, gap: spec.row_gap }) { mut v =>
             v.text("${key}-backend", s.provider_model_backend_ids[index], v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_base, ui.FACE_MONO), text_trim: .Cap }))
-            v.row("${key}-context-badge", ui.Box { w: .Hug, h: .Fixed(spec.context_badge_height), align: .Center, pad: ui.Insets.xy(spec.context_badge_padding_x, 0.0), style: v.style(ui.Style { radius: spec.context_badge_radius, border_w: spec.context_badge_border_width, border: .Some(z.border), bg: .Some(provider_model_surface_over_input(s.theme)) }) }) { mut v =>
+            v.row("${key}-context-badge", ui.Box { w: .Hug, h: .Fixed(spec.context_badge_height), align: .Center, pad: ui.Insets.xy(spec.context_badge_padding_x, 0.0), style: v.style(ui.Style { radius: spec.context_badge_radius, border_w: spec.context_badge_border_width, border: .Some(zcode_border_over_input(s.theme, false)), bg: .Some(provider_model_surface_over_input(s.theme)) }) }) { mut v =>
                 v.text("${key}-context", provider_model_context_label(s.provider_model_context_windows[index]), v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.context_badge_font, ui.FACE_MONO), text_trim: .Cap }))
             }
             v.spacer("${key}-title-fill", .Fill, .Fill)
@@ -9646,12 +9671,12 @@ fn provider_models_section(mut v: ui.View<Msg>, s: DesktopState) {
                 v.text("provider-models-empty-text", "No models configured for this provider.", v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.empty_font, FONT_REGULAR), text_trim: .Cap }))
             }
         } else {
-            v.col("provider-models-list", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, border_w: spec.list_border_width, border: .Some(z.input_border), bg: .Some(z.input), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+            v.col("provider-models-list", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, border_w: spec.list_border_width, border: .Some(zcode_border_over_input(s.theme, false)), bg: .Some(z.input), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
                 let row_index = 0u64
                 for i in 0..s.provider_model_config_ids.len() {
                     if s.provider_model_provider_ids[i] == provider_id {
                         if row_index > 0u64 {
-                            v.rect("provider-model-separator-$row_index", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(z.input_border), pad: ui.Insets.zero() }) })
+                            v.rect("provider-model-separator-$row_index", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(zcode_border_over_input(s.theme, false)), pad: ui.Insets.zero() }) })
                         }
                         provider_model_row(mut v, i, s)
                         row_index += 1u64
@@ -9663,33 +9688,43 @@ fn provider_models_section(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn provider_settings_detail(mut v: ui.View<Msg>, s: DesktopState) {
-    let spec = zcode_provider_settings_spec()
+    let detail_spec = zcode_provider_detail_spec()
     let z = ztheme(s.theme)
-    let small_st = v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR) })
+    let small_st = v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(detail_spec.label_font, FONT_REGULAR) })
     if s.provider_manage_ids.len() == 0u64 && !s.adding_provider {
             v.col("provider-detail-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, style: v.style(ui.Style { transition: .Snap }) }) { mut v =>
                 v.text("provider-detail-empty-title", "No providers configured", v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_lg, FONT_SEMIBOLD) }))
                 v.text("provider-detail-empty-note", "Use Add provider to create a custom OpenAI-compatible provider.", small_st)
             }
         } else {
-            v.col("provider-detail-form", ui.Box { w: .Fill, gap: 12.0, style: v.style(ui.Style { transition: .Snap }) }) { mut v =>
-                v.row("provider-detail-header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: spec.header_gap }) { mut v =>
-                    v.row("provider-detail-title-row", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                        app_icon(mut v, "provider-detail-icon", s, ICON_PACKAGE, 20.0)
-                        v.text("provider-detail-title", if s.adding_provider { "New provider" } else { selected_managed_provider_id(s) }, v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_lg, FONT_SEMIBOLD), text_trim: .Cap }))
+            v.col("provider-detail-form", ui.Box { w: .Fill, gap: detail_spec.section_gap, style: v.style(ui.Style { transition: .Snap }) }) { mut v =>
+                v.row("provider-detail-header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: detail_spec.header_gap }) { mut v =>
+                    v.row("provider-detail-title-row", ui.Box { w: .Hug, align: .Center, gap: detail_spec.title_row_gap }) { mut v =>
+                        app_icon(mut v, "provider-detail-icon", s, ICON_PACKAGE, detail_spec.provider_logo_size)
+                        v.text("provider-detail-title", if s.adding_provider { "New provider" } else { selected_managed_provider_id(s) }, v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(detail_spec.title_font, FONT_SEMIBOLD), text_trim: .Cap }))
                     }
                     if !s.adding_provider && s.provider_manage_ids.len() > 0u64 {
-                        zcode_switch(mut v, "provider-enabled-switch", s.provider_edit_enabled, s.theme, .ToggleManagedProviderEnabled)
+                        v.row("provider-detail-header-actions", ui.Box { w: .Hug, align: .Center, gap: detail_spec.action_row_gap }) { mut v =>
+                            zcode_switch(mut v, "provider-enabled-switch", s.provider_edit_enabled, s.theme, .ToggleManagedProviderEnabled)
+                        }
                     }
                 }
-                v.text("provider-edit-kind-label", "Provider kind", small_st)
-                v.text_field("provider-edit-kind", "openai, anthropic, gemini, or openai-compatible", s.provider_edit_kind, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_kind.value.is_empty()) }, |move c| provider_edit_kind_changed(move c))
-                v.text("provider-edit-base-url-label", "API base URL", small_st)
-                v.text_field("provider-edit-base-url", "https://api.openai.com/v1", s.provider_edit_base_url, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_base_url.value.is_empty()) }, |move c| provider_edit_base_url_changed(move c))
-                v.text("provider-edit-api-key-env-label", "API key environment variable", small_st)
-                v.text_field("provider-edit-api-key-env", "OPENAI_API_KEY", s.provider_edit_api_key_env, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key_env.value.is_empty()) }, |move c| provider_edit_api_key_env_changed(move c))
-                v.text("provider-edit-api-key-label", "API key (blank keeps current; env var overrides stored key)", small_st)
-                v.text_field("provider-edit-api-key", "Paste a provider API key", s.provider_edit_api_key, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key.value.is_empty()) }, |move c| provider_edit_api_key_changed(move c))
+                v.col("provider-edit-kind-field", ui.Box { w: .Fill, gap: detail_spec.label_margin_bottom }) { mut v =>
+                    v.text("provider-edit-kind-label", "Provider kind", small_st)
+                    v.text_field("provider-edit-kind", "openai, anthropic, gemini, or openai-compatible", s.provider_edit_kind, .{ h: .Fixed { pt: detail_spec.input_height }, style: provider_detail_input_style(mut v, s.theme, s.provider_edit_kind.value.is_empty(), detail_spec.input_padding_x) }, |move c| provider_edit_kind_changed(move c))
+                }
+                v.col("provider-edit-base-url-field", ui.Box { w: .Fill, gap: detail_spec.label_margin_bottom }) { mut v =>
+                    v.text("provider-edit-base-url-label", "API base URL", small_st)
+                    v.text_field("provider-edit-base-url", "https://api.openai.com/v1", s.provider_edit_base_url, .{ h: .Fixed { pt: detail_spec.input_height }, style: provider_detail_input_style(mut v, s.theme, s.provider_edit_base_url.value.is_empty(), detail_spec.input_padding_x) }, |move c| provider_edit_base_url_changed(move c))
+                }
+                v.col("provider-edit-api-key-env-field", ui.Box { w: .Fill, gap: detail_spec.label_margin_bottom }) { mut v =>
+                    v.text("provider-edit-api-key-env-label", "API key environment variable", small_st)
+                    v.text_field("provider-edit-api-key-env", "OPENAI_API_KEY", s.provider_edit_api_key_env, .{ h: .Fixed { pt: detail_spec.input_height }, style: provider_detail_input_style(mut v, s.theme, s.provider_edit_api_key_env.value.is_empty(), detail_spec.input_padding_x) }, |move c| provider_edit_api_key_env_changed(move c))
+                }
+                v.col("provider-edit-api-key-field", ui.Box { w: .Fill, gap: detail_spec.label_margin_bottom }) { mut v =>
+                    v.text("provider-edit-api-key-label", "API key", small_st)
+                    v.text_field("provider-edit-api-key", "Paste a provider API key", s.provider_edit_api_key, .{ h: .Fixed { pt: detail_spec.api_key_min_height }, style: provider_detail_input_style(mut v, s.theme, s.provider_edit_api_key.value.is_empty(), detail_spec.api_key_padding_right) }, |move c| provider_edit_api_key_changed(move c))
+                }
                 v.row("provider-manager-actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
                     solid_button(mut v, "save-managed-provider", if s.adding_provider { "Create provider" } else { "Save" }, if s.adding_provider { 128.0 } else { 74.0 }, s.theme, .SaveManagedProvider)
                     if s.adding_provider {
@@ -9724,7 +9759,7 @@ fn provider_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
             radius: spec.card_radius
             bg: .Some(z.card)
             border_w: spec.card_border_width
-            border: .Some(z.border)
+            border: .Some(zcode_border_over_input(s.theme, false))
             clip_children: true
         }) }) { mut v =>
             v.col("provider-settings-nav", ui.Box { w: .Fixed(spec.nav_width - 1.0), h: .Fill, gap: spec.nav_group_gap, pad: ui.Insets.xy(spec.nav_padding_x, spec.nav_padding_y) }) { mut v =>
@@ -9737,7 +9772,7 @@ fn provider_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                 }
             }
-            v.rect("provider-settings-nav-border", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(z.border), pad: ui.Insets.zero() }) })
+            v.rect("provider-settings-nav-border", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(zcode_border_over_input(s.theme, false)), pad: ui.Insets.zero() }) })
             v.col("provider-settings-detail-column", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: spec.detail_padding, top: spec.detail_padding, right: spec.detail_padding, bottom: spec.detail_bottom_padding } }) { mut v =>
                 provider_settings_detail(mut v, s)
             }
@@ -9825,7 +9860,7 @@ fn memory_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                 v.rect("memory-scope-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(z.border), pad: ui.Insets.zero() }) })
                 v.text("memory-count", if s.memory_entries.len() == 1u64 { "1 memory" } else { "${s.memory_entries.len()} memories" }, v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.count_font, FONT_REGULAR), text_trim: .Cap }))
             }
-            v.row("memory-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(32.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(z.input), radius: 8.0, border_w: 1.0, border: .Some(z.input_border), hover_border: .Some(z.input_border_hover) }) }) { mut v =>
+            v.row("memory-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(32.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(z.input), radius: 8.0, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)) }) }) { mut v =>
                 app_icon(mut v, "memory-search-icon", s, ICON_SEARCH, 14.0)
                 let memory_search_style = v.style(ui.Style {
                     pad: ui.Insets.xy(0.0, 1.0)
@@ -9891,7 +9926,7 @@ fn provider_model_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                 blocks_input: true
                 bg: .Some(z.popover)
                 border_w: spec.panel_border_width
-                border: .Some(z.border)
+                border: .Some(zcode_border_over_input(s.theme, false))
                 radius: spec.panel_radius
                 pad: ui.Insets.all(spec.panel_padding)
                 shadow_blur: 20.0

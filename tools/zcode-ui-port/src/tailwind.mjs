@@ -208,6 +208,16 @@ function parseOne(cls) {
     out[base.split('-')[0]] = { fraction: 0.5 };
     handled = true;
   }
+  if (!handled) {
+    const negative = base.startsWith('-');
+    const body = negative ? base.slice(1) : base;
+    const position = body.match(/^(left|top|right|bottom)-(.+)$/);
+    const parsed = position ? pxValue(position[2]) : null;
+    if (position && parsed != null) {
+      out[position[1]] = negative ? -parsed : parsed;
+      handled = true;
+    }
+  }
   if (!handled && base.startsWith('inset-x-')) {
     const value = pxValue(base.slice(8));
     if (value != null) { out.insetX = value; handled = true; }
