@@ -1,0 +1,41 @@
+ZCode tool-row semantics validation
+
+Source facts copied from ZCode:
+- ToolCallBlocks/fileSummaryHeuristics.ts and renderers.tsx infer edit operations as write, update,
+  delete, or generic edit. Newly written files use `Writing`/`Wrote`; updates use `Editing`/`Edited`.
+- ToolSummaryRow keeps file chips as plain foreground text with hover underline rather than adding a
+  hover/pressed background pill.
+- Consecutive-group statistics use the running shimmer only while the tail task is still running and no
+  child item is currently active; when a child item is active or the group is expanded, the shimmer is
+  not applied to the aggregate statistics text.
+
+Astracode implementation:
+- write_file tool output now records `operation: "write"` when the target did not exist before the tool
+  ran and `operation: "update"` when it did. replace_in_file and apply_patch record `operation:
+  "update"`; the field is additive tool metadata and does not alter model-visible success semantics.
+- Desktop tool rows consume that metadata: a real first write renders `Wrote`, while rewriting an
+  existing file renders `Edited`. Legacy sessions without the field retain the previous write fallback.
+- File chips no longer use a hover background, matching ZCode's underline-only chip treatment as closely
+  as Blood's current text API permits. Blood does not expose underline styling, so the underline itself
+  remains unavailable.
+- The grouped-summary shimmer condition now exactly uses `open_tail && !any_running`.
+
+Validation performed:
+- Ran the real CLI against the mock provider after deleting `tool-demo.txt`; persisted tool output
+  contained `operation:"write"` and the real Linux desktop row showed `Wrote` in
+  `write-new-file.png`.
+- Ran a second fresh CLI session without deleting the file; persisted output contained
+  `operation:"update"` and the real Linux desktop row showed `Edited` in
+  `write-existing-file.png`.
+- `blood check core`: passed.
+- `blood test core`: 120/120 passed.
+- `blood check desktop`: passed.
+- `blood test desktop`: 102/102 passed.
+
+Boundaries:
+- Operation metadata exists only for new tool outputs. Older transcripts cannot always distinguish a
+  creation from an overwrite because their stored diff does not encode file creation unambiguously.
+- Blood currently has no underline text style, so file-chip hover underline is approximated only by
+  removing the incorrect hover background; the underline itself is not rendered.
+- This change does not implement ZCode's responsive joined-chip overflow measurement or full mixed
+  multi-file operation grouping.

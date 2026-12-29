@@ -1881,6 +1881,10 @@ fn join_group_parts(parts: Vec<str>) -> str {
     out
 }
 
+fn tool_group_stats_shimmer(open_tail: bool, any_running: bool) -> bool {
+    open_tail && !any_running
+}
+
 fn tool_group_summary(messages: [str], index: u64, count: u64) -> str {
     let stats = tool_group_stats(messages, index, count)
     let parts: Vec<str> = []
@@ -1932,11 +1936,21 @@ fn tool_kind_label(name: str, running: bool) -> str {
         if running { "Searching" } else { "Searched" }
     } else if tool_is_shell_family(name) {
         if running { "Running" } else { "Ran" }
+    } else if name == "write_file" {
+        if running { "Writing" } else { "Wrote" }
     } else if tool_is_edit_family(name) {
         if running { "Editing" } else { "Edited" }
     } else {
         if running { "Running" } else { "Completed" }
     }
+}
+
+fn tool_kind_label_info(info: ToolMessageInfo) -> str {
+    if info.name == "write_file" && info.status != "running" {
+        let operation = core.json_field_or_empty(info.output, "operation")
+        if operation == "update" { return "Edited" }
+    }
+    tool_kind_label(info.name, info.status == "running")
 }
 
 fn tool_message_icon(name: str) -> u64 {
@@ -2999,7 +3013,7 @@ fn path_leaf_display(path: str) -> str {
 
 fn tool_file_chip(mut v: ui.View<Msg>, key: str, path: str, clickable: bool, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
-    v.row(key, ui.Box { h: .Fixed(20.0), align: .Center, gap: 6.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(if clickable { hero_hover_fill(theme) } else { ui.Color.clear() }), pressed_bg: .Some(if clickable { hero_pressed_fill(theme) } else { ui.Color.clear() }) }) }) { mut v =>
+    v.row(key, ui.Box { h: .Fixed(20.0), align: .Center, gap: 6.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) }) { mut v =>
         app_icon(mut v, "${key}-icon", s, command_center_file_icon(path), 16.0)
         v.text("${key}-path", ui.tokens.fit(path_leaf_display(path), 36u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
     }
@@ -3489,7 +3503,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 app_icon(mut v, "${key}-icon", s, tool_message_icon(info.name), 16.0)
             }
             if !is_agent {
-                let kind_label = tool_kind_label(info.name, running)
+                let kind_label = tool_kind_label_info(info)
                 if running {
                     running_shimmer_text(mut v, "${key}-kind-shimmer", kind_label, s.tick, theme)
                 } else {
@@ -3568,7 +3582,7 @@ fn tool_inline_summary(info: ToolMessageInfo) -> str {
     if tool_is_agent_family(info.name) {
         if primary.is_empty() { tool_agent_display_name(info) } else { "${tool_agent_display_name(info)} $primary" }
     } else {
-        let label = tool_kind_label(info.name, info.status == "running")
+        let label = tool_kind_label_info(info)
         if primary.is_empty() { label } else { "$label $primary" }
     }
 }
@@ -3641,13 +3655,13 @@ fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, c
         v.row("${key}-summary", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 8.0, pad: ui.Insets.zero(), style: row_st }) { mut v =>
             app_icon(mut v, "${key}-icon", s, if live_summary { tool_message_icon(last_info.name) } else { tool_group_icon(messages, start, count) }, 16.0)
             if live_summary && !tool_is_agent_family(last_info.name) {
-                let live_kind = tool_kind_label(last_info.name, last_info.status == "running")
+                let live_kind = tool_kind_label_info(last_info)
                 running_shimmer_text(mut v, "${key}-kind-shimmer", live_kind, s.tick, theme)
                 let live_primary = tool_primary_text(last_info)
                 if !live_primary.is_empty() {
                     v.text("${key}-live-primary", ui.tokens.fit(live_primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                 }
-            } else if open_tail || running {
+            } else if tool_group_stats_shimmer(open_tail, running) {
                 running_shimmer_text(mut v, "${key}-stats-shimmer", summary, s.tick, theme)
             } else {
                 v.text("${key}-stats", summary, v.style(ui.Style { color: .Some(if row_hovered { t.text } else { t.muted }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
@@ -16581,6 +16595,23 @@ test "running shimmer sweep softens then rests" {
     let swept = running_shimmer_softness(0.5, 13u64)
     assert swept > 0.0
     assert running_shimmer_softness(0.5, 25u64) == 0.0
+}
+
+test "group stats shimmer only when tail run has no active child" {
+    assert tool_group_stats_shimmer(true, false)
+    assert !tool_group_stats_shimmer(true, true)
+    assert !tool_group_stats_shimmer(false, false)
+}
+
+test "edit kind labels distinguish zcode write and edit operations" {
+    assert tool_kind_label("write_file", false) == "Wrote"
+    assert tool_kind_label("write_file", true) == "Writing"
+    assert tool_kind_label("replace_in_file", false) == "Edited"
+    assert tool_kind_label("apply_patch", true) == "Editing"
+    let created = ToolMessageInfo { valid: true, name: "write_file", status: "completed", output: "{\"operation\":\"write\"}" }
+    let updated = ToolMessageInfo { valid: true, name: "write_file", status: "completed", output: "{\"operation\":\"update\"}" }
+    assert tool_kind_label_info(created) == "Wrote"
+    assert tool_kind_label_info(updated) == "Edited"
 }
 
 test "reasoning streaming summary uses last nonempty line" {

@@ -69,11 +69,12 @@ fn unified_diff_text(old: str, new: str, path: str) -> str {
     }
 }
 
-fn write_result_json(path: str, diff_text: str) -> str {
+fn write_result_json(path: str, diff_text: str, operation: str) -> str {
     let o = jobject()
     jput_bool(mut o, "ok", true)
     jput_str(mut o, "path", path)
     jput_str(mut o, "diff", diff_text)
+    jput_str(mut o, "operation", operation)
     jencode(jdone(move o))
 }
 
@@ -89,11 +90,12 @@ fn write_file_tool(args: view std.json.Value, workspace: str) -> str needs { std
             std.sys.Fs.make_dir_all(parent) catch { _ => () }
         }
     }
+    let existed = std.sys.Fs.exists(path) catch { _ => false }
     let old = std.sys.Fs.read_text(path) catch { _ => "" }
     std.sys.write_text(path, content) catch {
         std.sys.IoError { .. } => fail io_tool_error("write_file", path),
     }
-    write_result_json(path, unified_diff_text(old, content, rel_path))
+    write_result_json(path, unified_diff_text(old, content, rel_path), if existed { "update" } else { "write" })
 }
 
 fn replace_in_file_tool(args: view std.json.Value, workspace: str) -> str needs { std.sys.Fs } fails { ToolError } {
@@ -119,7 +121,7 @@ fn replace_in_file_tool(args: view std.json.Value, workspace: str) -> str needs 
     std.sys.write_text(path, updated) catch {
         std.sys.IoError { .. } => fail io_tool_error("replace_in_file", path),
     }
-    write_result_json(path, unified_diff_text(text, updated, rel_path))
+    write_result_json(path, unified_diff_text(text, updated, rel_path), "update")
 }
 
 fn apply_patch_tool(args: view std.json.Value, workspace: str) -> str needs { std.sys.Fs } fails { ToolError } {
@@ -139,7 +141,7 @@ fn apply_patch_tool(args: view std.json.Value, workspace: str) -> str needs { st
     std.sys.write_text(path, updated) catch {
         std.sys.IoError { .. } => fail io_tool_error("apply_patch", path),
     }
-    write_result_json(path, unified_diff_text(text, updated, rel_path))
+    write_result_json(path, unified_diff_text(text, updated, rel_path), "update")
 }
 
 fn list_dir_tool(args: view std.json.Value, workspace: str) -> str needs { std.sys.Fs } fails { ToolError } {
