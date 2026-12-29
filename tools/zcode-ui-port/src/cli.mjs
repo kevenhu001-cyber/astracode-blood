@@ -20,6 +20,7 @@ import { writeGeneratedProviderModelDialog } from './providerModelDialogBloodgen
 import { writeGeneratedProviderDetail } from './providerDetailBloodgen.mjs';
 import { writeGeneratedUserMessage } from './userMessageBloodgen.mjs';
 import { writeGeneratedUserInputBody } from './userInputBodyBloodgen.mjs';
+import { writeGeneratedUserRowActions } from './userRowActionsBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -296,6 +297,26 @@ function extractUserInputBody() {
   console.log(`user-input-body: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
+
+function extractUserRowActions() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_user_row_actions_generated.blood')));
+  const generated = writeGeneratedUserRowActions(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/user-row-actions-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`user-row-actions: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
 function extractSettingsFrame() {
   const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
   const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_settings_frame_generated.blood')));
@@ -331,6 +352,7 @@ if (command === 'all') {
   extractProviderDetail();
   extractUserMessage();
   extractUserInputBody();
+  extractUserRowActions();
   extractSettingsFrame();
 } else {
   if (command === 'tokens') extractTokens();
@@ -345,9 +367,10 @@ if (command === 'all') {
   if (command === 'provider-detail') extractProviderDetail();
   if (command === 'user-message') extractUserMessage();
   if (command === 'user-input-body') extractUserInputBody();
+  if (command === 'user-row-actions') extractUserRowActions();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

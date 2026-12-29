@@ -1,0 +1,84 @@
+ZCode user-row copy action validation
+=====================================
+
+Scope
+-----
+Validates the first generated user-row action adapter ported from the pinned ZCode source:
+`packages/ui/src/v4/ConversationRowView.tsx`, `packages/ui/src/components/ai-elements/message.tsx`,
+and `packages/ui/src/components/ui/button.tsx` at upstream commit 82a618d43999f50b22115cfba5d602ec2c6b9e8b.
+The Blood implementation is generated/measured, not a hand-estimated standalone mock.
+
+Generated contract
+------------------
+TypeScript AST/Tailwind extraction produced these exact values:
+- MessageActions margin-top: 4px
+- MessageActions gap: 4px
+- ghost icon-sm action button: 24x24px
+- button radius: 6px
+- copy/check icon: 14x14px
+- copied feedback reset: 1200ms
+- opacity transition duration: 150ms
+
+Static browser CSS contract corroboration
+-----------------------------------------
+`browser-css-contract.json/png` is a deterministic browser probe of the same Tailwind/Button contract,
+not a live ZCode backend capture. It measured:
+- action row: 24x24px
+- margin above action row: 4px
+- action row right edge exactly aligned with the user bubble right edge
+- icon: 14x14px, centered at the expected 5px inset
+- transition-duration: 0.15s
+- ghost hover background: rgba(255,255,255,0.05), compositing to rgb(34,34,34) over the dark conversation background
+
+Real Blood Linux/X11 measurement
+--------------------------------
+Validation command:
+`OUT=/tmp/userrowactions BIN=/tmp/astracode-useractions tools/zcode-ui-port/validation/validate-user-row-actions-linux.sh`
+
+Result: PASS, `user-row-actions-validation-done`.
+Measurement comparison: PASS (5/5 checks passed), see `comparison.raw` and `actions-measurement.json`.
+
+Measured in the real Blood window at scale 1.0:
+- copy action button width: exactly 24 logical px
+- copy action button height: exactly 24 logical px
+- margin from user bubble bottom: exactly 4 logical px
+- right alignment delta from user bubble edge: exactly 0 logical px
+- hover fill: exact browser-composited rgb(34,34,34), connected component 321 pixels
+
+Hidden/hover visual verification
+--------------------------------
+- At rest the predicted 24x24 action crop is pixel-perfectly uniform rgb(22,22,22):
+  `rest_non_background_pixels=0`, `rest_max_channel=22`, `rest_light_icon_pixels=0`.
+- On hover the copy icon becomes visible: `hover_light_icon_pixels=76`.
+- `user-row-actions-rest.png`, `user-row-actions-hover.png`, `user-row-actions-copied.png`, and
+  `user-row-actions-reset.png` are the real X11 window captures.
+
+Real functional verification
+----------------------------
+The validation typed and submitted `copy geometry validation prompt` through the real composer,
+then clicked the measured copy action in the real Linux GUI:
+- independent X11 xcb clipboard reader returned exactly `copy geometry validation prompt`
+- copied feedback showed exact success-green pixels rgb(70,191,114): 3 exact pixels measured
+- after the generated 1200ms reset window, success green disappeared (`reset_success_green_pixels=0`)
+  and the normal copy icon returned (`reset_copy_light_pixels=76`)
+
+Implementation notes
+--------------------
+- The row uses a pass-through Blood input handler as the native equivalent of CSS `group-hover/user-row`.
+- Blood removes exact-alpha-zero nodes from hit testing, unlike CSS `opacity: 0`. The adapter therefore uses
+  a visually indistinguishable 0.00001 alpha floor while hidden. The strict pixel check proves the hidden crop
+  remains exactly rgb(22,22,22), while preserving CSS-like hit-testability.
+- Opacity uses the extracted 150ms duration through Blood native zero-bounce spring motion (`animate: true`).
+
+Known explicit adapter boundaries
+---------------------------------
+1. The edit action is intentionally absent: ZCode edit enters composer edit/rewind session semantics that
+   Astracode Core does not yet model losslessly. No fake edit affordance is rendered.
+2. Copy uses the visible markdown prompt text stored in Astracode session rows. ZCode canonical row text can
+   include hidden engine epilogues/rich structured content metadata; those are not invented.
+3. Keyboard `focus-within:opacity-100` is not yet mirrored because Blood currently exposes ancestor hover
+   inheritance but no equivalent ancestor focus-within query. Pointer group-hover is implemented and validated.
+4. CSS uses browser opacity easing; Blood uses its native zero-bounce spring with the same extracted 150ms
+   nominal duration. Intermediate spring easing was not pixel-compared frame-by-frame in this validation.
+5. This validation covers the dark Linux theme at scale 1.0. Light-theme and scaled-HiDPI variants use the
+   same generated tokens but are not yet separately measured here.

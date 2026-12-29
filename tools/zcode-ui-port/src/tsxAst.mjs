@@ -283,7 +283,7 @@ function componentFromVariable(node, source, file, unsupported) {
   const init = componentInitializer(node.initializer);
   if (!init || !(ts.isArrowFunction(init) || ts.isFunctionExpression(init))) return null;
   let root = null;
-  if (ts.isArrowFunction(init) && (ts.isJsxElement(init.body) || ts.isJsxSelfClosingElement(init.body) || ts.isJsxFragment(init.body))) root = jsxNode(init.body, source, file, unsupported);
+  if (ts.isArrowFunction(init)) root = jsxFromReturnedExpression(init.body, source, file, unsupported);
   const returnRoots = findAllReturnedJsx(init.body, source, file, unsupported);
   if (!root && returnRoots.length > 0) root = returnRoots[returnRoots.length - 1];
   if (!root) return null;

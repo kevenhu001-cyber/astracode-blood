@@ -21,6 +21,7 @@ import { generateBloodProviderModelDialog } from '../src/providerModelDialogBloo
 import { generateBloodProviderDetail } from '../src/providerDetailBloodgen.mjs';
 import { generateBloodUserMessage } from '../src/userMessageBloodgen.mjs';
 import { generateBloodUserInputBody } from '../src/userInputBodyBloodgen.mjs';
+import { generateBloodUserRowActions } from '../src/userRowActionsBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -418,4 +419,18 @@ test('user input body generation extracts collapse fade timing and toggle geomet
   assert.equal(generated.spec.toggleRadius, 9999);
   assert.equal(generated.boundaries.length, 3);
   assert.match(generated.blood, /collapsed_max_height: f32 = 120\.0/);
+});
+
+test('user row actions generation extracts copy geometry feedback timing and hover opacity contract', () => {
+  const generated = generateBloodUserRowActions(path.join(here, 'fixtures/user-row-actions'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.actionsMarginTop, 4);
+  assert.equal(generated.spec.actionsGap, 4);
+  assert.equal(generated.spec.actionSize, 24);
+  assert.equal(generated.spec.actionRadius, 6);
+  assert.equal(generated.spec.actionIconSize, 14);
+  assert.equal(generated.spec.copiedResetMs, 1200);
+  assert.equal(generated.spec.opacityDurationMs, 150);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 5);
+  assert.match(generated.blood, /copied_reset_ms: f32 = 1200\.0/);
 });
