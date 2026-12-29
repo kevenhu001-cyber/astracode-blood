@@ -212,6 +212,9 @@ struct DesktopState {
     ui_motion_ticks: u64 = 0
     popover_motion_ticks: u64 = 0
     popover_motion_id: str = ""
+    popover_motion_pending: bool = false
+    mention_popover_presented: bool = false
+    slash_popover_presented: bool = false
     draft_waterfall_ticks: u64 = 0
     reasoning_effort_roll_from: str = ""
     reasoning_effort_roll_active: bool = false
@@ -5440,10 +5443,31 @@ fn mark_permission_roll(mut s: DesktopState, next_mode: str) {
     s.ui_motion_ticks = 4u64
 }
 
-fn start_popover_motion(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, id: str) {
+fn queue_popover_motion(mut s: DesktopState, id: str) {
     s.popover_motion_id = id.clone()
     s.popover_motion_ticks = 6u64
-    cmds.after(std.time.millis(16i64), .Tick)
+    s.popover_motion_pending = true
+}
+
+fn flush_popover_motion(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) {
+    if s.popover_motion_pending {
+        s.popover_motion_pending = false
+        cmds.after(std.time.millis(16i64), .Tick)
+    }
+}
+
+fn start_popover_motion(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, id: str) {
+    queue_popover_motion(mut s, id)
+    flush_popover_motion(mut s, mut cmds)
+}
+
+fn update_typeahead_popover_motion(mut s: DesktopState) {
+    let slash_now = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone()).len() > 0u64
+    if slash_now && !s.slash_popover_presented { queue_popover_motion(mut s, "slash") }
+    s.slash_popover_presented = slash_now
+    let mention_now = s.mention_open
+    if mention_now && !s.mention_popover_presented { queue_popover_motion(mut s, "mention") }
+    s.mention_popover_presented = mention_now
 }
 
 fn popover_scale(s: DesktopState, id: str) -> f32 {
@@ -9115,6 +9139,7 @@ fn mention_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32)
                 shadow_blur: 18.0
                 shadow_dy: 10.0
                 shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                scale: popover_scale(s, "mention")
                 fade_enter: true
                 enter_dy: -5.0
                 fade_exit: true
@@ -9188,6 +9213,7 @@ fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 shadow_blur: 18.0
                 shadow_dy: 10.0
                 shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                scale: popover_scale(s, "slash")
                 fade_enter: true
                 enter_dy: -5.0
                 fade_exit: true
@@ -17075,6 +17101,8 @@ fn on(
             cmds.quit()
         }
     }
+    update_typeahead_popover_motion(mut s)
+    flush_popover_motion(mut s, mut cmds)
     move cmds
 }
 
@@ -19090,6 +19118,26 @@ test "popover zoom starts at zcode scale and settles" {
     assert popover_scale(s, "model") == 1.0
     s.popover_motion_ticks = 6u64
     assert popover_scale(s, "permission") == 1.0
+}
+
+test "typeahead popovers queue zoom once when they open" {
+    let s = DesktopState {}
+    assert !s.slash_popover_presented
+    s.composer_text = "/"
+    update_typeahead_popover_motion(mut s)
+    assert s.slash_popover_presented
+    assert s.popover_motion_id == "slash"
+    assert s.popover_motion_ticks == 6u64
+    assert s.popover_motion_pending
+    update_typeahead_popover_motion(mut s)
+    assert s.popover_motion_ticks == 6u64
+    s.composer_text = ""
+    update_typeahead_popover_motion(mut s)
+    assert !s.slash_popover_presented
+    s.mention_open = true
+    update_typeahead_popover_motion(mut s)
+    assert s.mention_popover_presented
+    assert s.popover_motion_id == "mention"
 }
 
 test "settings search uses zcode style whitespace insensitive subsequence matching" {
