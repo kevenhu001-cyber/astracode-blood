@@ -7,6 +7,7 @@ import { generateBloodTokens } from './bloodgen.mjs';
 import { parseTsxFile } from './tsxAst.mjs';
 import { mapTailwindClasses } from './tailwind.mjs';
 import { writeGeneratedButton } from './componentBloodgen.mjs';
+import { writeGeneratedSwitch } from './primitiveBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -49,7 +50,8 @@ function extractTokens() {
 function enrichNode(node, unsupported) {
   if (!node || node.type !== 'element') return node;
   const copy = { ...node };
-  const cls = copy.props?.find((p) => p.name === 'className' && p.kind === 'static-string')?.value;
+  const classProp = copy.props?.find((p) => p.name === 'className');
+  const cls = classProp?.kind === 'static-string' ? classProp.value : classProp?.staticClasses?.join(' ');
   if (cls) {
     const mapped = mapTailwindClasses(cls);
     copy.tailwind = mapped;
@@ -59,9 +61,9 @@ function enrichNode(node, unsupported) {
   return copy;
 }
 
-function extractComponent() {
+function extractComponent(explicitFile = null) {
   const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
-  const file = path.resolve(argValue('--file', path.join(zcodeRoot, 'packages/ui/src/components/ui/button.tsx')));
+  const file = path.resolve(explicitFile ?? argValue('--file', path.join(zcodeRoot, 'packages/ui/src/components/ui/button.tsx')));
   const parsed = parseTsxFile(file);
   const unsupported = [...parsed.unsupported];
   const components = parsed.components.map((component) => ({ ...component, root: enrichNode(component.root, unsupported) }));
@@ -78,19 +80,30 @@ function extractComponent() {
   writeJson(out, ir);
   let generatedBlood = null;
   let generationReport = [];
+  let bloodOut = null;
   if (cvaDefinitions.some((x) => x.name === 'buttonVariants')) {
-    const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_button_generated.blood')));
+    bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_button_generated.blood')));
     generatedBlood = writeGeneratedButton(out, bloodOut, upstream);
+    generationReport = generatedBlood.report;
+  } else if (components.some((x) => x.name === 'Switch')) {
+    bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_switch_generated.blood')));
+    generatedBlood = writeGeneratedSwitch(out, bloodOut, upstream);
     generationReport = generatedBlood.report;
   }
   const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports', `${path.basename(file).replace(/\.tsx$/, '')}-component-report.json`)));
-  writeJson(reportPath, { upstream, source: file, intermediate: out, components: components.length, cvaDefinitions: cvaDefinitions.length, generatedBlood: generatedBlood ? path.join(repoRoot, 'desktop/zcode_button_generated.blood') : null, unsupported: unsupported.concat(generationReport) });
+  writeJson(reportPath, { upstream, source: file, intermediate: out, components: components.length, cvaDefinitions: cvaDefinitions.length, generatedBlood: bloodOut, unsupported: unsupported.concat(generationReport) });
   console.log(`component: wrote ${path.relative(repoRoot, out)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
 const command = process.argv[2] ?? 'all';
-if (command === 'tokens' || command === 'all') extractTokens();
-if (command === 'component' || command === 'all') extractComponent();
+if (command === 'all') {
+  extractTokens();
+  extractComponent(path.join(path.resolve(argValue('--zcode', upstream.localCheckout)), 'packages/ui/src/components/ui/button.tsx'));
+  extractComponent(path.join(path.resolve(argValue('--zcode', upstream.localCheckout)), 'packages/ui/src/components/ui/switch.tsx'));
+} else {
+  if (command === 'tokens') extractTokens();
+  if (command === 'component') extractComponent();
+}
 if (!['tokens', 'component', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);

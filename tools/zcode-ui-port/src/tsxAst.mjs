@@ -26,6 +26,14 @@ function propValue(prop, source) {
     const expr = init.expression;
     const text = staticText(expr);
     if (text != null) return { kind: 'static-string', value: text };
+    if (expr && ts.isCallExpression(expr)) {
+      const staticClasses = [];
+      for (const arg of expr.arguments) {
+        const part = staticText(arg);
+        if (part != null) staticClasses.push(part);
+      }
+      return { kind: expressionKind(expr), text: expr.getText(source), staticClasses };
+    }
     return { kind: expressionKind(expr), text: expr?.getText(source) ?? '' };
   }
   return { kind: expressionKind(init), text: init.getText(source) };

@@ -3,11 +3,13 @@ const FONT_WEIGHTS = { thin: 100, extralight: 200, light: 300, normal: 400, medi
 const RADII = { none: 0, sm: 2, DEFAULT: 4, md: 6, lg: 8, xl: 12, '2xl': 16, '3xl': 24, full: 9999 };
 
 function pxValue(raw) {
-  if (raw === 'px') return 1;
-  if (SPACING_PATTERN.test(raw)) return parseFloat(raw) * 4;
-  const px = raw.match(/^([0-9.]+)px$/);
+  let value = raw;
+  if (value.startsWith('[') && value.endsWith(']')) value = value.slice(1, -1).replaceAll('_', ' ');
+  if (value === 'px') return 1;
+  if (SPACING_PATTERN.test(value)) return parseFloat(value) * 4;
+  const px = value.match(/^([0-9.]+)px$/);
   if (px) return parseFloat(px[1]);
-  const rem = raw.match(/^([0-9.]+)rem$/);
+  const rem = value.match(/^([0-9.]+)rem$/);
   if (rem) return parseFloat(rem[1]) * 16;
   return null;
 }
@@ -145,6 +147,14 @@ function parseOne(cls) {
   if (!handled && base === 'truncate') { out.textOverflow = 'ellipsis'; out.overflow = 'hidden'; out.whiteSpace = 'nowrap'; handled = true; }
   if (!handled && base === 'transition-colors') { out.transition = { properties: ['color', 'background-color', 'border-color'], durationMs: 150 }; handled = true; }
   if (!handled && base === 'transition-all') { out.transition = { properties: ['all'], durationMs: 150 }; handled = true; }
+  if (!handled && base === 'transition-transform') { out.transition = { properties: ['transform'], durationMs: 150 }; handled = true; }
+  if (!handled && base === 'ring-0') { out.ringWidth = 0; handled = true; }
+  if (!handled && base === 'translate-x-0') { out.translateX = 0; handled = true; }
+  if (!handled && base.startsWith('translate-x-[calc(')) {
+    const calc = base.slice('translate-x-[calc('.length, -2);
+    out.translateX = { calc };
+    handled = true;
+  }
   if (!handled && base === 'select-none') { out.userSelect = 'none'; handled = true; }
   if (!handled && base === 'pointer-events-none') { out.pointerEvents = 'none'; handled = true; }
   if (!handled && base === 'relative') { out.position = 'relative'; handled = true; }
@@ -158,7 +168,7 @@ function parseOne(cls) {
   if (!handled) unsupported.push(base);
   if (!handled) return { style: {}, unsupported: [cls] };
   if (states.length === 0) return { style: out, unsupported };
-  return { style: { states: Object.fromEntries(states.map((s) => [s, out])) }, unsupported };
+  return { style: { states: { [states.join(':')]: out } }, unsupported };
 }
 
 export function mapTailwindClasses(input) {
@@ -167,10 +177,6 @@ export function mapTailwindClasses(input) {
   const unsupported = [];
   const seen = [];
   for (const cls of classes) {
-    if (cls.includes('[') || cls.includes(']') || cls.includes('data-') || cls.includes('aria-') || cls.includes('group-') || cls.includes('peer-')) {
-      unsupported.push(cls);
-      continue;
-    }
     const mapped = parseOne(cls);
     if (mapped.unsupported.length) unsupported.push(...mapped.unsupported);
     else mergeDeep(style, mapped.style);

@@ -1,0 +1,34 @@
+ZCode UI port stage 2 validation - primitive expansion and reference baselines
+Date: 2026-12-29
+Repository: astracode-blood working tree after 07cf175
+
+Scope validated:
+1. TypeScript AST extraction now preserves static Tailwind strings inside cn(...) calls instead of discarding the entire expression.
+2. Tailwind conversion now preserves data-state keys as compound selectors, arbitrary pixel sizes, ring-0, transition-transform, translate-x-0, and translate-x calc markers.
+3. Switch generation is now fully source-derived from packages/ui/src/components/ui/switch.tsx:
+   root default 32x18, padding 1, full radius, thumb 16, checked x 14, sm 28x16, thumb 14, checked x 12;
+   colors checked primary, unchecked primary/30, thumb primary-foreground.
+4. desktop/main.blood zcode_switch consumes the generated ZCodeSwitchSpec rather than hard-coded dimensions/colors/duration while retaining the manually maintained Blood-native transparent-button hit target adapter; the extracted 150 ms transition drives a Blood spring token.
+5. tools/zcode-ui-port `npm test`: 6/6 passed.
+6. `node tools/zcode-ui-port/src/cli.mjs all --zcode /home/ubuntu/repos/zcode` generated tokens, button IR/spec, and switch IR/spec successfully.
+7. `BLOOD_CC="$HOME/wgpu-cc" blood check desktop`: passed.
+8. `BLOOD_CC="$HOME/wgpu-cc" blood test desktop`: listed=0 picked=132 executed=132 passed=132 failed=0 skipped=0 refused=0.
+9. `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-uiport5`: passed.
+10. CI generation verification now includes switch.tsx and desktop/zcode_switch_generated.blood.
+
+Reference baselines added:
+- Real pinned-source ZCode onboarding captures in tools/zcode-ui-port/baselines/zcode-reference/.
+- Real draft home capture draft-home-dark-2544x1674.png.
+- CDP layout probe draft-home-layout.json with viewport 1272x837 DPR 2 and measured values including:
+  draft content max width 672 px;
+  composer placeholder row width 647 px;
+  project chip height 28 px;
+  suggestion chip height 32 px, radius 8 px, border rgba(255,255,255,.1), font Inter 13px.
+- Initial raw Linux performance baseline tools/zcode-ui-port/baselines/performance/astracode-uiport4-linux-x11.json.
+
+Honest boundaries:
+1. This is still an early converter milestone, not full ZCode parity.
+2. Unsupported classes remain explicitly reported in reports/switch-component-report.json, including pseudo-element hit expansion, focus rings, aria-invalid rings, peer/group markers, and disabled cursor behavior.
+3. The generated switch currently captures geometry/color/state translation but not every accessibility/focus behavior of Radix.
+4. The reference layout probe records only selected elements/states on one viewport/theme; broader scene coverage is still required.
+5. The raw performance baseline is descriptive, not proof of a target.
