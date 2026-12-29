@@ -8,6 +8,7 @@ pub struct HookCommand {
     pub command: str = "",
     pub url: str = "",
     pub timeout_seconds: u64 = 5,
+    pub enabled: bool = true,
     pub source: str = "",
     pub plugin_root: str = "",
     pub plugin_name: str = "",
@@ -44,6 +45,10 @@ fn hook_str(v: view std.json.Value, key: str) -> str {
 
 fn hook_u64(v: view std.json.Value, key: str, fallback: u64) -> u64 {
     if v.get_view(key) is .Some(x) { x.as_u64() ?? fallback } else { fallback }
+}
+
+fn hook_bool(v: view std.json.Value, key: str, fallback: bool) -> bool {
+    if v.get_view(key) is .Some(x) { x.as_bool() ?? fallback } else { fallback }
 }
 
 fn hook_event_canonical(event: str) -> str {
@@ -195,12 +200,12 @@ fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
                                     if kind == "command" {
                                         let command = hook_str(handler, "command")
                                         if !command.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, command, timeout_seconds: hook_timeout_seconds(handler, event), source: source.clone(), env_names: move env_names, env_values: move env_values })
+                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, command, timeout_seconds: hook_timeout_seconds(handler, event), enabled: hook_bool(handler, "enabled", true), source: source.clone(), env_names: move env_names, env_values: move env_values })
                                         }
                                     } else if kind == "http" {
                                         let url = hook_str(handler, "url")
                                         if !url.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, url, timeout_seconds: hook_timeout_seconds(handler, event), source: source.clone(), env_names: move env_names, env_values: move env_values })
+                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, url, timeout_seconds: hook_timeout_seconds(handler, event), enabled: hook_bool(handler, "enabled", true), source: source.clone(), env_names: move env_names, env_values: move env_values })
                                         }
                                     }
                                 }
@@ -562,7 +567,7 @@ pub fn run_lifecycle_hooks(event: str, input: HookLifecycleInput, workspace: str
     let hooks = discover_hooks(config_root, workspace)
     let matching = false
     for hook in hooks {
-        if hook.event == event && lifecycle_hook_matches(event, hook.matcher, input) {
+        if hook.enabled && hook.event == event && lifecycle_hook_matches(event, hook.matcher, input) {
             matching = true
         }
     }
@@ -570,7 +575,7 @@ pub fn run_lifecycle_hooks(event: str, input: HookLifecycleInput, workspace: str
     let payload = lifecycle_hook_payload(event, input, workspace, std.sys.Clock.wall().ns.to_u64())
     let fingerprint = hex64(fnv1a64(payload))
     for hook in hooks {
-        if hook.event == event && lifecycle_hook_matches(event, hook.matcher, input) {
+        if hook.enabled && hook.event == event && lifecycle_hook_matches(event, hook.matcher, input) {
             let decision = run_one_hook_payload(hook, event, payload, fingerprint, workspace, config_root)
             if event != "UserPromptSubmit" && !decision.context.is_empty() {
                 if !combined.context.is_empty() { combined.context.push("
@@ -590,7 +595,7 @@ pub fn run_lifecycle_hooks(event: str, input: HookLifecycleInput, workspace: str
 pub fn run_hooks(event: str, call: ToolCall, workspace: str, config_root: str, tool_output: str = "", tool_failed: bool = false) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let combined = HookDecision {}
     for hook in discover_hooks(config_root, workspace) {
-        if hook.event == event && hook_matcher_matches(hook.matcher, call.name) {
+        if hook.enabled && hook.event == event && hook_matcher_matches(hook.matcher, call.name) {
             let decision = run_one_hook(hook, event, call, workspace, config_root, tool_output, tool_failed)
             if !decision.context.is_empty() {
                 if !combined.context.is_empty() { combined.context.push("\n") }
@@ -636,6 +641,11 @@ test "hook json discovery parses command handlers" {
         assert hooks.len() == 1u64
         assert hooks[0].command == "echo guard"
         assert hooks[0].timeout_seconds == 3u64
+        assert hooks[0].enabled
+        let disabled_hooks: Vec<HookCommand> = []
+        parse_hook_file("{\"hooks\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo off\",\"enabled\":false}]}]}}", "disabled.json", mut disabled_hooks)
+        assert disabled_hooks.len() == 1u64
+        assert !disabled_hooks[0].enabled
         let post_hooks: Vec<HookCommand> = []
         parse_hook_file("{\"hooks\":{\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo post\"}]}]}}", "test", mut post_hooks)
         assert post_hooks[0].timeout_seconds == 600u64

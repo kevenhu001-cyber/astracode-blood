@@ -340,6 +340,7 @@ struct DesktopState {
     hook_edit_event: str = "PreToolUse"
     hook_edit_kind: str = "command"
     hook_edit_scope: str = "workspace"
+    hook_edit_enabled: bool = true
     hook_editing_source: str = ""
     hook_confirm_delete_source: str = ""
     agent_edit_name: ui.TextField = ui.TextField {}
@@ -522,6 +523,7 @@ enum Msg {
     CycleHookEvent
     CycleHookKind
     CycleHookScope
+    ToggleHookEnabled
     SaveHook
     EditHook { index: u64 }
     DeleteHook { index: u64 }
@@ -8889,14 +8891,15 @@ fn hook_count_for_source(s: DesktopState, source: str) -> u64 {
     count
 }
 
-fn hook_json(event: str, matcher: str, kind: str, target: str, timeout_seconds: u64) -> str {
+fn hook_json(event: str, matcher: str, kind: str, target: str, timeout_seconds: u64, enabled: bool) -> str {
     let quoted_event = core.json_quote(event)
     let quoted_matcher = core.json_quote(matcher)
     let quoted_kind = core.json_quote(kind)
     let target_key = if kind == "http" { "url" } else { "command" }
     let quoted_target_key = core.json_quote(target_key)
     let quoted_target = core.json_quote(target)
-    let out = "{\n  \"hooks\": {\n    $quoted_event: [\n      {\n        \"matcher\": $quoted_matcher,\n        \"hooks\": [\n          { \"type\": $quoted_kind, $quoted_target_key: $quoted_target, \"timeout\": $timeout_seconds }\n        ]\n      }\n    ]\n  }\n}\n"
+    let enabled_text = if enabled { "true" } else { "false" }
+    let out = "{\n  \"hooks\": {\n    $quoted_event: [\n      {\n        \"matcher\": $quoted_matcher,\n        \"hooks\": [\n          { \"type\": $quoted_kind, $quoted_target_key: $quoted_target, \"timeout\": $timeout_seconds, \"enabled\": $enabled_text }\n        ]\n      }\n    ]\n  }\n}\n"
     out
 }
 
@@ -8917,6 +8920,7 @@ fn clear_hook_form(mut s: DesktopState) {
     s.hook_edit_event = "PreToolUse".clone()
     s.hook_edit_kind = "command".clone()
     s.hook_edit_scope = "workspace".clone()
+    s.hook_edit_enabled = true
     s.hook_editing_source = ""
 }
 
@@ -8969,13 +8973,14 @@ fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
         }
         v.row("settings-hooks-form-actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
             solid_button(mut v, "settings-hook-save", if s.hook_editing_source.is_empty() { "Create hook" } else { "Save hook" }, 118.0, s.theme, .SaveHook)
+            secondary_button(mut v, "settings-hook-enabled", if s.hook_edit_enabled { "enabled" } else { "disabled" }, s.hook_edit_enabled, s.theme, .ToggleHookEnabled)
             if !s.hook_editing_source.is_empty() || !s.hook_edit_name.value.is_empty() || !s.hook_edit_target.value.is_empty() {
                 secondary_button(mut v, "settings-hook-clear", "Clear", false, s.theme, .ClearHookForm)
             }
             v.text("settings-hook-form-note", "Basic shell/HTTP hooks; multi-hook files stay read-only", small_st)
         }
     }
-    v.text("settings-hooks-note", "${s.hook_defs.len()} active hooks · user hooks always load; project hooks require workspace trust", small_st)
+    v.text("settings-hooks-note", "${s.hook_defs.len()} discovered hooks · disabled hooks do not execute; project hooks require workspace trust", small_st)
     if !s.hook_status.is_empty() {
         v.text("settings-hooks-status", s.hook_status, small_st)
     }
@@ -8996,6 +9001,9 @@ fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     v.text("settings-hook-kind-$i", hook.kind, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
                     v.text("settings-hook-timeout-$i", "${hook.timeout_seconds}s", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                    if !hook.enabled {
+                        v.text("settings-hook-disabled-$i", "disabled", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xef4444u32, 1.0)), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+                    }
                 }
                 v.text("settings-hook-target-$i", ui.tokens.fit(hook_target_text(hook), 108u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
                 v.text("settings-hook-source-$i", ui.tokens.fit(hook.source, 108u64, ui.tokens.Cut.Left), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
@@ -17181,6 +17189,7 @@ fn on(
         .CycleHookEvent => { s.hook_edit_event = next_hook_event(s.hook_edit_event) }
         .CycleHookKind => { s.hook_edit_kind = if s.hook_edit_kind == "command" { "http".clone() } else { "command".clone() } }
         .CycleHookScope => { s.hook_edit_scope = if s.hook_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() } }
+        .ToggleHookEnabled => { s.hook_edit_enabled = !s.hook_edit_enabled }
         .ClearHookForm => {
             clear_hook_form(mut s)
             s.hook_confirm_delete_source = ""
@@ -17209,7 +17218,7 @@ fn on(
                         s.hook_status = "Hook file already exists: $name".clone()
                     } else {
                         std.sys.Fs.make_dir_all(root) catch { _ => () }
-                        let text = hook_json(s.hook_edit_event, s.hook_edit_matcher.value.trim(), s.hook_edit_kind, target, timeout)
+                        let text = hook_json(s.hook_edit_event, s.hook_edit_matcher.value.trim(), s.hook_edit_kind, target, timeout, s.hook_edit_enabled)
                         let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, text)?) } catch { err => .Err(err) }
                         if wrote is .Err(err) {
                             s.hook_status = "Could not save hook: $err".clone()
@@ -17238,6 +17247,7 @@ fn on(
                     s.hook_edit_matcher.set(hook.matcher)
                     s.hook_edit_target.set(hook_target_text(hook))
                     s.hook_edit_timeout.set("${hook.timeout_seconds}")
+                    s.hook_edit_enabled = hook.enabled
                     s.hook_edit_scope = if hook.source.contains("/.astra/hooks/") { "workspace".clone() } else { "user".clone() }
                     s.hook_editing_source = hook.source.clone()
                     s.hook_confirm_delete_source = ""
@@ -20551,10 +20561,11 @@ test "branch dirty count unions staged and unstaged paths" {
 }
 
 test "hook json helper writes executable hook schema" {
-    let text = hook_json("PreToolUse", "shell", "command", "echo ok", 5u64)
+    let text = hook_json("PreToolUse", "shell", "command", "echo ok", 5u64, false)
     assert text.contains("\"PreToolUse\"")
     assert text.contains("\"matcher\": \"shell\"")
     assert text.contains("\"command\": \"echo ok\"")
+    assert text.contains("\"enabled\": false")
     assert next_hook_event("PreToolUse") == "PostToolUse"
     assert hook_file_stem_from_path("/tmp/project/.astra/hooks/guard.json") == "guard"
 }

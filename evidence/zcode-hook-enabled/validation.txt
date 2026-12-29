@@ -1,0 +1,28 @@
+ZCode hook enabled validation
+
+Implementation
+- `HookCommand` now has real persistent `enabled` state, defaulting to true for existing hook JSON.
+- Tool and lifecycle hook execution paths skip disabled hooks while still discovering them for management UI.
+- The Hooks editor can toggle enabled/disabled before saving, writes the state into hook JSON, and shows a red `disabled` badge in the registry row.
+
+Real Linux GUI validation
+- disabled-form.png shows the form toggled to `disabled`.
+- disabled-row.png shows the saved `disabled-hook` row with its red disabled badge.
+- The written file was verified on disk with `"enabled": false` beside the command, matcher and timeout.
+
+Runtime validation
+- A validation hook with command `touch /tmp/disabled-hook-executed` and `"enabled": false` was installed in the trusted workspace.
+- Running the real CLI mock-tool flow (`exercise tools`) completed successfully and did not create the side-effect file.
+- The same hook was then flipped to `"enabled": true`; the same CLI flow completed and did create the side-effect file.
+- Both validation hook and side-effect file were removed afterward.
+
+Automated validation
+- `blood test core`: 123/123 passed.
+- `blood check desktop`: pass.
+- `blood test desktop`: 132/132 passed.
+- `blood build desktop`: pass.
+- `blood build cli`: pass.
+
+Known boundary
+- The current GUI toggle is a button rather than ZCode's exact switch control; no fake switch was added.
+- Multi-hook files remain read-only in the GUI slice.
