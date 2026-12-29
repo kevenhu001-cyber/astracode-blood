@@ -4507,7 +4507,7 @@ fn toolbar_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, theme
     let st = v.style(ui.Style {
         font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR })
         pad: ui.Insets.xy(8.0, 4.0)
-        radius: 6.0
+        radius: 12.0
         bg: .Some(if active { hero_default_fill(theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(theme) } else { hero_hover_fill(theme) })
         pressed_bg: .Some(hero_pressed_fill(theme))
@@ -7904,7 +7904,7 @@ fn mention_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32)
     }
 }
 
-fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, active: bool, theme: ui.tokens.Theme) {
+fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, active: bool, theme: ui.tokens.Theme, width: f32) {
     let t = chrome_theme(theme)
     let key = "slash-command-$index"
     let id = v.scope_id().child(key)
@@ -7913,17 +7913,17 @@ fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, acti
         bg: .Some(if active { hero_default_fill(theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(theme) } else { hero_hover_fill(theme) })
         pressed_bg: .Some(hero_pressed_fill(theme))
-        pad: ui.Insets.xy(8.0, 4.0)
+        pad: ui.Insets.xy(12.0, 4.0)
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
-        v.col("slash-command-name-$index", ui.Box { w: .Fixed(116.0) }) { mut v =>
-            v.text("slash-command-text-$index", spec.command, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        let label_w = if width * 0.4 > 24.0 { width * 0.4 - 24.0 } else { 1.0 }
+        v.col("slash-command-name-$index", ui.Box { w: .Fixed(label_w) }) { mut v =>
+            v.text("slash-command-text-$index", spec.command, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
         }
-        v.text("slash-command-description-$index", spec.description, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        v.text("slash-command-description-$index", spec.description, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
         v.spacer("slash-command-fill-$index", .Fill, .Fill)
-        v.text("slash-command-enter-$index", "↵", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
     }
     v.on_click(.InsertSlashCommand { command: spec.command.clone(), insert_argument: spec.insert_argument })
 }
@@ -7935,11 +7935,11 @@ fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     v.row("slash-menu-center", ui.Box { w: .Fill }) { mut v =>
         v.spacer("slash-menu-left", .Fill, .Fill)
         v.row("slash-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
-            let raw_h = 36.0 + (30.0 * matches.len().to_f32())
-            let menu_h = if raw_h > 286.0 { 286.0 } else { raw_h }
-            v.scroll("slash-menu", ui.Box { w: .Fixed(390.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
-                pad: ui.Insets.all(4.0)
-                radius: 8.0
+            let raw_h = 42.0 + (34.0 * matches.len().to_f32())
+            let menu_h = if raw_h > 224.0 { 224.0 } else { raw_h }
+            v.scroll("slash-menu", ui.Box { w: .Fixed(width), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
+                pad: ui.Insets.xy(4.0, 3.0)
+                radius: 16.0
                 frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
                 glass: .Surface
@@ -7953,9 +7953,9 @@ fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 enter_dy: -5.0
                 fade_exit: true
             }) }) { mut v =>
-                v.text("slash-menu-heading", "COMMANDS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                v.text("slash-menu-heading", "COMMANDS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_SEMIBOLD), pad: ui.Insets.xy(12.0, 7.0) }))
                 for i in 0..matches.len() {
-                    slash_menu_item(mut v, i, matches[i], i == s.slash_index, s.theme)
+                    slash_menu_item(mut v, i, matches[i], i == s.slash_index, s.theme, width)
                 }
             }
             v.spacer("slash-menu-rest", .Fill, .Fill)
