@@ -278,6 +278,7 @@ struct DesktopState {
     slash_menu_dismissed: bool = false
     workspace_files: Vec<str> = []
     artifact_files: Vec<str> = []
+    artifact_agent_detail: AgentDetailData = AgentDetailData {}
     workspace_dirs: Vec<str> = []
     workspace_untracked_files: Vec<str> = []
     file_tree_collapsed_dirs: Vec<str> = []
@@ -9472,6 +9473,31 @@ fn file_tree_panel(mut v: ui.View<Msg>, s: DesktopState, wide: bool) {
     }
 }
 
+fn agent_detail_transcript_content(mut v: ui.View<Msg>, s: DesktopState, detail: AgentDetailData, width: f32, prefix: str) {
+    v.col("${prefix}-content", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(8.0, 12.0) }) { mut v =>
+        for i in 0..detail.messages.len() {
+            let msg = detail.messages[i]
+            if msg.role == "assistant" {
+                if !msg.reasoning.trim().is_empty() {
+                    message_card(mut v, "${prefix}-reasoning-$i", "Thinking: ${msg.reasoning}", s.theme, s, width - 18.0)
+                }
+                if !msg.content.trim().is_empty() {
+                    message_card(mut v, "${prefix}-assistant-$i", msg.content, s.theme, s, width - 18.0)
+                }
+                for j in 0..msg.tool_calls.len() {
+                    let call = msg.tool_calls[j]
+                    let linked = agent_detail_tool_output(detail.messages, call.id)
+                    let status = if linked.1 { "failed" } else { "completed" }
+                    let encoded = encode_tool_message("${prefix}-detail-${call.id}", call.name, status, call.arguments_json, linked.0)
+                    tool_message_card(mut v, "${prefix}-tool-$i-$j", encoded, s.theme, s)
+                }
+            } else if msg.role == "user" {
+                message_card(mut v, "${prefix}-user-$i", "You: ${msg.content}", s.theme, s, width - 18.0)
+            }
+        }
+    }
+}
+
 fn agent_detail_side_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     if s.agent_detail.path.is_empty() {
@@ -9482,28 +9508,7 @@ fn agent_detail_side_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         return
     }
     v.scroll("agent-detail-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("agent-detail-content", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(8.0, 12.0) }) { mut v =>
-            for i in 0..s.agent_detail.messages.len() {
-                let msg = s.agent_detail.messages[i]
-                if msg.role == "assistant" {
-                    if !msg.reasoning.trim().is_empty() {
-                        message_card(mut v, "agent-reasoning-$i", "Thinking: ${msg.reasoning}", s.theme, s, width - 18.0)
-                    }
-                    if !msg.content.trim().is_empty() {
-                        message_card(mut v, "agent-assistant-$i", msg.content, s.theme, s, width - 18.0)
-                    }
-                    for j in 0..msg.tool_calls.len() {
-                        let call = msg.tool_calls[j]
-                        let linked = agent_detail_tool_output(s.agent_detail.messages, call.id)
-                        let status = if linked.1 { "failed" } else { "completed" }
-                        let encoded = encode_tool_message("agent-detail-${call.id}", call.name, status, call.arguments_json, linked.0)
-                        tool_message_card(mut v, "agent-tool-$i-$j", encoded, s.theme, s)
-                    }
-                } else if msg.role == "user" {
-                    message_card(mut v, "agent-user-$i", "You: ${msg.content}", s.theme, s, width - 18.0)
-                }
-            }
-        }
+        agent_detail_transcript_content(mut v, s, s.agent_detail, width, "agent")
     }
 }
 
@@ -10053,6 +10058,10 @@ fn is_artifact_path(path: str) -> bool {
     path.starts_with(".astracode/plans/") || path.starts_with(".astracode/agents/") || path.contains("/.astracode/plans/") || path.contains("/.astracode/agents/")
 }
 
+fn is_agent_artifact_path(path: str) -> bool {
+    (path.starts_with(".astracode/agents/") || path.contains("/.astracode/agents/")) && path.ends_with(".json")
+}
+
 fn artifact_kind_label(path: str) -> str {
     if path.starts_with(".astracode/plans/") { "Plan" } else { "Agent transcript" }
 }
@@ -10094,7 +10103,13 @@ fn artifact_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         v.col("artifact-preview-pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             let selected = is_artifact_path(s.file_preview_path)
             if selected {
-                file_manager_preview_content(mut v, s, width - 170.0)
+                if is_agent_artifact_path(s.file_preview_path) && s.artifact_agent_detail.messages.len() > 0u64 {
+                    v.scroll("artifact-agent-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        agent_detail_transcript_content(mut v, s, s.artifact_agent_detail, width - 170.0, "artifact-agent")
+                    }
+                } else {
+                    file_manager_preview_content(mut v, s, width - 170.0)
+                }
             } else {
                 v.col("artifact-preview-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(20.0) }) { mut v =>
                     v.text("artifact-preview-empty-title", "Select an artifact", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
@@ -10103,6 +10118,22 @@ fn artifact_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             }
         }
     }
+}
+
+fn load_artifact_preview(mut s: DesktopState, path: str) needs { std.sys.Fs } {
+    let resolved = resolve_terminal_file_path(path, "", s.workspace)
+    load_file_preview(mut s, resolved, 0u64, 0u64)
+    if is_agent_artifact_path(path) {
+        s.artifact_agent_detail = parse_agent_detail_data(s.file_preview_text, path)
+        if s.artifact_agent_detail.title.trim().is_empty() {
+            s.artifact_agent_detail.title = path_basename(path)
+        }
+    } else {
+        s.artifact_agent_detail = AgentDetailData {}
+    }
+    s.file_preview_surface = "side"
+    s.side_pane_tab = "artifacts".clone()
+    s.side_pane_manual_open = true
 }
 
 fn background_panel(mut v: ui.View<Msg>, s: DesktopState) {
@@ -14681,9 +14712,7 @@ fn on(
                 let artifacts = artifact_files(s)
                 let already_artifact = is_artifact_path(s.file_preview_path)
                 if artifacts.len() > 0u64 && !already_artifact {
-                    let resolved = resolve_terminal_file_path(artifacts[0u64], "", s.workspace)
-                    load_file_preview(mut s, resolved, 0u64, 0u64)
-                    s.file_preview_surface = "side"
+                    load_artifact_preview(mut s, artifacts[0u64])
                 }
             }
         }
@@ -15104,11 +15133,7 @@ fn on(
             toggle_tool_message(mut s, id)
         }
         .OpenArtifact { path } => {
-            let resolved = resolve_terminal_file_path(path, "", s.workspace)
-            load_file_preview(mut s, resolved, 0u64, 0u64)
-            s.file_preview_surface = "side"
-            s.side_pane_tab = "artifacts".clone()
-            s.side_pane_manual_open = true
+            load_artifact_preview(mut s, path)
         }
         .OpenWorkspaceFile { path, wide } => {
             let resolved = resolve_terminal_file_path(path, "", s.workspace)
