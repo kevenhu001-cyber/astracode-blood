@@ -207,6 +207,10 @@ struct DesktopState {
     pending_session_workspace: str = ""
     session_seq: u64 = 0
     latest_diff: str = ""
+    review_context_open: bool = false
+    review_context_path: str = ""
+    review_context_x: f32 = 0.0
+    review_context_y: f32 = 0.0
     staged_diff: str = ""
     review_group: str = "unstaged"
     side_pane_tab: str = "review"
@@ -530,6 +534,12 @@ enum Msg {
     WorkspaceFilesChanged { paths: Vec<str>, count: u64, overflow: bool }
     WorkspaceWatchFailed { text: str }
     OpenChangedFile { path: str }
+    OpenReviewContext { path: str, x: f32, y: f32 }
+    CloseReviewContext
+    ReviewContextRevealManager
+    ReviewContextCopyAbsolute
+    ReviewContextCopyRelative
+    ReviewContextRevealTree
     OpenWorkspaceFile { path: str, wide: bool }
     OpenArtifact { path: str }
     CopyArtifact
@@ -728,7 +738,8 @@ priv const ICON_PANEL_RIGHT: u64 = 77u64
 priv const ICON_FOLDER_OPEN: u64 = 78u64
 priv const ICON_MESSAGE_PLUS: u64 = 79u64
 priv const ICON_GLOBE: u64 = 80u64
-priv const ICON_COUNT: u64 = 81u64
+priv const ICON_LIST_TREE: u64 = 81u64
+priv const ICON_COUNT: u64 = 82u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -9114,6 +9125,47 @@ fn file_tree_context_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f
     }
 }
 
+fn review_context_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.review_context_open { return }
+    let t = chrome_theme(s.theme)
+    let menu_w = 224.0
+    let menu_h = 132.0
+    let max_x = viewport_w - menu_w - 8.0
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_x = if s.review_context_x < 8.0 { 8.0 } else if s.review_context_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { s.review_context_x }
+    let menu_y = if s.review_context_y < 8.0 { 8.0 } else if s.review_context_y > max_y { if max_y < 8.0 { 8.0 } else { max_y } } else { s.review_context_y }
+    v.stack("review-context-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("review-context-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseReviewContext),
+            _ => .Pass,
+        })
+        v.col("review-context-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("review-context-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("review-context-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("review-context-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("review-context-menu", ui.Box { w: .Fixed(menu_w), h: .Hug, gap: 2.0, style: v.style(ui.Style {
+                    pad: ui.Insets.all(4.0)
+                    radius: 8.0
+                    bg: .Some(t.surface)
+                    border_w: 1.0
+                    border: .Some(glass_control_border(s.theme))
+                    shadow_alpha: if s.theme is .Dark { 0.38 } else { 0.14 }
+                    shadow_blur: 18.0
+                    shadow_dy: 8.0
+                    glass_rim: .Some(subtle_glass_rim())
+                }) }) { mut v =>
+                    file_tree_context_item(mut v, "review-context-reveal-manager", ICON_FOLDER_OPEN, "Open in file manager", true, s, .ReviewContextRevealManager)
+                    file_tree_context_item(mut v, "review-context-copy-absolute", ICON_COPY, "Copy absolute path", true, s, .ReviewContextCopyAbsolute)
+                    file_tree_context_item(mut v, "review-context-copy-relative", ICON_COPY, "Copy relative path", true, s, .ReviewContextCopyRelative)
+                    file_tree_context_separator(mut v, "review-context-separator", s)
+                    file_tree_context_item(mut v, "review-context-reveal-tree", ICON_LIST_TREE, "Reveal in file tree", true, s, .ReviewContextRevealTree)
+                }
+            }
+        }
+    }
+}
+
 fn image_preview_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
     if !s.image_menu_open { return }
     let t = chrome_theme(s.theme)
@@ -9995,7 +10047,11 @@ fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_in
         review_file_stage_button(mut v, "review-file-stage-$file_index", s.review_group == "staged", s, .StageReviewFile { path: path.clone() })
         app_icon(mut v, "review-file-chevron-$file_index", s, if collapsed { ICON_CHEVRON_RIGHT } else { ICON_CHEVRON_DOWN }, 14.0)
     }
-    v.on_click(.ToggleReviewFile { path: path.clone() })
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Right, .. }, x, y, rect, .. } => .Send(Msg.OpenReviewContext { path: path.clone(), x: rect.x + x, y: rect.y + y }),
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(Msg.ToggleReviewFile { path: path.clone() }),
+        _ => .Pass,
+    })
     if collapsed { return }
 
     let diff_lines = std.text.split(chunk, "\n")
@@ -10978,6 +11034,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     file_preview_menu_overlay(mut v, s, viewport_w)
     file_tree_menu_overlay(mut v, s, viewport_w)
     file_tree_context_overlay(mut v, s, viewport_w, viewport_h)
+    review_context_overlay(mut v, s, viewport_w, viewport_h)
     image_preview_menu_overlay(mut v, s, viewport_w, viewport_h)
     file_drag_overlay(mut v, s)
     plugins_dialog(mut v, s)
@@ -12182,6 +12239,7 @@ fn close_menu_overlays(mut s: DesktopState) {
     if s.permission_open { s.permission_open = false }
     if s.worktree_open { s.worktree_open = false }
     if s.branch_menu_open { s.branch_menu_open = false }
+    if s.review_context_open { s.review_context_open = false }
     if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
     if s.open_menu_open { s.open_menu_open = false }
     if s.plugins_open { s.plugins_open = false; s.extension_status = "" }
@@ -15338,6 +15396,42 @@ fn on(
             s.file_preview_wrap_long_lines = !s.file_preview_wrap_long_lines
             s.file_preview_menu_open = false
         }
+        .OpenReviewContext { path, x, y } => {
+            close_menu_overlays(mut s)
+            s.review_context_open = true
+            s.review_context_path = path.clone()
+            s.review_context_x = x
+            s.review_context_y = y
+        }
+        .CloseReviewContext => {
+            s.review_context_open = false
+        }
+        .ReviewContextRevealManager => {
+            let resolved = resolve_terminal_file_path(s.review_context_path.clone(), "", s.workspace)
+            let parent = path_parent_dir(resolved)
+            let target = if parent.is_empty() { s.workspace.clone() } else { parent }
+            if !spawn_system_opener(target) {
+                push_desktop_toast(mut s, mut cmds, "Could not open file manager", "error", "top-center")
+            }
+            s.review_context_open = false
+        }
+        .ReviewContextCopyAbsolute => {
+            s.clipboard_write_request = resolve_terminal_file_path(s.review_context_path.clone(), "", s.workspace)
+            push_desktop_toast(mut s, mut cmds, "Absolute path copied", "default", "top-center")
+            s.review_context_open = false
+        }
+        .ReviewContextCopyRelative => {
+            s.clipboard_write_request = s.review_context_path.clone()
+            push_desktop_toast(mut s, mut cmds, "Relative path copied", "default", "top-center")
+            s.review_context_open = false
+        }
+        .ReviewContextRevealTree => {
+            let parent = path_parent_dir(s.review_context_path.clone())
+            if !parent.is_empty() { reveal_file_tree_directory(mut s, parent) }
+            s.file_filter.set("")
+            cmds.send(.OpenWorkspaceFile { path: s.review_context_path.clone(), wide: true })
+            s.review_context_open = false
+        }
         .OpenChangedFile { path } => {
             s.file_preview_surface = "dialog"
             s.terminal_file_request = resolve_terminal_file_path(path, "", s.workspace)
@@ -15689,6 +15783,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_FOLDER_OPEN => "folder_open",
         ICON_MESSAGE_PLUS => "message_square_plus",
         ICON_GLOBE => "globe",
+        ICON_LIST_TREE => "list_tree",
         _ => "plus",
     }
 }
@@ -16393,7 +16488,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 81u64
+    assert ICON_COUNT == 82u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -17229,6 +17324,7 @@ test "file tree context menu uses zcode lucide icon stems" {
     assert icon_stem(ICON_FOLDER_OPEN) == "folder_open"
     assert icon_stem(ICON_MESSAGE_PLUS) == "message_square_plus"
     assert icon_stem(ICON_GLOBE) == "globe"
+    assert icon_stem(ICON_LIST_TREE) == "list_tree"
     assert file_tree_is_html_file("src/index.HTML", false)
     assert file_tree_is_html_file("src/page.htm", false)
     assert !file_tree_is_html_file("src/page.htm", true)
