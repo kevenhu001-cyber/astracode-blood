@@ -277,6 +277,7 @@ struct DesktopState {
     extension_status: str = ""
     slash_menu_dismissed: bool = false
     workspace_files: Vec<str> = []
+    artifact_files: Vec<str> = []
     workspace_dirs: Vec<str> = []
     workspace_untracked_files: Vec<str> = []
     file_tree_collapsed_dirs: Vec<str> = []
@@ -523,6 +524,7 @@ enum Msg {
     WorkspaceWatchFailed { text: str }
     OpenChangedFile { path: str }
     OpenWorkspaceFile { path: str, wide: bool }
+    OpenArtifact { path: str }
     ToggleFileManagerNav
     ToggleFilePreviewMenu
     SetFilePreviewMarkdownMode { mode: str }
@@ -2210,6 +2212,33 @@ fn scan_workspace_tree(workspace: str) -> (Vec<str>, Vec<str>) needs { std.sys.F
     (files, dirs)
 }
 
+fn scan_artifact_tree_recursive(abs_dir: str, rel_dir: str, depth: u64, mut files: Vec<str>) needs { std.sys.Fs } {
+    if depth > 4u64 || files.len() >= 200u64 { return }
+    let entries = std.sys.Fs.list(abs_dir) catch { _ => return }
+    for e in entries {
+        if files.len() >= 200u64 { return }
+        if e.name.starts_with(".") { continue }
+        let child_abs = std.path.join_in(std.path.host_flavor(), abs_dir, e.name)
+        let child_rel = if rel_dir.is_empty() { e.name.clone() } else { "$rel_dir/${e.name}" }
+        if e.kind == std.sys.FileKind.Dir {
+            scan_artifact_tree_recursive(child_abs, child_rel, depth + 1u64, mut files)
+        } else if e.kind == std.sys.FileKind.File {
+            files.push(child_rel.clone())
+        }
+    }
+}
+
+fn scan_workspace_artifacts(workspace: str) -> Vec<str> needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    let flavor = std.path.host_flavor()
+    let artifact_root = std.path.join_in(flavor, workspace, ".astracode")
+    let plans_abs = std.path.join_in(flavor, artifact_root, "plans")
+    scan_artifact_tree_recursive(plans_abs, ".astracode/plans", 0u64, mut files)
+    let agents_abs = std.path.join_in(flavor, artifact_root, "agents")
+    scan_artifact_tree_recursive(agents_abs, ".astracode/agents", 0u64, mut files)
+    files
+}
+
 fn scan_workspace_files(workspace: str) -> Vec<str> needs { std.sys.Fs } {
     scan_workspace_tree(workspace).0
 }
@@ -2218,6 +2247,7 @@ fn refresh_workspace_files(mut s: DesktopState) needs { std.sys.Fs } {
     let scanned = scan_workspace_tree(s.workspace)
     s.workspace_files = scanned.0
     s.workspace_dirs = scanned.1
+    s.artifact_files = scan_workspace_artifacts(s.workspace)
 }
 
 
@@ -10011,6 +10041,70 @@ fn selected_background_task(s: DesktopState) -> u64 {
     std.u64.MAX
 }
 
+fn artifact_files(s: DesktopState) -> Vec<str> {
+    let out: Vec<str> = []
+    for path in s.artifact_files {
+        out.push(path.clone())
+    }
+    out
+}
+
+fn is_artifact_path(path: str) -> bool {
+    path.starts_with(".astracode/plans/") || path.starts_with(".astracode/agents/") || path.contains("/.astracode/plans/") || path.contains("/.astracode/agents/")
+}
+
+fn artifact_kind_label(path: str) -> str {
+    if path.starts_with(".astracode/plans/") { "Plan" } else { "Agent transcript" }
+}
+
+fn artifact_row(mut v: ui.View<Msg>, s: DesktopState, path: str, index: u64) {
+    let t = chrome_theme(s.theme)
+    let active = s.file_preview_path == path || s.file_preview_path.ends_with("/$path")
+    let row_id = v.scope_id().child("artifact-row-$index")
+    v.row("artifact-row-$index", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+        app_icon(mut v, "artifact-icon-$index", s, command_center_file_icon(path), 16.0)
+        v.col("artifact-copy-$index", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 1.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.text("artifact-name-$index", ui.tokens.fit(path_basename(path), 22u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+            v.text("artifact-kind-$index", artifact_kind_label(path), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+    v.on_click(.OpenArtifact { path: path.clone() })
+}
+
+fn artifact_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    let t = chrome_theme(s.theme)
+    let artifacts = artifact_files(s)
+    if artifacts.len() == 0u64 {
+        v.col("artifacts-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
+            app_icon(mut v, "artifacts-empty-icon", s, ICON_FILE_DOCUMENT, 20.0)
+            v.text("artifacts-empty-title", "No artifacts", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("artifacts-empty-body", "Approved plans and subagent transcripts will appear here.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
+        return
+    }
+    v.row("artifacts-body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("artifacts-list", ui.Box { w: .Fixed(168.0), h: .Fill, pad: ui.Insets.all(6.0), gap: 2.0 }) { mut v =>
+            v.scroll("artifacts-list-scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                for i in 0..artifacts.len() {
+                    artifact_row(mut v, s, artifacts[i], i)
+                }
+            }
+        }
+        v.rect("artifacts-separator", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+        v.col("artifact-preview-pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let selected = is_artifact_path(s.file_preview_path)
+            if selected {
+                file_manager_preview_content(mut v, s, width - 170.0)
+            } else {
+                v.col("artifact-preview-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(20.0) }) { mut v =>
+                    v.text("artifact-preview-empty-title", "Select an artifact", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+                    v.text("artifact-preview-empty-body", "Plans and subagent transcripts open here without leaving the Artifacts tab.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                }
+            }
+        }
+    }
+}
+
 fn background_panel(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     v.scroll("background-panel-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -10065,7 +10159,7 @@ fn background_panel(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn side_pane_tab_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, s: DesktopState, move msg: Msg) {
     let t = chrome_theme(s.theme)
-    let icon = if label == "Review" { ICON_BRANCH } else if label == "Files" { ICON_FOLDER } else if label == "Plan" { ICON_COMPOSE } else { ICON_CLOCK }
+    let icon = if label == "Review" { ICON_BRANCH } else if label == "Files" { ICON_FOLDER } else if label == "Plan" { ICON_COMPOSE } else if label == "Artifacts" { ICON_FILE_DOCUMENT } else { ICON_CLOCK }
     v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 16.0)
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.subtle }), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
@@ -10507,6 +10601,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 side_pane_tab_button(mut v, "side-tab-plan-agent", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
                             }
                             side_pane_tab_button(mut v, "side-tab-tasks-agent", "Tasks", false, s, .PickSidePaneTab { tab: "tasks" })
+                            side_pane_tab_button(mut v, "side-tab-artifacts-agent", "Artifacts", false, s, .PickSidePaneTab { tab: "artifacts" })
                             side_pane_agent_tab_button(mut v, "side-tab-agent-agent", true, s, .PickSidePaneTab { tab: "agent" })
                         }
                         v.spacer("workspace-agent-fill", .Fill, .Fill)
@@ -10526,6 +10621,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                     side_pane_tab_button(mut v, "side-tab-plan-files", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
                                 }
                                 side_pane_tab_button(mut v, "side-tab-tasks-files", "Tasks", false, s, .PickSidePaneTab { tab: "tasks" })
+                                side_pane_tab_button(mut v, "side-tab-artifacts-files", "Artifacts", false, s, .PickSidePaneTab { tab: "artifacts" })
                                 if !s.agent_detail.path.is_empty() {
                                     side_pane_agent_tab_button(mut v, "side-tab-agent-files", false, s, .PickSidePaneTab { tab: "agent" })
                                 }
@@ -10546,6 +10642,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             side_pane_tab_button(mut v, "side-tab-files-plan", "Files", false, s, .PickSidePaneTab { tab: "files" })
                             side_pane_tab_button(mut v, "side-tab-plan-plan", "Plan", true, s, .PickSidePaneTab { tab: "plan" })
                             side_pane_tab_button(mut v, "side-tab-tasks-plan", "Tasks", false, s, .PickSidePaneTab { tab: "tasks" })
+                            side_pane_tab_button(mut v, "side-tab-artifacts-plan", "Artifacts", false, s, .PickSidePaneTab { tab: "artifacts" })
                             if !s.agent_detail.path.is_empty() {
                                 side_pane_agent_tab_button(mut v, "side-tab-agent-plan", false, s, .PickSidePaneTab { tab: "agent" })
                             }
@@ -10557,6 +10654,28 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     v.rect("workspace-plan-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                     plan_side_panel(mut v, s, review_w)
                 }
+            } else if s.side_pane_tab == "artifacts" {
+                v.col("workspace-artifacts-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
+                    v.row("workspace-artifacts-head", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        v.row("side-pane-tabs-artifacts", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            side_pane_tab_button(mut v, "side-tab-review-artifacts", "Review", false, s, .PickSidePaneTab { tab: "review" })
+                            side_pane_tab_button(mut v, "side-tab-files-artifacts", "Files", false, s, .PickSidePaneTab { tab: "files" })
+                            if plan_tab_visible(s) {
+                                side_pane_tab_button(mut v, "side-tab-plan-artifacts", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
+                            }
+                            side_pane_tab_button(mut v, "side-tab-tasks-artifacts", "Tasks", false, s, .PickSidePaneTab { tab: "tasks" })
+                            side_pane_tab_button(mut v, "side-tab-artifacts-artifacts", "Artifacts", true, s, .PickSidePaneTab { tab: "artifacts" })
+                            if !s.agent_detail.path.is_empty() {
+                                side_pane_agent_tab_button(mut v, "side-tab-agent-artifacts", false, s, .PickSidePaneTab { tab: "agent" })
+                            }
+                        }
+                        v.spacer("workspace-artifacts-fill", .Fill, .Fill)
+                        v.text("workspace-artifacts-count", "${artifact_files(s).len()} artifacts", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                        ghost_icon_button_tip(mut v, "side-pane-close-artifacts", ICON_CLOSE, false, s, "Close panel", .CloseSidePane)
+                    }
+                    v.rect("workspace-artifacts-head-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                    artifact_panel(mut v, s, review_w)
+                }
             } else if s.side_pane_tab == "tasks" {
                 v.col("workspace-tasks-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
                     v.row("workspace-tasks-head", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
@@ -10567,6 +10686,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 side_pane_tab_button(mut v, "side-tab-plan-tasks", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
                             }
                             side_pane_tab_button(mut v, "side-tab-tasks-tasks", "Tasks", true, s, .PickSidePaneTab { tab: "tasks" })
+                            side_pane_tab_button(mut v, "side-tab-artifacts-tasks", "Artifacts", false, s, .PickSidePaneTab { tab: "artifacts" })
                             if !s.agent_detail.path.is_empty() {
                                 side_pane_agent_tab_button(mut v, "side-tab-agent-tasks", false, s, .PickSidePaneTab { tab: "agent" })
                             }
@@ -10596,6 +10716,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             side_pane_tab_button(mut v, "side-tab-plan-review", "Plan", false, s, .PickSidePaneTab { tab: "plan" })
                         }
                         side_pane_tab_button(mut v, "side-tab-tasks-review", "Tasks", false, s, .PickSidePaneTab { tab: "tasks" })
+                        side_pane_tab_button(mut v, "side-tab-artifacts-review", "Artifacts", false, s, .PickSidePaneTab { tab: "artifacts" })
                         if !s.agent_detail.path.is_empty() {
                             side_pane_agent_tab_button(mut v, "side-tab-agent-review", false, s, .PickSidePaneTab { tab: "agent" })
                         }
@@ -14551,9 +14672,20 @@ fn on(
         }
         .PickSidePaneTab { tab } => {
             s.side_pane_tab = tab.clone()
-            if tab == "files" || tab == "plan" || tab == "tasks" || tab == "agent" { s.side_pane_manual_open = true }
+            if tab == "files" || tab == "plan" || tab == "tasks" || tab == "agent" || tab == "artifacts" { s.side_pane_manual_open = true }
             if tab == "files" { arm_file_tree_watch(mut s, mut cmds) }
             if tab == "tasks" { refresh_background_tasks(mut s) }
+            if tab == "artifacts" {
+                refresh_workspace_files(mut s)
+                arm_file_tree_watch(mut s, mut cmds)
+                let artifacts = artifact_files(s)
+                let already_artifact = is_artifact_path(s.file_preview_path)
+                if artifacts.len() > 0u64 && !already_artifact {
+                    let resolved = resolve_terminal_file_path(artifacts[0u64], "", s.workspace)
+                    load_file_preview(mut s, resolved, 0u64, 0u64)
+                    s.file_preview_surface = "side"
+                }
+            }
         }
         .ApprovePlan => {
             if s.running {
@@ -14757,15 +14889,20 @@ fn on(
         }
         .FileTreeWatchTick => {
             s.file_tree_watch_armed = false
-            if s.side_pane_tab == "files" && s.side_pane_manual_open {
+            if (s.side_pane_tab == "files" || s.side_pane_tab == "artifacts") && s.side_pane_manual_open {
                 let old_files = s.workspace_files.clone()
                 let old_dirs = s.workspace_dirs.clone()
+                let old_artifacts = s.artifact_files.clone()
                 let scanned = scan_workspace_tree(s.workspace)
+                let scanned_artifacts = scan_workspace_artifacts(s.workspace)
                 let files_changed = !string_vecs_equal(old_files, scanned.0.clone()) || !string_vecs_equal(old_dirs, scanned.1.clone())
                 if files_changed {
                     s.workspace_files = scanned.0
                     s.workspace_dirs = scanned.1
                     refresh_workspace_review(mut s)
+                }
+                if !string_vecs_equal(old_artifacts, scanned_artifacts.clone()) {
+                    s.artifact_files = scanned_artifacts
                 }
                 arm_file_tree_watch(mut s, mut cmds)
             }
@@ -14965,6 +15102,13 @@ fn on(
         }
         .ToggleToolMessage { id } => {
             toggle_tool_message(mut s, id)
+        }
+        .OpenArtifact { path } => {
+            let resolved = resolve_terminal_file_path(path, "", s.workspace)
+            load_file_preview(mut s, resolved, 0u64, 0u64)
+            s.file_preview_surface = "side"
+            s.side_pane_tab = "artifacts".clone()
+            s.side_pane_manual_open = true
         }
         .OpenWorkspaceFile { path, wide } => {
             let resolved = resolve_terminal_file_path(path, "", s.workspace)
