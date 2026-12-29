@@ -328,6 +328,9 @@ struct DesktopState {
     command_editing_path: str = ""
     command_confirm_delete_path: str = ""
     command_status: str = ""
+    hook_defs: Vec<core.HookCommand> = []
+    hook_workspace_trusted: bool = false
+    hook_status: str = ""
     last_automation_check_ns: u64 = 0
     now_ns: u64 = 0
     extension_status: str = ""
@@ -487,6 +490,9 @@ enum Msg {
     EditCommand { path: str }
     DeleteCommand { path: str }
     OpenCommandFile { path: str }
+    ToggleWorkspaceHookTrust
+    CopyHookCommand { command: str }
+    OpenHookSource { source: str }
     TrustPlugin { index: u64 }
     UntrustPlugin { index: u64 }
     InsertSkillCommand { index: u64 }
@@ -8447,6 +8453,8 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Run automation now", section: "automations", section_label: "Automations", keywords: "run now output enable disable delete automation" })
     entries.push(SettingsSearchEntry { title: "Plugins", section: "plugins", section_label: "Plugins", keywords: "plugins trusted untrusted project user scopes components skills commands hooks mcp lsp", is_section: true })
     entries.push(SettingsSearchEntry { title: "Trust plugin", section: "plugins", section_label: "Plugins", keywords: "trust untrust plugin project scope security" })
+    entries.push(SettingsSearchEntry { title: "Hooks", section: "hooks", section_label: "Hooks", keywords: "hooks lifecycle pretooluse posttooluse workspace trust command http", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Workspace hook trust", section: "hooks", section_label: "Hooks", keywords: "trust untrust workspace project hooks security" })
     entries.push(SettingsSearchEntry { title: "Commands", section: "commands", section_label: "Commands", keywords: "commands markdown slash user workspace prompt argument hint", is_section: true })
     entries.push(SettingsSearchEntry { title: "Create command", section: "commands", section_label: "Commands", keywords: "create edit delete open insert command markdown scope" })
     entries.push(SettingsSearchEntry { title: "MCP", section: "mcp", section_label: "MCP", keywords: "mcp model context protocol servers stdio streamable http tools", is_section: true })
@@ -8615,6 +8623,51 @@ fn settings_search_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn hook_target_text(hook: core.HookCommand) -> str {
+    if hook.kind == "http" { hook.url.clone() } else { hook.command.clone() }
+}
+
+fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
+    v.row("settings-hooks-trust", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
+        v.col("settings-hooks-trust-copy", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            v.text("settings-hooks-trust-title", if s.hook_workspace_trusted { "Workspace hooks trusted" } else { "Workspace hooks not trusted" }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+            v.text("settings-hooks-trust-body", if s.hook_workspace_trusted { "Hooks in .astra/hooks and trusted plugins can run for this workspace." } else { "Project hooks are discovered only after you explicitly trust this workspace." }, small_st)
+        }
+        solid_button(mut v, "settings-hooks-trust-button", if s.hook_workspace_trusted { "Untrust workspace" } else { "Trust workspace" }, 150.0, s.theme, .ToggleWorkspaceHookTrust)
+    }
+    v.text("settings-hooks-note", "${s.hook_defs.len()} active hooks · user hooks always load; project hooks require workspace trust", small_st)
+    if !s.hook_status.is_empty() {
+        v.text("settings-hooks-status", s.hook_status, small_st)
+    }
+    if s.hook_defs.len() == 0u64 {
+        v.col("settings-hooks-empty", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(28.0) }) { mut v =>
+            v.text("settings-hooks-empty-title", "No active hooks", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("settings-hooks-empty-body", "Add hook JSON under user hooks or trust a workspace containing .astra/hooks.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
+    }
+    for i in 0..s.hook_defs.len() {
+        let hook = s.hook_defs[i]
+        v.row("settings-hook-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
+            v.col("settings-hook-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("settings-hook-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                    v.text("settings-hook-event-$i", hook.event, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD), text_trim: .Cap }))
+                    if !hook.matcher.is_empty() {
+                        v.text("settings-hook-matcher-$i", hook.matcher, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)), text_trim: .Cap }))
+                    }
+                    v.text("settings-hook-kind-$i", hook.kind, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                    v.text("settings-hook-timeout-$i", "${hook.timeout_seconds}s", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                }
+                v.text("settings-hook-target-$i", ui.tokens.fit(hook_target_text(hook), 108u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+                v.text("settings-hook-source-$i", ui.tokens.fit(hook.source, 108u64, ui.tokens.Cut.Left), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
+            }
+            secondary_button(mut v, "settings-hook-copy-$i", "Copy", false, s.theme, .CopyHookCommand { command: hook_target_text(hook) })
+            secondary_button(mut v, "settings-hook-open-$i", "Open", false, s.theme, .OpenHookSource { source: hook.source.clone() })
+        }
+    }
+}
+
 fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
@@ -8777,6 +8830,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
                             settings_nav_item(mut v, "settings-nav-skills", ICON_SKILL, "Skills", "skills", s)
                             settings_nav_item(mut v, "settings-nav-commands", ICON_TERMINAL, "Commands", "commands", s)
+                            settings_nav_item(mut v, "settings-nav-hooks", ICON_SHIELD, "Hooks", "hooks", s)
                             settings_nav_item(mut v, "settings-nav-automations", ICON_CLOCK, "Automations", "automations", s)
                             settings_nav_item(mut v, "settings-nav-plugins", ICON_PLUGIN, "Plugins", "plugins", s)
                             settings_nav_item(mut v, "settings-nav-mcp", ICON_GLOBE, "MCP", "mcp", s)
@@ -8951,6 +9005,12 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     section_label(mut v, "settings-commands-label", "Commands", s.theme)
                     v.col("settings-commands-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
                         commands_settings_content(mut v, s)
+                    }
+                    }
+                    if s.settings_section == "hooks" {
+                    section_label(mut v, "settings-hooks-label", "Hooks", s.theme)
+                    v.col("settings-hooks-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+                        hooks_settings_content(mut v, s)
                     }
                     }
                     if s.settings_section == "mcp" {
@@ -16717,6 +16777,38 @@ fn on(
                 s.command_status = "Could not open command file".clone()
             }
         }
+        .ToggleWorkspaceHookTrust => {
+            if s.hook_workspace_trusted {
+                let result: std.Result<bool, core.StoreError> = try { .Ok(core.untrust_folder(s.workspace, s.config_root)?) } catch { err => .Err(err) }
+                if result is .Err(err) {
+                    s.hook_status = "Could not untrust workspace: ${err.message}".clone()
+                } else {
+                    s.hook_workspace_trusted = false
+                    s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                    s.hook_status = "Workspace hooks disabled".clone()
+                }
+            } else {
+                let result: std.Result<(), core.StoreError> = try { .Ok(core.trust_folder(s.workspace, s.config_root)?) } catch { err => .Err(err) }
+                if result is .Err(err) {
+                    s.hook_status = "Could not trust workspace: ${err.message}".clone()
+                } else {
+                    s.hook_workspace_trusted = true
+                    s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                    s.hook_status = "Workspace trusted; project hooks enabled".clone()
+                }
+            }
+        }
+        .CopyHookCommand { command } => {
+            s.clipboard_write_request = command.clone()
+            s.hook_status = "Copied hook command".clone()
+        }
+        .OpenHookSource { source } => {
+            if spawn_system_opener(source) {
+                s.hook_status = "Opened hook source".clone()
+            } else {
+                s.hook_status = "Could not open hook source".clone()
+            }
+        }
         .TrustPlugin { index } => {
             if index < s.plugin_defs.len() {
                 let path = s.plugin_defs[index].path.clone()
@@ -16995,6 +17087,8 @@ fn on(
                 s.agent_defs = core.discover_agent_defs(s.workspace, s.config_root)
                 s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
                 reload_user_mcp_servers(mut s)
+                s.hook_workspace_trusted = core.is_folder_trusted(s.workspace, s.config_root)
+                s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
             }
         }
         .SetReasoningEffortSlider { effort } => {
