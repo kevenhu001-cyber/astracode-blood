@@ -277,6 +277,7 @@ struct DesktopState {
     automations_open: bool = false
     plugin_defs: Vec<core.PluginDef> = []
     skill_defs: Vec<core.SkillDef> = []
+    agent_defs: Vec<core.AgentDef> = []
     automation_defs: Vec<core.AutomationDef> = []
     automation_name: ui.TextField = ui.TextField {}
     automation_prompt: ui.TextField = ui.TextField {}
@@ -379,6 +380,7 @@ enum Msg {
     InputHistoryMove { forward: bool }
     PromptPreset { text: str }
     InsertSlashCommand { command: str, insert_argument: bool }
+    InsertSlashEntry { kind: str, value: str, path: str, insert_argument: bool }
     InsertMentionToken
     PickMentionFile { path: str }
     MentionMove { forward: bool }
@@ -753,7 +755,8 @@ priv const ICON_FOLDER_OPEN: u64 = 78u64
 priv const ICON_MESSAGE_PLUS: u64 = 79u64
 priv const ICON_GLOBE: u64 = 80u64
 priv const ICON_LIST_TREE: u64 = 81u64
-priv const ICON_COUNT: u64 = 82u64
+priv const ICON_INFO: u64 = 82u64
+priv const ICON_COUNT: u64 = 83u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1670,7 +1673,7 @@ fn glass_control_fill(theme: ui.tokens.Theme) -> ui.Color {
 }
 
 fn glass_menu_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x2b2b2bu32, 0.98) } else { ui.Color.from_rgb(0xffffffu32, 0.99) }
+    if theme is .Dark { ui.Color.from_rgb(0x2b2b2bu32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
 }
 
 fn glass_control_border(theme: ui.tokens.Theme) -> ui.Color {
@@ -4971,10 +4974,7 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             let menu_st = v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
-                glass: .Surface
-                glass_rim: .Some(subtle_glass_rim())
                 border_w: 0.5
                 border: .Some(glass_control_border(s.theme))
                 shadow_blur: 18.0
@@ -5127,10 +5127,7 @@ fn effort_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
             let menu_st = v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
-                glass: .Surface
-                glass_rim: .Some(subtle_glass_rim())
                 border_w: 0.5
                 border: .Some(glass_control_border(s.theme))
                 shadow_blur: 18.0
@@ -6919,7 +6916,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         }
         v.spacer("composer-input-top-inset", .Fixed(1.0), .Fixed(12.0))
         v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(input_h), align: .Start, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            let slash_open = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed).len() > 0u64
+            let slash_open = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone()).len() > 0u64
             let input_row_id = v.scope_id()
             let lines_id = input_row_id.child("prompt-lines")
             let first_newline_id = lines_id.child("prompt-line-row-1").child("prompt-line-1")
@@ -7023,7 +7020,7 @@ fn context_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32)
 
 fn composer_menu_active(s: DesktopState) -> bool {
     if s.prompt_open || s.permission_open || s.model_open || s.effort_open || s.context_open || s.worktree_open || s.branch_menu_open || s.mention_open { return true }
-    slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed).len() > 0u64
+    slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone()).len() > 0u64
 }
 
 fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
@@ -7951,6 +7948,107 @@ struct SlashCommandSpec {
     insert_argument: bool = false
 }
 
+struct SlashMenuEntry {
+    kind: str = "command"
+    value: str = ""
+    label: str = ""
+    description: str = ""
+    insert_argument: bool = false
+    path: str = ""
+    score: i64 = 0i64
+    order: u64 = 0u64
+}
+
+fn slash_entry_label(kind: str, value: str) -> str {
+    if kind == "command" {
+        let out = "/"
+        out.push(value)
+        return out
+    }
+    if kind == "skill" {
+        let out = "$$"
+        out.push(value)
+        return out
+    }
+    value.clone()
+}
+
+fn slash_entry_insertion(kind: str, value: str) -> str {
+    if kind == "subagent" {
+        let out = "@"
+        out.push(value)
+        return out
+    }
+    slash_entry_label(kind, value)
+}
+
+fn skill_mention_markdown(name: str, path: str) -> str {
+    if path.is_empty() { return slash_entry_insertion("skill", name) }
+    let out = "["
+    out.push("$$")
+    out.push(name)
+    out.push("](")
+    out.push(path)
+    out.push(")")
+    out
+}
+
+fn slash_fuzzy_score(text: str, query: str) -> i64 {
+    let normalized_text = ascii_lower(text.trim())
+    let normalized_query = ascii_lower(query.trim())
+    if normalized_text.is_empty() { return -1i64 }
+    if normalized_query.is_empty() { return 0i64 }
+    if normalized_text.starts_with(normalized_query) {
+        return (normalized_text.len() - normalized_query.len()).to_i64()
+    }
+    let missing = normalized_text.len() + normalized_query.len() + 1000000u64
+    let substring_index = normalized_text.find(normalized_query) ?? missing
+    if substring_index != missing { return 100i64 + substring_index.to_i64() }
+    let score = 200i64
+    let search_start = 0u64
+    for query_index in 0..normalized_query.len() {
+        let ch = normalized_query.byte(query_index)
+        let found_index = normalized_text.len() + 1u64
+        for text_index in search_start..normalized_text.len() {
+            if normalized_text.byte(text_index) == ch {
+                found_index = text_index
+                break
+            }
+        }
+        if found_index > normalized_text.len() { return -1i64 }
+        score += (found_index - search_start).to_i64()
+        search_start = found_index + 1u64
+    }
+    score + (normalized_text.len() - normalized_query.len()).to_i64()
+}
+
+fn slash_entry_match_score(value: str, label: str, description: str, query: str) -> i64 {
+    let best = 1000000000i64
+    let value_score = slash_fuzzy_score(value, query)
+    if value_score >= 0i64 && value_score < best { best = value_score }
+    let label_score = slash_fuzzy_score(label, query)
+    if label_score >= 0i64 && label_score + 50i64 < best { best = label_score + 50i64 }
+    let description_score = slash_fuzzy_score(description, query)
+    if description_score >= 0i64 && description_score + 250i64 < best { best = description_score + 250i64 }
+    if best == 1000000000i64 { -1i64 } else { best }
+}
+
+fn slash_text_matches(text: str, query: str) -> bool {
+    slash_fuzzy_score(text, query) >= 0i64
+}
+
+fn slash_entry_comparator(a: SlashMenuEntry, b: SlashMenuEntry) -> std.Ordering {
+    if a.score < b.score { .Less }
+    else if a.score > b.score { .Greater }
+    else if a.order < b.order { .Less }
+    else if a.order > b.order { .Greater }
+    else { a.label.cmp(b.label) }
+}
+
+fn slash_query_from_prefix(prefix: str) -> str {
+    if prefix.len() <= 1u64 { "".clone() } else { prefix[1u64..prefix.len()].clone() }
+}
+
 fn slash_command_specs() -> Vec<SlashCommandSpec> {
     let specs: Vec<SlashCommandSpec> = []
     specs.push(SlashCommandSpec { command: "/help", description: "Show available commands" })
@@ -8001,14 +8099,70 @@ fn slash_menu_prefix(value: str, dismissed: bool) -> str {
     trimmed.clone()
 }
 
-fn slash_menu_matches(value: str, dismissed: bool) -> Vec<SlashCommandSpec> {
+fn slash_menu_matches(value: str, dismissed: bool, skills: Vec<core.SkillDef>, agents: Vec<core.AgentDef>) -> Vec<SlashMenuEntry> {
     let prefix = slash_menu_prefix(value, dismissed)
-    let matches: Vec<SlashCommandSpec> = []
+    let matches: Vec<SlashMenuEntry> = []
     if prefix.is_empty() { return matches }
+    let query = slash_query_from_prefix(prefix)
+    let empty_query = query.trim().is_empty()
+    let command_matches: Vec<SlashMenuEntry> = []
+    let skill_matches: Vec<SlashMenuEntry> = []
+    let agent_matches: Vec<SlashMenuEntry> = []
+    let order = 0u64
     for spec in slash_command_specs() {
-        if spec.command.starts_with(prefix) { matches.push(spec.clone()) }
+        let command_value = if spec.command.len() > 1u64 { spec.command[1u64..spec.command.len()].clone() } else { spec.command.clone() }
+        let label = slash_entry_label("command", command_value.clone())
+        let score = slash_entry_match_score(command_value.clone(), label.clone(), spec.description.clone(), query.clone())
+        if empty_query || score >= 0i64 {
+            command_matches.push(SlashMenuEntry { kind: "command".clone(), value: command_value.clone(), label, description: spec.description.clone(), insert_argument: spec.insert_argument, score, order })
+            order += 1u64
+        }
     }
+    for skill in skills {
+        if !skill.user_invocable { continue }
+        let label = slash_entry_label("skill", skill.name.clone())
+        let score = slash_entry_match_score(skill.name.clone(), label.clone(), skill.description.clone(), query.clone())
+        if empty_query || score >= 0i64 {
+            skill_matches.push(SlashMenuEntry { kind: "skill".clone(), value: skill.name.clone(), label, description: skill.description.clone(), path: skill.path.clone(), score, order })
+            order += 1u64
+        }
+    }
+    for agent in agents {
+        if !agent.trusted { continue }
+        let label = slash_entry_label("subagent", agent.name.clone())
+        let score = slash_entry_match_score(agent.name.clone(), label.clone(), agent.description.clone(), query.clone())
+        if empty_query || score >= 0i64 {
+            agent_matches.push(SlashMenuEntry { kind: "subagent".clone(), value: agent.name.clone(), label, description: agent.description.clone(), score, order })
+            order += 1u64
+        }
+    }
+    if !empty_query {
+        command_matches.sort_by(|a: SlashMenuEntry, b: SlashMenuEntry| -> std.Ordering { slash_entry_comparator(a, b) })
+        skill_matches.sort_by(|a: SlashMenuEntry, b: SlashMenuEntry| -> std.Ordering { slash_entry_comparator(a, b) })
+        agent_matches.sort_by(|a: SlashMenuEntry, b: SlashMenuEntry| -> std.Ordering { slash_entry_comparator(a, b) })
+    }
+    for entry in command_matches { matches.push(entry.clone()) }
+    for entry in skill_matches { matches.push(entry.clone()) }
+    for entry in agent_matches { matches.push(entry.clone()) }
     matches
+}
+
+fn slash_best_match_index(matches: Vec<SlashMenuEntry>, query: str) -> u64 {
+    if matches.len() == 0u64 || query.trim().is_empty() { return 0u64 }
+    let best_index = 0u64
+    let best_score = 1000000000i64
+    for i in 0..matches.len() {
+        if matches[i].score >= 0i64 && matches[i].score < best_score {
+            best_score = matches[i].score
+            best_index = i
+        }
+    }
+    best_index
+}
+
+fn slash_default_index(value: str, dismissed: bool, skills: Vec<core.SkillDef>, agents: Vec<core.AgentDef>) -> u64 {
+    let matches = slash_menu_matches(value.clone(), dismissed, skills, agents)
+    slash_best_match_index(matches, slash_query_from_prefix(slash_menu_prefix(value, dismissed)))
 }
 
 fn worktree_menu_item(mut v: ui.View<Msg>, index: u64, path: str, branch: str, active: bool, s: DesktopState) {
@@ -8068,10 +8222,7 @@ fn worktree_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32
             v.scroll("worktree-menu", ui.Box { w: .Fixed(390.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
-                glass: .Surface
-                glass_rim: .Some(subtle_glass_rim())
                 border_w: 0.5
                 border: .Some(glass_control_border(s.theme))
                 shadow_blur: 18.0
@@ -8125,10 +8276,7 @@ fn branch_switch_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width
             v.scroll("branch-switch-menu", ui.Box { w: .Fixed(320.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
-                glass: .Surface
-                glass_rim: .Some(subtle_glass_rim())
                 border_w: 0.5
                 border: .Some(glass_control_border(s.theme))
                 shadow_blur: 18.0
@@ -8188,10 +8336,7 @@ fn worktree_branch_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, wid
             v.scroll("branch-menu", ui.Box { w: .Fixed(288.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
-                glass: .Surface
-                glass_rim: .Some(subtle_glass_rim())
                 border_w: 0.5
                 border: .Some(glass_control_border(s.theme))
                 shadow_blur: 18.0
@@ -8268,10 +8413,7 @@ fn mention_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32)
             v.scroll("mention-menu", ui.Box { w: .Fixed(width), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
                 pad: ui.Insets.xy(4.0, 3.0)
                 radius: 16.0
-                frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
-                glass: .Surface
-                glass_rim: .Some(subtle_glass_rim())
                 border_w: 0.5
                 border: .Some(glass_control_border(s.theme))
                 shadow_blur: 18.0
@@ -8292,46 +8434,59 @@ fn mention_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32)
     }
 }
 
-fn slash_menu_item(mut v: ui.View<Msg>, index: u64, spec: SlashCommandSpec, active: bool, theme: ui.tokens.Theme, width: f32) {
+fn slash_menu_item(mut v: ui.View<Msg>, index: u64, entry: SlashMenuEntry, active: bool, theme: ui.tokens.Theme, width: f32) {
     let t = chrome_theme(theme)
     let key = "slash-command-$index"
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        radius: 6.0
-        bg: .Some(if active { hero_default_fill(theme) } else { ui.Color.clear() })
+        radius: 12.0
+        bg: .Some(if active { sidebar_selected_fill(theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { active_hover_fill(theme) } else { hero_hover_fill(theme) })
         pressed_bg: .Some(hero_pressed_fill(theme))
         pad: ui.Insets.xy(12.0, 4.0)
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 12.0, style: st }) { mut v =>
         let label_w = if width * 0.4 > 24.0 { width * 0.4 - 24.0 } else { 1.0 }
         v.col("slash-command-name-$index", ui.Box { w: .Fixed(label_w) }) { mut v =>
-            v.text("slash-command-text-$index", spec.command, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
+            v.text("slash-command-text-$index", entry.label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
         }
-        v.text("slash-command-description-$index", spec.description, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+        v.text("slash-command-description-$index", entry.description, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
         v.spacer("slash-command-fill-$index", .Fill, .Fill)
     }
-    v.on_click(.InsertSlashCommand { command: spec.command.clone(), insert_argument: spec.insert_argument })
+    v.on_click(.InsertSlashEntry { kind: entry.kind.clone(), value: entry.value.clone(), path: entry.path.clone(), insert_argument: entry.insert_argument })
+}
+
+fn slash_section_heading(kind: str) -> str {
+    if kind == "skill" { return "SKILLS".clone() }
+    if kind == "subagent" { return "AGENTS".clone() }
+    "COMMANDS".clone()
 }
 
 fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
-    let matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
+    let matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone())
     if matches.len() == 0u64 { return }
     let t = chrome_theme(s.theme)
+    let query_empty = slash_query_from_prefix(slash_menu_prefix(s.composer_text.clone(), s.slash_menu_dismissed)).is_empty()
+    let section_count = 0u64
+    let seen_commands = false
+    let seen_skills = false
+    let seen_agents = false
+    for entry in matches.clone() {
+        if entry.kind == "command" && !seen_commands { seen_commands = true; section_count += 1u64 }
+        if entry.kind == "skill" && !seen_skills { seen_skills = true; section_count += 1u64 }
+        if entry.kind == "subagent" && !seen_agents { seen_agents = true; section_count += 1u64 }
+    }
     v.row("slash-menu-center", ui.Box { w: .Fill }) { mut v =>
         v.spacer("slash-menu-left", .Fill, .Fill)
         v.row("slash-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
-            let raw_h = 42.0 + (34.0 * matches.len().to_f32())
+            let raw_h = 8.0 + (34.0 * matches.len().to_f32()) + (34.0 * section_count.to_f32()) + (if query_empty { 40.0 } else { 0.0 })
             let menu_h = if raw_h > 224.0 { 224.0 } else { raw_h }
             v.scroll("slash-menu", ui.Box { w: .Fixed(width), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
                 pad: ui.Insets.xy(4.0, 3.0)
                 radius: 16.0
-                frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
-                glass: .Surface
-                glass_rim: .Some(subtle_glass_rim())
                 border_w: 0.5
                 border: .Some(glass_control_border(s.theme))
                 shadow_blur: 18.0
@@ -8341,9 +8496,19 @@ fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 enter_dy: -5.0
                 fade_exit: true
             }) }) { mut v =>
-                v.text("slash-menu-heading", "COMMANDS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_SEMIBOLD), pad: ui.Insets.xy(12.0, 7.0) }))
+                let previous_kind = ""
                 for i in 0..matches.len() {
-                    slash_menu_item(mut v, i, matches[i], i == s.slash_index, s.theme, width)
+                    if matches[i].kind != previous_kind {
+                        v.text("slash-heading-$i", slash_section_heading(matches[i].kind), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_SEMIBOLD), pad: ui.Insets.xy(12.0, 7.0), text_trim: .Cap }))
+                        previous_kind = matches[i].kind.clone()
+                    }
+                    slash_menu_item(mut v, i, matches[i].clone(), i == s.slash_index, s.theme, width)
+                }
+                if query_empty {
+                    v.row("slash-search-hint", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 10.0) }) { mut v =>
+                        app_icon(mut v, "slash-search-hint-icon", s, ICON_INFO, 16.0)
+                        v.text("slash-search-hint-text", "Type to search commands, skills, or agents", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                    }
                 }
             }
             v.spacer("slash-menu-rest", .Fill, .Fill)
@@ -8356,6 +8521,25 @@ fn slash_tail(prompt: str, command: str) -> str {
     if prompt == command { return "".clone() }
     if prompt.starts_with("$command ") { return prompt[command.len() + 1u64..prompt.len()].trim().clone() }
     "".clone()
+}
+
+fn replace_trailing_slash_token(text: str, insertion: str) -> str {
+    if text.is_empty() {
+        let out = insertion.clone()
+        out.push(" ")
+        return out
+    }
+    let start = text.len()
+    while start > 0u64 {
+        let b = text.byte(start - 1u64)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 { break }
+        start -= 1u64
+    }
+    let out = if start < text.len() && text.byte(start) == 47u8 { text[0u64..start].clone() } else { text.clone() }
+    if !out.is_empty() && !out.ends_with(" ") && !out.ends_with("\n") { out.push(" ") }
+    out.push(insertion)
+    out.push(" ")
+    out
 }
 
 fn split_first_word(text: str) -> (str, str) {
@@ -13284,7 +13468,7 @@ fn on(
             let _ = s.composer.apply_change(change)
             s.composer_text = s.composer.value.clone()
             s.slash_menu_dismissed = false
-            s.slash_index = 0u64
+            s.slash_index = slash_default_index(s.composer_text.clone(), false, s.skill_defs.clone(), s.agent_defs.clone())
             update_mention_state(mut s)
         }
         .ComposerLine { line, change } => {
@@ -13293,7 +13477,7 @@ fn on(
                 s.composer_active_line = line
                 recompute_composer_from_lines(mut s)
                 s.slash_menu_dismissed = false
-                s.slash_index = 0u64
+                s.slash_index = slash_default_index(s.composer_text.clone(), false, s.skill_defs.clone(), s.agent_defs.clone())
                 update_mention_state(mut s)
             }
         }
@@ -13495,6 +13679,18 @@ fn on(
                 s.slash_menu_dismissed = true
                 update_mention_state(mut s)
                 s.mention_open = false
+            }
+        }
+        .InsertSlashEntry { kind, value, path, insert_argument } => {
+            if kind == "command" {
+                let command = "/$value"
+                cmds.send(.InsertSlashCommand { command, insert_argument })
+            } else {
+                let insertion = if kind == "skill" { skill_mention_markdown(value.clone(), path.clone()) } else { slash_entry_insertion(kind.clone(), value.clone()) }
+                set_composer_text(mut s, replace_trailing_slash_token(s.composer_text.clone(), insertion))
+                move_composer_caret_end(mut s)
+                s.slash_menu_dismissed = true
+                cmds.focus(composer_focus_id(s))
             }
         }
         .InsertSlashCommand { command, insert_argument } => {
@@ -13807,14 +14003,14 @@ fn on(
             s.mention_open = false
         }
         .SlashMove { forward } => {
-            let matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
+            let matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone())
             s.slash_index = moved_mention_index(s.slash_index, matches.len(), forward)
         }
         .PickSlashSelection => {
-            let matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
+            let matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone())
             if s.slash_index < matches.len() {
-                let spec = matches[s.slash_index].clone()
-                cmds.send(.InsertSlashCommand { command: spec.command, insert_argument: spec.insert_argument })
+                let entry = matches[s.slash_index].clone()
+                cmds.send(.InsertSlashEntry { kind: entry.kind, value: entry.value, path: entry.path, insert_argument: entry.insert_argument })
             }
         }
         .DismissSlashMenu => {
@@ -14493,6 +14689,8 @@ fn on(
                             sync_active_terminal_state(mut s)
                         }
                         s.workspace_branch = workspace_git_branch(next_workspace)
+                        s.skill_defs = core.discover_skills(next_workspace, s.config_root)
+                        s.agent_defs = core.discover_agent_defs(next_workspace, s.config_root)
                         refresh_workspace_files(mut s)
                         refresh_sidebar_sessions(mut s)
                         s.messages.clear()
@@ -14939,6 +15137,7 @@ fn on(
             s.extension_status = ""
             if s.skills_open {
                 s.skill_defs = core.discover_skills(s.workspace, s.config_root)
+                s.agent_defs = core.discover_agent_defs(s.workspace, s.config_root)
                 s.session_menu_open = false
                 s.open_menu_open = false
             }
@@ -16111,6 +16310,8 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
     refresh_workspace_worktrees(mut state)
+    state.skill_defs = core.discover_skills(state.workspace, state.config_root)
+    state.agent_defs = core.discover_agent_defs(state.workspace, state.config_root)
     state
 }
 
@@ -16263,6 +16464,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_MESSAGE_PLUS => "message_square_plus",
         ICON_GLOBE => "globe",
         ICON_LIST_TREE => "list_tree",
+        ICON_INFO => "info",
         _ => "plus",
     }
 }
@@ -16878,13 +17080,33 @@ test "desktop theme command persists selected theme" {
     }
 }
 
-test "desktop slash autocomplete filters command prefixes" {
-    assert slash_menu_matches("/", false).len() == 32u64
-    assert slash_menu_matches("/mod", false).len() == 1u64
-    assert slash_menu_matches("/mod", false)[0u64].command == "/model"
-    assert slash_menu_matches("/rename title", false).len() == 0u64
-    assert slash_menu_matches("/rename ", false).len() == 0u64
-    assert slash_menu_matches("/", true).len() == 0u64
+test "desktop slash autocomplete filters commands skills and agents" {
+    let no_skills: Vec<core.SkillDef> = []
+    let no_agents: Vec<core.AgentDef> = []
+    assert slash_menu_matches("/", false, no_skills.clone(), no_agents.clone()).len() == 32u64
+    assert slash_menu_matches("/mod", false, no_skills.clone(), no_agents.clone()).len() == 2u64
+    assert slash_menu_matches("/mod", false, no_skills.clone(), no_agents.clone())[0u64].value == "model"
+    assert slash_menu_matches("/rename title", false, no_skills.clone(), no_agents.clone()).len() == 0u64
+    assert slash_menu_matches("/rename ", false, no_skills.clone(), no_agents.clone()).len() == 0u64
+    assert slash_menu_matches("/", true, no_skills.clone(), no_agents.clone()).len() == 0u64
+    let skills: Vec<core.SkillDef> = []
+    skills.push(core.SkillDef { name: "review", description: "review carefully" })
+    let agents: Vec<core.AgentDef> = []
+    agents.push(core.AgentDef { name: "plan", description: "planner" })
+    let matches = slash_menu_matches("/", false, skills, agents)
+    assert matches.len() == 34u64
+    assert matches[32u64].kind == "skill"
+    assert matches[32u64].label == "$$review"
+    assert matches[33u64].kind == "subagent"
+    assert matches[33u64].label == "plan"
+    assert slash_entry_insertion("skill", "review") == "$$review"
+    assert slash_entry_insertion("subagent", "plan") == "@plan"
+    assert skill_mention_markdown("review", "") == "$$review"
+    assert skill_mention_markdown("review", "/tmp/skill/SKILL.md") == "[$$review](/tmp/skill/SKILL.md)"
+    assert slash_fuzzy_score("plan", "plan") == 0i64
+    assert slash_fuzzy_score("general-purpose", "plan") == -1i64
+    assert slash_fuzzy_score("review", "rv") == 205i64
+    assert slash_entry_match_score("plan", "plan", "Analyze a task", "plan") == 0i64
 }
 
 test "terminal shortcuts map linux control shift paste and copy" {
@@ -16982,7 +17204,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 82u64
+    assert ICON_COUNT == 83u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN

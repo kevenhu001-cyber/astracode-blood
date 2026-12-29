@@ -100,7 +100,16 @@ These are durable user/project facts stored by Astracode. Use them when relevant
             if !skill.when_to_use.is_empty() { prompt.push(" Use when: ${skill.when_to_use}") }
             prompt.push("\n")
         }
-        prompt.push("Invoke a relevant skill with the use_skill tool before following its workflow.\n</available_skills>")
+        prompt.push("Invoke a relevant skill with the use_skill tool before following its workflow. A `$$skill-name` mention is an explicit user request to use that skill.\n</available_skills>")
+    }
+    let agents = discover_agent_defs(workspace, config_root)
+    if agents.len() > 0u64 {
+        prompt.push("\n\n<available_subagents>\n")
+        for agent in agents {
+            if !agent.trusted { continue }
+            prompt.push("- ${agent.name}: ${agent.description}\n")
+        }
+        prompt.push("Delegate separable work with the spawn_agent tool. An `@agent-name` mention is an explicit user request to use that subagent when it fits the task.\n</available_subagents>")
     }
     if !instructions.text.is_empty() {
         prompt.push("\n\n")
