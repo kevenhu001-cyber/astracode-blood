@@ -7674,20 +7674,82 @@ fn composer_context_meter(mut v: ui.View<Msg>, key: str, s: DesktopState) {
     v.on_click(.ToggleContextMenu)
 }
 
+fn composer_editor_area(mut v: ui.View<Msg>, s: DesktopState, width: f32, shell_id: ui.Id, line_count: u64, visible_line_count: u64, first_visible_line: u64, last_visible_line: u64, input_h: f32) {
+    let t = chrome_theme(s.theme)
+    let composer_spec = zcode_composer_spec()
+    v.spacer("composer-input-top-inset", .Fixed(1.0), .Fixed(composer_spec.shell_padding))
+    v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(input_h), align: .Start, pad: ui.Insets.xy(composer_spec.shell_padding, 0.0) }) { mut v =>
+        let slash_open = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone()).len() > 0u64
+        let input_row_id = v.scope_id()
+        let lines_id = input_row_id.child("prompt-lines")
+        let first_newline_id = lines_id.child("prompt-line-row-1").child("prompt-line-1")
+        if s.composer_multiline {
+            v.col("prompt-lines", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                let first_line = composer_first_visible_line(s)
+                let last_line = if first_line + visible_line_count > s.composer_lines.len() { s.composer_lines.len() } else { first_line + visible_line_count }
+                for line_i in first_line..last_line {
+                    let field = s.composer_lines[line_i].clone()
+                    let at_start = field.selection.empty() && field.selection.caret == 0u64
+                    let at_end = field.selection.empty() && field.selection.caret == field.value.len()
+                    let self_id = lines_id.child("prompt-line-row-$line_i").child("prompt-line-$line_i")
+                    let up_line = if line_i > 0u64 { line_i - 1u64 } else { 0u64 }
+                    let down_line = if line_i + 1u64 < line_count { line_i + 1u64 } else { line_i }
+                    let next_line = line_i + 1u64
+                    let up_id = lines_id.child("prompt-line-row-$up_line").child("prompt-line-$up_line")
+                    let down_id = lines_id.child("prompt-line-row-$down_line").child("prompt-line-$down_line")
+                    let newline_id = lines_id.child("prompt-line-row-$next_line").child("prompt-line-$next_line")
+                    v.row("prompt-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(composer_spec.editor_line_height), align: .Center }) { mut v =>
+                        composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id)
+                    }
+                }
+            }
+        } else {
+            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id)
+        }
+    }
+    v.spacer("composer-input-toolbar-gap", .Fixed(1.0), .Fixed(composer_spec.shell_gap))
+    v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(composer_spec.mode_trigger_height), align: .End, gap: composer_spec.toolbar_gap, pad: ui.Insets.xy(composer_spec.shell_padding, 0.0) }) { mut v =>
+        v.row("composer-leading-actions", ui.Box { w: .Hug, h: .Fill, align: .End, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            composer_plus_button(mut v, s)
+            composer_permission_select(mut v, s, width)
+            if line_count > visible_line_count {
+                let shown_first = first_visible_line + 1u64
+                v.text("composer-line-window", "$shown_first–$last_visible_line/$line_count", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_MEDIUM) }))
+            }
+        }
+        v.spacer("composer-toolbar-fill", .Fill, .Fill)
+        v.row("composer-trailing-actions", ui.Box { w: .Hug, h: .Fill, align: .End, gap: 6.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            composer_context_meter(mut v, "composer-context-meter", s)
+            composer_model_select(mut v, s)
+            send_button(mut v, s)
+        }
+    }
+}
+
 fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let drag_over = file_drag_over_composer(s, s.file_drag_x, s.file_drag_y)
     let empty_draft = s.messages.len() == 0u64
     let composer_spec = zcode_composer_spec()
-    let shell_st = v.style(ui.Style {
-        radius: if empty_draft { composer_spec.outer_radius } else { composer_spec.shell_radius }
-        bg: .Some(if empty_draft { composer_draft_surface_fill(s.theme) } else { composer_surface_fill(s.theme) })
-        border_w: if empty_draft { 0.0 } else if drag_over { 1.0 } else { 0.5 }
+    let outer_st = v.style(ui.Style {
+        radius: composer_spec.outer_radius
+        bg: .Some(if empty_draft { composer_draft_surface_fill(s.theme) } else { ui.Color.clear() })
+        border_w: 0.0
+        border: .Some(ui.Color.clear())
+        shadow_blur: if empty_draft { 20.0 } else { 0.0 }
+        shadow_dy: if empty_draft { 8.0 } else { 0.0 }
+        shadow_alpha: if empty_draft { 0.05 } else { 0.0 }
+    })
+    let input_shell_st = v.style(ui.Style {
+        radius: composer_spec.shell_squircle_radius
+        squircle: true
+        bg: .Some(composer_surface_fill(s.theme))
+        border_w: if drag_over { 1.0 } else { composer_spec.shell_border_width }
         border: .Some(if drag_over { composer_brand_fill(s.theme) } else { glass_control_border(s.theme) })
         hover_border: .Some(zai_border_hover(s.theme))
-        shadow_blur: if empty_draft { 20.0 } else if s.theme is .Light { 18.0 } else { 0.0 }
-        shadow_dy: if empty_draft { 8.0 } else if s.theme is .Light { 6.0 } else { 0.0 }
-        shadow_alpha: if empty_draft { 0.05 } else if s.theme is .Light { 0.04 } else { 0.0 }
+        shadow_blur: if !empty_draft && s.theme is .Light { 18.0 } else { 0.0 }
+        shadow_dy: if !empty_draft && s.theme is .Light { 6.0 } else { 0.0 }
+        shadow_alpha: if !empty_draft && s.theme is .Light { 0.04 } else { 0.0 }
         clip_children: true
     })
     let shell_id = v.scope_id().child("composer-shell")
@@ -7699,9 +7761,8 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let context_header_h = composer_context_header_height()
     let shell_h = editor_h + (if empty_draft { context_header_h } else { 0.0 })
     let input_h = composer_editor_height(visible_line_count)
-    v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+    v.col("composer-shell", ui.Box { style: outer_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
         if empty_draft {
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, context_header_h, width, editor_h), fill: composer_surface_fill(s.theme), radius: composer_spec.shell_radius, border_w: if drag_over { 1.0 } else { composer_spec.shell_border_width }, border_color: if drag_over { composer_brand_fill(s.theme) } else { glass_control_border(s.theme) } })
             v.row("composer-context-header", ui.Box { w: .Fill, h: .Fixed(context_header_h), align: .Center, gap: 0.0, pad: ui.Insets.all(composer_spec.outer_padding), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 let control_st = v.style(ui.Style {
                     radius: 999.0
@@ -7737,52 +7798,8 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 v.on_click(.ToggleDraftWorktree)
             }
         }
-        v.spacer("composer-input-top-inset", .Fixed(1.0), .Fixed(composer_spec.shell_padding))
-        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(input_h), align: .Start, pad: ui.Insets.xy(composer_spec.shell_padding, 0.0) }) { mut v =>
-            let slash_open = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone()).len() > 0u64
-            let input_row_id = v.scope_id()
-            let lines_id = input_row_id.child("prompt-lines")
-            let first_newline_id = lines_id.child("prompt-line-row-1").child("prompt-line-1")
-            if s.composer_multiline {
-                v.col("prompt-lines", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-                    let first_line = composer_first_visible_line(s)
-                    let last_line = if first_line + visible_line_count > s.composer_lines.len() { s.composer_lines.len() } else { first_line + visible_line_count }
-                    for line_i in first_line..last_line {
-                        let field = s.composer_lines[line_i].clone()
-                        let at_start = field.selection.empty() && field.selection.caret == 0u64
-                        let at_end = field.selection.empty() && field.selection.caret == field.value.len()
-                        let self_id = lines_id.child("prompt-line-row-$line_i").child("prompt-line-$line_i")
-                        let up_line = if line_i > 0u64 { line_i - 1u64 } else { 0u64 }
-                        let down_line = if line_i + 1u64 < line_count { line_i + 1u64 } else { line_i }
-                        let next_line = line_i + 1u64
-                        let up_id = lines_id.child("prompt-line-row-$up_line").child("prompt-line-$up_line")
-                        let down_id = lines_id.child("prompt-line-row-$down_line").child("prompt-line-$down_line")
-                        let newline_id = lines_id.child("prompt-line-row-$next_line").child("prompt-line-$next_line")
-                        v.row("prompt-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(composer_spec.editor_line_height), align: .Center }) { mut v =>
-                            composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id)
-                        }
-                    }
-                }
-            } else {
-                composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id)
-            }
-        }
-        v.spacer("composer-input-toolbar-gap", .Fixed(1.0), .Fixed(composer_spec.shell_gap))
-        v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(composer_spec.mode_trigger_height), align: .End, gap: composer_spec.toolbar_gap, pad: ui.Insets.xy(composer_spec.shell_padding, 0.0) }) { mut v =>
-            v.row("composer-leading-actions", ui.Box { w: .Hug, h: .Fill, align: .End, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-                composer_plus_button(mut v, s)
-                composer_permission_select(mut v, s, width)
-                if line_count > visible_line_count {
-                    let shown_first = first_visible_line + 1u64
-                    v.text("composer-line-window", "$shown_first–$last_visible_line/$line_count", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_MEDIUM) }))
-                }
-            }
-            v.spacer("composer-toolbar-fill", .Fill, .Fill)
-            v.row("composer-trailing-actions", ui.Box { w: .Hug, h: .Fill, align: .End, gap: 6.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-                composer_context_meter(mut v, "composer-context-meter", s)
-                composer_model_select(mut v, s)
-                send_button(mut v, s)
-            }
+        v.col("composer-input-shell", ui.Box { style: input_shell_st, w: .Fill, h: .Fixed(editor_h), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+            composer_editor_area(mut v, s, width, shell_id, line_count, visible_line_count, first_visible_line, last_visible_line, input_h)
         }
     }
     v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(6.0))

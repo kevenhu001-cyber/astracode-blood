@@ -1,0 +1,34 @@
+# Blood-native ZCode squircle composer validation
+
+## Change
+
+The composer input shell now uses Blood's native GPU rounded-rect/squircle pipeline:
+
+- extracted ZCode `corner-shape: squircle` fallback radius: 32px
+- Blood style: `radius: 32`, `squircle: true`
+- the input shell is a real retained child container shared by draft and active states
+- draft outer surface remains the separate extracted 16px rounded context surface
+- the old hand-positioned `paint_rect` inner shell approximation was removed
+
+This uses Blood's continuous-curvature GPU corner rendering instead of trying to imitate squircles with circular radius values. The squircle entry was therefore removed from the unsupported adapter-boundary report; remaining boundaries are the alpha-compositing adapter, Lexical/editor behavior, multiline scrolling, BYOK upgrade omission, and Radix floating behavior.
+
+## Structural benefit
+
+`composer-input-shell` now exists in both draft and active states. The draft-to-active page transition no longer depends on a conditional paint mark for the visible input surface, so node identity and composer focus geometry are more stable.
+
+## Real Linux validation
+
+- `draft-dark.png`: real draft page with native squircle input shell.
+- `active-dark.png`: after typing and sending `hello` with the real mock provider, the active docked composer uses the same native input shell while a real permission card is pending.
+- `corner-zoom.png`: enlarged bottom-left corner evidence showing continuous squircle curvature rather than the previous circular-radius approximation.
+
+## Automated validation
+
+- converter tests: 13/13 pass
+- `blood check desktop`: pass
+- `blood build desktop`: pass
+- `blood test desktop`: 134/134 pass
+
+## Remaining boundary
+
+Blood's squircle is a native continuous-curvature superellipse-like implementation, not Chromium's CSS rasterizer, so antialiasing/corner sampling can differ at subpixel level even though the source radius and shape semantics now match.

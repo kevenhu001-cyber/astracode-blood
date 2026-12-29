@@ -90,13 +90,6 @@ function sourceLocation(filePath, needle) {
 function composerAdapterBoundaries({ conversationFile, promptEditorFile, lexicalFile, modeFile, stylesFile, errorBannerFile }) {
   return [
     {
-      source: sourceLocation(stylesFile, '@supports (corner-shape: squircle)'),
-      reason: 'Blood PaintRect currently provides circular corner radii but not CSS corner-shape: squircle',
-      currentHandling: 'use the extracted 16px circular shell radius as the closest native approximation',
-      impact: 'composer corners are slightly less squircle-shaped than ZCode',
-      futureSolution: 'add a generated canvas/SDF squircle adapter or native Blood corner-shape support',
-    },
-    {
       source: sourceLocation(conversationFile, 'bg-surface shadow-xl/5'),
       reason: 'Blood alpha compositing is linear-light while CSS compositing follows sRGB visual expectations',
       currentHandling: 'precompose bg-surface over the known opaque ZCode background as #212121 dark / #f1f1f1 light',

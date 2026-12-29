@@ -209,8 +209,8 @@ test('composer generation extracts conditional layout and squircle geometry', ()
   const out = path.join(os.tmpdir(), 'zcode-composer-test-generated.blood');
   const generated = writeGeneratedComposer(root, out, { repository: 'fixture', commit: 'fixture' });
   assert.equal(generated.report.length, 0);
-  assert.equal(generated.boundaries.length, 6);
-  assert.equal(generated.boundaries[0].reason.includes('squircle'), true);
+  assert.equal(generated.boundaries.length, 5);
+  assert.equal(generated.boundaries[0].reason.includes('alpha compositing'), true);
   assert.equal(generated.boundaries[0].source.line > 0, true);
   assert.equal(generated.spec.centeredMaxWidth, 672);
   assert.equal(generated.spec.outerRadius, 16);
