@@ -7918,7 +7918,7 @@ fn skills_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
-fn automation_input_row(mut v: ui.View<Msg>, key: str, placeholder: str, field: ui.TextField, s: DesktopState) {
+fn automation_input_row(mut v: ui.View<Msg>, key: str, placeholder: str, field: ui.TextField, s: DesktopState, name_input: bool) {
     let t = chrome_theme(s.theme)
     v.row(key, ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
         let input_st = v.style(ui.Style {
@@ -7927,10 +7927,80 @@ fn automation_input_row(mut v: ui.View<Msg>, key: str, placeholder: str, field: 
             color: .Some(if field.value.is_empty() { t.subtle } else { t.text })
             font: ui.Font.sized(13.0, FONT_REGULAR)
         })
-        if key == "automation-name-input" {
+        if name_input {
             v.text_field("${key}-field", placeholder, field, .{ style: input_st }, |move c| automation_name_changed(move c))
         } else {
             v.text_field("${key}-field", placeholder, field, .{ style: input_st }, |move c| automation_prompt_changed(move c))
+        }
+    }
+}
+
+fn automation_create_card(mut v: ui.View<Msg>, s: DesktopState, prefix: str) {
+    v.col("${prefix}-create-card", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
+        automation_input_row(mut v, "${prefix}-name-input", "Automation name", s.automation_name, s, true)
+        automation_input_row(mut v, "${prefix}-prompt-input", "Prompt to run in this project", s.automation_prompt, s, false)
+        v.row("${prefix}-create-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+            let frequency_label = core.automation_frequency_label(s.automation_frequency)
+            secondary_button(mut v, "${prefix}-frequency", frequency_label, false, s.theme, .CycleAutomationFrequency)
+            solid_button(mut v, "${prefix}-create", "Create", 72.0, s.theme, .CreateAutomation)
+        }
+    }
+}
+
+fn automation_management_rows(mut v: ui.View<Msg>, s: DesktopState, prefix: str, embedded: bool) {
+    let t = chrome_theme(s.theme)
+    if s.automation_defs.len() == 0u64 {
+        v.col("${prefix}-empty", ui.Box { w: .Fill, h: if embedded { .Hug } else { .Fill }, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(if embedded { 28.0 } else { 0.0 }) }) { mut v =>
+            v.text("${prefix}-empty-title", "No automations yet", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("${prefix}-empty-body", "Create a manual, daily, or weekly prompt. Runs are detached and survive restarts.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
+    }
+    for i in 0..s.automation_defs.len() {
+        let automation = s.automation_defs[i]
+        v.row("${prefix}-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
+            v.col("${prefix}-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("${prefix}-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                    v.text("${prefix}-name-$i", automation.name, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                    let frequency_label = core.automation_frequency_label(automation.frequency)
+                    v.text("${prefix}-frequency-$i", frequency_label, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
+                    v.text("${prefix}-enabled-$i", if automation.enabled { "enabled" } else { "disabled" }, v.style(ui.Style { color: .Some(if automation.enabled { ui.Color.from_rgb(0x1e8a3eu32, 1.0) } else { t.subtle }), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+                }
+                v.text("${prefix}-prompt-$i", ui.tokens.fit(automation.prompt, 92u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                let workspace_name = path_basename(automation.workspace)
+                v.text("${prefix}-state-$i", "${automation.last_status} · $workspace_name", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+            }
+            secondary_button(mut v, "${prefix}-run-$i", "Run now", false, s.theme, .RunAutomation { index: i })
+            secondary_button(mut v, "${prefix}-output-$i", "Output", false, s.theme, .ShowAutomationOutput { index: i })
+            secondary_button(mut v, "${prefix}-toggle-$i", if automation.enabled { "Disable" } else { "Enable" }, false, s.theme, .ToggleAutomationEnabled { index: i })
+            danger_button(mut v, "${prefix}-delete-$i", "Delete", false, s.theme, .DeleteAutomation { index: i })
+        }
+        if s.automation_output_id == automation.id {
+            v.col("${prefix}-output-card-$i", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(if s.theme is .Dark { ui.Color.from_rgb(0x0f1011u32, 1.0) } else { ui.Color.from_rgb(0xf6f6f6u32, 1.0) }), radius: 10.0 }) }) { mut v =>
+                if s.automation_output_lines.len() == 0u64 {
+                    v.text("${prefix}-output-empty-$i", "No output yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                }
+                let output_end = if s.automation_output_lines.len() > 10u64 { 10u64 } else { s.automation_output_lines.len() }
+                for line_i in 0..output_end {
+                    v.text("${prefix}-output-line-$i-$line_i", s.automation_output_lines[line_i], v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(11.0, ui.FACE_MONO) }))
+                }
+            }
+        }
+    }
+}
+
+fn automations_management_content(mut v: ui.View<Msg>, s: DesktopState, prefix: str, embedded: bool) {
+    automation_create_card(mut v, s, prefix)
+    if !s.automation_status.is_empty() {
+        let t = chrome_theme(s.theme)
+        v.text("${prefix}-status", s.automation_status, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+    }
+    if embedded {
+        v.col("${prefix}-list", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            automation_management_rows(mut v, s, prefix, embedded)
+        }
+    } else {
+        v.scroll("${prefix}-list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            automation_management_rows(mut v, s, prefix, embedded)
         }
     }
 }
@@ -7955,57 +8025,7 @@ fn automations_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     ghost_icon_button(mut v, "automations-close", ICON_CLOSE, false, s, .ToggleAutomationsPanel)
                 }
-                v.col("automation-create-card", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
-                    automation_input_row(mut v, "automation-name-input", "Automation name", s.automation_name, s)
-                    automation_input_row(mut v, "automation-prompt-input", "Prompt to run in this project", s.automation_prompt, s)
-                    v.row("automation-create-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
-                        let frequency_label = core.automation_frequency_label(s.automation_frequency)
-                        secondary_button(mut v, "automation-frequency", frequency_label, false, s.theme, .CycleAutomationFrequency)
-                        solid_button(mut v, "create-automation", "Create", 72.0, s.theme, .CreateAutomation)
-                    }
-                }
-                if !s.automation_status.is_empty() {
-                    v.text("automations-status", s.automation_status, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-                }
-                v.scroll("automations-list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-                    if s.automation_defs.len() == 0u64 {
-                        v.col("automations-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
-                            v.text("automations-empty-title", "No automations yet", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
-                            v.text("automations-empty-body", "Create a manual, daily, or weekly prompt. Runs are detached and survive restarts.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-                        }
-                    }
-                    for i in 0..s.automation_defs.len() {
-                        let automation = s.automation_defs[i]
-                        v.row("automation-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
-                            v.col("automation-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                                v.row("automation-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-                                    v.text("automation-name-$i", automation.name, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
-                                    let frequency_label = core.automation_frequency_label(automation.frequency)
-                                    v.text("automation-frequency-$i", frequency_label, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
-                                    v.text("automation-enabled-$i", if automation.enabled { "enabled" } else { "disabled" }, v.style(ui.Style { color: .Some(if automation.enabled { ui.Color.from_rgb(0x1e8a3eu32, 1.0) } else { t.subtle }), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
-                                }
-                                v.text("automation-prompt-$i", ui.tokens.fit(automation.prompt, 92u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-                                let workspace_name = path_basename(automation.workspace)
-                                v.text("automation-state-$i", "${automation.last_status} · $workspace_name", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                            }
-                            secondary_button(mut v, "automation-run-$i", "Run now", false, s.theme, .RunAutomation { index: i })
-                            secondary_button(mut v, "automation-output-$i", "Output", false, s.theme, .ShowAutomationOutput { index: i })
-                            secondary_button(mut v, "automation-toggle-$i", if automation.enabled { "Disable" } else { "Enable" }, false, s.theme, .ToggleAutomationEnabled { index: i })
-                            danger_button(mut v, "automation-delete-$i", "Delete", false, s.theme, .DeleteAutomation { index: i })
-                        }
-                        if s.automation_output_id == automation.id {
-                            v.col("automation-output-card-$i", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.all(10.0), style: v.style(ui.Style { bg: .Some(if s.theme is .Dark { ui.Color.from_rgb(0x0f1011u32, 1.0) } else { ui.Color.from_rgb(0xf6f6f6u32, 1.0) }), radius: 10.0 }) }) { mut v =>
-                                if s.automation_output_lines.len() == 0u64 {
-                                    v.text("automation-output-empty-$i", "No output yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                                }
-                                let output_end = if s.automation_output_lines.len() > 10u64 { 10u64 } else { s.automation_output_lines.len() }
-                                for line_i in 0..output_end {
-                                    v.text("automation-output-line-$i-$line_i", s.automation_output_lines[line_i], v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(11.0, ui.FACE_MONO) }))
-                                }
-                            }
-                        }
-                    }
-                }
+                automations_management_content(mut v, s, "automations-dialog", false)
             }
         }
     }
@@ -8239,6 +8259,9 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Full access", section: "permissions", section_label: "Permissions", keywords: "full access always approve trusted workspace" })
     entries.push(SettingsSearchEntry { title: "Skills", section: "skills", section_label: "Skills", keywords: "skills skill md agents instructions user invocable", is_section: true })
     entries.push(SettingsSearchEntry { title: "Discovered skills", section: "skills", section_label: "Skills", keywords: "discovered skills project user trusted plugin directories insert" })
+    entries.push(SettingsSearchEntry { title: "Automations", section: "automations", section_label: "Automations", keywords: "automations scheduled prompts daily weekly manual runs", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Create automation", section: "automations", section_label: "Automations", keywords: "create automation name prompt frequency manual daily weekly" })
+    entries.push(SettingsSearchEntry { title: "Run automation now", section: "automations", section_label: "Automations", keywords: "run now output enable disable delete automation" })
     entries.push(SettingsSearchEntry { title: "Terminal", section: "terminal", section_label: "Terminal", keywords: "terminal shell profile environment", is_section: true })
     entries.push(SettingsSearchEntry { title: "Inherit system terminal profile", section: "terminal", section_label: "Terminal", keywords: "inherit system terminal profile path proxy kubeconfig locale login shell" })
     entries.push(SettingsSearchEntry { title: "Appearance", section: "appearance", section_label: "Appearance", keywords: "appearance theme light dark auto", is_section: true })
@@ -8439,6 +8462,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             settings_nav_group_label(mut v, "settings-group-agent", "Agent capabilities", s)
                             settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
                             settings_nav_item(mut v, "settings-nav-skills", ICON_SKILL, "Skills", "skills", s)
+                            settings_nav_item(mut v, "settings-nav-automations", ICON_CLOCK, "Automations", "automations", s)
                         }
                     v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: 24.0, pad: ui.Insets.xy(settings_side_pad, 36.0), style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
@@ -8590,6 +8614,13 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     v.col("settings-skills-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
                         v.text("settings-skills-note", "${s.skill_defs.len()} discovered for this workspace", small_st)
                         skills_management_content(mut v, s, "settings-skills", true)
+                    }
+                    }
+                    if s.settings_section == "automations" {
+                    section_label(mut v, "settings-automations-label", "Automations", s.theme)
+                    v.col("settings-automations-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+                        v.text("settings-automations-note", "${s.automation_defs.len()} saved · scheduled runs use read-only permissions", small_st)
+                        automations_management_content(mut v, s, "settings-automations", true)
                     }
                     }
                     if s.settings_section == "terminal" {
@@ -19226,6 +19257,12 @@ test "settings navigation includes real skills management section" {
     }
     assert found
     assert settings_body_key("skills") == "settings-body-skills"
+    let automation_entry = false
+    for entry in entries {
+        if entry.section == "automations" && entry.is_section { automation_entry = true }
+    }
+    assert automation_entry
+    assert settings_body_key("automations") == "settings-body-automations"
 }
 
 test "settings sections use distinct transition keys" {
