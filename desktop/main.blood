@@ -6623,7 +6623,12 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
 }
 
 fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
-    composer_card(mut v, s, width)
+    v.col("composer-stage", ui.Box { w: .Fixed(width), h: .Hug, gap: 4.0, justify: .End }) { mut v =>
+        if s.prompt_open {
+            prompt_menu_above_composer(mut v, s, width)
+        }
+        composer_card(mut v, s, width)
+    }
 }
 
 fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
@@ -6640,7 +6645,7 @@ fn prompt_menu_extent(width: f32) -> f32 {
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, terminal_h: f32, empty_composer_w: f32, active_composer_w: f32) {
     let slash_matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
     let slash_open = !s.prompt_open && !s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && slash_matches.len() > 0u64
-    if !s.prompt_open && !s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && !slash_open { return }
+    if s.prompt_open || (!s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && !slash_open) { return }
     let model_menu_extent = 104.0 + (30.0 * s.models.len().to_f32()) + 152.0
     let capped_model_extent = if model_menu_extent > 360.0 { 360.0 } else { model_menu_extent }
     let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
@@ -6667,9 +6672,7 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
             v.row("composer-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                 v.spacer("composer-menu-sidebar-space", .Fixed(sidebar_w), .Fixed(1.0))
                 v.col("composer-menu-main-space", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                    if s.prompt_open {
-                        prompt_menu_above_composer(mut v, s, composer_w)
-                    } else if s.model_open {
+                    if s.model_open {
                         model_menu_above_composer(mut v, s, composer_w)
                     } else if s.effort_open {
                         effort_menu_above_composer(mut v, s, composer_w)
