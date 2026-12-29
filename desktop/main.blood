@@ -6205,7 +6205,7 @@ priv fn terminal_scroll_button(mut v: ui.View<Msg>, key: str, label: str, left: 
 priv fn terminal_tab_button(mut v: ui.View<Msg>, s: DesktopState, id: u64, label: str, selected: bool) {
     let t = chrome_theme(s.theme)
     let bg = if selected { hero_hover_fill(s.theme) } else { ui.Color.clear() }
-    v.row("terminal-tab-$id", ui.Box { w: .Hug, h: .Fixed(28.0), max_w: 176.0, align: .Center, gap: 4.0, style: v.style(ui.Style {
+    v.row("terminal-tab-$id", ui.Box { w: .Hug, h: .Fixed(28.0), max_w: 144.0, align: .Center, gap: 4.0, style: v.style(ui.Style {
         pad: ui.Insets.xy(8.0, 3.0)
         radius: 8.0
         bg: .Some(bg)
@@ -6214,8 +6214,7 @@ priv fn terminal_tab_button(mut v: ui.View<Msg>, s: DesktopState, id: u64, label
         clip_children: true
         transition: .Curve(motion.SNAP.enter)
     }) }) { mut v =>
-        app_icon(mut v, "terminal-tab-icon-$id", s, ICON_TERMINAL, 12.0)
-        v.text("terminal-tab-label-$id", ui.tokens.fit(label, 18u64, ui.tokens.Cut.Middle), v.style(ui.Style { color: .Some(if selected { t.text } else { t.muted }), font: ui.Font.sized(13.0, if selected { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        v.text("terminal-tab-label-$id", ui.tokens.fit(label, 16u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if selected { t.text } else { t.subtle }), font: ui.Font.sized(14.0, FONT_MEDIUM), pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }))
         if selected {
             v.row("terminal-tab-close-$id", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_pressed_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)) }) }) { mut v =>
                 app_icon(mut v, "terminal-tab-close-icon-$id", s, ICON_CLOSE, 12.0)
@@ -6224,7 +6223,7 @@ priv fn terminal_tab_button(mut v: ui.View<Msg>, s: DesktopState, id: u64, label
     }
     v.on_input(|move e| match move e {
         ui.InputEvent { kind: .Down { .. }, x, rect, .. } => {
-            if x >= rect.w - 22.0 {
+            if selected && x >= rect.w - 22.0 {
                 .Send(Msg.CloseTerminalTab { id })
             } else {
                 .Send(Msg.ActivateTerminalTab { id })
@@ -6250,6 +6249,12 @@ fn terminal_panel(mut v: ui.View<Msg>, s: DesktopState) {
         fade_exit: true
     }), pad: ui.Insets.xy(12.0, 8.0), gap: 8.0 }) { mut v =>
         v.row("terminal-head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.row("terminal-title-group", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("terminal-title", "Terminal", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
+                if !s.terminal_title.trim().is_empty() {
+                    v.text("terminal-shell-label", ui.tokens.fit(s.terminal_title, 18u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                }
+            }
             let scroll_state = terminal_tab_scroll_state(s)
             let hidden_before = scroll_state.0
             let shown_max = scroll_state.0 + scroll_state.1
