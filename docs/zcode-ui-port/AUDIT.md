@@ -1,0 +1,119 @@
+# ZCode UI 移植技术审计
+
+来源审计时间：2026-12-29。本文只记录已经直接从源码验证的事实；未验证项标为未知或待验证。
+
+## 固定上游
+
+- ZCode 仓库：`https://github.com/zai-org/zcode`
+- 固定提交：`82a618d43999f50b22115cfba5d602ec2c6b9e8b`
+- 本地检出：`/home/ubuntu/repos/zcode`
+- 版本标记：ZCode v4.2.0 source sync（2026-12-07）
+- 许可证：ZCode 第一方源码 Apache-2.0；`NOTICE.md` 明确第三方软件、复制代码、原生二进制、字体、图标、网页素材和其他资源可能具有独立条款。移植工具已复制 `licenses/ZCODE-LICENSE-APACHE-2.0` 和 `licenses/ZCODE-NOTICE.md`。
+- Blood：`blood 0.0.24`，workspace 固定 `toolchain: "0.0.24"`。
+- AstraCode Blood：`core`、`cli`、`desktop`、`tuiapp` 四个 workspace package；桌面端是 Blood 原生 GPU UI，不使用 Electron/WebView。
+
+## ZCode 前端结构
+
+已从 `packages/ui/package.json`、`packages/desktop/package.json` 与源码确认：
+
+- UI 包：`packages/ui`，React + TSX + Tailwind CSS v4。
+- 桌面端：`packages/desktop`，Electron shell；Electron 只作为 ZCode 自身宿主，不进入 AstraCode 最终运行时。
+- Web 端：`packages/web`，同一 UI 包的浏览器宿主；AstraCode 不移植 Web 运行时。
+- 主样式：`packages/ui/src/styles.css`，包含 Tailwind v4 `@theme`、`.dark`、`.theme-zai-light`、`.theme-zai-dark`、动画与平台 variant。
+- 基础组件：`packages/ui/src/components/ui/*`，大量采用 Radix/shadcn 结构、`cva` variant、Tailwind utility。
+- 业务页面和复杂面板直接在 `packages/ui/src/*.tsx` 与子目录中实现。
+- 图标：Lucide 与自定义/材质图标并存；第三方资源必须逐个确认许可证，不能默认全部可再分发。
+- 重要前端依赖：`radix-ui`、`class-variance-authority`、`tailwindcss`、`motion`、`zustand`、`lexical`、`xterm`、`shiki`、`streamdown`、`react-resizable-panels`、`@tanstack/react-virtual`。
+- Electron/浏览器强依赖包括 DOM 事件、CSS layout、Radix floating/focus 行为、Web 剪贴板、xterm、PDF/文档渲染、浏览器 iframe/webview 等；这些不能进行机械符号替换，必须经 IR 报告和原生适配层处理。
+
+## Blood UI 已验证能力
+
+已从 Blood 0.0.24 源码和 AstraCode 实机运行验证：
+
+- 声明式 row/col/stack/scroll/tree 布局，固定/填充/包裹尺寸，padding/gap/radius/border/hover/pressed/focus。
+- GPU 渲染、frost/glass/overlay/canvas、自绘矢量图形、图片纹理、图标渲染。
+- `Style.transition`、`animate`、spring、fade/enter/exit track、canvas 时间驱动动画；AstraCode 已用这些实现弹窗缩放、toast、rolling labels、子 Agent 表情。
+- 文本测量、单行 `TextField`、自定义多行 composer、键盘/焦点/IME 基础能力。
+- 垂直 Scroll、VList；横向滚动和公开 programmatic scroll 仍有限。
+- Linux、Windows、macOS host；Linux X11/wgpu 是当前主要验证环境。
+- 自定义 canvas 可以承担复杂图形/局部绘制；不能直接执行 DOM/CSS/React。
+
+## AstraCode 边界
+
+必须保留：
+
+- Blood Agent Core、provider/BYOK、会话、工具、权限、hooks、MCP、skills、automations、worktree、Git、终端/PTY。
+- CLI 与 TUI 独立入口。
+- 三平台原生构建与安装包。
+
+可以替换：
+
+- `desktop/main.blood` 中手工近似 ZCode 的视觉实现。
+
+需要新增：
+
+- 可重复执行的 ZCode UI port 工具链。
+- 自动生成代码与手工适配层的明确边界。
+- 视觉基线/差异报告和性能对比。
+
+## 当前转换架构
+
+```text
+ZCode styles.css/TSX
+  → tokens extractor / TypeScript AST parser
+  → serializable IR + unsupported-feature report
+  → Tailwind utility mapper
+  → Blood code generator
+  → desktop/zcode_*_generated.blood
+  → hand-written adapter in desktop/main.blood
+  → AstraCode Core real state/events
+```
+
+已实现的第一阶段闭环：
+
+1. `tools/zcode-ui-port/src/cssTokens.mjs` 从 ZCode `styles.css` 提取 `@theme`、`.dark`、`.theme-zai-light`、`.theme-zai-dark`，解析 `var()`、hex、rgb/rgba、`color-mix(in srgb/oklab)` 和内置 Tailwind 色板引用。
+2. `tools/zcode-ui-port/src/bloodgen.mjs` 生成 `desktop/zcode_tokens_generated.blood`，包含 light/dark/default/Zai 四套语义 token。
+3. `tools/zcode-ui-port/src/tsxAst.mjs` 使用 TypeScript compiler API 解析 TSX，不使用字符串替换处理 JSX；提取组件树、props、事件、cva variant、静态 className、动态表达式和位置。
+4. `tools/zcode-ui-port/src/tailwind.mjs` 转换第一批 Tailwind utility：尺寸、spacing、flex、grid、对齐、圆角、边框、颜色 token、字号 token、字重、overflow、状态 variant、transition 基础。
+5. `tools/zcode-ui-port/src/componentBloodgen.mjs` 将 `buttonVariants` cva 生成 `desktop/zcode_button_generated.blood`。
+6. `desktop/main.blood` 的手工适配层已经改用生成的 ZCode token 和 button spec；这不是静态截图或假组件，按钮仍连接真实消息和业务逻辑。
+7. `npm test` 已有 token、Tailwind、AST、button codegen 单元测试；`blood check desktop` 验证生成 Blood 可编译。
+
+## 兼容矩阵（第一批）
+
+| ZCode 特性 | 当前状态 | 说明 |
+|---|---:|---|
+| Zai light/dark semantic color tokens | 已转换 | 包括精确 hex/rgba/color-mix 结果 |
+| UI font size tokens | 已转换 | 以 14px 基准展开 calc |
+| cva variant 提取 | 已转换 | TypeScript AST，不是正则替换 |
+| Button variant/size | 已生成并接入 | default/outline/secondary/ghost/destructive/warning/link；size default/xs/sm/lg/icon* |
+| JSX component tree IR | 已生成 | 动态表达式保留原文并报告 |
+| Tailwind spacing/flex/radius/colors | 部分转换 | 第一批规则已测 |
+| Radix focus/roving/floating 行为 | 未转换 | 需要 Blood 原生语义适配 |
+| Motion/motion package | 未自动转换 | 目前手工映射到 Blood motion |
+| Lexical composer | 未转换 | 需要复杂原生编辑器适配 |
+| xterm | 不转换 | AstraCode 保留 Blood `ui.terminal`/PTY |
+| virtualizer | 未转换 | Blood VList/Scroll 适配 |
+| PDF/docx/xlsx/mermaid | 未转换 | 后续按功能必要性适配 |
+| SVG/图标资产 | 部分已手工 vendored | 批量移植前需许可证矩阵 |
+
+## 不支持特性报告原则
+
+任何无法转换的 JSX 表达式、Tailwind arbitrary selector、Radix 行为、DOM API、Electron API 或资产都必须进入 `tools/zcode-ui-port/reports/*.json`，并包含源码位置、原因、当前处理方式和影响。禁止静默丢弃。
+
+## 后续实施路线
+
+1. 扩大 token/utility 覆盖率：阴影、grid、position/inset、transform、animation keyframes、focus/disabled/data-state。
+2. 把 switch、badge、input、dialog、popover、tabs、scroll-area、tooltip 等基础组件纳入生成器。
+3. 建立组件级 visual fixture：同一静态数据同时生成 ZCode 参考截图和 Blood 截图。
+4. 转换主窗口 shell、左侧导航、会话列表、聊天消息、composer、设置导航；优先生成纯布局，再由适配层接真实状态。
+5. 建立 SSIM/边界/颜色/文本位置对比，不允许只靠全图像素通过率。
+6. 记录移植前后启动、内存、流式渲染、滚动、大文件树和大型 diff 性能。
+7. 逐页替换旧手工近似 UI；在达到高保真基线前不删除回滚路径。
+
+## 当前诚实边界
+
+- 转换工具是已经可运行的第一阶段实现，不是完整 React 编译器。
+- 目前已接入真实桌面端的是 token 和 Button primitive；完整页面自动转换仍在推进。
+- 生成的 token 是 CSS 计算语义的原生 Blood 表达，不依赖浏览器。
+- 复杂动态组件仍需适配层；适配层必须连接 AstraCode 真实状态，不能用 mock 数据冒充。

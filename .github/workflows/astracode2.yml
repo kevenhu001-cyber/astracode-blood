@@ -65,6 +65,21 @@ jobs:
           eval "exec clang-19 -DUI_LINUX_HAS_WGPU=1 -I/usr/local/include -L/usr/local/lib -Wl,-rpath,/usr/local/lib $args"
           SH
           chmod +x "$HOME/wgpu-cc"
+      - name: Check out pinned ZCode UI upstream
+        uses: actions/checkout@v4
+        with:
+          repository: zai-org/zcode
+          ref: 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+          path: zcode-upstream
+      - name: Test and verify ZCode UI port generator
+        working-directory: tools/zcode-ui-port
+        run: |
+          npm ci
+          npm test
+          node src/cli.mjs tokens --zcode "$GITHUB_WORKSPACE/zcode-upstream"
+          node src/cli.mjs component --zcode "$GITHUB_WORKSPACE/zcode-upstream" --file "$GITHUB_WORKSPACE/zcode-upstream/packages/ui/src/components/ui/button.tsx"
+          cd "$GITHUB_WORKSPACE"
+          git diff --exit-code -- desktop/zcode_tokens_generated.blood desktop/zcode_button_generated.blood
       - name: Fetch pinned Blood packages
         working-directory: .
         run: blood pkg fetch

@@ -1,0 +1,188 @@
+import fs from 'node:fs';
+import ts from 'typescript';
+
+function expressionKind(node) {
+  if (!node) return 'missing';
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return 'static-string';
+  if (ts.isTemplateExpression(node)) return 'template-expression';
+  if (ts.isIdentifier(node)) return 'identifier';
+  if (ts.isCallExpression(node)) return 'call-expression';
+  if (ts.isPropertyAccessExpression(node)) return 'property-access';
+  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return 'function';
+  if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) return 'jsx';
+  return ts.SyntaxKind[node.kind] ?? `kind-${node.kind}`;
+}
+
+function staticText(node) {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  return null;
+}
+
+function propValue(prop, source) {
+  if (!prop.initializer) return { kind: 'boolean-true', value: true };
+  const init = prop.initializer;
+  if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) return { kind: 'static-string', value: init.text };
+  if (ts.isJsxExpression(init)) {
+    const expr = init.expression;
+    const text = staticText(expr);
+    if (text != null) return { kind: 'static-string', value: text };
+    return { kind: expressionKind(expr), text: expr?.getText(source) ?? '' };
+  }
+  return { kind: expressionKind(init), text: init.getText(source) };
+}
+
+function jsxTagName(node) {
+  if (ts.isJsxElement(node)) return node.openingElement.tagName.getText();
+  if (ts.isJsxSelfClosingElement(node)) return node.tagName.getText();
+  return 'Fragment';
+}
+
+function jsxProps(opening, source) {
+  const props = [];
+  for (const prop of opening.attributes.properties) {
+    if (ts.isJsxAttribute(prop)) {
+      const name = prop.name.getText(source);
+      props.push({ name, ...propValue(prop, source), event: /^on[A-Z]/.test(name) });
+    } else if (ts.isJsxSpreadAttribute(prop)) {
+      props.push({ name: '...spread', kind: expressionKind(prop.expression), text: prop.expression.getText(source), event: false, spread: true });
+    }
+  }
+  return props;
+}
+
+function jsxChild(child, source, file, unsupported) {
+  if (ts.isJsxText(child)) {
+    const text = child.getText(source).replace(/\s+/g, ' ').trim();
+    return text ? { type: 'text', text } : null;
+  }
+  if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child) || ts.isJsxFragment(child)) return jsxNode(child, source, file, unsupported);
+  if (ts.isJsxExpression(child)) {
+    const expr = child.expression;
+    if (!expr) return null;
+    const text = staticText(expr);
+    if (text != null) return { type: 'text', text };
+    const inner = ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr) ? jsxNode(expr, source, file, unsupported) : null;
+    if (inner) return { type: 'expression', expressionKind: 'jsx', text: expr.getText(source), child: inner };
+    unsupported.push({ file, node: 'jsx-expression', kind: expressionKind(expr), text: expr.getText(source).slice(0, 180) });
+    return { type: 'expression', expressionKind: expressionKind(expr), text: expr.getText(source) };
+  }
+  return null;
+}
+
+function jsxNode(node, source, file, unsupported) {
+  if (ts.isJsxFragment(node)) {
+    return {
+      type: 'element', tag: 'Fragment', intrinsic: true, props: [],
+      children: node.children.map((c) => jsxChild(c, source, file, unsupported)).filter(Boolean),
+    };
+  }
+  const opening = ts.isJsxElement(node) ? node.openingElement : node;
+  const tag = jsxTagName(node);
+  const props = jsxProps(opening, source);
+  for (const prop of props) if (prop.kind !== 'static-string' && prop.kind !== 'boolean-true') unsupported.push({ file, node: tag, prop: prop.name, kind: prop.kind, text: prop.text?.slice(0, 180) });
+  const children = ts.isJsxElement(node) ? node.children.map((c) => jsxChild(c, source, file, unsupported)).filter(Boolean) : [];
+  return {
+    type: 'element',
+    tag,
+    intrinsic: /^[a-z]/.test(tag),
+    props,
+    children,
+    location: positionOf(source, node),
+  };
+}
+
+function positionOf(source, node) {
+  const pos = source.getLineAndCharacterOfPosition(node.getStart(source));
+  return { line: pos.line + 1, column: pos.character + 1 };
+}
+
+function findReturnedJsx(body, source, file, unsupported) {
+  let found = null;
+  const visit = (node) => {
+    if (found) return;
+    if (ts.isReturnStatement(node) && node.expression) {
+      const expr = node.expression;
+      if (ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr)) {
+        found = jsxNode(expr, source, file, unsupported);
+        return;
+      }
+      if (ts.isParenthesizedExpression(expr) && (ts.isJsxElement(expr.expression) || ts.isJsxSelfClosingElement(expr.expression) || ts.isJsxFragment(expr.expression))) {
+        found = jsxNode(expr.expression, source, file, unsupported);
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  if (body) visit(body);
+  return found;
+}
+
+function componentFromFunction(node, source, file, unsupported) {
+  const name = node.name?.text;
+  if (!name || !/^[A-Z]/.test(name)) return null;
+  const root = findReturnedJsx(node.body, source, file, unsupported);
+  if (!root) return null;
+  return { name, root, exported: Boolean(node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)), location: positionOf(source, node) };
+}
+
+function componentFromVariable(node, source, file, unsupported) {
+  if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !/^[A-Z]/.test(node.name.text)) return null;
+  const init = node.initializer;
+  if (!init || !(ts.isArrowFunction(init) || ts.isFunctionExpression(init))) return null;
+  let root = null;
+  if (ts.isArrowFunction(init) && (ts.isJsxElement(init.body) || ts.isJsxSelfClosingElement(init.body) || ts.isJsxFragment(init.body))) root = jsxNode(init.body, source, file, unsupported);
+  if (!root) root = findReturnedJsx(init.body, source, file, unsupported);
+  if (!root) return null;
+  return { name: node.name.text, root, exported: Boolean(node.parent?.parent?.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)), location: positionOf(source, node) };
+}
+
+function extractCva(node, source, file) {
+  if (!ts.isVariableDeclaration(node) || !node.initializer || !ts.isCallExpression(node.initializer)) return null;
+  if (node.initializer.expression.getText(source) !== 'cva') return null;
+  const [base, config] = node.initializer.arguments;
+  const variants = [];
+  if (config && ts.isObjectLiteralExpression(config)) {
+    const variantsProp = config.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText(source) === 'variants');
+    if (variantsProp && ts.isObjectLiteralExpression(variantsProp.initializer)) {
+      for (const group of variantsProp.initializer.properties) {
+        if (!ts.isPropertyAssignment(group) || !ts.isObjectLiteralExpression(group.initializer)) continue;
+        const groupName = group.name.getText(source).replace(/^['"]|['"]$/g, '');
+        const values = {};
+        for (const item of group.initializer.properties) {
+          if (ts.isPropertyAssignment(item)) {
+            const key = item.name.getText(source).replace(/^['"]|['"]$/g, '');
+            const value = staticText(item.initializer);
+            values[key] = value ?? item.initializer.getText(source);
+          }
+        }
+        variants.push({ group: groupName, values });
+      }
+    }
+  }
+  return { name: node.name.getText(source), base: staticText(base) ?? base?.getText(source) ?? '', variants, location: positionOf(source, node) };
+}
+
+export function parseTsxFile(filePath) {
+  const text = fs.readFileSync(filePath, 'utf8');
+  const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const unsupported = [];
+  const components = [];
+  const cvaDefinitions = [];
+  const visitTop = (node) => {
+    if (ts.isFunctionDeclaration(node)) {
+      const component = componentFromFunction(node, source, filePath, unsupported);
+      if (component) components.push(component);
+    }
+    if (ts.isVariableStatement(node)) {
+      for (const decl of node.declarationList.declarations) {
+        const component = componentFromVariable(decl, source, filePath, unsupported);
+        if (component) components.push(component);
+        const cva = extractCva(decl, source, filePath);
+        if (cva) cvaDefinitions.push(cva);
+      }
+    }
+    ts.forEachChild(node, visitTop);
+  };
+  visitTop(source);
+  return { file: filePath, components, cvaDefinitions, unsupported };
+}
