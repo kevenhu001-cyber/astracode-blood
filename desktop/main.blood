@@ -3796,7 +3796,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
     let user = kind == "user"
     let accent = t.accent
     let green = ui.Color.from_rgb(0x22c55eu32, 1.0)
-    let red = ui.Color.from_rgb(0xef4444u32, 1.0)
+    let red = diff_deletion_bar(s.theme)
     let amber = ui.Color.from_rgb(0xf59e0bu32, 1.0)
     let color = if user { accent } else if kind == "tool-done" { green } else if kind == "error" { red } else if kind == "tool" { amber } else if kind == "system" { t.muted } else { accent }
     let tool_name = if kind == "thinking" {
@@ -10632,6 +10632,12 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     ghost_icon_button_tip(mut v, "review-refresh", ICON_REFRESH, false, s, "Refresh review", .RefreshReview)
                     ghost_icon_button(mut v, "review-collapse-all", if s.review_collapsed { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_UP }, s.review_collapsed, s, .ToggleReviewCollapse)
                     v.spacer("review-action-fill", .Fill, .Fill)
+                    review_text_action(mut v, "revert-all-review", if s.confirm_revert_all { "Confirm revert" } else { "Revert all" }, true, s, .RevertAllReview)
+                    if s.review_group == "staged" {
+                        review_text_action(mut v, "unstage-all-review", "Unstage all", false, s, .UnstageAllReview)
+                    } else {
+                        review_text_action(mut v, "stage-all-review", "Stage all", false, s, .StageAllReview)
+                    }
                 }
                 v.rect("review-action-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
                 v.col("review-change-card", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 0.0, border_w: 0.0, border: .Some(ui.Color.clear()) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
@@ -10652,7 +10658,6 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                                 }
                             }
                         }
-                        review_actions_overlay(mut v, s)
                     }
                 }
             }
