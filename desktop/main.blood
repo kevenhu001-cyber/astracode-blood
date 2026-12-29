@@ -214,6 +214,8 @@ struct DesktopState {
     popover_motion_ticks: u64 = 0
     popover_motion_id: str = ""
     popover_motion_pending: bool = false
+    dialog_close_id: str = ""
+    dialog_close_ticks: u64 = 0
     mention_popover_presented: bool = false
     slash_popover_presented: bool = false
     draft_waterfall_ticks: u64 = 0
@@ -463,6 +465,7 @@ enum Msg {
     TooltipBubbleEnter
     TooltipCopyFailure
     TooltipCopyReset
+    FinishDialogClose
     ToggleSessionMenu
     ToggleOpenMenu
     RevealWorkspace
@@ -5587,6 +5590,37 @@ fn start_popover_motion(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, id: str) {
     flush_popover_motion(mut s, mut cmds)
 }
 
+fn start_dialog_close(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, id: str) {
+    s.dialog_close_id = id.clone()
+    s.dialog_close_ticks = 6u64
+    cmds.after(std.time.millis(16i64), .Tick)
+}
+
+fn dialog_motion_scale(s: DesktopState, id: str) -> f32 {
+    if s.dialog_close_id == id {
+        if s.dialog_close_ticks == 0u64 { return 0.95 }
+        let total = 6.0
+        let raw = ui.clamp01((total - s.dialog_close_ticks.to_f32()) / total)
+        let inv = 1.0 - raw
+        let eased = 1.0 - inv * inv * inv
+        return 1.0 - 0.05 * eased
+    }
+    popover_scale(s, id)
+}
+
+fn finish_dialog_close(mut s: DesktopState) {
+    if s.dialog_close_id == "commit-dialog" {
+        s.commit_open = false
+        s.commit_message.set("")
+    }
+    if s.dialog_close_id == "branch-create-dialog" {
+        s.branch_create_open = false
+        s.branch_create_name.set("")
+    }
+    s.dialog_close_id = ""
+    s.dialog_close_ticks = 0
+}
+
 fn update_typeahead_popover_motion(mut s: DesktopState) {
     let slash_now = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone()).len() > 0u64
     if slash_now && !s.slash_popover_presented { queue_popover_motion(mut s, "slash") }
@@ -8288,7 +8322,7 @@ fn commit_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                 shadow_blur: 20.0
                 shadow_dy: 6.0
                 shadow_alpha: if s.theme is .Dark { 0.40 } else { 0.16 }
-                scale: popover_scale(s, "commit-dialog")
+                scale: dialog_motion_scale(s, "commit-dialog")
                 fade_enter: true
                 enter_dy: 8.0
                 fade_exit: true
@@ -8349,7 +8383,7 @@ fn branch_create_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                 shadow_blur: 20.0
                 shadow_dy: 6.0
                 shadow_alpha: if s.theme is .Dark { 0.40 } else { 0.16 }
-                scale: popover_scale(s, "branch-create-dialog")
+                scale: dialog_motion_scale(s, "branch-create-dialog")
                 fade_enter: true
                 enter_dy: 8.0
                 fade_exit: true
@@ -15747,6 +15781,14 @@ fn on(
                     cmds.after(std.time.millis(16i64), .Tick)
                 }
             }
+            if s.dialog_close_ticks > 0u64 {
+                s.dialog_close_ticks -= 1u64
+                if s.dialog_close_ticks == 0u64 {
+                    cmds.after(std.time.millis(16i64), .FinishDialogClose)
+                } else {
+                    cmds.after(std.time.millis(16i64), .Tick)
+                }
+            }
             let toast_motion = false
             for toast_i in 0..s.toasts.len() {
                 if s.toasts[toast_i].enter_ticks > 0u64 {
@@ -17528,26 +17570,28 @@ fn on(
             s.review_visible = false
         }
         .ToggleCommitDialog => {
-            s.commit_open = !s.commit_open
             s.commit_status = ""
             if s.commit_open {
+                start_dialog_close(mut s, mut cmds, "commit-dialog")
+            } else {
+                s.commit_open = true
                 start_popover_motion(mut s, mut cmds, "commit-dialog")
                 cmds.focus(ui.key("root-stack").child("commit-overlay").child("commit-center").child("commit-panel").child("commit-input-row").child("commit-message"))
-            } else {
-                s.commit_message.set("")
             }
         }
         .ToggleBranchCreateDialog => {
-            let opening = !s.branch_create_open
-            s.branch_create_open = opening
             s.branch_create_status = ""
-            if opening {
+            if s.branch_create_open {
+                start_dialog_close(mut s, mut cmds, "branch-create-dialog")
+            } else {
+                s.branch_create_open = true
                 s.branch_menu_open = false
                 start_popover_motion(mut s, mut cmds, "branch-create-dialog")
                 cmds.focus(ui.key("root-stack").child("branch-create-overlay").child("branch-create-center").child("branch-create-panel").child("branch-create-form").child("branch-create-field-wrap").child("branch-create-input-row").child("branch-create-input"))
-            } else {
-                s.branch_create_name.set("")
             }
+        }
+        .FinishDialogClose => {
+            finish_dialog_close(mut s)
         }
         .BranchCreateMessage { change } => { let _ = s.branch_create_name.apply_change(change) }
         .CreateWorkspaceBranch => {
@@ -20104,6 +20148,12 @@ test "extension dialogs can use zcode zoom scale" {
     s.popover_motion_id = "branch-create-dialog"
     assert popover_scale(s, "branch-create-dialog") == 0.95
     assert popover_scale(s, "commit-dialog") == 1.0
+    s.popover_motion_ticks = 0u64
+    s.dialog_close_id = "branch-create-dialog"
+    s.dialog_close_ticks = 6u64
+    assert dialog_motion_scale(s, "branch-create-dialog") == 1.0
+    s.dialog_close_ticks = 0u64
+    assert dialog_motion_scale(s, "branch-create-dialog") == 0.95
 }
 
 test "typeahead popovers queue zoom once when they open" {
