@@ -1,6 +1,6 @@
 const SPACING_PATTERN = /^([0-9]+(?:\.[0-9]+)?)$/;
 const FONT_WEIGHTS = { thin: 100, extralight: 200, light: 300, normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800, black: 900 };
-const RADII = { none: 0, sm: 2, DEFAULT: 4, md: 6, lg: 8, xl: 12, '2xl': 16, '3xl': 24, full: 9999 };
+const RADII = { none: 0, xs: 2, sm: 2, DEFAULT: 4, md: 6, lg: 8, xl: 12, '2xl': 16, '3xl': 24, full: 9999 };
 const MAX_WIDTHS = { xs: 320, sm: 384, md: 448, lg: 512, xl: 576, '2xl': 672, '3xl': 768, '4xl': 896, '5xl': 1024, '6xl': 1152, '7xl': 1280, full: 'full' };
 const TEXT_SIZES = { xs: 12, sm: 14, base: 16, lg: 18, xl: 20, '2xl': 24, '3xl': 30, '4xl': 36 };
 
@@ -150,6 +150,22 @@ function parseOne(cls) {
   if (!handled && base.startsWith('rounded')) {
     const part = base === 'rounded' ? 'DEFAULT' : base.slice(8);
     if (part in RADII) { out.borderRadius = RADII[part]; handled = true; }
+    if (!handled) {
+      const corner = part.match(/^(tr|tl|br|bl|t|r|b|l)-(.+)$/);
+      if (corner && corner[2] in RADII) {
+        out.borderRadiusCorners ??= {};
+        const radius = RADII[corner[2]];
+        if (corner[1] === 'tr') out.borderRadiusCorners.topRight = radius;
+        if (corner[1] === 'tl') out.borderRadiusCorners.topLeft = radius;
+        if (corner[1] === 'br') out.borderRadiusCorners.bottomRight = radius;
+        if (corner[1] === 'bl') out.borderRadiusCorners.bottomLeft = radius;
+        if (corner[1] === 't') { out.borderRadiusCorners.topLeft = radius; out.borderRadiusCorners.topRight = radius; }
+        if (corner[1] === 'r') { out.borderRadiusCorners.topRight = radius; out.borderRadiusCorners.bottomRight = radius; }
+        if (corner[1] === 'b') { out.borderRadiusCorners.bottomLeft = radius; out.borderRadiusCorners.bottomRight = radius; }
+        if (corner[1] === 'l') { out.borderRadiusCorners.topLeft = radius; out.borderRadiusCorners.bottomLeft = radius; }
+        handled = true;
+      }
+    }
   }
   if (!handled && base.match(/^border(?:-(0|2|4|8))?$/)) {
     out.borderWidth = base.includes('-') ? parseFloat(base.split('-')[1]) : 1;

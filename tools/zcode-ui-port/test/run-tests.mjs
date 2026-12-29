@@ -19,6 +19,7 @@ import { generateBloodMemorySettings } from '../src/memorySettingsBloodgen.mjs';
 import { generateBloodProviderModels } from '../src/providerModelsBloodgen.mjs';
 import { generateBloodProviderModelDialog } from '../src/providerModelDialogBloodgen.mjs';
 import { generateBloodProviderDetail } from '../src/providerDetailBloodgen.mjs';
+import { generateBloodUserMessage } from '../src/userMessageBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -370,6 +371,7 @@ test('provider detail generation extracts connection header input and api key ge
   assert.equal(generated.spec.actionRowGap, 8);
   assert.equal(generated.spec.labelMarginBottom, 4);
   assert.equal(generated.spec.labelFont, 14);
+  assert.equal(generated.spec.labelLineHeight, 21);
   assert.equal(generated.spec.inputHeight, 32);
   assert.equal(generated.spec.inputRadius, 8);
   assert.equal(generated.spec.inputPaddingX, 12);
@@ -380,4 +382,20 @@ test('provider detail generation extracts connection header input and api key ge
   assert.equal(generated.spec.apiKeyIconSize, 14);
   assert.equal(generated.boundaries.length, 4);
   assert.match(generated.blood, /api_key_min_height: f32 = 36\.0/);
+});
+test('user message generation extracts exact bubble radii padding and responsive width', () => {
+  const generated = generateBloodUserMessage(path.join(here, 'fixtures/user-message'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.spec.gap, 8);
+  assert.equal(generated.spec.radius, 12);
+  assert.equal(generated.spec.topRightRadius, 2);
+  assert.equal(generated.spec.borderWidth, 1);
+  assert.equal(generated.spec.paddingX, 16);
+  assert.equal(generated.spec.paddingY, 12);
+  assert.equal(generated.spec.fontSize, 14);
+  assert.equal(generated.spec.lineHeight, 21);
+  assert.equal(generated.spec.containerMinWidth, 624);
+  assert.equal(generated.spec.maxWidth, 576);
+  assert.equal(generated.boundaries.length, 4);
+  assert.match(generated.blood, /top_right_radius: f32 = 2\.0/);
 });

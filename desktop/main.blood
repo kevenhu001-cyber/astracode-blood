@@ -3268,7 +3268,12 @@ fn tool_display_name(text: str, failed: bool) -> str {
 fn markdown_font(size: f32, face: u8, line_height: f32) -> ui.Font {
     let f = ui.Font.sized(size, face)
     f.line_height = line_height
+    f.trim_line_height = false
     f
+}
+
+fn zcode_body_line_height() -> f32 {
+    zcode_user_message_spec().line_height
 }
 
 struct InlineMarkdownToken {
@@ -3334,20 +3339,33 @@ fn parse_inline_markdown(line: str) -> Vec<InlineMarkdownToken> {
 }
 
 fn markdown_inline_font(kind: str) -> ui.Font {
-    if kind == "code" { ui.Font.sized(12.0, ui.FACE_MONO) } else if kind == "bold" { markdown_font(14.0, FONT_SEMIBOLD, 21.0) } else if kind == "link" { markdown_font(14.0, FONT_MEDIUM, 21.0) } else { markdown_font(14.0, FONT_REGULAR, 21.0) }
+    if kind == "code" { ui.Font.sized(12.0, ui.FACE_MONO) } else if kind == "bold" { markdown_font(14.0, FONT_SEMIBOLD, zcode_body_line_height()) } else if kind == "link" { markdown_font(14.0, FONT_MEDIUM, zcode_body_line_height()) } else { markdown_font(14.0, FONT_REGULAR, zcode_body_line_height()) }
 }
 
 fn split_inline_markdown_unit(token: InlineMarkdownToken) -> Vec<InlineMarkdownToken> {
-    if token.kind == "code" || token.text.len() <= 1u64 { return [token.clone()] }
+    if token.kind == "code" { return [token.clone()] }
     let units: Vec<InlineMarkdownToken> = []
     let start = 0u64
     let i = 0u64
     let in_space = false
+    let started = false
     while i < token.text.len() {
         let b = token.text.byte(i)
+        if b == 10u8 || b == 13u8 {
+            if start < i {
+                units.push(InlineMarkdownToken { text: token.text[start..i].clone(), kind: token.kind.clone(), target: token.target.clone() })
+            }
+            units.push(InlineMarkdownToken { text: "\n".clone(), kind: "newline".clone(), target: "".clone() })
+            if b == 13u8 && i + 1u64 < token.text.len() && token.text.byte(i + 1u64) == 10u8 { i += 1u64 }
+            i += 1u64
+            start = i
+            started = false
+            continue
+        }
         let space = b == 32u8 || b == 9u8
-        if i == 0u64 {
+        if !started {
             in_space = space
+            started = true
         } else if space != in_space {
             units.push(InlineMarkdownToken { text: token.text[start..i].clone(), kind: token.kind.clone(), target: token.target.clone() })
             start = i
@@ -3425,19 +3443,20 @@ fn markdown_inline_unit(mut v: ui.View<Msg>, key: str, token: InlineMarkdownToke
 }
 
 fn markdown_inline_rich(mut v: ui.View<Msg>, key: str, line: str, max_width: f32, theme: ui.tokens.Theme, s: DesktopState) {
-    let t = chrome_theme(theme)
-    let plain = markdown_plain_text(line)
-    let font = markdown_font(14.0, FONT_REGULAR, 21.0)
     let tokens = parse_inline_markdown(line)
-    if tokens.len() == 1u64 && tokens[0u64].kind == "normal" {
-        v.text(key, plain, v.style(ui.Style { color: .Some(t.text), font }))
-        return
-    }
     let units = split_inline_markdown_units(tokens)
     let lines: Vec<Vec<InlineMarkdownToken>> = []
     let current: Vec<InlineMarkdownToken> = []
-    let current_w = 0.0
+    let current_w: f32 = 0.0
+    let had_newline = false
     for unit in units {
+        if unit.kind == "newline" {
+            had_newline = true
+            lines.push(current.clone())
+            current.clear()
+            current_w = 0.0
+            continue
+        }
         let unit_w = markdown_unit_width(mut v, unit)
         let leading_space = current.len() == 0u64 && markdown_unit_is_space(unit)
         if !leading_space && current.len() > 0u64 && current_w + unit_w > max_width {
@@ -3450,9 +3469,9 @@ fn markdown_inline_rich(mut v: ui.View<Msg>, key: str, line: str, max_width: f32
             current_w += unit_w
         }
     }
-    if current.len() > 0u64 { lines.push(move current) }
-    if lines.len() <= 1u64 {
-        v.row(key, ui.Box { w: .Fill, align: .Center, gap: 0.0 }) { mut v =>
+    if current.len() > 0u64 || had_newline { lines.push(move current) }
+    if lines.len() <= 1u64 && !had_newline {
+        v.row(key, ui.Box { w: .Fill, align: .Center, gap: 0.0, min_h: zcode_body_line_height() }) { mut v =>
             for ti in 0..units.len() {
                 markdown_inline_unit(mut v, "part$ti", units[ti], theme, s)
             }
@@ -3461,9 +3480,13 @@ fn markdown_inline_rich(mut v: ui.View<Msg>, key: str, line: str, max_width: f32
     }
     v.col(key, ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
         for li in 0..lines.len() {
-            v.row("line$li", ui.Box { w: .Fill, align: .Center, gap: 0.0 }) { mut v =>
-                for ti in 0..lines[li].len() {
-                    markdown_inline_unit(mut v, "part$ti", lines[li][ti], theme, s)
+            if lines[li].len() == 0u64 {
+                v.spacer("line$li", .Fill, .Fixed(zcode_body_line_height()))
+            } else {
+                v.row("line$li", ui.Box { w: .Fill, align: .Center, gap: 0.0, min_h: zcode_body_line_height() }) { mut v =>
+                    for ti in 0..lines[li].len() {
+                        markdown_inline_unit(mut v, "part$ti", lines[li][ti], theme, s)
+                    }
                 }
             }
         }
@@ -3476,6 +3499,23 @@ fn markdown_plain_text(line: str) -> str {
     out = std.text.replace(out, "__", "")
     out = std.text.replace(out, "`", "")
     out
+}
+
+fn markdown_display_max_width(mut v: ui.View<Msg>, text: str) -> f32 {
+    let widest = 0.0
+    let current = 0.0
+    for token in parse_inline_markdown(text) {
+        let parts = split_exact_lines(token.text)
+        for pi in 0..parts.len() {
+            let extra = if token.kind == "code" { 8.0 } else { 0.0 }
+            current += v.measure_text(parts[pi], markdown_inline_font(token.kind)) + extra
+            if pi + 1u64 < parts.len() {
+                if current > widest { widest = current }
+                current = 0.0
+            }
+        }
+    }
+    if current > widest { current } else { widest }
 }
 
 fn markdown_code_block(mut v: ui.View<Msg>, key: str, lines: Vec<str>, language: str, theme: ui.tokens.Theme, s: DesktopState) {
@@ -3558,11 +3598,11 @@ fn markdown_blocks(mut v: ui.View<Msg>, text: str, theme: ui.tokens.Theme, s: De
     let code_language = ""
     let code_lines: Vec<str> = []
     let lines = std.text.split(text, "\n")
-    let normal_st = v.style(ui.Style { color: .Some(t.text), font: markdown_font(14.0, FONT_REGULAR, 21.0) })
+    let normal_st = v.style(ui.Style { color: .Some(t.text), font: markdown_font(14.0, FONT_REGULAR, zcode_body_line_height()) })
     let muted_st = v.style(ui.Style { color: .Some(t.muted), font: markdown_font(13.0, FONT_REGULAR, 20.0) })
     let h1_st = v.style(ui.Style { color: .Some(t.text), font: markdown_font(18.0, FONT_SEMIBOLD, 24.0) })
     let h2_st = v.style(ui.Style { color: .Some(t.text), font: markdown_font(16.0, FONT_SEMIBOLD, 22.0) })
-    let h3_st = v.style(ui.Style { color: .Some(t.text), font: markdown_font(14.0, FONT_SEMIBOLD, 21.0) })
+    let h3_st = v.style(ui.Style { color: .Some(t.text), font: markdown_font(14.0, FONT_SEMIBOLD, zcode_body_line_height()) })
     for bi in 0..lines.len() {
         let raw = lines[bi]
         let line = raw.trim()
@@ -4483,19 +4523,29 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
     }
     if user {
         v.row(key, ui.Box { w: .Fill, justify: .End }) { mut v =>
+            let z = ztheme(theme)
+            let spec = zcode_user_message_spec()
+            let bubble_bg = z.surface_on_background
+            // Blood borders are inset into the layout box; CSS border-box puts the border outside the padding.
+            let border_pad = spec.border_width
             let st = v.style(ui.Style {
-                pad: ui.Insets.xy(16.0, 12.0)
-                bg: .Some(hero_segment(theme))
-                radii: .Some(ui.CornerRadii.new(12.0, 4.0, 12.0, 12.0))
-                border_w: 1.0
-                border: .Some(t.border)
-                color: .Some(t.text)
+                pad: ui.Insets.xy(spec.padding_x + border_pad, spec.padding_y + border_pad)
+                bg: .Some(bubble_bg)
+                radii: .Some(ui.CornerRadii.new(spec.radius, spec.top_right_radius, spec.radius, spec.radius))
+                border_w: spec.border_width
+                border: .Some(zcode_border_over(theme, bubble_bg, false))
+                color: .Some(z.foreground)
                 fade_enter: true
                 enter_dy: 4.0
                 fade_exit: false
             })
-            v.col("bubble", ui.Box { style: st, w: .Hug, h: .Hug, max_w: 576.0, gap: 4.0 }) { mut v =>
-                markdown_inline_rich(mut v, "text", parts.2, 544.0, theme, s)
+            let responsive_max = if content_width >= spec.container_min_width { spec.max_width } else { content_width }
+            let horizontal_inset = (spec.padding_x + border_pad) * 2.0
+            let desired_w = markdown_display_max_width(mut v, parts.2) + horizontal_inset
+            if desired_w > responsive_max { desired_w = responsive_max }
+            if desired_w < 1.0 { desired_w = 1.0 }
+            v.col("bubble", ui.Box { style: st, w: .Fixed(desired_w), h: .Hug, max_w: responsive_max, gap: spec.gap }) { mut v =>
+                markdown_inline_rich(mut v, "text", parts.2, responsive_max - horizontal_inset, theme, s)
             }
         }
     } else {
@@ -9690,7 +9740,7 @@ fn provider_models_section(mut v: ui.View<Msg>, s: DesktopState) {
 fn provider_settings_detail(mut v: ui.View<Msg>, s: DesktopState) {
     let detail_spec = zcode_provider_detail_spec()
     let z = ztheme(s.theme)
-    let small_st = v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(detail_spec.label_font, FONT_REGULAR) })
+    let small_st = v.style(ui.Style { color: .Some(z.foreground_subtle), font: markdown_font(detail_spec.label_font, FONT_REGULAR, detail_spec.label_line_height) })
     if s.provider_manage_ids.len() == 0u64 && !s.adding_provider {
             v.col("provider-detail-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, style: v.style(ui.Style { transition: .Snap }) }) { mut v =>
                 v.text("provider-detail-empty-title", "No providers configured", v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_lg, FONT_SEMIBOLD) }))
@@ -20946,6 +20996,16 @@ test "inline markdown parser keeps bold code and link tokens" {
     }
     assert code_units == 1u64
     assert link_units == 1u64
+}
+
+test "inline markdown units preserve explicit newline boundaries" {
+    let units = split_inline_markdown_units(parse_inline_markdown("one\ntwo\r\nthree"))
+    assert units.len() == 5u64
+    assert units[0u64].text == "one"
+    assert units[1u64].kind == "newline"
+    assert units[2u64].text == "two"
+    assert units[3u64].kind == "newline"
+    assert units[4u64].text == "three"
 }
 
 test "long transcripts collapse to the latest window" {

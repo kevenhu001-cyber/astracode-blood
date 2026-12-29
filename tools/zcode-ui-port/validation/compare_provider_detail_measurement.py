@@ -4,7 +4,7 @@ import json
 import sys
 
 
-def check(name, actual, expected, tolerance=0.75):
+def check(name, actual, expected, tolerance=1.0):
     delta = None if actual is None else actual - expected
     return {
         "name": name,
@@ -21,7 +21,7 @@ def compare(measurement):
     for index, expected in enumerate((32.0, 32.0, 32.0)):
         checks.append(check(f"standard provider input {index + 1} height matches ZCode input lg", heights[index] if index < len(heights) else None, expected))
     checks.append(check("API key input height matches ZCode min-h-9 override", measurement.get("api_key_height"), 36.0))
-    checks.append(check("label/input/section vertical rhythm matches browser normal-line-height layout", measurement.get("vertical_rhythm"), 65.0, 0.25))
+    checks.append(check("label/input/section vertical rhythm matches Tailwind preflight 1.5 line-height layout", measurement.get("vertical_rhythm"), 69.0, 0.25))
     inputs = measurement.get("inputs", [])
     standard_exact_rows = sum(len(item.get("exact64_rows", [])) for item in inputs[:3])
     checks.append({

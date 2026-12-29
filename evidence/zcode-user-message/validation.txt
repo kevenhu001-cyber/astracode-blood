@@ -1,0 +1,37 @@
+ZCode user-message bubble measurement validation
+================================================
+
+Validated in the real Linux X11 desktop client using the generated user-message spec,
+the mock OpenAI provider, real prompt submission, and 1280x800 logical window captures.
+A 1.0 UI scale was used for these measurements to eliminate HiDPI raster quantization.
+
+Results:
+- explicit-three-line height comparison: 3/3 checks passed;
+- long-prompt width comparison: 3/3 checks passed;
+- measured three-line bubble outer height: exactly 89 logical px;
+- measured long-prompt bubble outer width: exactly 576 logical px;
+- bubble fill: exact browser-composited rgb(33,33,33);
+- bubble border: exact browser-composited rgb(55,55,55).
+
+Browser reference probe:
+- forced three-line bubble: 576x89, computed line-height 21px;
+- natural long flex item is clamped to 576px width;
+- source colors are rgba(255,255,255,.05) over rgb(22,22,22) and rgba(255,255,255,.1) border.
+
+Measurement-driven conversion fixes verified here:
+- Tailwind preflight line-height 1.5 gives ZCode text-ui-base a 21px line box;
+- Blood trim_line_height is disabled for these generated line boxes;
+- deterministic line rows are used because Linux wrapped-run emission otherwise advances glyphs at the host natural pitch;
+- Blood borders are inset into the layout box, unlike CSS border-box, so generated padding is increased by the 1px border on each side;
+- CSS shrink-to-fit uses unwrapped max-content width before max-width clamping, so the adapter measures display text intrinsically instead of letting post-wrap hug width shrink the bubble.
+
+Evidence files:
+- user-message-height-dark.png / height-measurement.json / height-comparison.json
+- user-message-width-dark.png / width-measurement.json / width-comparison.json
+- browser-reference-probe.png / browser-reference-probe.json
+
+Remaining adapter boundaries:
+- rich structured content parts, image attachments, epilogue state, and every context-attachment variant are not yet reproduced;
+- deterministic word wrapping does not yet implement browser hyphenation or complex Unicode line breaking;
+- the current typography is the measured default 14px/21px configuration, not a user-adjustable ZCode UI font-size token;
+- natural browser and Blood line counts can differ when font rasterization metrics differ, even when width, line pitch, color and explicit-newline height match.

@@ -134,6 +134,8 @@ export function generateBloodProviderDetail(zcodeRoot, upstream = {}) {
     actionRowGap: requiredNumber(actionRowStyle.gap, 'header action gap', report, sectionsPath),
     labelMarginBottom: requiredNumber(labelStyle.margin?.bottom, 'label margin bottom', report, sectionsPath),
     labelFont: fontTokenSize(labelStyle, report, sectionsPath),
+    // Tailwind preflight sets html line-height: 1.5; connection labels inherit that body line box.
+    labelLineHeight: fontTokenSize(labelStyle, report, sectionsPath) * 1.5,
     apiLabelGap: requiredNumber(apiLabelRowStyle.gap, 'api label row gap', report, sectionsPath),
     inputHeight: requiredNumber(inputStyle.height, 'input lg height', report, inputPath),
     inputRadius: requiredNumber(inputStyle.borderRadius, 'input lg radius', report, inputPath),
