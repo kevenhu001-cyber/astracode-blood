@@ -99,6 +99,7 @@ struct DesktopState {
     run_command: str = ""
     worktree_open: bool = false
     branch_menu_open: bool = false
+    draft_worktree_enabled: bool = false
     worktree_start_ref: str = ""
     worktree_local_branches: Vec<str> = []
     worktree_remote_branches: Vec<str> = []
@@ -464,6 +465,7 @@ enum Msg {
     TogglePermissionMenu
     ToggleWorktreeMenu
     ToggleBranchMenu
+    ToggleDraftWorktree
     PickWorktreeStartRef { ref: str }
     PickWorktree { index: u64 }
     CreateWorktree
@@ -1000,6 +1002,39 @@ fn workspace_git_stdout_lines(workspace: str, args: Vec<str>) -> Vec<str> needs 
     let result = run_workspace_git(workspace, args)
     if result.0 != 0i64 { return [] }
     git_output_lines(result.1)
+}
+
+fn activate_created_worktree_for_draft(mut s: DesktopState, target: str, branch: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    let exists = false
+    for workspace in s.workspaces {
+        if workspace == target { exists = true }
+    }
+    if !exists {
+        s.workspaces.push(target.clone())
+        let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+        let updated = core.remember_workspace_in_config(move updated, target.clone())
+        core.save_config_at(s.config_root, updated) catch { _ => () }
+    }
+    s.workspace = target.clone()
+    s.workspace_branch = branch.clone()
+    s.workspace_upstream = workspace_git_upstream(target)
+    s.draft_worktree_enabled = false
+    s.worktree_start_ref = ""
+    s.branch_menu_open = false
+    s.worktree_open = false
+    refresh_workspace_files(mut s)
+    refresh_workspace_review(mut s)
+    refresh_workspace_worktrees(mut s)
+    refresh_sidebar_sessions(mut s)
+    s.session_hook_context = core.session_start_hook_context(s.session_id.clone(), "workspace", s.permission_mode.clone(), s.workspace, s.config_root)
+}
+
+fn prepare_draft_worktree(mut s: DesktopState) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    if !s.draft_worktree_enabled || s.history.len() > 0u64 { return (true, "") }
+    let created = create_workspace_worktree(s.workspace, std.sys.Clock.now(), s.worktree_start_ref)
+    if !created.0 { return (false, created.2.clone()) }
+    activate_created_worktree_for_draft(mut s, created.1.clone(), created.2.clone())
+    (true, "")
 }
 
 fn refresh_worktree_start_refs(mut s: DesktopState) needs { std.sys.Process } {
@@ -6837,11 +6872,20 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                     v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: control_st }) { mut v =>
                         app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 16.0)
                         v.text("composer-branch", ui.tokens.fit(if s.worktree_start_ref.is_empty() { s.workspace_branch.clone() } else { s.worktree_start_ref.clone() }, 14u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
-                        app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 14.0)
+                        if s.draft_worktree_enabled { app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 14.0) }
                     }
-                    v.on_click(.ToggleBranchMenu)
+                    if s.draft_worktree_enabled { v.on_click(.ToggleBranchMenu) }
                 }
                 v.spacer("composer-context-header-fill", .Fill, .Fill)
+                v.row("composer-worktree-toggle", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 999.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(zai_surface_hover(s.theme)), pressed_bg: .Some(zai_surface_hover(s.theme)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                    v.row("composer-worktree-checkbox", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(if s.draft_worktree_enabled { composer_brand_fill(s.theme) } else { glass_control_border(s.theme) }), bg: .Some(if s.draft_worktree_enabled { composer_brand_fill(s.theme) } else { ui.Color.clear() }) }) }) { mut v =>
+                        if s.draft_worktree_enabled {
+                            app_icon_inverted(mut v, "composer-worktree-check", s, ICON_CHECK, 11.0)
+                        }
+                    }
+                    v.text("composer-worktree-toggle-label", "worktree", v.style(ui.Style { color: .Some(if s.draft_worktree_enabled { t.text } else { t.subtle }), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                }
+                v.on_click(.ToggleDraftWorktree)
             }
         }
         v.spacer("composer-input-top-inset", .Fixed(1.0), .Fixed(12.0))
@@ -13941,6 +13985,11 @@ fn on(
                         cmds.send(.SetPermissionMode { mode: "always-approve".clone() })
                     }
                 } else {
+                let prepared_worktree = prepare_draft_worktree(mut s)
+                if !prepared_worktree.0 {
+                    s.messages.push("Could not create worktree: ${prepared_worktree.1}".clone())
+                    return move cmds
+                }
                 let prompt_hook = core.run_lifecycle_hooks("UserPromptSubmit", core.HookLifecycleInput { session_id: s.session_id.clone(), prompt: text.clone(), permission_mode: s.permission_mode.clone() }, s.workspace, s.config_root)
                 if !prompt_hook.allowed {
                     let reason = if prompt_hook.reason.is_empty() { "prompt blocked by hook".clone() } else { prompt_hook.reason.clone() }
@@ -14069,15 +14118,23 @@ fn on(
                 s.branch_menu_open = false
             }
         }
+        .ToggleDraftWorktree => {
+            s.draft_worktree_enabled = !s.draft_worktree_enabled
+            if !s.draft_worktree_enabled { s.branch_menu_open = false }
+        }
         .ToggleBranchMenu => {
-            s.branch_menu_open = !s.branch_menu_open
-            if s.branch_menu_open {
-                refresh_worktree_start_refs(mut s)
-                s.prompt_open = false
-                s.model_open = false
-                s.effort_open = false
-                s.permission_open = false
-                s.worktree_open = false
+            if !s.draft_worktree_enabled {
+                s.branch_menu_open = false
+            } else {
+                s.branch_menu_open = !s.branch_menu_open
+                if s.branch_menu_open {
+                    refresh_worktree_start_refs(mut s)
+                    s.prompt_open = false
+                    s.model_open = false
+                    s.effort_open = false
+                    s.permission_open = false
+                    s.worktree_open = false
+                }
             }
         }
         .PickWorktreeStartRef { ref } => {
@@ -14305,6 +14362,7 @@ fn on(
                         }
                         s.workspace = next_workspace.clone()
                         s.worktree_start_ref = ""
+                        s.draft_worktree_enabled = false
                         s.branch_menu_open = false
                         s.project_sessions_expanded = false
                         let attach_watch = WatchRequest { workspace: next_workspace.clone(), operation: "attach" }
@@ -15796,6 +15854,7 @@ fn on(
             s.prompt_open = false
             s.branch_menu_open = false
             s.worktree_start_ref = ""
+            s.draft_worktree_enabled = false
             s.last_duration_ms = 0u64
             s.session_seq += 1u64
             s.session_id = "${s.session_id}-${s.session_seq}".clone()
