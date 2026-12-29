@@ -526,6 +526,8 @@ enum Msg {
     OpenChangedFile { path: str }
     OpenWorkspaceFile { path: str, wide: bool }
     OpenArtifact { path: str }
+    CopyArtifact
+    RevealArtifact
     ToggleFileManagerNav
     ToggleFilePreviewMenu
     SetFilePreviewMarkdownMode { mode: str }
@@ -10103,12 +10105,15 @@ fn artifact_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         v.col("artifact-preview-pane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             let selected = is_artifact_path(s.file_preview_path)
             if selected {
-                if is_agent_artifact_path(s.file_preview_path) && s.artifact_agent_detail.messages.len() > 0u64 {
-                    v.scroll("artifact-agent-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                        agent_detail_transcript_content(mut v, s, s.artifact_agent_detail, width - 170.0, "artifact-agent")
+                artifact_preview_header(mut v, s, width - 170.0)
+                v.col("artifact-selected-body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if is_agent_artifact_path(s.file_preview_path) && s.artifact_agent_detail.messages.len() > 0u64 {
+                        v.scroll("artifact-agent-scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            agent_detail_transcript_content(mut v, s, s.artifact_agent_detail, width - 170.0, "artifact-agent")
+                        }
+                    } else {
+                        file_manager_preview_content(mut v, s, width - 170.0)
                     }
-                } else {
-                    file_manager_preview_content(mut v, s, width - 170.0)
                 }
             } else {
                 v.col("artifact-preview-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(20.0) }) { mut v =>
@@ -10118,6 +10123,41 @@ fn artifact_panel(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             }
         }
     }
+}
+
+fn artifact_text_copyable(path: str) -> bool {
+    path.ends_with(".json") || path.ends_with(".md") || path.ends_with(".markdown") || path.ends_with(".txt")
+}
+
+fn artifact_header_action(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState, move msg: Msg) {
+    let t = chrome_theme(s.theme)
+    let action_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, justify: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: action_id }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+    }
+    v.on_click(move msg)
+}
+
+fn artifact_preview_header(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    let t = chrome_theme(s.theme)
+    let path = s.file_preview_path.clone()
+    v.col("artifact-preview-header", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("artifact-title-row", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center, gap: 8.0 }) { mut v =>
+            v.row("artifact-kind-tile", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, bg: .Some(hero_hover_fill(s.theme)) }) }) { mut v =>
+                app_icon(mut v, "artifact-kind-icon", s, command_center_file_icon(path), 14.0)
+            }
+            v.text("artifact-title", ui.tokens.fit(path_basename(path), if width < 360.0 { 24u64 } else { 44u64 }, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
+        }
+        v.row("artifact-meta-row", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 12.0 }) { mut v =>
+            v.text("artifact-kind-label", artifact_kind_label(path), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+            v.spacer("artifact-meta-fill", .Fill, .Fill)
+            artifact_header_action(mut v, "artifact-reveal", "Reveal", s, .RevealArtifact)
+            if artifact_text_copyable(path) {
+                artifact_header_action(mut v, "artifact-copy", "Copy", s, .CopyArtifact)
+            }
+        }
+    }
+    v.rect("artifact-preview-header-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
 }
 
 fn load_artifact_preview(mut s: DesktopState, path: str) needs { std.sys.Fs } {
@@ -15131,6 +15171,21 @@ fn on(
         }
         .ToggleToolMessage { id } => {
             toggle_tool_message(mut s, id)
+        }
+        .CopyArtifact => {
+            if artifact_text_copyable(s.file_preview_path) && !s.file_preview_text.is_empty() {
+                s.clipboard_write_request = s.file_preview_text.clone()
+                push_desktop_toast(mut s, mut cmds, "Artifact copied", "default", "top-center")
+            }
+        }
+        .RevealArtifact => {
+            if is_artifact_path(s.file_preview_path) {
+                let parent = path_parent_dir(s.file_preview_path)
+                let target = if parent.is_empty() { s.workspace.clone() } else { parent }
+                if !spawn_system_opener(target) {
+                    push_desktop_toast(mut s, mut cmds, "Could not reveal artifact", "error", "top-center")
+                }
+            }
         }
         .OpenArtifact { path } => {
             load_artifact_preview(mut s, path)
