@@ -9306,6 +9306,26 @@ fn file_preview_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f
     }
 }
 
+fn push_checker_square(mut tris: Vec<ui.engine.TriInst>, x: f32, y: f32, size: f32, ink: ui.Color) {
+    tris.push(ui.engine.tri_solid(x, y, x + size, y, x, y + size, ink, 1.0, ui.engine.NO_CLIP, 0u32))
+    tris.push(ui.engine.tri_solid(x + size, y, x + size, y + size, x, y + size, ink, 1.0, ui.engine.NO_CLIP, 0u32))
+}
+
+fn image_checkerboard_tris(width: f32, height: f32, theme: ui.tokens.Theme) -> Vec<ui.engine.TriInst> {
+    let tris: Vec<ui.engine.TriInst> = []
+    let ink = if theme is .Dark { ui.Color.from_rgb(0x202020u32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
+    let cols = ((width + 3.999) / 4.0).to_u64()
+    let rows = ((height + 3.999) / 4.0).to_u64()
+    for yi in 0..rows {
+        for xi in 0..cols {
+            if (xi + yi) % 2u64 == 0u64 {
+                push_checker_square(mut tris, xi.to_f32() * 4.0, yi.to_f32() * 4.0, 4.0, ink)
+            }
+        }
+    }
+    tris
+}
+
 fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState, content_width: f32) {
     let t = chrome_theme(s.theme)
     if !s.file_preview_error.is_empty() {
@@ -9316,12 +9336,16 @@ fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState, content_wi
         return
     }
     if file_preview_is_image(s.file_preview_path) {
-        v.col("file-manager-image-preview", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0), style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)) }) }) { mut v =>
+        v.col("file-manager-image-preview", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(40.0), style: v.style(ui.Style { bg: .Some(t.bg) }) }) { mut v =>
             if !s.file_preview_image_id.is_none() {
                 let max_w = content_width - 80.0
                 let max_h = 420.0
                 let fit = image_preview_fit_size(s.file_preview_path, s.file_preview_image_w, s.file_preview_image_h, max_w, max_h)
-                v.image("file-manager-image", ui.Size { w: fit.0, h: fit.1 }, s.file_preview_image_id)
+                v.stack("file-manager-image-stage", ui.Box { w: .Fixed(fit.0), h: .Fixed(fit.1), style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                    let checker = image_checkerboard_tris(fit.0, fit.1, s.theme)
+                    v.tris(checker.view_of())
+                    v.image("file-manager-image", ui.Size { w: fit.0, h: fit.1 }, s.file_preview_image_id)
+                }
             } else {
                 v.text("file-manager-image-loading", "Loading image…", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
             }
@@ -17408,4 +17432,10 @@ test "worktree branch ref output filters arrows and blank lines" {
     assert lines[0u64] == "master"
     assert lines[1u64] == "ui-start"
     assert lines[2u64] == "origin/main"
+}
+
+
+test "image checkerboard emits alternating quads" {
+    let tris = image_checkerboard_tris(160.0, 100.0, ui.tokens.Theme.Dark)
+    assert tris.len() == 1000u64
 }
