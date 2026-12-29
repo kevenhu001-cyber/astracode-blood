@@ -4978,6 +4978,43 @@ fn effort_slider_index(x: f32, width: f32) -> u64 {
     if index > 4u64 { 4u64 } else { index }
 }
 
+fn effort_bubble_spec(index: u64) -> (f32, f32, u64, u64) {
+    let slot = index % 12u64
+    if slot == 0u64 { (4.0, 2.0, 2600u64, 400u64) }
+    else if slot == 1u64 { (14.0, 3.0, 3200u64, 2100u64) }
+    else if slot == 2u64 { (8.0, 4.0, 2800u64, 1100u64) }
+    else if slot == 3u64 { (18.0, 2.0, 3600u64, 800u64) }
+    else if slot == 4u64 { (3.0, 3.0, 3000u64, 2500u64) }
+    else if slot == 5u64 { (12.0, 2.0, 3400u64, 1700u64) }
+    else if slot == 6u64 { (6.0, 3.0, 3100u64, 900u64) }
+    else if slot == 7u64 { (17.0, 4.0, 2900u64, 2300u64) }
+    else if slot == 8u64 { (10.0, 2.0, 3500u64, 200u64) }
+    else if slot == 9u64 { (2.0, 2.0, 2700u64, 1800u64) }
+    else if slot == 10u64 { (15.0, 3.0, 3300u64, 1200u64) }
+    else { (7.0, 4.0, 3600u64, 3100u64) }
+}
+
+fn effort_bubble_opacity(phase: f32) -> f32 {
+    if phase < 0.0 { return 0.0 }
+    if phase < 0.15 { return 0.4 * (phase / 0.15) }
+    if phase < 0.80 { return 0.4 }
+    if phase < 1.0 { return 0.4 * ((1.0 - phase) / 0.20) }
+    0.0
+}
+
+fn effort_bubble_position(width: f32, phase: f32) -> f32 {
+    width * (1.04 - 1.08 * phase)
+}
+
+fn effort_mix_channel(start: u64, end: u64, progress: f32) -> u8 {
+    let value = start.to_f32() + (end.to_f32() - start.to_f32()) * ui.clamp01(progress)
+    value.to_u64().to_u8()
+}
+
+fn canvas_disc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, radius: f32, ink: ui.Color) {
+    c.line(ui.canvas.Pt.new(cx - radius * 0.2, cy), ui.canvas.Pt.new(cx + radius * 0.2, cy), ui.canvas.StrokeStyle { width: radius * 2.0, ink, caps: ui.CAP_ROUND })
+}
+
 fn effort_slider(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let width = 280.0
@@ -4994,7 +5031,37 @@ fn effort_slider(mut v: ui.View<Msg>, s: DesktopState) {
             v.spacer("model-effort-track-top", .Fill, .Fixed(4.0))
             v.row("model-effort-track", ui.Box { w: .Fill, h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(track_bg), radius: 12.0, border_w: 1.0, border: .Some(t.text.with_alpha(0.10)), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
                 if fill_w > 0.5 {
-                    v.rect("model-effort-fill", ui.Box { w: .Fixed(fill_w), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(fill_bg), radius: 12.0, pad: ui.Insets.zero() }) })
+                    v.stack("model-effort-fill-layer", ui.Box { w: .Fixed(fill_w), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+                        if current == 4u64 {
+                            v.canvas("model-effort-bubbles", ui.Size { w: fill_w, h: 24.0 }, |mut c, time| {
+                                let strips = 24u64
+                                for strip in 0..strips {
+                                    let progress = strip.to_f32() / (strips.to_f32() - 1.0)
+                                    let ink = if s.theme is .Dark {
+                                        ui.Color.srgb(effort_mix_channel(70u64, 60u64, progress), effort_mix_channel(191u64, 130u64, progress), effort_mix_channel(114u64, 246u64, progress), 1.0)
+                                    } else {
+                                        ui.Color.srgb(effort_mix_channel(30u64, 60u64, progress), effort_mix_channel(138u64, 130u64, progress), effort_mix_channel(62u64, 246u64, progress), 1.0)
+                                    }
+                                    let x0 = fill_w * strip.to_f32() / strips.to_f32()
+                                    let x1 = fill_w * (strip + 1u64).to_f32() / strips.to_f32() + 0.5
+                                    face_quad(mut c, ui.canvas.Pt.new(x0, 0.0), ui.canvas.Pt.new(x1, 0.0), ui.canvas.Pt.new(x1, 24.0), ui.canvas.Pt.new(x0, 24.0), ink)
+                                }
+                                let now = time.millis().to_u64()
+                                for i in 0..12u64 {
+                                    let spec = effort_bubble_spec(i)
+                                    let duration = spec.2
+                                    let phase = ((now + spec.3) % duration).to_f32() / duration.to_f32()
+                                    let alpha = effort_bubble_opacity(phase)
+                                    if alpha > 0.01 {
+                                        let x = effort_bubble_position(fill_w, phase)
+                                        canvas_disc(mut c, x, spec.0 + spec.1 * 0.5, spec.1 * 0.5, ui.Color.from_rgb(0xffffffu32, alpha))
+                                    }
+                                }
+                            })
+                        } else {
+                            v.rect("model-effort-fill", ui.Box { w: .Fixed(fill_w), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(fill_bg), radius: 12.0, pad: ui.Insets.zero() }) })
+                        }
+                    }
                 }
             }
         }
@@ -18449,6 +18516,20 @@ test "rolling effort label progress is frame driven and captures previous label"
     assert s.ui_motion_ticks == 4u64
     mark_reasoning_effort_roll(mut s, "xhigh")
     assert s.reasoning_effort_roll_from == "Extra high"
+}
+
+test "effort bubble motion matches zcode phases" {
+    assert effort_bubble_opacity(0.0) == 0.0
+    assert effort_bubble_opacity(0.15) == 0.4
+    assert effort_bubble_opacity(0.5) == 0.4
+    assert effort_bubble_opacity(1.0) == 0.0
+    assert effort_bubble_position(280.0, 0.0) > 280.0
+    assert effort_bubble_position(280.0, 1.0) < 0.0
+    let spec = effort_bubble_spec(2u64)
+    assert spec.0 == 8.0 && spec.1 == 4.0 && spec.2 == 2800u64
+    assert effort_mix_channel(0u64, 100u64, 0.5) == 50u8
+    assert effort_mix_channel(70u64, 60u64, 0.0) == 70u8
+    assert effort_mix_channel(70u64, 60u64, 1.0) == 60u8
 }
 
 test "toolbar rolling captures model and permission labels" {
