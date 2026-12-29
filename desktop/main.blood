@@ -221,7 +221,7 @@ struct DesktopState {
     dialog_close_ticks: u64 = 0
     mention_popover_presented: bool = false
     slash_popover_presented: bool = false
-    draft_waterfall_ticks: u64 = 0
+    draft_waterfall_start_ns: u64 = 0
     reasoning_effort_roll_from: str = ""
     reasoning_effort_roll_active: bool = false
     model_roll_from: str = ""
@@ -4804,15 +4804,20 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
     v.on_click(.OpenSession { index })
 }
 
-fn waterfall_progress(ticks: u64, index: u64) -> f32 {
-    let total_ticks = 28u64
-    let elapsed = if ticks >= total_ticks { 0u64 } else { total_ticks - ticks }
-    let start = index * 4u64
-    if elapsed <= start { return 0.0 }
-    let raw = (elapsed - start).to_f32() / 14.0
+fn waterfall_progress(start_ns: u64, now_ns: u64, index: u64) -> f32 {
+    let elapsed_ms = if now_ns <= start_ns { 0u64 } else { (now_ns - start_ns) / 1_000_000u64 }
+    let delay_ms = index * 65u64
+    if elapsed_ms <= delay_ms { return 0.0 }
+    let raw = (elapsed_ms - delay_ms).to_f32() / 200.0
     let linear = ui.clamp01(raw)
     let inv = 1.0 - linear
     1.0 - inv * inv * inv
+}
+
+fn draft_waterfall_active(s: DesktopState) -> bool {
+    if s.messages.len() > 0u64 { return false }
+    let elapsed_ms = if s.now_ns <= s.draft_waterfall_start_ns { 0u64 } else { (s.now_ns - s.draft_waterfall_start_ns) / 1_000_000u64 }
+    elapsed_ms < 340u64
 }
 
 fn suggestion_card(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, title: str, prompt: str, progress: f32) {
@@ -4822,7 +4827,7 @@ fn suggestion_card(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, ti
     let lift = 12.0 * (1.0 - alpha)
     v.col(key, ui.Box { w: .Hug, h: .Fixed(32.0), justify: .End, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
         let st = v.style(ui.Style {
-            pad: ui.Insets.xy(10.0, 0.0)
+            pad: ui.Insets.xy(12.0, 0.0)
             radius: 8.0
             bg: .Some(ui.Color.clear())
             hover_bg: .Some(composer_surface_fill(s.theme).with_alpha(0.50))
@@ -4835,7 +4840,7 @@ fn suggestion_card(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, ti
         })
         v.row("chip", ui.Box { style: st, w: .Hug, h: .Fixed(32.0), align: .Center, gap: 4.0 }) { mut v =>
             app_icon(mut v, "icon", s, icon, 16.0)
-            v.text("title", title, v.style(ui.Style { color: .Some(t.muted), hover_color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+            v.text("title", title, v.style(ui.Style { color: .Some(t.muted), hover_color: .Some(t.text), font: ui.Font.sized(13.0, FONT_REGULAR), text_trim: .Cap }))
         }
         v.spacer("waterfall-lift", .Fixed(1.0), .Fixed(ui.nonneg_f32(lift)))
     }
@@ -13260,12 +13265,12 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         composer_zone(mut v, s, empty_composer_w)
                     }
                 v.col("draft-postcontent", ui.Box { w: .Fixed(empty_composer_w), h: .Hug, align: .Center, gap: 0.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 12.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
-                    v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
+                    v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(24.0))
                     v.row("empty-suggestions-center", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(32.0), justify: .Center, style: v.style(ui.Style { fade_exit: true }) }) { mut v =>
                         v.row("empty-suggestions", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 16.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-                            suggestion_card(mut v, "suggest-review", s, ICON_COMMIT, "Review changes", "Review the current working tree and summarize what changed.", waterfall_progress(s.draft_waterfall_ticks, 0u64))
-                            suggestion_card(mut v, "suggest-fix", s, ICON_BRAIN, "Fix a bug", "Investigate and fix a bug in this workspace. Start by asking what failure to reproduce.", waterfall_progress(s.draft_waterfall_ticks, 1u64))
-                            suggestion_card(mut v, "suggest-test", s, ICON_CHECK, "Run checks", "Run the relevant tests or checks for this workspace and report the results.", waterfall_progress(s.draft_waterfall_ticks, 2u64))
+                            suggestion_card(mut v, "suggest-review", s, ICON_COMMIT, "Review changes", "Review the current working tree and summarize what changed.", waterfall_progress(s.draft_waterfall_start_ns, s.now_ns, 0u64))
+                            suggestion_card(mut v, "suggest-fix", s, ICON_BRAIN, "Fix a bug", "Investigate and fix a bug in this workspace. Start by asking what failure to reproduce.", waterfall_progress(s.draft_waterfall_start_ns, s.now_ns, 1u64))
+                            suggestion_card(mut v, "suggest-test", s, ICON_CHECK, "Run checks", "Run the relevant tests or checks for this workspace and report the results.", waterfall_progress(s.draft_waterfall_start_ns, s.now_ns, 2u64))
                         }
                     }
                     let empty_perm_h = v.spring("empty-permission-height", permission_card_target_height(s), motion.SETTLE)
@@ -15086,10 +15091,6 @@ fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, termin
             },
             other => apply_agent_update(mut s, move other),
         }
-        drained += 1u64
-    }
-    if s.draft_waterfall_ticks > 0u64 {
-        s.draft_waterfall_ticks -= 1u64
         drained += 1u64
     }
     drained
@@ -18752,7 +18753,7 @@ fn on(
         }
         .NewSession => {
             run_desktop_session_end(s, s.session_id.clone(), "clear")
-            s.draft_waterfall_ticks = 28u64
+            s.draft_waterfall_start_ns = std.sys.Clock.wall().ns.to_u64()
             s.messages.clear()
             set_composer_text(mut s, "")
             s.history.clear()
@@ -18934,7 +18935,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
     }
-    state.draft_waterfall_ticks = 28u64
+    state.draft_waterfall_start_ns = now_ns
     state.session_hook_context = core.session_start_hook_context(state.session_id.clone(), "startup", state.permission_mode.clone(), state.workspace, root)
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
@@ -19223,6 +19224,7 @@ fn run_window(
         drained += drain_catalog_updates(mut state, catalog_ch, perm)
         drained += drain_permission_requests(mut state, perm)
         if drained > 0u64 { scene.invalidate() }
+        if draft_waterfall_active(state) { scene.invalidate() }
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
         if service_file_preview_image_upload(mut sh, mut state) { scene.invalidate() }
         if service_terminal_file_preview(mut state) { scene.invalidate() }
@@ -20937,11 +20939,11 @@ test "settings sections use distinct transition keys" {
 }
 
 test "draft prompt waterfall staggers zcode chip entrances" {
-    assert waterfall_progress(28u64, 0u64) == 0.0
-    assert waterfall_progress(24u64, 0u64) > 0.45
-    assert waterfall_progress(24u64, 1u64) == 0.0
-    assert waterfall_progress(20u64, 1u64) > 0.45
-    assert waterfall_progress(0u64, 2u64) == 1.0
+    assert waterfall_progress(1_000_000_000u64, 1_000_000_000u64, 0u64) == 0.0
+    assert waterfall_progress(1_000_000_000u64, 1_100_000_000u64, 0u64) > 0.20
+    assert waterfall_progress(1_000_000_000u64, 1_100_000_000u64, 1u64) > 0.0
+    assert waterfall_progress(1_000_000_000u64, 1_100_000_000u64, 2u64) == 0.0
+    assert waterfall_progress(1_000_000_000u64, 1_400_000_000u64, 2u64) == 1.0
 }
 
 test "model provider metadata groups enabled configured models" {
