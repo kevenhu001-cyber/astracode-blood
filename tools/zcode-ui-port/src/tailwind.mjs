@@ -1,6 +1,8 @@
 const SPACING_PATTERN = /^([0-9]+(?:\.[0-9]+)?)$/;
 const FONT_WEIGHTS = { thin: 100, extralight: 200, light: 300, normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800, black: 900 };
 const RADII = { none: 0, sm: 2, DEFAULT: 4, md: 6, lg: 8, xl: 12, '2xl': 16, '3xl': 24, full: 9999 };
+const MAX_WIDTHS = { xs: 320, sm: 384, md: 448, lg: 512, xl: 576, '2xl': 672, '3xl': 768, '4xl': 896, '5xl': 1024, '6xl': 1152, '7xl': 1280, full: 'full' };
+const TEXT_SIZES = { xs: 12, sm: 14, base: 16, lg: 18, xl: 20, '2xl': 24, '3xl': 30, '4xl': 36 };
 
 function pxValue(raw) {
   let value = raw;
@@ -36,11 +38,14 @@ function assignSize(style, axis, value) {
 }
 
 function parseSpacingClass(cls, style) {
-  const m = cls.match(/^(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y)-(.+)$/);
+  const negative = cls.startsWith('-');
+  const body = negative ? cls.slice(1) : cls;
+  const m = body.match(/^(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y)-(.+)$/);
   if (!m) return false;
   const [, prop, raw] = m;
-  const value = pxValue(raw);
-  if (value == null) return false;
+  const parsed = pxValue(raw);
+  if (parsed == null) return false;
+  const value = negative ? -parsed : parsed;
   const put = (target, key, v) => { style[target] ??= {}; style[target][key] = v; };
   if (prop === 'p') style.padding = { all: value };
   if (prop === 'px') { put('padding', 'x', value); }
@@ -101,7 +106,13 @@ function parseOne(cls) {
   if (!handled) handled = parseColorClass(base, out);
   const size = base.match(/^(w|h|size|min-w|min-h|max-w|max-h)-(.+)$/);
   if (!handled && size) {
-    const value = pxValue(size[2]);
+    const raw = size[2];
+    const normalized = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1).replaceAll('_', ' ') : raw;
+    let value = pxValue(raw);
+    if (normalized === 'full') value = 'full';
+    if (size[1] === 'max-w' && normalized in MAX_WIDTHS) value = MAX_WIDTHS[normalized];
+    const minViewport = normalized.match(/^min\((\d+(?:\.\d+)?)vw,(\d+(?:\.\d+)?)rem\)$/u);
+    if (minViewport) value = { minViewportFraction: Number(minViewport[1]) / 100, maxPx: Number(minViewport[2]) * 16 };
     if (value != null) {
       if (size[1].startsWith('min-')) out[size[1] === 'min-w' ? 'minWidth' : 'minHeight'] = value;
       else if (size[1].startsWith('max-')) out[size[1] === 'max-w' ? 'maxWidth' : 'maxHeight'] = value;
@@ -154,6 +165,45 @@ function parseOne(cls) {
     const calc = base.slice('translate-x-[calc('.length, -2);
     out.translateX = { calc };
     handled = true;
+  }
+  if (!handled && /^(?:-)?translate-[xy]-1\/2$/.test(base)) {
+    const negative = base.startsWith('-');
+    const body = negative ? base.slice(1) : base;
+    out[body.startsWith('translate-x') ? 'translateX' : 'translateY'] = { fraction: negative ? -0.5 : 0.5 };
+    handled = true;
+  }
+  if (!handled && /^(left|top|right|bottom)-1\/2$/.test(base)) {
+    out[base.split('-')[0]] = { fraction: 0.5 };
+    handled = true;
+  }
+  if (!handled && base.startsWith('inset-x-')) {
+    const value = pxValue(base.slice(8));
+    if (value != null) { out.insetX = value; handled = true; }
+  }
+  if (!handled && base.startsWith('aspect-[') && base.endsWith(']')) {
+    const ratio = base.slice(8, -1);
+    const parts = ratio.split('/');
+    if (parts.length === 2 && Number(parts[0]) > 0 && Number(parts[1]) > 0) {
+      out.aspectRatio = Number(parts[0]) / Number(parts[1]);
+      handled = true;
+    }
+  }
+  if (!handled && /^text-(xs|sm|base|lg|xl|2xl|3xl|4xl)(?:\/.+)?$/.test(base)) {
+    out.fontSize = TEXT_SIZES[base.match(/^text-([^/]+)/)[1]];
+    const line = base.match(/\/(.+)$/);
+    if (line) out.lineHeight = line[1].replaceAll('[', '').replaceAll(']', '');
+    handled = true;
+  }
+  if (!handled && base.startsWith('text-[length:var(')) {
+    const fallback = base.match(/,([0-9.]+)px\)/);
+    if (fallback) { out.fontSize = parseFloat(fallback[1]); handled = true; }
+  }
+  if (!handled && base === 'inline-block') { out.display = 'inline-block'; handled = true; }
+  if (!handled && base === 'invisible') { out.visibility = 'hidden'; handled = true; }
+  if (!handled && base === 'z-10') { out.zIndex = 10; handled = true; }
+  if (!handled && base.startsWith('opacity-')) {
+    const value = parseFloat(base.slice(8));
+    if (Number.isFinite(value)) { out.opacity = value / 100; handled = true; }
   }
   if (!handled && base === 'select-none') { out.userSelect = 'none'; handled = true; }
   if (!handled && base === 'pointer-events-none') { out.pointerEvents = 'none'; handled = true; }

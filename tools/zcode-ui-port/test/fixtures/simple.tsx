@@ -1,5 +1,8 @@
 import { cva } from "class-variance-authority";
 
+const EXAMPLE_MIN_SIZE = 20;
+const EXAMPLE_BOUNDARIES = [5, 9, 12] as const;
+
 const buttonVariants = cva(
   "inline-flex items-center justify-center rounded-md border text-ui-base transition-colors",
   {

@@ -8,6 +8,7 @@ import { parseTsxFile } from './tsxAst.mjs';
 import { mapTailwindClasses } from './tailwind.mjs';
 import { writeGeneratedButton } from './componentBloodgen.mjs';
 import { writeGeneratedSwitch } from './primitiveBloodgen.mjs';
+import { writeGeneratedDraftEmptyState } from './draftEmptyStateBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -75,7 +76,7 @@ function extractComponent(explicitFile = null) {
       values: Object.fromEntries(Object.entries(group.values).map(([key, value]) => [key, { raw: value, mapped: mapTailwindClasses(value) }])),
     })),
   }));
-  const ir = { upstream, source: file, components, cvaDefinitions };
+  const ir = { upstream, source: file, components, cvaDefinitions, constDeclarations: parsed.constDeclarations ?? {} };
   const out = path.resolve(argValue('--out', path.join(toolRoot, 'intermediate', `${path.basename(file).replace(/\.tsx$/, '')}.ir.json`)));
   writeJson(out, ir);
   let generatedBlood = null;
@@ -89,6 +90,10 @@ function extractComponent(explicitFile = null) {
     bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_switch_generated.blood')));
     generatedBlood = writeGeneratedSwitch(out, bloodOut, upstream);
     generationReport = generatedBlood.report;
+  } else if (components.some((x) => x.name === 'ConversationDraftEmptyState')) {
+    bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_draft_empty_generated.blood')));
+    generatedBlood = writeGeneratedDraftEmptyState(out, bloodOut, upstream);
+    generationReport = generatedBlood.report;
   }
   const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports', `${path.basename(file).replace(/\.tsx$/, '')}-component-report.json`)));
   writeJson(reportPath, { upstream, source: file, intermediate: out, components: components.length, cvaDefinitions: cvaDefinitions.length, generatedBlood: bloodOut, unsupported: unsupported.concat(generationReport) });
@@ -100,6 +105,7 @@ if (command === 'all') {
   extractTokens();
   extractComponent(path.join(path.resolve(argValue('--zcode', upstream.localCheckout)), 'packages/ui/src/components/ui/button.tsx'));
   extractComponent(path.join(path.resolve(argValue('--zcode', upstream.localCheckout)), 'packages/ui/src/components/ui/switch.tsx'));
+  extractComponent(path.join(path.resolve(argValue('--zcode', upstream.localCheckout)), 'packages/ui/src/v4/ConversationDraftEmptyState.tsx'));
 } else {
   if (command === 'tokens') extractTokens();
   if (command === 'component') extractComponent();

@@ -87,7 +87,10 @@ function jsxNode(node, source, file, unsupported) {
   const opening = ts.isJsxElement(node) ? node.openingElement : node;
   const tag = jsxTagName(node);
   const props = jsxProps(opening, source);
-  for (const prop of props) if (prop.kind !== 'static-string' && prop.kind !== 'boolean-true') unsupported.push({ file, node: tag, prop: prop.name, kind: prop.kind, text: prop.text?.slice(0, 180) });
+  for (const prop of props) {
+    const staticClassesHandled = prop.name === 'className' && Array.isArray(prop.staticClasses) && prop.staticClasses.length > 0;
+    if (!staticClassesHandled && prop.kind !== 'static-string' && prop.kind !== 'boolean-true') unsupported.push({ file, node: tag, prop: prop.name, kind: prop.kind, text: prop.text?.slice(0, 180) });
+  }
   const children = ts.isJsxElement(node) ? node.children.map((c) => jsxChild(c, source, file, unsupported)).filter(Boolean) : [];
   return {
     type: 'element',
@@ -144,6 +147,30 @@ function componentFromVariable(node, source, file, unsupported) {
   return { name: node.name.text, root, exported: Boolean(node.parent?.parent?.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)), location: positionOf(source, node) };
 }
 
+
+function constValue(node, source) {
+  if (!node) return undefined;
+  if (ts.isAsExpression(node) || ts.isParenthesizedExpression(node) || ts.isTypeAssertionExpression(node)) return constValue(node.expression, source);
+  if (ts.isNumericLiteral(node)) return Number(node.text);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+  if (ts.isArrayLiteralExpression(node)) {
+    const values = [];
+    for (const element of node.elements) {
+      const value = constValue(element, source);
+      if (value === undefined) return undefined;
+      values.push(value);
+    }
+    return values;
+  }
+  if (ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand)) {
+    if (node.operator === ts.SyntaxKind.MinusToken) return -Number(node.operand.text);
+    if (node.operator === ts.SyntaxKind.PlusToken) return Number(node.operand.text);
+  }
+  return undefined;
+}
+
 function extractCva(node, source, file) {
   if (!ts.isVariableDeclaration(node) || !node.initializer || !ts.isCallExpression(node.initializer)) return null;
   if (node.initializer.expression.getText(source) !== 'cva') return null;
@@ -176,6 +203,7 @@ export function parseTsxFile(filePath) {
   const unsupported = [];
   const components = [];
   const cvaDefinitions = [];
+  const constDeclarations = {};
   const visitTop = (node) => {
     if (ts.isFunctionDeclaration(node)) {
       const component = componentFromFunction(node, source, filePath, unsupported);
@@ -187,10 +215,12 @@ export function parseTsxFile(filePath) {
         if (component) components.push(component);
         const cva = extractCva(decl, source, filePath);
         if (cva) cvaDefinitions.push(cva);
+        const value = constValue(decl.initializer, source);
+        if (ts.isIdentifier(decl.name) && value !== undefined) constDeclarations[decl.name.text] = value;
       }
     }
     ts.forEachChild(node, visitTop);
   };
   visitTop(source);
-  return { file: filePath, components, cvaDefinitions, unsupported };
+  return { file: filePath, components, cvaDefinitions, constDeclarations, unsupported };
 }

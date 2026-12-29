@@ -97,6 +97,7 @@ struct DesktopState {
     workspace: str = "."
     workspace_branch: str = ""
     workspace_upstream: str = ""
+    greeting: str = "Good afternoon! Leave the rest to me."
     run_command: str = ""
     worktree_open: bool = false
     branch_menu_open: bool = false
@@ -7731,8 +7732,9 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
 
 
 fn draft_conversation_width(content_width: f32) -> f32 {
+    let spec = zcode_draft_empty_state_spec()
     let guttered = if content_width > 16.0 { content_width - 16.0 } else { content_width }
-    if guttered < 672.0 { guttered } else { 672.0 }
+    if guttered < spec.max_width { guttered } else { spec.max_width }
 }
 
 fn active_conversation_width(content_width: f32) -> f32 {
@@ -10750,7 +10752,7 @@ fn session_display_title(s: DesktopState) -> str {
 }
 
 fn clamp_content_width(width: f32) -> f32 {
-    if width < 360.0 { 360.0 } else if width > 744.0 { 744.0 } else { width }
+    if width < 360.0 { 360.0 } else { width }
 }
 
 
@@ -12895,23 +12897,44 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 
             v.col("conversation-motion-root", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
             if s.messages.len() == 0u64 {
+                let draft_spec = zcode_draft_empty_state_spec()
                 let empty_terminal_h = terminal_h
-                v.col("draft-precontent", ui.Box { w: .Fixed(content_w), h: .Hug, align: .Center, gap: 0.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 10.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
-                    let terminal_extra = if empty_terminal_h > 220.0 { empty_terminal_h - 220.0 } else { 0.0 }
-                    let empty_top_space = (viewport_h - empty_terminal_h) * 0.27 - terminal_extra
-                    v.spacer("empty-top-space", .Fixed(1.0), .Fixed(if empty_top_space < 24.0 { 24.0 } else { empty_top_space }))
-                    v.row("welcome-eyebrow", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 999.0, bg: .Some(hero_segment(s.theme)), }) }) { mut v =>
-                        v.text("welcome-eyebrow-label", "BLOOD NATIVE AGENT", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(10.0, FONT_SEMIBOLD) }))
+                let terminal_extra = if empty_terminal_h > 220.0 { empty_terminal_h - 220.0 } else { 0.0 }
+                let empty_top_space_raw = (viewport_h - empty_terminal_h) * 0.29 - terminal_extra
+                let empty_top_space = if empty_top_space_raw < 52.0 { 52.0 } else { empty_top_space_raw }
+                let logo_w_raw = viewport_w * draft_spec.logo_viewport_fraction
+                let logo_w = if logo_w_raw > draft_spec.logo_max_width { draft_spec.logo_max_width } else { logo_w_raw }
+                let logo_h = logo_w / draft_spec.logo_aspect
+                let logo_top_raw = empty_top_space + 34.0 - (logo_h * draft_spec.logo_center_y_fraction) + draft_spec.logo_margin_top
+                let logo_top = if logo_top_raw < 0.0 { 0.0 } else { logo_top_raw }
+                let logo_scale = logo_w / draft_spec.logo_source_width
+                let logo_dark = s.theme is .Dark
+                let logo_ink = ztheme(s.theme).foreground_subtlest.scale_alpha(0.7)
+                v.stack("draft-empty-visual-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.col("draft-logo-layer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.spacer("draft-logo-top-space", .Fixed(1.0), .Fixed(logo_top))
+                        v.row("draft-logo-center", ui.Box { w: .Fill, h: .Hug, justify: .Center }) { mut v =>
+                            v.canvas_static("draft-z-logo", ui.Size { w: logo_w, h: logo_h }, |mut c| {
+                                if logo_dark { zcode_empty_logo_stroke_dark(mut c, logo_scale) } else { zcode_empty_logo_stroke(mut c, logo_scale, logo_ink) }
+                            })
+                        }
                     }
-                    v.spacer("empty-eyebrow-title-space", .Fixed(1.0), .Fixed(12.0))
-                    v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
-                        v.text("welcome-title", "What should we work on?", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, FONT_MEDIUM) }))
+                    v.col("draft-centered-layout", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                    v.spacer("empty-top-space", .Fixed(1.0), .Fixed(empty_top_space))
+                    v.col("draft-precontent", ui.Box { w: .Fixed(empty_composer_w), h: .Hug, align: .Center, gap: 0.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 10.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                        let greeting_font_max = ui.Font.sized(draft_spec.greeting_max_font, FONT_MEDIUM)
+                        let natural_greeting_w = v.measure_text(s.greeting, greeting_font_max)
+                        let available_greeting_w = empty_composer_w - (draft_spec.greeting_padding_x * 2.0)
+                        let scaled_greeting = if natural_greeting_w > 0.0 && available_greeting_w < natural_greeting_w { draft_spec.greeting_max_font * available_greeting_w / natural_greeting_w } else { draft_spec.greeting_max_font }
+                        let greeting_size = if scaled_greeting < draft_spec.greeting_min_font { draft_spec.greeting_min_font } else { scaled_greeting }
+                        v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fixed(draft_spec.greeting_max_font * draft_spec.greeting_line_height), align: .Center, justify: .Center, pad: ui.Insets.xy(draft_spec.greeting_padding_x, 0.0) }) { mut v =>
+                            v.text("welcome-title", s.greeting, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(greeting_size, FONT_MEDIUM) }))
+                        }
                     }
-                    v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(42.0))
-                }
-                v.col("composer-area", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { animate: true, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
-                    composer_zone(mut v, s, empty_composer_w)
-                }
+                    v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(draft_spec.small_margin_bottom + 12.0))
+                    v.col("composer-area", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { animate: true, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                        composer_zone(mut v, s, empty_composer_w)
+                    }
                 v.col("draft-postcontent", ui.Box { w: .Fixed(empty_composer_w), h: .Hug, align: .Center, gap: 0.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 12.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
                     v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
                     v.row("empty-suggestions-center", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(32.0), justify: .Center, style: v.style(ui.Style { fade_exit: true }) }) { mut v =>
@@ -12931,6 +12954,8 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.col("empty-permission-shell", ui.Box { w: .Fill, h: .Fixed(empty_perm_h) }) { mut v =>
                             permission_card(mut v, s.pending_permissions[0u64], s.theme, s)
                         }
+                    }
+                    }
                     }
                 }
             } else {
@@ -18462,6 +18487,17 @@ fn desktop_workspace_argument() -> str needs { std.sys.Env } {
     ""
 }
 
+fn zcode_greeting_text() -> str needs { std.sys.Clock } {
+    let local = std.time.local(std.sys.Clock.wall()) catch { _ => std.time.utc(std.sys.Clock.wall()) }
+    let hour = local.time.hour
+    if hour >= 5u8 && hour < 9u8 { return "Morning, ready when you are".clone() }
+    if hour >= 9u8 && hour < 12u8 { return "Morning, how can I help?".clone() }
+    if hour >= 12u8 && hour < 14u8 { return "Noon break?".clone() }
+    if hour >= 14u8 && hour < 18u8 { return "Good afternoon! Leave the rest to me.".clone() }
+    if hour >= 18u8 && hour < 23u8 { return "Evening, nice work today".clone() }
+    "It's late—remember to take care of yourself.".clone()
+}
+
 fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client } {
     let root = core.config_home()
     let config = core.load_config_at(root) catch { _ => core.default_config() }
@@ -18523,7 +18559,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true

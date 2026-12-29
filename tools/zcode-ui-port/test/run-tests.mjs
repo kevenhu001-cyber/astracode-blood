@@ -6,6 +6,7 @@ import { mapTailwindClasses } from '../src/tailwind.mjs';
 import { parseTsxFile } from '../src/tsxAst.mjs';
 import { generateBloodButton } from '../src/componentBloodgen.mjs';
 import { generateBloodSwitch } from '../src/primitiveBloodgen.mjs';
+import { generateBloodDraftEmptyState, parseSvgPath } from '../src/draftEmptyStateBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -61,6 +62,8 @@ test('TSX parser extracts component tree and cva variants through TypeScript AST
   assert.equal(parsed.cvaDefinitions.length, 1);
   assert.equal(parsed.cvaDefinitions[0].variants.length, 2);
   assert.equal(parsed.cvaDefinitions[0].variants[0].values.ghost, 'text-foreground hover:bg-hover');
+  assert.equal(parsed.constDeclarations.EXAMPLE_MIN_SIZE, 20);
+  assert.deepEqual(parsed.constDeclarations.EXAMPLE_BOUNDARIES, [5, 9, 12]);
 });
 
 test('button Blood generation preserves cva dimensions and hover tokens', () => {
@@ -110,4 +113,39 @@ test('switch Blood generation uses extracted root thumb sizes colors and calc tr
   assert.match(generated.source, /spec\.checked_translate_x = 12\.0/);
   assert.match(generated.source, /unchecked_bg: z\.primary\.with_alpha\(0\.3\)/);
   assert.equal(generated.report.length, 0);
+});
+
+
+test('SVG path parser lowers absolute M L H V C Z commands to native segments', () => {
+  const segments = parseSvgPath('M0 0 L10 0 H20 V20 C20 25 15 30 10 30 Z');
+  assert.equal(segments.length, 5);
+  assert.deepEqual(segments[0], { type: 'line', x0: 0, y0: 0, x1: 10, y1: 0 });
+  assert.equal(segments[3].type, 'cubic');
+  assert.equal(segments[4].type, 'line');
+  assert.equal(segments[4].x1, 0);
+  assert.equal(segments[4].y1, 0);
+});
+
+test('draft empty-state Blood generation preserves measured layout constants and dark gradient strokes', () => {
+  const rootMap = mapTailwindClasses('relative mb-10 flex w-full max-w-2xl flex-col items-center justify-center gap-6 text-foreground sm:mb-8');
+  const logoMap = mapTailwindClasses('pointer-events-none absolute left-1/2 top-1/2 aspect-[5/4] w-[min(72vw,25rem)] -mt-10 -translate-x-1/2 -translate-y-1/2 text-foreground-subtlest');
+  const greetingMap = mapTailwindClasses('relative z-10 w-full px-4 text-center font-medium text-foreground');
+  const ir = {
+    constDeclarations: { GREETING_MIN_FONT_SIZE_PX: 20, GREETING_MAX_FONT_SIZE_PX: 30 },
+    components: [
+      { name: 'ConversationDraftEmptyState', root: { tag: 'div', tailwind: rootMap, children: [
+        { tag: 'div', tailwind: logoMap, children: [] },
+        { tag: 'p', tailwind: greetingMap, children: [] },
+      ] } },
+      { name: 'ZCodeEmptyStateLogo', root: { type: 'element', tag: 'svg', props: [{ name: 'width', value: '400' }, { name: 'height', value: '320' }], tailwind: { style: {}, unsupported: [] }, children: [
+        { type: 'element', tag: 'path', props: [{ name: 'd', value: 'M1 1 L100 1 V100 H1 Z C1 80 20 70 40 70' }], children: [] },
+      ] } },
+    ],
+  };
+  const generated = generateBloodDraftEmptyState(ir, { repository: 'test', commit: 'fixture', localCheckout: '/definitely/missing' });
+  assert.match(generated.source, /max_width: f32 = 672\.0/);
+  assert.match(generated.source, /logo_viewport_fraction: f32 = 0\.72/);
+  assert.match(generated.source, /greeting_min_font: f32 = 20\.0/);
+  assert.match(generated.source, /zcode_empty_logo_stroke_dark/);
+  assert.match(generated.source, /dark_st\d+ = ui\.canvas\.StrokeStyle/);
 });

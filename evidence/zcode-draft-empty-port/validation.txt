@@ -1,0 +1,30 @@
+ZCode draft empty-state automated port validation
+Date: 2026-12-29
+
+Implemented:
+- Extended the repeatable TSX/Tailwind conversion pipeline for ConversationDraftEmptyState.tsx.
+- TypeScript AST extraction now records numeric/string/boolean/array constants, including `GREETING_MIN_FONT_SIZE_PX`, `GREETING_MAX_FONT_SIZE_PX`, and boundary arrays after `as const` unwrapping.
+- Tailwind conversion now covers max-width scale tokens, negative spacing, fractional centers/translations, aspect ratios, full sizes, standard text sizes, variable font-size fallbacks, z-index, visibility, opacity, inset-x, and structured `min(Nvw,Mrem)` dimensions.
+- Added an SVG path parser for absolute M/L/H/V/C/Z commands and a generator that emits Blood canvas line/cubic Bézier strokes rather than bitmap or WebView rendering.
+- `desktop/zcode_draft_empty_generated.blood` is generated from pinned ZCode source. It carries the extracted 672px max width, spacing, watermark geometry, greeting font bounds, and vector path.
+- The dark Z.svg vertical gradient stroke colors/opacities are converted to segmented native canvas stroke colors. Gaussian blur, masks, and filter compositing remain approximations and are explicitly reported.
+- Integrated the generated artifact into the real desktop draft page: removed the non-ZCode `BLOOD NATIVE AGENT` badge, implemented exact time-dependent English greetings, adaptive 20-30px greeting sizing, generated 672px width, 29dvh-style top positioning, centered native vector watermark, and ZCode spacing before composer.
+- Corrected the content width pipeline so wide active conversations can actually reach the ZCode `max-w-6xl` lane instead of being clamped at 744px.
+
+Validation performed:
+- `node tools/zcode-ui-port/src/cli.mjs component --zcode /home/ubuntu/repos/zcode --file /home/ubuntu/repos/zcode/packages/ui/src/v4/ConversationDraftEmptyState.tsx` succeeds.
+- Re-running the generator is deterministic (`git diff --exit-code` on generated Blood returns 0).
+- Converter tests: 8/8 pass, including constant extraction, SVG path lowering, draft layout constants, and generated dark gradient strokes.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop`: pass.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop`: 132/132 pass.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-draftport-final`: pass.
+- Linux GUI launch against the real validation workspace succeeded. `draft-with-sidepane.png` and `draft-clean-dark.png` are real window captures of that binary.
+- The capture shows the generated Z watermark, exact afternoon greeting, generated-width composer, context header, suggestions, and no non-ZCode badge.
+
+Honest boundaries:
+- This is a real generated first page/component port, not full ZCode React parity.
+- DOM ResizeObserver font fitting is approximated with Blood text measurement at render time.
+- The draft watermark dark gradient is segmented per source path segment rather than a continuous GPU gradient; blur/mask/filter behavior is not yet implemented in Blood canvas.
+- Light theme still uses the inline currentColor path approximation; the exact light mask fade is unsupported and reported.
+- Browser reference captures do not include the native desktop WorkspaceHeader, so vertical comparison against desktop chrome is source-derived rather than purely screenshot-derived.
+- The screenshot validation is visual evidence, not yet a full same-size SSIM gate.
