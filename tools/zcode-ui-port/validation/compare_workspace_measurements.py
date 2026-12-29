@@ -62,6 +62,15 @@ def main():
         ]:
             checks.append(close(name, actual, expected, tolerance=1.0))
 
+    for probe_name in ['sidebarCenter', 'conversationFrame', 'composerOuterSurface', 'composerInputShell', 'composerShellVerticalBorder']:
+        zprobe = z.get('pixelProbes', {}).get(probe_name)
+        bprobe = b.get('pixelProbes', {}).get(probe_name)
+        if zprobe is None or bprobe is None:
+            checks.append({'name': f'{probe_name} color', 'actual': bprobe, 'expected': zprobe, 'pass': False})
+        else:
+            delta = max(abs(int(a) - int(e)) for a, e in zip(bprobe, zprobe))
+            checks.append({'name': f'{probe_name} color', 'actual': bprobe, 'expected': zprobe, 'delta': delta, 'tolerance': 1, 'unit': '8-bit channel', 'pass': delta <= 1})
+
     passed = sum(1 for item in checks if item['pass'])
     result = {
         'summary': {'passed': passed, 'total': len(checks), 'allPass': passed == len(checks)},

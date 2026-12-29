@@ -8,6 +8,7 @@ from pathlib import Path
 import urllib.request
 
 import websockets
+from PIL import Image
 
 PROBE = r"""
 (() => {
@@ -108,6 +109,16 @@ async def main_async():
             shot_path = Path(args.screenshot)
             shot_path.parent.mkdir(parents=True, exist_ok=True)
             shot_path.write_bytes(base64.b64decode(shot['data']))
+            ref = Image.open(shot_path).convert('RGB')
+            def probe(x, y):
+                return list(ref.getpixel((min(ref.width - 1, round(x)), min(ref.height - 1, round(y)))))
+            data['pixelProbes'] = {
+                'sidebarCenter': probe(100, 100),
+                'conversationFrame': probe(300, 100),
+                'composerOuterSurface': probe(500, 390),
+                'composerInputShell': probe(500, 430),
+                'composerShellVerticalBorder': probe(438, 480),
+            }
     out = Path(args.out_json)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, indent=2) + '\n')

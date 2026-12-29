@@ -40,6 +40,12 @@ def close_false_gaps(row, max_gap):
     return out
 
 
+
+def pixel_probe(arr, scale, x_logical, y_logical):
+    x = min(arr.shape[1] - 1, max(0, round(x_logical * scale)))
+    y = min(arr.shape[0] - 1, max(0, round(y_logical * scale)))
+    return [int(v) for v in arr[y, x, :]]
+
 def color_components(arr, rgb, scale, x_min_logical, x_max_logical, y_min_logical=0, y_max_logical=800, min_width_logical=300):
     x0 = int(x_min_logical * scale)
     x1 = int(x_max_logical * scale)
@@ -128,6 +134,16 @@ def main():
         },
         'composerSurfaceCandidates': composer_candidates,
         'surface33Candidates': strip_candidates,
+        # Logical-pixel probes in Linux desktop coordinates. Centered composer
+        # probes are 2px left and 4px down from the web reference because the
+        # real desktop frame insets change the containing box.
+        'pixelProbes': {
+            'sidebarCenter': pixel_probe(arr, scale, 100, 100),
+            'conversationFrame': pixel_probe(arr, scale, 300, 100),
+            'composerOuterSurface': pixel_probe(arr, scale, 500, 394),
+            'composerInputShell': pixel_probe(arr, scale, 500, 434),
+            'composerShellVerticalBorder': pixel_probe(arr, scale, 436, 484),
+        },
     }
     out = Path(args.out_json)
     out.parent.mkdir(parents=True, exist_ok=True)

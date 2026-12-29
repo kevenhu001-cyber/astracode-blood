@@ -10,10 +10,11 @@ Method
 - Blood implementation: real Linux X11 window captured with the live window geometry detected by xdotool; physical pixels normalized back to logical 1280x800 units.
 - Desktop adjustment: the ZCode web reference is adjusted by the Linux desktop insets extracted from ZCode source (4px right/bottom content-frame inset). Centered 672px composer content therefore shifts 2px left in the real desktop frame.
 - Blood surface detection uses exact composited dark colors, contiguous color runs, and short false-gap bridging for text/icons. The input-shell height comparison accounts for the half-pixel top/bottom border rows that exact-fill detection cannot include.
+- Color checks compare real captured pixels, not only CSS or token values.
 
 Final result
 ------------
-12/12 numeric checks passed with <=1 logical px tolerance.
+17/17 numeric checks passed with <=1 logical px or <=1 8-bit color-channel tolerance.
 
 Measured highlights
 -------------------
@@ -21,37 +22,37 @@ Measured highlights
 - Missing-model banner: x 436.25 vs 436 expected; y 316.875 vs 316.5 expected logical px.
 - Composer outer surface: x 436.25 vs 436 expected; y 381.25 vs 381.5 expected; width 671.875 vs 672 expected; reconstructed height 144.375 vs 145 expected logical px.
 - Composer input shell: x 435.625 vs 436 expected; y 421.875 vs 421.5 expected; width 671.25 vs 672 expected; reconstructed height 104.125 vs 105 expected logical px.
+- Exact pixel colors now match at all five probes: sidebar rgb(43,43,43), conversation frame rgb(22,22,22), composer outer surface rgb(33,33,33), input shell rgb(43,43,43), and input-shell vertical border rgb(53,53,53).
 
 Implementation changes made from measurement
 --------------------------------------------
 - The missing-model banner/composer separation initially measured about 14px instead of the ZCode 24px source margin.
 - The banner spacer is now emitted outside the conditional banner block and uses an explicit measured adapter calibration of +11px. This calibration is intentionally visible in desktop/main.blood rather than hidden in the generated source spec.
 - The workspace comparison harness now treats ZCode web coordinates and Linux desktop coordinates as different coordinate systems instead of comparing them blindly.
+- The composer input shell border no longer uses a translucent token composited in Blood's linear-space GPU path. It uses an opaque browser-compatible sRGB composite over the real shell surface, correcting the measured border from overly bright linear compositing to exact rgb(53,53,53) at the vertical half-pixel border probe.
 
 Validation commands run
 -----------------------
-- python3 tools/zcode-ui-port/validation/measure_zcode_workspace.py evidence/zcode-workspace-measure/zcode-reference-1280x800.png evidence/zcode-workspace-measure/zcode-measurements.json (run earlier against the live reference browser)
+- python3 tools/zcode-ui-port/validation/measure_zcode_workspace.py evidence/zcode-workspace-measure/zcode-measurements.json --screenshot evidence/zcode-workspace-measure/zcode-reference-1280x800.png
 - tools/zcode-ui-port/validation/capture-linux-window.sh evidence/zcode-workspace-measure/blood-draft-dark.png
 - python3 tools/zcode-ui-port/validation/measure_blood_workspace.py evidence/zcode-workspace-measure/blood-draft-dark.png evidence/zcode-workspace-measure/blood-measurements.json
 - python3 tools/zcode-ui-port/validation/compare_workspace_measurements.py evidence/zcode-workspace-measure/zcode-measurements.json evidence/zcode-workspace-measure/blood-measurements.json evidence/zcode-workspace-measure/measurement-comparison.json
-  Result: 12/12 checks passed.
+  Result: 17/17 checks passed.
 - BLOOD_CC="$HOME/wgpu-cc" blood test desktop
   Result: 136/136 passed.
 - BLOOD_CC="$HOME/wgpu-cc" blood check desktop
   Result: passed.
-- node tools/zcode-ui-port/test/run-tests.mjs
-  Result: all converter tests passed.
 
 Artifacts
 ---------
 - zcode-reference-1280x800.png: real ZCode reference capture.
-- zcode-measurements.json: real ZCode DOM measurements.
+- zcode-measurements.json: real ZCode DOM and reference-pixel measurements.
 - blood-draft-dark.png: real Blood Linux window capture used for measurement.
 - blood-measurements.json: Blood pixel-derived measurements.
 - measurement-comparison.json: final numeric comparison.
 
 Known boundaries
 ----------------
-- The comparison currently covers the frame, missing-model banner, composer outer surface, and composer input shell. It does not yet compare suggested prompt chips or project identity because those underlying feature/state sets are still being migrated.
+- The comparison currently covers the frame, missing-model banner, composer outer surface, composer input shell, and representative pixel colors. It does not yet compare suggested prompt-chip bounds because Astracode preserves real contextual prompt actions while ZCode's reference chips come from its server/marketing ClientScenes system.
 - The +11px banner separation is a measured adapter calibration, not a value directly extracted from ZCode CSS. It is recorded here and in the source comment; future work should replace it with a root-cause fix in retained-column layout measurement if that root cause is isolated.
 - The vendor Upgrade action remains intentionally absent because Astracode is BYOK/no-lock-in.
