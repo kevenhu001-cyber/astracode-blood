@@ -1,0 +1,48 @@
+# ZCode missing-model banner validation
+
+## Scope
+
+Extends the automated composer source port with ZCode's missing-model error banner geometry:
+
+- wrapper bottom margin: 24px (`mb-6`)
+- banner radius: 12px
+- border width: 0.5px
+- vertical padding: 8px
+- left/right padding: 12px/8px
+- content gap: 8px
+- info icon: 16px
+
+These values are extracted by `composerBloodgen.mjs` from pinned ZCode `ConversationComposer.tsx` and `ChatErrorBanner.tsx`, emitted into `desktop/zcode_composer_generated.blood`, and covered by converter assertions.
+
+## Real behavior
+
+The banner appears only when the real Astracode provider/model registry contains no enabled model. It is not mock UI:
+
+- `Set` opens the real Settings → Providers page.
+- `X` dismisses the banner for the current missing-model state.
+- When a real enabled model becomes available, dismissal state resets.
+
+Astracode intentionally omits ZCode's vendor-specific Upgrade action because the product requirement is BYOK/no-login/no-vendor-lock-in. This intentional boundary is recorded in `tools/zcode-ui-port/reports/composer-report.json` with source location and rationale.
+
+## Real Linux validation
+
+Validation used `/tmp/modelbanner-home` with providers/models removed from a copy of the normal validation config, so the registry was genuinely empty.
+
+- `banner-dark.png`: banner visible in the real draft page.
+- `set-opens-providers.png`: clicking `Set` opened Settings → Providers.
+- `dismissed.png`: pressing Escape back to the app and clicking `X` removed the banner; the composer returned to its normal position.
+
+The vertical displacement when the banner appears is about 64 logical px, matching the measured 40px banner plus generated 24px margin.
+
+## Automated validation
+
+- `tools/zcode-ui-port`: 13/13 tests pass
+- `blood test desktop`: 134/134 pass
+- `blood check desktop`: pass
+- `blood build desktop`: pass
+
+## Boundaries
+
+- This is the missing-model registry banner only, not the complete ZCode error taxonomy (provider failures, remote reconnect, hook-block details, feedback, trace-id copy).
+- ZCode's subscription upgrade flow is intentionally not reproduced.
+- Settings → Providers itself remains an older hand-written Astracode settings surface and still needs a full ZCode settings-page conversion.

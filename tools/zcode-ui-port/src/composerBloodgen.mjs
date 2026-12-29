@@ -87,7 +87,7 @@ function sourceLocation(filePath, needle) {
   return { file: filePath, line: index < 0 ? 0 : text.slice(0, index).split('\n').length, excerpt: needle };
 }
 
-function composerAdapterBoundaries({ conversationFile, promptEditorFile, lexicalFile, modeFile, stylesFile }) {
+function composerAdapterBoundaries({ conversationFile, promptEditorFile, lexicalFile, modeFile, stylesFile, errorBannerFile }) {
   return [
     {
       source: sourceLocation(stylesFile, '@supports (corner-shape: squircle)'),
@@ -118,6 +118,13 @@ function composerAdapterBoundaries({ conversationFile, promptEditorFile, lexical
       futureSolution: 'integrate Blood Scroll/VList or a native editor viewport with deterministic scroll-to-caret',
     },
     {
+      source: sourceLocation(errorBannerFile, 'onOpenUpgrade'),
+      reason: "ZCode coding-plan upgrade is vendor-account-specific and conflicts with Astracode's explicit BYOK/no-login product constraint",
+      currentHandling: 'keep the source-copied missing-model banner shell but expose only the real Set action that opens provider/model settings',
+      impact: 'the upgrade action and subscription copy are intentionally absent',
+      futureSolution: 'none for cloud upgrade; continue investing in provider/model management parity',
+    },
+    {
       source: sourceLocation(modeFile, 'DropdownMenuContent'),
       reason: 'Radix floating-ui collision detection, portal layering and focus restoration are not automatically portable to Blood',
       currentHandling: 'use manually anchored Blood composer overlays with zoom/fade motion and real state actions',
@@ -145,6 +152,7 @@ export function generateBloodComposer(zcodeRoot, upstream) {
   const promptEditorFile = path.join(zcodeRoot, 'packages/ui/src/prompt-editor/ChatPromptEditor.tsx');
   const lexicalFile = path.join(zcodeRoot, 'packages/ui/src/LexicalChatInput.tsx');
   const modeFile = path.join(zcodeRoot, 'packages/ui/src/v4/composer/V4ComposerModeControls.tsx');
+  const errorBannerFile = path.join(zcodeRoot, 'packages/ui/src/ChatErrorBanner.tsx');
   const stylesFile = path.join(zcodeRoot, 'packages/ui/src/styles.css');
   const mobileTextFile = path.join(zcodeRoot, 'packages/ui/src/lib/mobileTextInput.ts');
 
@@ -152,6 +160,7 @@ export function generateBloodComposer(zcodeRoot, upstream) {
   const promptRoot = firstComponent(parseTsxFile(promptEditorFile));
   const lexicalParsed = parseTsxFile(lexicalFile);
   const modeRoot = firstComponent(parseTsxFile(modeFile));
+  const errorBannerRoot = firstComponent(parseTsxFile(errorBannerFile));
 
   const centeredConditional = conversationRoot?.props?.find((p) => p.name === 'className')?.conditionalClasses?.find((c) => c.condition === 'centered');
   const centeredWidth = mapTailwindClasses((centeredConditional?.whenTrue ?? []).join(' ')).style.maxWidth ?? 0;
@@ -175,6 +184,13 @@ export function generateBloodComposer(zcodeRoot, upstream) {
   const editorTextClass = stringLiteralsInFile(mobileTextFile).find((value) => value === 'text-ui-base leading-5');
   const editorTextStyle = editorTextClass ? mapTailwindClasses(editorTextClass).style : {};
   if (!editorTextClass) report.push({ source: mobileTextFile, reason: 'text-ui-base leading-5 editor text class missing', impact: 'composer editor typography is not upstream-verified' });
+
+  const errorWrapNode = findNode(conversationRoot, (_n, cls) => cls.includes('mb-6 w-full shrink-0'));
+  const errorWrapStyle = mapped(errorWrapNode, 'mb-6', report, conversationFile);
+  const errorBannerNode = findNode(errorBannerRoot, (_n, cls) => cls.includes('w-full flex flex-wrap items-center gap-2 rounded-xl bg-surface'));
+  const errorBannerStyle = mapped(errorBannerNode, 'rounded-xl bg-surface', report, errorBannerFile);
+  const errorIconNode = findNode(errorBannerRoot, (node, cls) => node.tag === 'InfoIcon' && cls.includes('size-4'));
+  const errorIconStyle = mapped(errorIconNode, 'size-4', report, errorBannerFile);
 
   const modeTriggerNode = findNode(modeRoot, (_n, cls) => cls.includes('group/mode h-7 gap-1 rounded-lg px-2'));
   const modeTriggerStyle = mapped(modeTriggerNode, 'group/mode h-7', report, modeFile);
@@ -207,6 +223,14 @@ export function generateBloodComposer(zcodeRoot, upstream) {
     editorMaxHeight: editorStyle.maxHeight ?? 0,
     editorFontSize,
     editorLineHeight: editorTextStyle.lineHeight ?? 0,
+    errorBannerMarginBottom: errorWrapStyle.margin?.bottom ?? 0,
+    errorBannerRadius: errorBannerStyle.borderRadius ?? 0,
+    errorBannerBorderWidth: typeof errorBannerStyle.borderWidth === 'number' ? errorBannerStyle.borderWidth : errorBannerStyle.borderWidth?.all ?? 0,
+    errorBannerPaddingY: errorBannerStyle.padding?.y ?? 0,
+    errorBannerPaddingLeft: errorBannerStyle.padding?.left ?? errorBannerStyle.padding?.x ?? 0,
+    errorBannerPaddingRight: errorBannerStyle.padding?.right ?? errorBannerStyle.padding?.x ?? 0,
+    errorBannerGap: errorBannerStyle.gap ?? 0,
+    errorBannerIconSize: errorIconStyle.width ?? 0,
     toolbarGap: toolbarStyle.gap ?? 0,
     modeTriggerHeight: modeTriggerStyle.height ?? 0,
     modeTriggerGap: modeTriggerStyle.gap ?? 0,
@@ -237,6 +261,14 @@ pub struct ZCodeComposerSpec {
     pub editor_max_height: f32 = ${spec.editorMaxHeight.toFixed(1)}
     pub editor_font_size: f32 = ${spec.editorFontSize.toFixed(1)}
     pub editor_line_height: f32 = ${spec.editorLineHeight.toFixed(1)}
+    pub error_banner_margin_bottom: f32 = ${spec.errorBannerMarginBottom.toFixed(1)}
+    pub error_banner_radius: f32 = ${spec.errorBannerRadius.toFixed(1)}
+    pub error_banner_border_width: f32 = ${spec.errorBannerBorderWidth.toFixed(1)}
+    pub error_banner_padding_y: f32 = ${spec.errorBannerPaddingY.toFixed(1)}
+    pub error_banner_padding_left: f32 = ${spec.errorBannerPaddingLeft.toFixed(1)}
+    pub error_banner_padding_right: f32 = ${spec.errorBannerPaddingRight.toFixed(1)}
+    pub error_banner_gap: f32 = ${spec.errorBannerGap.toFixed(1)}
+    pub error_banner_icon_size: f32 = ${spec.errorBannerIconSize.toFixed(1)}
     pub toolbar_gap: f32 = ${spec.toolbarGap.toFixed(1)}
     pub mode_trigger_height: f32 = ${spec.modeTriggerHeight.toFixed(1)}
     pub mode_trigger_gap: f32 = ${spec.modeTriggerGap.toFixed(1)}
@@ -250,7 +282,7 @@ pub struct ZCodeComposerSpec {
 
 pub fn zcode_composer_spec() -> ZCodeComposerSpec { ZCodeComposerSpec {} }
 `;
-  const boundaries = composerAdapterBoundaries({ conversationFile, promptEditorFile, lexicalFile, modeFile, stylesFile });
+  const boundaries = composerAdapterBoundaries({ conversationFile, promptEditorFile, lexicalFile, modeFile, stylesFile, errorBannerFile });
   return { spec, blood, report, boundaries };
 }
 
