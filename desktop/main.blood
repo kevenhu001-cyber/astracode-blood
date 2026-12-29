@@ -207,6 +207,7 @@ struct DesktopState {
     plan_markdown: str = ""
     tick: u64 = 0
     ui_motion_ticks: u64 = 0
+    draft_waterfall_ticks: u64 = 0
     reasoning_effort_roll_from: str = ""
     reasoning_effort_roll_active: bool = false
     model_roll_from: str = ""
@@ -4513,35 +4514,40 @@ fn session_row(mut v: ui.View<Msg>, index: u64, title: str, current: bool, runni
     v.on_click(.OpenSession { index })
 }
 
-fn suggestion_card(mut v: ui.View<Msg>, key: str, glyph: str, accent: ui.Color, title: str, body: str, prompt: str, theme: ui.tokens.Theme) {
-    let t = chrome_theme(theme)
+fn waterfall_progress(ticks: u64, index: u64) -> f32 {
+    let total_ticks = 28u64
+    let elapsed = if ticks >= total_ticks { 0u64 } else { total_ticks - ticks }
+    let start = index * 4u64
+    if elapsed <= start { return 0.0 }
+    let raw = (elapsed - start).to_f32() / 14.0
+    let linear = ui.clamp01(raw)
+    let inv = 1.0 - linear
+    1.0 - inv * inv * inv
+}
+
+fn suggestion_card(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, title: str, prompt: str, progress: f32) {
+    let t = chrome_theme(s.theme)
     let id = v.scope_id().child(key)
-    let st = v.style(ui.Style {
-        pad: ui.Insets.xy(14.0, 12.0)
-        radius: 16.0
-        squircle: true
-        bg: .Some(composer_surface_fill(theme))
-        hover_bg: .Some(ui.Color.over_srgb(composer_surface_fill(theme), accent, 0.12))
-        pressed_bg: .Some(ui.Color.over_srgb(composer_surface_fill(theme), accent, 0.17))
-        glass: .Surface
-        glass_rim: .Some(subtle_glass_rim())
-        border_w: 0.0
-        border: .Some(ui.Color.clear())
-        shadow_blur: 8.0
-        shadow_dy: 2.0
-        shadow_alpha: if theme is .Dark { 0.08 } else { 0.07 }
-        fade_enter: true
-        transition: .Curve(motion.SNAP.enter)
-        focus_for: id
-    })
-    v.col(key, ui.Box { style: st, w: .Fill, h: .Fixed(88.0), gap: 8.0 }) { mut v =>
-        v.row("head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            v.row("glyph-badge", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 7.0, bg: .Some(accent.with_alpha(0.12)) }) }) { mut v =>
-                v.text("glyph", glyph, v.style(ui.Style { color: .Some(accent), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
-            }
-            v.text("title", title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
+    let alpha = ui.clamp01(progress)
+    let lift = 12.0 * (1.0 - alpha)
+    v.col(key, ui.Box { w: .Hug, h: .Fixed(32.0), justify: .End, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        let st = v.style(ui.Style {
+            pad: ui.Insets.xy(10.0, 0.0)
+            radius: 8.0
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(composer_surface_fill(s.theme).with_alpha(0.50))
+            pressed_bg: .Some(composer_surface_fill(s.theme).with_alpha(0.70))
+            border_w: 1.0
+            border: .Some(hero_separator(s.theme))
+            opacity: alpha
+            transition: .Curve(motion.SNAP.enter)
+            focus_for: id
+        })
+        v.row("chip", ui.Box { style: st, w: .Hug, h: .Fixed(32.0), align: .Center, gap: 4.0 }) { mut v =>
+            app_icon(mut v, "icon", s, icon, 16.0)
+            v.text("title", title, v.style(ui.Style { color: .Some(t.muted), hover_color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
         }
-        v.text("body", body, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        v.spacer("waterfall-lift", .Fixed(1.0), .Fixed(ui.nonneg_f32(lift)))
     }
     v.on_click(.PromptPreset { text: prompt.clone() })
 }
@@ -11780,10 +11786,12 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
                 v.col("draft-postcontent", ui.Box { w: .Fixed(empty_composer_w), h: .Hug, align: .Center, gap: 0.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 12.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
                     v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
-                    v.row("empty-suggestions", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(82.0), gap: 10.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 8.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
-                        suggestion_card(mut v, "suggest-review", "↗", t.muted, "Review changes", "Inspect the working tree and summarize what changed.", "Review the current working tree and summarize what changed.", s.theme)
-                        suggestion_card(mut v, "suggest-fix", "✦", t.muted, "Fix a bug", "Describe a failure and let Astracode trace and patch it.", "Investigate and fix a bug in this workspace. Start by asking what failure to reproduce.", s.theme)
-                        suggestion_card(mut v, "suggest-test", "✓", t.muted, "Run checks", "Run relevant tests or checks and report the results.", "Run the relevant tests or checks for this workspace and report the results.", s.theme)
+                    v.row("empty-suggestions-center", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(32.0), justify: .Center, style: v.style(ui.Style { fade_exit: true }) }) { mut v =>
+                        v.row("empty-suggestions", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 16.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            suggestion_card(mut v, "suggest-review", s, ICON_COMMIT, "Review changes", "Review the current working tree and summarize what changed.", waterfall_progress(s.draft_waterfall_ticks, 0u64))
+                            suggestion_card(mut v, "suggest-fix", s, ICON_BRAIN, "Fix a bug", "Investigate and fix a bug in this workspace. Start by asking what failure to reproduce.", waterfall_progress(s.draft_waterfall_ticks, 1u64))
+                            suggestion_card(mut v, "suggest-test", s, ICON_CHECK, "Run checks", "Run the relevant tests or checks for this workspace and report the results.", waterfall_progress(s.draft_waterfall_ticks, 2u64))
+                        }
                     }
                     v.spacer("empty-suggestions-hint-space", .Fixed(1.0), .Fixed(10.0))
                     v.row("empty-input-hint", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
@@ -13599,6 +13607,10 @@ fn drain_agent_updates(mut s: DesktopState, ui_ch: std.sync.Channel<Msg>, termin
             },
             other => apply_agent_update(mut s, move other),
         }
+        drained += 1u64
+    }
+    if s.draft_waterfall_ticks > 0u64 {
+        s.draft_waterfall_ticks -= 1u64
         drained += 1u64
     }
     drained
@@ -16694,6 +16706,7 @@ fn on(
         }
         .NewSession => {
             run_desktop_session_end(s, s.session_id.clone(), "clear")
+            s.draft_waterfall_ticks = 28u64
             s.messages.clear()
             set_composer_text(mut s, "")
             s.history.clear()
@@ -16862,6 +16875,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
     }
+    state.draft_waterfall_ticks = 28u64
     state.session_hook_context = core.session_start_hook_context(state.session_id.clone(), "startup", state.permission_mode.clone(), state.workspace, root)
     refresh_workspace_review(mut state)
     refresh_workspace_files(mut state)
@@ -18727,6 +18741,14 @@ test "rolling effort label progress is frame driven and captures previous label"
     assert s.ui_motion_ticks == 4u64
     mark_reasoning_effort_roll(mut s, "xhigh")
     assert s.reasoning_effort_roll_from == "Extra high"
+}
+
+test "draft prompt waterfall staggers zcode chip entrances" {
+    assert waterfall_progress(28u64, 0u64) == 0.0
+    assert waterfall_progress(24u64, 0u64) > 0.45
+    assert waterfall_progress(24u64, 1u64) == 0.0
+    assert waterfall_progress(20u64, 1u64) > 0.45
+    assert waterfall_progress(0u64, 2u64) == 1.0
 }
 
 test "model provider metadata groups enabled configured models" {
