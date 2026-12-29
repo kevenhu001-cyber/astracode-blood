@@ -11,6 +11,7 @@ import { writeGeneratedSwitch } from './primitiveBloodgen.mjs';
 import { writeGeneratedDraftEmptyState } from './draftEmptyStateBloodgen.mjs';
 import { writeGeneratedWorkspaceShell } from './shellBloodgen.mjs';
 import { writeGeneratedProjectSidebar } from './projectSidebarBloodgen.mjs';
+import { writeGeneratedComposer } from './composerBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -25,6 +26,15 @@ function argValue(name, fallback) {
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
+}
+
+function extractComposer() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_composer_generated.blood')));
+  const generated = writeGeneratedComposer(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/composer-report.json')));
+  writeJson(reportPath, { upstream, generatedBlood: bloodOut, extractedSpec: generated.spec, unsupported: generated.report, adapterBoundaries: generated.boundaries });
+  console.log(`composer: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
 function extractTokens() {
@@ -51,7 +61,17 @@ function extractTokens() {
 }
 
 function enrichNode(node, unsupported) {
-  if (!node || node.type !== 'element') return node;
+  if (!node) return node;
+  if (node.type === 'conditional') {
+    return { ...node, whenTrue: enrichNode(node.whenTrue, unsupported), whenFalse: enrichNode(node.whenFalse, unsupported) };
+  }
+  if (node.type === 'list') {
+    return { ...node, item: enrichNode(node.item, unsupported) };
+  }
+  if (node.type === 'expression' && node.child) {
+    return { ...node, child: enrichNode(node.child, unsupported) };
+  }
+  if (node.type !== 'element') return node;
   const copy = { ...node };
   const classProp = copy.props?.find((p) => p.name === 'className');
   const cls = classProp?.kind === 'static-string' ? classProp.value : classProp?.staticClasses?.join(' ');
@@ -59,6 +79,16 @@ function enrichNode(node, unsupported) {
     const mapped = mapTailwindClasses(cls);
     copy.tailwind = mapped;
     for (const item of mapped.unsupported) unsupported.push({ node: copy.tag, className: item, reason: 'unsupported Tailwind utility or variant' });
+  }
+  if (classProp?.conditionalClasses?.length) {
+    copy.conditionalTailwind = classProp.conditionalClasses.map((conditional) => {
+      const trueClasses = conditional.whenTrue.join(' ');
+      const falseClasses = conditional.whenFalse.join(' ');
+      const whenTrue = trueClasses ? mapTailwindClasses(trueClasses) : { style: {}, unsupported: [] };
+      const whenFalse = falseClasses ? mapTailwindClasses(falseClasses) : { style: {}, unsupported: [] };
+      for (const item of whenTrue.unsupported.concat(whenFalse.unsupported)) unsupported.push({ node: copy.tag, className: item, condition: conditional.condition, reason: 'unsupported conditional Tailwind utility or variant' });
+      return { ...conditional, whenTrueMapped: whenTrue, whenFalseMapped: whenFalse };
+    });
   }
   copy.children = copy.children?.map((child) => enrichNode(child, unsupported)) ?? [];
   return copy;
@@ -119,7 +149,7 @@ function extractProjectSidebar() {
   const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_project_sidebar_generated.blood')));
   const generated = writeGeneratedProjectSidebar(zcodeRoot, bloodOut, upstream);
   const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/project-sidebar-report.json')));
-  writeJson(reportPath, { upstream, generatedBlood: bloodOut, extractedSpec: generated.spec, unsupported: generated.report });
+  writeJson(reportPath, { upstream, generatedBlood: bloodOut, extractedSpec: generated.spec, unsupported: generated.report, adapterBoundaries: generated.boundaries });
   console.log(`sidebar: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
@@ -131,13 +161,15 @@ if (command === 'all') {
   extractComponent(path.join(path.resolve(argValue('--zcode', upstream.localCheckout)), 'packages/ui/src/v4/ConversationDraftEmptyState.tsx'));
   extractShell();
   extractProjectSidebar();
+  extractComposer();
 } else {
   if (command === 'tokens') extractTokens();
   if (command === 'component') extractComponent();
   if (command === 'shell') extractShell();
   if (command === 'sidebar') extractProjectSidebar();
+  if (command === 'composer') extractComposer();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

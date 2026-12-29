@@ -142,6 +142,15 @@ function parseOne(cls) {
     out.borderWidth = base.includes('-') ? parseFloat(base.split('-')[1]) : 1;
     handled = true;
   }
+  if (!handled && base.match(/^border-\[[0-9.]+px\]$/)) {
+    out.borderWidth = parseFloat(base.slice('border-['.length, -3));
+    handled = true;
+  }
+  if (!handled && base.match(/^border-[trbl]-\[[0-9.]+px\]$/)) {
+    const direction = base.slice(7, 8);
+    out.borderWidth = { ...(typeof out.borderWidth === 'object' ? out.borderWidth : {}), [direction]: parseFloat(base.slice(base.indexOf('[') + 1, -3)) };
+    handled = true;
+  }
   if (!handled && base.match(/^border-[trbl](?:-(0|2|4|8))?$/)) {
     const parts = base.split('-');
     const width = parts.length > 2 ? parseFloat(parts[2]) : 1;
@@ -156,7 +165,10 @@ function parseOne(cls) {
     out.fontSizeToken = `text-${key}`; handled = true;
   }
   if (!handled && base.startsWith('leading-')) {
-    out.lineHeight = base.slice(8); handled = true;
+    const raw = base.slice(8);
+    const numeric = Number(raw);
+    out.lineHeight = Number.isFinite(numeric) ? numeric * 4 : raw;
+    handled = true;
   }
   if (!handled && base === 'whitespace-nowrap') { out.whiteSpace = 'nowrap'; handled = true; }
   if (!handled && base === 'overflow-hidden') { out.overflow = 'hidden'; handled = true; }

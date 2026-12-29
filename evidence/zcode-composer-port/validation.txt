@@ -1,0 +1,73 @@
+# ZCode composer source-port validation
+
+## Scope
+
+This batch advances the automated ZCode-to-Blood UI port from tokens/primitives/pages into the draft composer:
+
+- TypeScript AST class extraction now understands conditional expressions, logical branches, arrays, object literals, nested `cn(...)` arguments, conditional JSX, logical JSX, and `.map(...)` list JSX instead of relying on flat string replacement.
+- Component root extraction skips nested function returns and selects the actual outer JSX return; JSX assigned to variables (notably `contentEditable`) is extracted as structured IR.
+- Conditional Tailwind branches are recursively mapped into the UI IR.
+- Tailwind `border-[0.5px]`, directional arbitrary borders, and numeric `leading-N` spacing are supported.
+- `composerBloodgen.mjs` generates `desktop/zcode_composer_generated.blood` from the pinned ZCode checkout.
+- CI regenerates the composer artifact and enforces deterministic output.
+
+## Extracted upstream facts
+
+Pinned upstream: https://github.com/zai-org/zcode @ 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+
+The generated spec now contains these source-extracted values:
+
+- centered draft width: `max-w-2xl` = 672px
+- outer draft surface: radius 16px, context padding 6px
+- inner shell: radius 16px, squircle radius 32px where CSS `corner-shape` is supported, border 0.5px, padding 12px, gap 12px
+- editor: min height 40px, max height 160px, `text-ui-base` resolved through `:root --ui-font-size` to 14px, `leading-5` resolved to 20px
+- toolbar/mode trigger: height 28px, toolbar gap 12px, trigger gap 4px, radius 8px, horizontal padding 8px
+- mode menu: width 256px, item minimum height 52px, item gap 12px, vertical padding 8px
+
+`tools/zcode-ui-port/reports/composer-report.json` has zero extraction failures for these metrics. It also carries five explicit adapter boundaries with source file/line, reason, current handling, visual or functional impact, and future solution.
+
+## Blood integration
+
+`desktop/main.blood` now uses the generated composer spec instead of hand-maintained approximations for:
+
+- context header height (`2 * 6 + 28 = 40px`)
+- inner shell padding and gap
+- editor line height and autogrow height
+- eight visible 20px lines under the 160px maximum
+- 28px toolbar/mode-trigger row
+- shell border width and radius
+- draft surface radius
+
+The editor follows the CSS autogrow rule `clamp(lines * 20px, 40px, 160px)`. Single-line shell height is exactly 105px; draft total height including the 40px context header is exactly 145px.
+
+## Real Linux visual measurement
+
+Evidence screenshot: `draft-dark.png` (real Blood desktop window, `/tmp/zcodevisual-repo`, validation config, no real API keys).
+
+At the native HiDPI scale of this Linux validation environment (~1.6 physical px per logical px), pixel measurement of `draft-dark.png` shows:
+
+- draft composer width: about 1074 physical px = 672 logical px
+- context header: outer top y490 to inner shell top y555, about 65 physical px = 40 logical px
+- inner shell height: y555 through y719 plus border/antialias edges, about 168 physical px = 105 logical px
+- exact dominant colors match the ZCode reference palette: main background RGB(22,22,22), draft surface RGB(33,33,33), input shell RGB(43,43,43), foreground RGB(245,245,245)
+
+The reference crop `zcode-reference-crop.png` is copied here only for local visual comparison; the canonical full reference baseline remains in `tools/zcode-ui-port/baselines/zcode-reference/`.
+
+## Automated validation
+
+- `tools/zcode-ui-port`: 13/13 tests pass
+- `blood test desktop`: 133/133 pass
+- `blood check desktop`: pass
+- `blood build desktop`: pass
+
+## Honest boundaries
+
+These are also recorded structurally in `composer-report.json`:
+
+1. CSS `corner-shape: squircle` is not supported by Blood `PaintRect`; the port uses the extracted 16px circular shell radius rather than the 32px squircle radius. Corners therefore differ subtly.
+2. Blood alpha compositing is linear-light while CSS compositing is visually sRGB-like. The draft outer translucent `bg-surface` is therefore precomposed as opaque RGB(33,33,33) dark / RGB(241,241,241) light over the known opaque background.
+3. Lexical rich text editing, structured draft-time mention pills, decorators, and editor-state JSON are not yet ported. The current adapter uses the real Blood multiline plain-text composer; mentions become rich chips after submission.
+4. Long-draft editor scrolling/caret geometry is a windowed-row approximation, not exact `contenteditable` scrolling.
+5. Radix floating-ui collision detection, portal layering, and focus restoration are approximated by anchored Blood overlays.
+
+No mock business data was introduced. The composer remains connected to the real AstraCode core, provider/model state, permission mode, worktree state, file mention state, and command/skill/agent registries.

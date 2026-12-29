@@ -1842,6 +1842,10 @@ fn sidebar_panel_fill(theme: ui.tokens.Theme) -> ui.Color {
     desktop_window_fill(theme)
 }
 
+fn composer_draft_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.srgb(33u8, 33u8, 33u8, 1.0) } else { ui.Color.srgb(241u8, 241u8, 241u8, 1.0) }
+}
+
 fn sidebar_selected_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) } else { ui.Color.srgb(13u8, 13u8, 13u8, 0.05) }
 }
@@ -4807,8 +4811,8 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
         border: .Some(ui.Color.clear())
         hover_border: .Some(ui.Color.clear())
         pressed_border: .Some(ui.Color.clear())
-        color: .Some(if f.value.is_empty() { t.subtle } else { t.text })
-        font: ui.Font.sized(15.0, FONT_REGULAR)
+        color: .Some(if f.value.is_empty() { ztheme(theme).foreground_subtlest } else { t.text })
+        font: ui.Font.sized(14.0, FONT_REGULAR)
         focus_for: focus_owner
     })
     v.text_field("prompt", placeholder, f, .{ style: st }, |move c| composer_changed(move c))
@@ -4835,8 +4839,8 @@ fn composer_line_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Th
         border: .Some(ui.Color.clear())
         hover_border: .Some(ui.Color.clear())
         pressed_border: .Some(ui.Color.clear())
-        color: .Some(if f.value.is_empty() { t.subtle } else { t.text })
-        font: ui.Font.sized(15.0, FONT_REGULAR)
+        color: .Some(if f.value.is_empty() { ztheme(theme).foreground_subtlest } else { t.text })
+        font: ui.Font.sized(14.0, FONT_REGULAR)
         focus_for: focus_owner
     })
     v.text_field(key, placeholder, f, .{ style: st }, |move c| composer_line_changed(line, move c))
@@ -7547,9 +7551,15 @@ fn composer_line_count(s: DesktopState) -> u64 {
     if s.composer_multiline && s.composer_lines.len() > 0u64 { s.composer_lines.len() } else { 1u64 }
 }
 
+fn composer_max_visible_line_count() -> u64 {
+    let spec = zcode_composer_spec()
+    (spec.editor_max_height / spec.editor_line_height).to_u64()
+}
+
 fn composer_visible_line_count(s: DesktopState) -> u64 {
     let count = composer_line_count(s)
-    if count > 6u64 { 6u64 } else { count }
+    let max_visible = composer_max_visible_line_count()
+    if count > max_visible { max_visible } else { count }
 }
 
 fn composer_first_visible_line(s: DesktopState) -> u64 {
@@ -7562,12 +7572,25 @@ fn composer_first_visible_line(s: DesktopState) -> u64 {
     if first > most { most } else { first }
 }
 
+fn composer_editor_height(line_count: u64) -> f32 {
+    let spec = zcode_composer_spec()
+    let natural = line_count.to_f32() * spec.editor_line_height
+    let floored = if natural < spec.editor_min_height { spec.editor_min_height } else { natural }
+    if floored > spec.editor_max_height { spec.editor_max_height } else { floored }
+}
+
 fn composer_shell_height(width: f32, line_count: u64) -> f32 {
-    108.0 + ((line_count - 1u64).to_f32() * 24.0)
+    let spec = zcode_composer_spec()
+    composer_editor_height(line_count) + (spec.shell_padding * 2.0) + spec.shell_gap + spec.mode_trigger_height + 1.0
+}
+
+fn composer_context_header_height() -> f32 {
+    let spec = zcode_composer_spec()
+    spec.outer_padding * 2.0 + spec.context_control_height
 }
 
 fn composer_card_height(width: f32, line_count: u64, empty_draft: bool) -> f32 {
-    composer_shell_height(width, line_count) + (if empty_draft { 46.0 } else { 6.0 })
+    composer_shell_height(width, line_count) + (if empty_draft { composer_context_header_height() } else { 0.0 })
 }
 
 
@@ -7614,9 +7637,10 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let drag_over = file_drag_over_composer(s, s.file_drag_x, s.file_drag_y)
     let empty_draft = s.messages.len() == 0u64
+    let composer_spec = zcode_composer_spec()
     let shell_st = v.style(ui.Style {
-        radius: 16.0
-        bg: .Some(if empty_draft { main_surface_fill(s.theme) } else { composer_surface_fill(s.theme) })
+        radius: if empty_draft { composer_spec.outer_radius } else { composer_spec.shell_radius }
+        bg: .Some(if empty_draft { composer_draft_surface_fill(s.theme) } else { composer_surface_fill(s.theme) })
         border_w: if empty_draft { 0.0 } else if drag_over { 1.0 } else { 0.5 }
         border: .Some(if drag_over { composer_brand_fill(s.theme) } else { glass_control_border(s.theme) })
         hover_border: .Some(zai_border_hover(s.theme))
@@ -7631,12 +7655,13 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let first_visible_line = composer_first_visible_line(s)
     let last_visible_line = if first_visible_line + visible_line_count > line_count { line_count } else { first_visible_line + visible_line_count }
     let editor_h = composer_shell_height(width, visible_line_count)
-    let shell_h = editor_h + (if empty_draft { 40.0 } else { 0.0 })
-    let input_h = 40.0 + ((visible_line_count - 1u64).to_f32() * 24.0)
+    let context_header_h = composer_context_header_height()
+    let shell_h = editor_h + (if empty_draft { context_header_h } else { 0.0 })
+    let input_h = composer_editor_height(visible_line_count)
     v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
         if empty_draft {
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 40.0, width, editor_h), fill: composer_surface_fill(s.theme), radius: 0.0, border_w: if drag_over { 1.0 } else { 0.5 }, border_color: if drag_over { composer_brand_fill(s.theme) } else { glass_control_border(s.theme) } })
-            v.row("composer-context-header", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 0.0, pad: ui.Insets.all(6.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, context_header_h, width, editor_h), fill: composer_surface_fill(s.theme), radius: composer_spec.shell_radius, border_w: if drag_over { 1.0 } else { composer_spec.shell_border_width }, border_color: if drag_over { composer_brand_fill(s.theme) } else { glass_control_border(s.theme) } })
+            v.row("composer-context-header", ui.Box { w: .Fill, h: .Fixed(context_header_h), align: .Center, gap: 0.0, pad: ui.Insets.all(composer_spec.outer_padding), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 let control_st = v.style(ui.Style {
                     radius: 999.0
                     pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 }
@@ -7645,14 +7670,14 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                     pressed_bg: .Some(zai_surface_hover(s.theme))
                     transition: .Curve(motion.SNAP.enter)
                 })
-                v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: control_st }) { mut v =>
+                v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fixed(composer_spec.context_control_height), align: .Center, gap: 4.0, style: control_st }) { mut v =>
                     app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 16.0)
                     v.text("composer-workspace", ui.tokens.fit(path_leaf_display(s.workspace), 34u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                     app_icon(mut v, "composer-workspace-chevron", s, ICON_CHEVRON_DOWN, 14.0)
                 }
                 v.on_click(.ToggleWorktreeMenu)
                 if !s.workspace_branch.is_empty() {
-                    v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: control_st }) { mut v =>
+                    v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fixed(composer_spec.context_control_height), align: .Center, gap: 4.0, style: control_st }) { mut v =>
                         app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 16.0)
                         v.text("composer-branch", ui.tokens.fit(if s.draft_worktree_enabled && !s.worktree_start_ref.is_empty() { s.worktree_start_ref.clone() } else { s.workspace_branch.clone() }, 14u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                         app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 14.0)
@@ -7671,8 +7696,8 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 v.on_click(.ToggleDraftWorktree)
             }
         }
-        v.spacer("composer-input-top-inset", .Fixed(1.0), .Fixed(12.0))
-        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(input_h), align: .Start, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.spacer("composer-input-top-inset", .Fixed(1.0), .Fixed(composer_spec.shell_padding))
+        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(input_h), align: .Start, pad: ui.Insets.xy(composer_spec.shell_padding, 0.0) }) { mut v =>
             let slash_open = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed, s.skill_defs.clone(), s.agent_defs.clone()).len() > 0u64
             let input_row_id = v.scope_id()
             let lines_id = input_row_id.child("prompt-lines")
@@ -7692,7 +7717,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                         let up_id = lines_id.child("prompt-line-row-$up_line").child("prompt-line-$up_line")
                         let down_id = lines_id.child("prompt-line-row-$down_line").child("prompt-line-$down_line")
                         let newline_id = lines_id.child("prompt-line-row-$next_line").child("prompt-line-$next_line")
-                        v.row("prompt-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
+                        v.row("prompt-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(composer_spec.editor_line_height), align: .Center }) { mut v =>
                             composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id)
                         }
                     }
@@ -7701,8 +7726,8 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id)
             }
         }
-        v.spacer("composer-input-toolbar-gap", .Fixed(1.0), .Fixed(12.0))
-        v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(32.0), align: .End, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.spacer("composer-input-toolbar-gap", .Fixed(1.0), .Fixed(composer_spec.shell_gap))
+        v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(composer_spec.mode_trigger_height), align: .End, gap: composer_spec.toolbar_gap, pad: ui.Insets.xy(composer_spec.shell_padding, 0.0) }) { mut v =>
             v.row("composer-leading-actions", ui.Box { w: .Hug, h: .Fill, align: .End, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 composer_plus_button(mut v, s)
                 composer_permission_select(mut v, s, width)
@@ -7782,7 +7807,7 @@ fn composer_menu_active(s: DesktopState) -> bool {
 }
 
 fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
-    let stage_h = composer_shell_height(width, composer_visible_line_count(s)) + (if s.messages.len() == 0u64 { 40.0 } else { 0.0 })
+    let stage_h = composer_card_height(width, composer_visible_line_count(s), s.messages.len() == 0u64)
     v.col("composer-stage", ui.Box { w: .Fixed(width), h: .Fixed(stage_h), gap: 4.0, justify: .End }) { mut v =>
         if s.prompt_open {
             prompt_menu_above_composer(mut v, s, width)
@@ -20076,9 +20101,9 @@ test "multiline composer helpers preserve empty lines and cap visible height" {
     assert lines[1u64].is_empty() && lines[3u64].is_empty()
     assert join_text_lines(lines) == "one\n\nthree\n"
     let s = DesktopState {}
-    set_composer_text(mut s, "1\n2\n3\n4\n5\n6\n7")
-    assert composer_line_count(s) == 7u64
-    assert composer_visible_line_count(s) == 6u64
+    set_composer_text(mut s, "1\n2\n3\n4\n5\n6\n7\n8\n9")
+    assert composer_line_count(s) == 9u64
+    assert composer_visible_line_count(s) == 8u64
 }
 
 test "plan side panel uses the latest assistant markdown" {
@@ -20265,16 +20290,16 @@ test "zcode composer toolbar compacts narrow mode trigger" {
 }
 
 test "zcode composer shell uses exact single line metrics" {
-    assert composer_shell_height(700.0, 1u64) == 108.0
-    assert composer_shell_height(700.0, 3u64) == 156.0
+    assert composer_shell_height(700.0, 1u64) == 105.0
+    assert composer_shell_height(700.0, 3u64) == 125.0
 }
 
 
 test "zcode composer editor caps at one hundred sixty pixels" {
     let s = DesktopState {}
-    set_composer_text(mut s, "1\n2\n3\n4\n5\n6\n7")
-    assert composer_visible_line_count(s) == 6u64
-    assert composer_shell_height(672.0, 6u64) == 228.0
+    set_composer_text(mut s, "1\n2\n3\n4\n5\n6\n7\n8\n9")
+    assert composer_visible_line_count(s) == 8u64
+    assert composer_shell_height(672.0, 8u64) == 225.0
 }
 
 test "zcode draft conversation keeps eight pixel side gutters" {
@@ -20296,8 +20321,8 @@ test "zcode active composer keeps sixteen pixel outer side margins" {
 
 
 test "zcode draft composer reserves exact context header height" {
-    assert composer_card_height(672.0, 1u64, true) == 154.0
-    assert composer_card_height(672.0, 1u64, false) == 114.0
+    assert composer_card_height(672.0, 1u64, true) == 145.0
+    assert composer_card_height(672.0, 1u64, false) == 105.0
 }
 
 test "list dir uses zcode search family label" {

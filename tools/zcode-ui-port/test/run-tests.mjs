@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractZCodeThemes, colorToCss } from '../src/cssTokens.mjs';
@@ -10,6 +12,7 @@ import { generateBloodDraftEmptyState, parseSvgPath } from '../src/draftEmptySta
 import { generateBloodWorkspaceShell } from '../src/shellBloodgen.mjs';
 import { generateBloodTokens } from '../src/bloodgen.mjs';
 import { generateBloodProjectSidebar } from '../src/projectSidebarBloodgen.mjs';
+import { writeGeneratedComposer } from '../src/composerBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -46,12 +49,13 @@ test('css token extraction resolves vars hex rgba and color-mix', () => {
 });
 
 test('tailwind mapper converts layout dimensions states and custom font tokens', () => {
-  const mapped = mapTailwindClasses('flex h-7 items-center gap-1 rounded-lg bg-card px-2.5 text-ui-base hover:bg-primary/80');
+  const mapped = mapTailwindClasses('flex h-7 items-center gap-1 rounded-lg bg-card px-2.5 text-ui-base leading-5 hover:bg-primary/80');
   assert.equal(mapped.style.height, 28);
   assert.equal(mapped.style.gap, 4);
   assert.equal(mapped.style.borderRadius, 8);
   assert.equal(mapped.style.padding.x, 10);
   assert.equal(mapped.style.fontSizeToken, 'text-ui-base');
+  assert.equal(mapped.style.lineHeight, 20);
   assert.equal(mapped.style.background.token, 'card');
   assert.equal(mapped.style.states.hover.background.alpha, 0.8);
   assert.deepEqual(mapped.unsupported, []);
@@ -76,6 +80,10 @@ test('TSX parser unwraps memo components and static template class prefixes', ()
   assert.equal(parsed.components[0].name, 'MemoExample');
   const className = parsed.components[0].root.props.find((prop) => prop.name === 'className');
   assert.deepEqual(className.staticClasses, ['flex flex-col gap-1 px-2 py-3']);
+  assert.equal(className.conditionalClasses.length, 2);
+  assert.deepEqual(className.conditionalClasses[0].whenTrue, ['rounded-2xl bg-surface']);
+  assert.deepEqual(className.conditionalClasses[1].whenTrue, ['h-8']);
+  assert.deepEqual(className.conditionalClasses[1].whenFalse, ['h-12']);
 });
 
 test('Blood token generation includes opaque desktop window surfaces', () => {
@@ -194,4 +202,29 @@ test('project sidebar generation extracts exact navigation geometry from real TS
   assert.equal(generated.spec.taskRegionPaddingTop, 12);
   assert.equal(generated.spec.footerPaddingBottom, 16);
   assert.equal(generated.report.length, 0);
+});
+
+test('composer generation extracts conditional layout and squircle geometry', () => {
+  const root = path.join(here, 'fixtures/composer');
+  const out = path.join(os.tmpdir(), 'zcode-composer-test-generated.blood');
+  const generated = writeGeneratedComposer(root, out, { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 5);
+  assert.equal(generated.boundaries[0].reason.includes('squircle'), true);
+  assert.equal(generated.boundaries[0].source.line > 0, true);
+  assert.equal(generated.spec.centeredMaxWidth, 672);
+  assert.equal(generated.spec.outerRadius, 16);
+  assert.equal(generated.spec.outerPadding, 6);
+  assert.equal(generated.spec.shellSquircleRadius, 32);
+  assert.equal(generated.spec.shellGap, 12);
+  assert.equal(generated.spec.shellPadding, 12);
+  assert.equal(generated.spec.shellBorderWidth, 0.5);
+  assert.equal(generated.spec.editorMinHeight, 40);
+  assert.equal(generated.spec.editorMaxHeight, 160);
+  assert.equal(generated.spec.editorFontSize, 14);
+  assert.equal(generated.spec.editorLineHeight, 20);
+  assert.equal(generated.spec.toolbarGap, 12);
+  assert.equal(generated.spec.modeMenuWidth, 256);
+  assert.equal(generated.spec.modeItemMinHeight, 52);
+  assert.ok(fs.readFileSync(out, 'utf8').includes('shell_squircle_radius: f32 = 32.0'));
 });

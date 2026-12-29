@@ -27,6 +27,82 @@ function templateStaticParts(node) {
   return text || null;
 }
 
+
+function mergeClassExtraction(target, part) {
+  target.staticClasses.push(...part.staticClasses);
+  target.conditionalClasses.push(...part.conditionalClasses);
+  return target;
+}
+
+function literalClassKey(node) {
+  if (!node) return null;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (ts.isIdentifier(node)) return node.text;
+  return null;
+}
+
+function classExtraction(node, source) {
+  const out = { staticClasses: [], conditionalClasses: [] };
+  if (!node) return out;
+  if (ts.isAsExpression(node) || ts.isParenthesizedExpression(node) || ts.isTypeAssertionExpression(node)) return classExtraction(node.expression, source);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    out.staticClasses.push(node.text);
+    return out;
+  }
+  if (ts.isTemplateExpression(node)) {
+    const part = templateStaticParts(node);
+    if (part) out.staticClasses.push(part);
+    return out;
+  }
+  if (ts.isConditionalExpression(node)) {
+    const whenTrue = classExtraction(node.whenTrue, source);
+    const whenFalse = classExtraction(node.whenFalse, source);
+    out.conditionalClasses.push({
+      text: node.getText(source),
+      condition: node.condition.getText(source),
+      whenTrue: whenTrue.staticClasses,
+      whenFalse: whenFalse.staticClasses,
+    });
+    out.conditionalClasses.push(...whenTrue.conditionalClasses, ...whenFalse.conditionalClasses);
+    return out;
+  }
+  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+    const right = classExtraction(node.right, source);
+    if (right.staticClasses.length > 0) {
+      out.conditionalClasses.push({
+        text: node.getText(source),
+        condition: node.left.getText(source),
+        whenTrue: node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? right.staticClasses : [],
+        whenFalse: node.operatorToken.kind === ts.SyntaxKind.BarBarToken ? right.staticClasses : [],
+      });
+    }
+    out.conditionalClasses.push(...right.conditionalClasses);
+    return out;
+  }
+  if (ts.isArrayLiteralExpression(node)) {
+    for (const element of node.elements) mergeClassExtraction(out, classExtraction(element, source));
+    return out;
+  }
+  if (ts.isObjectLiteralExpression(node)) {
+    for (const prop of node.properties) {
+      if (!ts.isPropertyAssignment(prop)) continue;
+      const key = literalClassKey(prop.name);
+      if (!key) continue;
+      if (prop.initializer.kind === ts.SyntaxKind.TrueKeyword) {
+        out.staticClasses.push(key);
+      } else {
+        out.conditionalClasses.push({ text: prop.getText(source), condition: prop.initializer.getText(source), whenTrue: [key], whenFalse: [] });
+      }
+      mergeClassExtraction(out, classExtraction(prop.initializer, source));
+    }
+    return out;
+  }
+  if (ts.isCallExpression(node)) {
+    for (const arg of node.arguments) mergeClassExtraction(out, classExtraction(arg, source));
+  }
+  return out;
+}
+
 function propValue(prop, source) {
   if (!prop.initializer) return { kind: 'boolean-true', value: true };
   const init = prop.initializer;
@@ -36,16 +112,16 @@ function propValue(prop, source) {
     const text = staticText(expr);
     if (text != null) return { kind: 'static-string', value: text };
     if (expr && ts.isCallExpression(expr)) {
-      const staticClasses = [];
-      for (const arg of expr.arguments) {
-        const part = staticText(arg) ?? templateStaticParts(arg);
-        if (part != null) staticClasses.push(part);
-      }
-      return { kind: expressionKind(expr), text: expr.getText(source), staticClasses };
+      const extraction = classExtraction(expr, source);
+      return { kind: expressionKind(expr), text: expr.getText(source), staticClasses: extraction.staticClasses, conditionalClasses: extraction.conditionalClasses };
     }
     if (expr && ts.isTemplateExpression(expr)) {
       const part = templateStaticParts(expr);
       return { kind: expressionKind(expr), text: expr.getText(source), staticClasses: part ? [part] : [] };
+    }
+    if (expr && (ts.isConditionalExpression(expr) || ts.isBinaryExpression(expr))) {
+      const extraction = classExtraction(expr, source);
+      return { kind: expressionKind(expr), text: expr.getText(source), staticClasses: extraction.staticClasses, conditionalClasses: extraction.conditionalClasses };
     }
     return { kind: expressionKind(expr), text: expr?.getText(source) ?? '' };
   }
@@ -71,6 +147,44 @@ function jsxProps(opening, source) {
   return props;
 }
 
+function expressionChild(expr, source, file, unsupported) {
+  if (!expr) return null;
+  if (ts.isAsExpression(expr) || ts.isParenthesizedExpression(expr) || ts.isTypeAssertionExpression(expr)) return expressionChild(expr.expression, source, file, unsupported);
+  if (ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr)) {
+    return { type: 'expression', expressionKind: 'jsx', text: expr.getText(source), child: jsxNode(expr, source, file, unsupported) };
+  }
+  if (ts.isConditionalExpression(expr)) {
+    return {
+      type: 'conditional',
+      condition: expr.condition.getText(source),
+      text: expr.getText(source),
+      whenTrue: expressionChild(expr.whenTrue, source, file, unsupported),
+      whenFalse: expressionChild(expr.whenFalse, source, file, unsupported),
+    };
+  }
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    return {
+      type: 'conditional',
+      condition: expr.left.getText(source),
+      text: expr.getText(source),
+      whenTrue: expressionChild(expr.right, source, file, unsupported),
+      whenFalse: null,
+    };
+  }
+  if (ts.isCallExpression(expr) && ts.isPropertyAccessExpression(expr.expression) && expr.expression.name.text === 'map' && expr.arguments.length > 0) {
+    const callback = expr.arguments[0];
+    if (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) {
+      return {
+        type: 'list',
+        expression: expr.expression.expression.getText(source),
+        text: expr.getText(source),
+        item: expressionChild(callback.body, source, file, unsupported),
+      };
+    }
+  }
+  return null;
+}
+
 function jsxChild(child, source, file, unsupported) {
   if (ts.isJsxText(child)) {
     const text = child.getText(source).replace(/\s+/g, ' ').trim();
@@ -82,8 +196,8 @@ function jsxChild(child, source, file, unsupported) {
     if (!expr) return null;
     const text = staticText(expr);
     if (text != null) return { type: 'text', text };
-    const inner = ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr) ? jsxNode(expr, source, file, unsupported) : null;
-    if (inner) return { type: 'expression', expressionKind: 'jsx', text: expr.getText(source), child: inner };
+    const structured = expressionChild(expr, source, file, unsupported);
+    if (structured) return structured;
     unsupported.push({ file, node: 'jsx-expression', kind: expressionKind(expr), text: expr.getText(source).slice(0, 180) });
     return { type: 'expression', expressionKind: expressionKind(expr), text: expr.getText(source) };
   }
@@ -120,25 +234,26 @@ function positionOf(source, node) {
   return { line: pos.line + 1, column: pos.character + 1 };
 }
 
+function jsxFromReturnedExpression(expr, source, file, unsupported) {
+  if (!expr) return null;
+  if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isTypeAssertionExpression(expr)) return jsxFromReturnedExpression(expr.expression, source, file, unsupported);
+  if (ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr)) return jsxNode(expr, source, file, unsupported);
+  return null;
+}
+
 function findReturnedJsx(body, source, file, unsupported) {
-  let found = null;
-  const visit = (node) => {
-    if (found) return;
-    if (ts.isReturnStatement(node) && node.expression) {
-      const expr = node.expression;
-      if (ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr)) {
-        found = jsxNode(expr, source, file, unsupported);
-        return;
-      }
-      if (ts.isParenthesizedExpression(expr) && (ts.isJsxElement(expr.expression) || ts.isJsxSelfClosingElement(expr.expression) || ts.isJsxFragment(expr.expression))) {
-        found = jsxNode(expr.expression, source, file, unsupported);
-        return;
-      }
-    }
-    ts.forEachChild(node, visit);
+  const returns = [];
+  const visit = (node, root = false) => {
+    if (!root && (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node))) return;
+    if (ts.isReturnStatement(node) && node.expression) returns.push(node);
+    ts.forEachChild(node, (child) => visit(child, false));
   };
-  if (body) visit(body);
-  return found;
+  if (body) visit(body, true);
+  for (let i = returns.length - 1; i >= 0; i -= 1) {
+    const root = jsxFromReturnedExpression(returns[i].expression, source, file, unsupported);
+    if (root) return root;
+  }
+  return null;
 }
 
 function componentFromFunction(node, source, file, unsupported) {
@@ -225,6 +340,7 @@ export function parseTsxFile(filePath) {
   const unsupported = [];
   const components = [];
   const cvaDefinitions = [];
+  const jsxVariables = [];
   const constDeclarations = {};
   const visitTop = (node) => {
     if (ts.isFunctionDeclaration(node)) {
@@ -239,10 +355,12 @@ export function parseTsxFile(filePath) {
         if (cva) cvaDefinitions.push(cva);
         const value = constValue(decl.initializer, source);
         if (ts.isIdentifier(decl.name) && value !== undefined) constDeclarations[decl.name.text] = value;
+        const jsx = jsxFromReturnedExpression(decl.initializer, source, filePath, unsupported);
+        if (jsx && ts.isIdentifier(decl.name)) jsxVariables.push({ name: decl.name.text, node: jsx, location: positionOf(source, decl) });
       }
     }
     ts.forEachChild(node, visitTop);
   };
   visitTop(source);
-  return { file: filePath, components, cvaDefinitions, constDeclarations, unsupported };
+  return { file: filePath, components, cvaDefinitions, jsxVariables, constDeclarations, unsupported };
 }
