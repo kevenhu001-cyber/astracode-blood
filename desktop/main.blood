@@ -100,6 +100,9 @@ struct DesktopState {
     worktree_open: bool = false
     branch_menu_open: bool = false
     branch_menu_kind: str = ""
+    branch_create_open: bool = false
+    branch_create_name: ui.TextField = ui.TextField {}
+    branch_create_status: str = ""
     branch_switch_search: ui.TextField = ui.TextField {}
     draft_worktree_enabled: bool = false
     worktree_start_ref: str = ""
@@ -519,6 +522,9 @@ enum Msg {
     RevertAllReview
     ToggleCommitDialog
     CommitMessage { change: ui.FieldChange }
+    ToggleBranchCreateDialog
+    BranchCreateMessage { change: ui.FieldChange }
+    CreateWorkspaceBranch
     CommitStaged
     StageAllAndCommit
     ToggleTerminal
@@ -798,6 +804,10 @@ fn commit_message_changed(move change: ui.FieldChange) -> Msg {
     .CommitMessage { change: move change }
 }
 
+fn branch_create_message_changed(move change: ui.FieldChange) -> Msg {
+    .BranchCreateMessage { change: move change }
+}
+
 fn automation_name_changed(move change: ui.FieldChange) -> Msg {
     .AutomationName { change: move change }
 }
@@ -1021,6 +1031,14 @@ fn switch_workspace_branch(workspace: str, branch: str) -> (bool, str) needs { s
     if result.0 == 0i64 { return (true, "") }
     let detail = if result.2.trim().is_empty() { result.1.trim().clone() } else { result.2.trim().clone() }
     (false, if detail.is_empty() { "git checkout failed".clone() } else { detail })
+}
+
+fn create_workspace_branch(workspace: str, branch: str) -> (bool, str) needs { std.sys.Process } {
+    let args: Vec<str> = ["checkout", "-q", "-b", branch.clone()]
+    let result = run_workspace_git(workspace, args)
+    if result.0 == 0i64 { return (true, "") }
+    let detail = if result.2.trim().is_empty() { result.1.trim().clone() } else { result.2.trim().clone() }
+    (false, if detail.is_empty() { "git checkout -b failed".clone() } else { detail })
 }
 
 fn dirty_diff_path_union_count(unstaged_diff: str, staged_diff: str, untracked: Vec<str>) -> u64 {
@@ -7692,6 +7710,65 @@ fn commit_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn branch_create_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.branch_create_open { return }
+    let t = chrome_theme(s.theme)
+    let scrim = ui.Color.from_rgb(0x000000u32, 0.42)
+    v.stack("branch-create-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) }), w: .Fill, h: .Fill }) { mut v =>
+        v.rect("branch-create-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.ToggleBranchCreateDialog)
+        v.decorative()
+        v.col("branch-create-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("branch-create-panel", ui.Box { style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(t.surface)
+                border_w: 0.0
+                border: .Some(ui.Color.clear())
+                radius: 16.0
+                pad: ui.Insets.all(0.0)
+                shadow_blur: 20.0
+                shadow_dy: 6.0
+                shadow_alpha: if s.theme is .Dark { 0.40 } else { 0.16 }
+                fade_enter: true
+                enter_dy: 8.0
+                fade_exit: true
+                clip_children: true
+            }), w: .Fixed(512.0), h: .Hug, gap: 0.0 }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .ToggleBranchCreateDialog)
+                v.key(.Enter, ui.Mods {}, .CreateWorkspaceBranch)
+                v.col("branch-create-head", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: 24.0, top: 20.0, right: 24.0, bottom: 0.0 } }) { mut v =>
+                    v.text("branch-create-title", "Create new branch", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(18.0, FONT_MEDIUM) }))
+                    v.text("branch-create-description", "Create a branch from the current HEAD and switch to it.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                }
+                v.col("branch-create-form", ui.Box { w: .Fill, gap: 16.0, pad: ui.Insets.all(24.0) }) { mut v =>
+                    v.col("branch-create-field-wrap", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        v.text("branch-create-label", "Branch name", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+                        v.row("branch-create-input-row", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 8.0 }) }) { mut v =>
+                            let input_st = v.style(ui.Style {
+                                pad: ui.Insets.xy(0.0, 3.0)
+                                bg: .Some(ui.Color.clear())
+                                color: .Some(if s.branch_create_name.value.is_empty() { t.subtle } else { t.text })
+                                font: ui.Font.sized(14.0, FONT_REGULAR)
+                            })
+                            v.text_field("branch-create-input", "feature/my-branch", s.branch_create_name, .{ style: input_st }, |move c| branch_create_message_changed(move c))
+                        }
+                        v.text("branch-create-helper", "The branch starts from the current commit. Uncommitted changes stay in the working tree.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                    }
+                    if !s.branch_create_status.is_empty() {
+                        v.text("branch-create-status", s.branch_create_status, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xef4444u32, 1.0)), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                    }
+                    v.row("branch-create-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                        secondary_button(mut v, "branch-create-cancel", "Cancel", false, s.theme, .ToggleBranchCreateDialog)
+                        solid_button(mut v, "branch-create-submit", "Create branch", 128.0, s.theme, .CreateWorkspaceBranch)
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn file_preview_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.file_preview_open || s.file_preview_surface != "dialog" { return }
     let t = chrome_theme(s.theme)
@@ -8380,9 +8457,9 @@ fn branch_switch_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width
     v.row("branch-switch-menu-center", ui.Box { w: .Fill }) { mut v =>
         v.spacer("branch-switch-menu-left", .Fill, .Fill)
         v.row("branch-switch-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
-            let raw_h = 90.0 + (38.0 * visible_count.to_f32())
+            let raw_h = 90.0 + (38.0 * visible_count.to_f32()) + 44.0
             let menu_h = if raw_h > 368.0 { 368.0 } else { raw_h }
-            v.scroll("branch-switch-menu", ui.Box { w: .Fixed(320.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
+            v.col("branch-switch-menu", ui.Box { w: .Fixed(320.0), h: .Fixed(menu_h), gap: 0.0, style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
                 bg: .Some(glass_menu_fill(s.theme))
@@ -8394,26 +8471,38 @@ fn branch_switch_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width
                 fade_enter: true
                 enter_dy: -5.0
                 fade_exit: true
+                clip_children: true
             }) }) { mut v =>
-                v.row("branch-switch-search-shell", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-                    app_icon(mut v, "branch-switch-search-icon", s, ICON_SEARCH, 14.0)
-                    let search_style = v.style(ui.Style { pad: ui.Insets.xy(0.0, 1.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear()), hover_border: .Some(ui.Color.clear()), pressed_border: .Some(ui.Color.clear()), color: .Some(if s.branch_switch_search.value.is_empty() { t.subtle } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR) })
-                    v.text_field("branch-switch-search-input", "Search branches", s.branch_switch_search, .{ style: search_style }, |move c| Msg.BranchSwitchSearch { change: move c })
-                    if !s.branch_switch_search.value.is_empty() {
-                        v.row("branch-switch-search-clear", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 10.0, hover_bg: .Some(hero_hover_fill(s.theme)) }) }) { mut v =>
-                            app_icon(mut v, "branch-switch-search-clear-icon", s, ICON_CLOSE, 10.0)
+                v.scroll("branch-switch-list", ui.Box { w: .Fill, h: .Fixed(menu_h - 52.0), gap: 2.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+                    v.row("branch-switch-search-shell", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        app_icon(mut v, "branch-switch-search-icon", s, ICON_SEARCH, 14.0)
+                        let search_style = v.style(ui.Style { pad: ui.Insets.xy(0.0, 1.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear()), hover_border: .Some(ui.Color.clear()), pressed_border: .Some(ui.Color.clear()), color: .Some(if s.branch_switch_search.value.is_empty() { t.subtle } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR) })
+                        v.text_field("branch-switch-search-input", "Search branches", s.branch_switch_search, .{ style: search_style }, |move c| Msg.BranchSwitchSearch { change: move c })
+                        if !s.branch_switch_search.value.is_empty() {
+                            v.row("branch-switch-search-clear", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 10.0, hover_bg: .Some(hero_hover_fill(s.theme)) }) }) { mut v =>
+                                app_icon(mut v, "branch-switch-search-clear-icon", s, ICON_CLOSE, 10.0)
+                            }
+                            v.on_click(.ClearBranchSwitchSearch)
                         }
-                        v.on_click(.ClearBranchSwitchSearch)
+                    }
+                    v.text("branch-switch-heading", "Branches", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_MEDIUM), pad: ui.Insets.xy(12.0, 8.0), text_trim: .Cap }))
+                    if visible_count == 0u64 {
+                        v.text("branch-switch-empty", "No matching branches", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), pad: ui.Insets.xy(16.0, 10.0), text_trim: .Cap }))
+                    }
+                    for i in 0..s.worktree_local_branches.len() {
+                        let branch = s.worktree_local_branches[i].clone()
+                        if !model_matches_search(branch.clone(), s.branch_switch_search.value) { continue }
+                        branch_switch_row(mut v, i, branch.clone(), s.workspace_branch.clone(), dirty_count, s)
                     }
                 }
-                v.text("branch-switch-heading", "Branches", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_MEDIUM), pad: ui.Insets.xy(12.0, 8.0), text_trim: .Cap }))
-                if visible_count == 0u64 {
-                    v.text("branch-switch-empty", "No matching branches", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), pad: ui.Insets.xy(16.0, 10.0), text_trim: .Cap }))
-                }
-                for i in 0..s.worktree_local_branches.len() {
-                    let branch = s.worktree_local_branches[i].clone()
-                    if !model_matches_search(branch.clone(), s.branch_switch_search.value) { continue }
-                    branch_switch_row(mut v, i, branch.clone(), s.workspace_branch.clone(), dirty_count, s)
+                v.rect("branch-switch-footer-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                v.row("branch-switch-footer", ui.Box { w: .Fill, h: .Fixed(43.0), align: .Center, pad: ui.Insets.all(4.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    let create_id = v.scope_id().child("branch-create-action")
+                    v.row("branch-create-action", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: create_id }) }) { mut v =>
+                        app_icon(mut v, "branch-create-action-icon", s, ICON_PLUS, 16.0)
+                        v.text("branch-create-action-label", "Create and switch to new branch...", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                    }
+                    v.on_click(.ToggleBranchCreateDialog)
                 }
             }
             v.spacer("branch-switch-menu-rest", .Fill, .Fill)
@@ -11759,6 +11848,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     skills_dialog(mut v, s)
     automations_dialog(mut v, s)
     commit_dialog(mut v, s)
+    branch_create_dialog(mut v, s)
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
     toast_overlay(mut v, s)
@@ -15819,6 +15909,41 @@ fn on(
                 cmds.focus(ui.key("root-stack").child("commit-overlay").child("commit-center").child("commit-panel").child("commit-input-row").child("commit-message"))
             } else {
                 s.commit_message.set("")
+            }
+        }
+        .ToggleBranchCreateDialog => {
+            let opening = !s.branch_create_open
+            s.branch_create_open = opening
+            s.branch_create_status = ""
+            if opening {
+                s.branch_menu_open = false
+                cmds.focus(ui.key("root-stack").child("branch-create-overlay").child("branch-create-center").child("branch-create-panel").child("branch-create-form").child("branch-create-field-wrap").child("branch-create-input-row").child("branch-create-input"))
+            } else {
+                s.branch_create_name.set("")
+            }
+        }
+        .BranchCreateMessage { change } => { let _ = s.branch_create_name.apply_change(change) }
+        .CreateWorkspaceBranch => {
+            let branch = s.branch_create_name.value.trim()
+            if branch.is_empty() {
+                s.branch_create_status = "Enter a branch name".clone()
+            } else if s.running {
+                s.branch_create_status = "Finish or cancel the current run before creating a branch".clone()
+            } else {
+                let result = create_workspace_branch(s.workspace, branch.clone())
+                if result.0 {
+                    s.workspace_branch = branch.clone()
+                    s.workspace_upstream = workspace_git_upstream(s.workspace)
+                    refresh_workspace_files(mut s)
+                    refresh_workspace_review(mut s)
+                    refresh_workspace_worktrees(mut s)
+                    refresh_worktree_start_refs(mut s)
+                    s.branch_create_name.set("")
+                    s.branch_create_open = false
+                    push_desktop_toast(mut s, mut cmds, "Created and switched to branch $branch", "success", "top")
+                } else {
+                    s.branch_create_status = result.1.clone()
+                }
             }
         }
         .CommitStaged => {
