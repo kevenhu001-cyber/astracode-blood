@@ -121,10 +121,14 @@ struct DesktopState {
     model_input_costs: Vec<f64> = []
     model_output_costs: Vec<f64> = []
     model_context_windows: Vec<u64> = []
+    model_provider_ids: Vec<str> = []
+    model_provider_kinds: Vec<str> = []
     sessions: Vec<str> = []
     selected_model: u64 = 0
     model_open: bool = false
     model_search: ui.TextField = ui.TextField {}
+    model_menu_provider_id: str = ""
+    model_provider_menu_open: bool = false
     effort_open: bool = false
     context_open: bool = false
     permission_open: bool = false
@@ -474,6 +478,9 @@ enum Msg {
     ToggleModelMenu
     ModelSearch { change: ui.FieldChange }
     ClearModelSearch
+    ToggleModelProviderMenu
+    PickModelProvider { provider_id: str }
+    OpenModelProviderSettings
     ToggleEffortMenu
     ToggleContextMenu
     TogglePermissionMenu
@@ -5101,6 +5108,79 @@ fn count_matching_models(models: Vec<str>, query: str) -> u64 {
     count
 }
 
+fn model_provider_present(s: DesktopState, provider_id: str) -> bool {
+    for id in s.model_provider_ids {
+        if id == provider_id { return true }
+    }
+    false
+}
+
+fn current_model_menu_provider(s: DesktopState) -> str {
+    if !s.model_menu_provider_id.is_empty() && model_provider_present(s, s.model_menu_provider_id) { return s.model_menu_provider_id.clone() }
+    if s.selected_model < s.model_provider_ids.len() && !s.model_provider_ids[s.selected_model].is_empty() { return s.model_provider_ids[s.selected_model].clone() }
+    for id in s.model_provider_ids {
+        if !id.is_empty() { return id.clone() }
+    }
+    "".clone()
+}
+
+fn model_provider_kind_label(s: DesktopState, provider_id: str) -> str {
+    for i in 0..s.model_provider_ids.len() {
+        if s.model_provider_ids[i] == provider_id { return s.model_provider_kinds[i].clone() }
+    }
+    "".clone()
+}
+
+fn count_provider_matching_models(s: DesktopState, provider_id: str, query: str) -> u64 {
+    let count = 0u64
+    for i in 0..s.models.len() {
+        if i < s.model_provider_ids.len() && s.model_provider_ids[i] == provider_id && model_matches_search(s.models[i], query) { count += 1u64 }
+    }
+    count
+}
+
+fn first_model_index_for_provider(s: DesktopState, provider_id: str) -> u64 {
+    for i in 0..s.model_provider_ids.len() {
+        if s.model_provider_ids[i] == provider_id { return i }
+    }
+    0u64
+}
+
+fn count_unique_model_providers(s: DesktopState) -> u64 {
+    let seen: Vec<str> = []
+    for provider_id in s.model_provider_ids {
+        if provider_id.is_empty() || string_vec_contains(seen.clone(), provider_id) { continue }
+        seen.push(provider_id.clone())
+    }
+    seen.len()
+}
+
+fn model_provider_menu_row(mut v: ui.View<Msg>, key: str, provider_id: str, kind: str, active: bool, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 4.0)
+        radius: 6.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_API_KEY, 16.0)
+        v.text("${key}-label", provider_id, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+        if !kind.is_empty() {
+            v.row("${key}-kind-chip", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 1.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 9.0 }) }) { mut v =>
+                v.text("${key}-kind", kind, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM), text_trim: .Cap }))
+            }
+        }
+        v.spacer("${key}-fill", .Fill, .Fill)
+        if active { app_icon(mut v, "${key}-check", s, ICON_CHECK, 16.0) }
+    }
+    v.on_click(.PickModelProvider { provider_id: provider_id.clone() })
+}
+
 fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     if !s.model_open || s.models.len() == 0u64 { return }
     let t = chrome_theme(s.theme)
@@ -5123,10 +5203,33 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 enter_dy: 6.0
                 fade_exit: true
             })
-            let visible_models = count_matching_models(s.models.clone(), s.model_search.value)
-            let model_menu_h = 34.0 + 34.0 + (32.0 * visible_models.to_f32()) + 78.0
+            let menu_provider = current_model_menu_provider(s)
+            let menu_provider_kind = model_provider_kind_label(s, menu_provider)
+            let visible_models = count_provider_matching_models(s, menu_provider, s.model_search.value)
+            let model_menu_h = 34.0 + 35.0 + 34.0 + (32.0 * visible_models.to_f32()) + 78.0
             let capped_model_menu_h = if model_menu_h > 360.0 { 360.0 } else { model_menu_h }
             v.scroll("model-menu", ui.Box { style: menu_st, w: .Fixed(288.0), h: .Fixed(capped_model_menu_h), gap: 2.0 }) { mut v =>
+                let provider_trigger_id = v.scope_id().child("model-provider-trigger")
+                v.row("model-provider-trigger", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style {
+                    radius: 6.0
+                    bg: .Some(if s.model_provider_menu_open { hero_default_fill(s.theme) } else { ui.Color.clear() })
+                    hover_bg: .Some(hero_hover_fill(s.theme))
+                    pressed_bg: .Some(hero_pressed_fill(s.theme))
+                    transition: .Curve(motion.SNAP.enter)
+                    focus_for: provider_trigger_id
+                }) }) { mut v =>
+                    app_icon(mut v, "model-provider-trigger-icon", s, ICON_API_KEY, 16.0)
+                    v.text("model-provider-trigger-label", if menu_provider.is_empty() { "No provider" } else { menu_provider }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                    if !menu_provider_kind.is_empty() {
+                        v.row("model-provider-kind-chip", ui.Box { w: .Hug, h: .Fixed(18.0), align: .Center, pad: ui.Insets.xy(5.0, 1.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(s.theme)), radius: 9.0 }) }) { mut v =>
+                            v.text("model-provider-kind", menu_provider_kind, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM), text_trim: .Cap }))
+                        }
+                    }
+                    v.spacer("model-provider-trigger-fill", .Fill, .Fill)
+                    app_icon(mut v, "model-provider-trigger-chevron", s, ICON_CHEVRON_RIGHT, 15.0)
+                }
+                v.on_click(.ToggleModelProviderMenu)
+                v.rect("model-menu-provider-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border.with_alpha(0.50)), pad: ui.Insets.zero() }) })
                 v.row("model-menu-models-heading", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, pad: ui.Insets { left: 8.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
                     v.text("model-menu-label", "Models", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
                     v.row("model-search-shell", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 14.0, border_w: 1.0, border: .Some(if s.model_search.value.is_empty() { ui.Color.clear() } else { glass_control_border(s.theme) }), bg: .Some(ui.Color.clear()), hover_border: .Some(glass_control_border(s.theme)) }) }) { mut v =>
@@ -5153,6 +5256,7 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                     })
                 }
                 for i in 0..s.models.len() {
+                    if i >= s.model_provider_ids.len() || s.model_provider_ids[i] != menu_provider { continue }
                     if !model_matches_search(s.models[i], s.model_search.value) { continue }
                     let active = i == s.selected_model
                     let id = v.scope_id().child("model-item-$i")
@@ -5181,6 +5285,58 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                     rolling_effort_toolbar_label(mut v, "model-menu-effort-value-roll", s, t.text, 14.0)
                 }
                 effort_slider(mut v, s)
+            }
+            if s.model_provider_menu_open {
+                v.spacer("model-provider-menu-gap", .Fixed(4.0), .Fixed(1.0))
+                let provider_count = count_unique_model_providers(s)
+                let provider_menu_h = 8.0 + (32.0 * provider_count.to_f32()) + 34.0
+                let capped_provider_menu_h = if provider_menu_h > 320.0 { 320.0 } else { provider_menu_h }
+                let provider_menu_w = 224.0
+                let provider_seen_widths: Vec<str> = []
+                for pi in 0..s.model_provider_ids.len() {
+                    let provider_id = s.model_provider_ids[pi].clone()
+                    if provider_id.is_empty() || string_vec_contains(provider_seen_widths.clone(), provider_id) { continue }
+                    provider_seen_widths.push(provider_id.clone())
+                    let label_w = v.measure_text(provider_id, ui.Font.sized(14.0, FONT_REGULAR))
+                    let kind_w = if s.model_provider_kinds[pi].is_empty() { 0.0 } else { v.measure_text(s.model_provider_kinds[pi], ui.Font.sized(11.0, FONT_MEDIUM)) + 12.0 }
+                    let row_w = 66.0 + label_w + kind_w
+                    if row_w > provider_menu_w { provider_menu_w = row_w }
+                }
+                if provider_menu_w > 256.0 { provider_menu_w = 256.0 }
+                v.scroll("model-provider-menu", ui.Box { w: .Fixed(provider_menu_w), h: .Fixed(capped_provider_menu_h), gap: 2.0, style: v.style(ui.Style {
+                    pad: ui.Insets.all(4.0)
+                    radius: 8.0
+                    bg: .Some(glass_menu_fill(s.theme))
+                    border_w: 0.5
+                    border: .Some(glass_control_border(s.theme))
+                    shadow_blur: 18.0
+                    shadow_dy: 10.0
+                    shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                    fade_enter: true
+                    enter_dy: 6.0
+                    fade_exit: true
+                }) }) { mut v =>
+                    let seen_providers: Vec<str> = []
+                    for i in 0..s.model_provider_ids.len() {
+                        let provider_id = s.model_provider_ids[i].clone()
+                        if provider_id.is_empty() || string_vec_contains(seen_providers.clone(), provider_id) { continue }
+                        seen_providers.push(provider_id.clone())
+                        model_provider_menu_row(mut v, "model-provider-option-$i", provider_id.clone(), s.model_provider_kinds[i].clone(), provider_id == menu_provider, s)
+                    }
+                    v.rect("model-provider-footer-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border.with_alpha(0.50)), pad: ui.Insets.zero() }) })
+                    let manage_id = v.scope_id().child("model-provider-manage")
+                    v.row("model-provider-manage", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style {
+                        radius: 6.0
+                        bg: .Some(ui.Color.clear())
+                        hover_bg: .Some(hero_hover_fill(s.theme))
+                        pressed_bg: .Some(hero_pressed_fill(s.theme))
+                        transition: .Curve(motion.SNAP.enter)
+                        focus_for: manage_id
+                    }) }) { mut v =>
+                        v.text("model-provider-manage-label", "Manage models", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                    }
+                    v.on_click(.OpenModelProviderSettings)
+                }
             }
         }
         v.spacer("model-menu-right", .Fill, .Fill)
@@ -13625,10 +13781,16 @@ fn sync_model_choices(mut s: DesktopState, config: core.AstraConfig) {
     s.model_input_costs.clear()
     s.model_output_costs.clear()
     s.model_context_windows.clear()
+    s.model_provider_ids.clear()
+    s.model_provider_kinds.clear()
     for m in config.models {
         let provider_enabled = false
+        let provider_kind = ""
         for p in config.providers {
-            if p.id == m.provider_id && p.enabled { provider_enabled = true }
+            if p.id == m.provider_id && p.enabled {
+                provider_enabled = true
+                provider_kind = p.kind.clone()
+            }
         }
         if m.enabled && provider_enabled {
             s.models.push(if m.display_name.is_empty() { m.id.clone() } else { m.display_name.clone() })
@@ -13637,6 +13799,8 @@ fn sync_model_choices(mut s: DesktopState, config: core.AstraConfig) {
             s.model_input_costs.push(m.input_cost_per_million)
             s.model_output_costs.push(m.output_cost_per_million)
             s.model_context_windows.push(m.context_window)
+            s.model_provider_ids.push(m.provider_id.clone())
+            s.model_provider_kinds.push(provider_kind.clone())
         }
     }
     if s.models.len() == 0u64 {
@@ -13646,6 +13810,8 @@ fn sync_model_choices(mut s: DesktopState, config: core.AstraConfig) {
         s.model_input_costs.push(0.0)
         s.model_output_costs.push(0.0)
         s.model_context_windows.push(0u64)
+        s.model_provider_ids.push("".clone())
+        s.model_provider_kinds.push("".clone())
     }
     sync_provider_choices(mut s, config)
 }
@@ -14682,10 +14848,40 @@ fn on(
             if s.model_open {
                 s.prompt_open = false; s.effort_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false
                 s.model_search.set("")
+                s.model_provider_menu_open = false
+                s.model_menu_provider_id = if s.selected_model < s.model_provider_ids.len() { s.model_provider_ids[s.selected_model].clone() } else { "".clone() }
+            } else {
+                s.model_provider_menu_open = false
             }
         }
         .ModelSearch { change } => { let _ = s.model_search.apply_change(change) }
         .ClearModelSearch => { s.model_search.set("") }
+        .ToggleModelProviderMenu => { s.model_provider_menu_open = !s.model_provider_menu_open }
+        .PickModelProvider { provider_id } => {
+            s.model_menu_provider_id = provider_id.clone()
+            s.model_provider_menu_open = false
+            let first = first_model_index_for_provider(s, provider_id)
+            if first < s.models.len() && first != s.selected_model {
+                mark_model_roll(mut s, first)
+                s.selected_model = first
+                if first < s.model_backend_ids.len() && !s.model_backend_ids[first].is_empty() {
+                    s.model_id = s.model_backend_ids[first].clone()
+                    s.input_cost_per_million = s.model_input_costs[first]
+                    s.output_cost_per_million = s.model_output_costs[first]
+                    s.context_window = s.model_context_windows[first]
+                }
+                s.ui_motion_ticks = 4u64
+                cmds.after(std.time.millis(16i64), .Tick)
+            }
+        }
+        .OpenModelProviderSettings => {
+            s.model_open = false
+            s.model_provider_menu_open = false
+            s.show_settings = true
+            s.settings_section = "providers".clone()
+            let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            populate_provider_settings(mut s, current_config)
+        }
         .ToggleEffortMenu => {
             s.effort_open = !s.effort_open
             if s.effort_open { s.prompt_open = false; s.model_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false }
@@ -14819,6 +15015,7 @@ fn on(
             mark_model_roll(mut s, index)
             s.selected_model = index
             s.model_open = false
+            s.model_provider_menu_open = false
             if index < s.model_backend_ids.len() && !s.model_backend_ids[index].is_empty() {
                 s.model_id = s.model_backend_ids[index].clone()
                 s.input_cost_per_million = s.model_input_costs[index]
@@ -16608,14 +16805,26 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let model_input_costs: Vec<f64> = []
     let model_output_costs: Vec<f64> = []
     let model_context_windows: Vec<u64> = []
+    let model_provider_ids: Vec<str> = []
+    let model_provider_kinds: Vec<str> = []
     for m in config.models {
-        if m.enabled {
+        let provider_enabled = false
+        let provider_kind = ""
+        for p in config.providers {
+            if p.id == m.provider_id && p.enabled {
+                provider_enabled = true
+                provider_kind = p.kind.clone()
+            }
+        }
+        if m.enabled && provider_enabled {
             models.push(if m.display_name.is_empty() { m.id.clone() } else { m.display_name.clone() })
             model_config_ids.push(m.id.clone())
             model_backend_ids.push(m.model.clone())
             model_input_costs.push(m.input_cost_per_million)
             model_output_costs.push(m.output_cost_per_million)
             model_context_windows.push(m.context_window)
+            model_provider_ids.push(m.provider_id.clone())
+            model_provider_kinds.push(provider_kind.clone())
         }
     }
     let workspace_arg = desktop_workspace_argument()
@@ -16639,6 +16848,8 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
         model_input_costs.push(0.0)
         model_output_costs.push(0.0)
         model_context_windows.push(0u64)
+        model_provider_ids.push("".clone())
+        model_provider_kinds.push("".clone())
     }
     let now = std.sys.Clock.now()
     let now_ns = std.sys.Clock.wall().ns.to_u64()
@@ -16646,7 +16857,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
@@ -18516,6 +18727,25 @@ test "rolling effort label progress is frame driven and captures previous label"
     assert s.ui_motion_ticks == 4u64
     mark_reasoning_effort_roll(mut s, "xhigh")
     assert s.reasoning_effort_roll_from == "Extra high"
+}
+
+test "model provider metadata groups enabled configured models" {
+    let config = core.AstraConfig {}
+    config.providers.push(core.ProviderConfig { id: "p1", kind: "openai", base_url: "http://example.invalid" })
+    config.providers.push(core.ProviderConfig { id: "p2", kind: "openai-compatible", base_url: "http://example.invalid" })
+    config.providers.push(core.ProviderConfig { id: "disabled", kind: "openai", base_url: "http://example.invalid", enabled: false })
+    config.models.push(core.ModelConfig { id: "m1", provider_id: "p1", model: "one", display_name: "One" })
+    config.models.push(core.ModelConfig { id: "m2", provider_id: "p2", model: "two", display_name: "Two" })
+    config.models.push(core.ModelConfig { id: "m3", provider_id: "disabled", model: "three", display_name: "Three" })
+    let s = DesktopState {}
+    sync_model_choices(mut s, config)
+    assert s.models.len() == 2u64
+    assert s.model_provider_ids[0u64] == "p1"
+    assert s.model_provider_kinds[1u64] == "openai-compatible"
+    assert count_unique_model_providers(s) == 2u64
+    assert current_model_menu_provider(s) == "p1"
+    assert count_provider_matching_models(s, "p2", "") == 1u64
+    assert first_model_index_for_provider(s, "p2") == 1u64
 }
 
 test "effort bubble motion matches zcode phases" {
