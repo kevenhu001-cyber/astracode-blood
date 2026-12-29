@@ -199,6 +199,9 @@ struct DesktopState {
     stream_open: bool = false
     plan_markdown: str = ""
     tick: u64 = 0
+    ui_motion_ticks: u64 = 0
+    reasoning_effort_roll_from: str = ""
+    reasoning_effort_roll_active: bool = false
     session_id: str = ""
     session_hook_context: str = ""
     config_root: str = ""
@@ -5086,7 +5089,7 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 v.rect("model-menu-effort-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border.with_alpha(0.50)), pad: ui.Insets.zero() }) })
                 v.row("model-menu-effort-heading", ui.Box { w: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 7.0) }) { mut v =>
                     v.text("model-menu-effort-label", "Effort", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
-                    v.text("model-menu-effort-value", if s.reasoning_effort.is_empty() { "Provider default" } else { reasoning_effort_label(s.reasoning_effort) }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                    rolling_effort_toolbar_label(mut v, "model-menu-effort-value-roll", s, t.text, 14.0)
                 }
                 effort_slider(mut v, s)
             }
@@ -5142,6 +5145,66 @@ fn composer_plus_button(mut v: ui.View<Msg>, s: DesktopState) {
     v.on_click(.TogglePromptMenu)
 }
 
+fn mark_reasoning_effort_roll(mut s: DesktopState, next_effort: str) {
+    if s.reasoning_effort == next_effort { return }
+    s.reasoning_effort_roll_from = reasoning_effort_label(s.reasoning_effort)
+    s.reasoning_effort_roll_active = true
+    s.ui_motion_ticks = 4u64
+}
+
+fn rolling_progress(ticks: u64) -> f32 {
+    let total = 4.0
+    let left = ticks.to_f32()
+    let raw = ui.clamp01((total - left) / total)
+    raw * raw * (3.0 - raw * 2.0)
+}
+
+fn rolling_offset_text(mut v: ui.View<Msg>, key: str, label: str, color: ui.Color, size: f32, width: f32, dy: f32, opacity: f32) {
+    if label.is_empty() || opacity <= 0.001 { return }
+    let font = ui.Font.sized(size, FONT_REGULAR)
+    let base = size * 0.75
+    let line_h = size * 1.3
+    let spacer_h = ui.nonneg_f32(dy)
+    v.col(key, ui.Box { w: .Fixed(width), h: .Fixed(line_h + base * 2.0), align: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.spacer("${key}-offset", .Fixed(width), .Fixed(spacer_h))
+        v.text("${key}-text", label, v.style(ui.Style { color: .Some(color), font, text_trim: .Cap, opacity: ui.clamp01(opacity) }))
+    }
+}
+
+fn rolling_effort_toolbar_label(mut v: ui.View<Msg>, key: str, s: DesktopState, color: ui.Color, size: f32) {
+    let font = ui.Font.sized(size, FONT_REGULAR)
+    let label = reasoning_effort_label(s.reasoning_effort)
+    let target_w = v.measure_text(label, font) + 2.0
+    let old_w = v.measure_text(s.reasoning_effort_roll_from, font) + 2.0
+    let rolling = s.reasoning_effort_roll_active && s.ui_motion_ticks > 0u64
+    let width_target = if rolling && old_w > target_w { old_w } else { target_w }
+    let width = v.spring("${key}-width", width_target, motion.SNAP)
+    let height = size * 1.3
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(height), align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        if rolling {
+            let progress = rolling_progress(s.ui_motion_ticks)
+            let base = size * 0.75
+            rolling_offset_text(mut v, "${key}-out", s.reasoning_effort_roll_from, color, size, old_w, -base * progress, 1.0 - progress)
+            rolling_offset_text(mut v, "${key}-in", label, color, size, target_w, base * (1.0 - progress), progress)
+        } else {
+            rolling_offset_text(mut v, "${key}-current", label, color, size, target_w, 0.0, 1.0)
+        }
+    }
+}
+
+fn rolling_toolbar_label(mut v: ui.View<Msg>, key: str, label: str, color: ui.Color, size: f32) {
+    let font = ui.Font.sized(size, FONT_REGULAR)
+    let target_w = v.measure_text(label, font) + 2.0
+    let width = v.spring("${key}-width", target_w, motion.SNAP)
+    let height = size * 1.3
+    let roll_transition = motion.Spring { duration: 0.20, bounce: 0.0 }
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(height), align: .Center, style: v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("${key}-value-$label", ui.Box { w: .Fixed(target_w), h: .Fill, align: .Center, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: size * 0.75, transition: .Curve(roll_transition), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.text("${key}-text-$label", label, v.style(ui.Style { color: .Some(color), font, text_trim: .Cap }))
+        }
+    }
+}
+
 fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let selected_label = if s.models.len() > s.selected_model { s.models[s.selected_model].clone() } else { "Select model" }
@@ -5154,9 +5217,9 @@ fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
         transition: .Curve(motion.SNAP.enter)
     })
     v.row("model-trigger", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
-        v.text("model-trigger-label", selected_label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+        rolling_toolbar_label(mut v, "model-trigger-label-roll", selected_label, t.text, 14.0)
         if !s.reasoning_effort.is_empty() {
-            v.text("model-trigger-effort", reasoning_effort_label(s.reasoning_effort), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            rolling_effort_toolbar_label(mut v, "model-trigger-effort-roll", s, t.subtle, 14.0)
         }
         app_icon(mut v, "model-trigger-chevron", s, ICON_CHEVRON_DOWN, 14.0)
     }
@@ -5257,7 +5320,7 @@ fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
     v.row("permission-trigger", ui.Box { w: if compact { .Fixed(28.0) } else { .Hug }, h: .Fixed(28.0), align: .Center, justify: if compact { .Center } else { .Start }, gap: 4.0, style: st }) { mut v =>
         app_icon(mut v, "permission-trigger-icon", s, mode_icon, 16.0)
         if !compact {
-            v.text("permission-trigger-label", permission_mode_short_label(s.permission_mode), v.style(ui.Style { color: .Some(trigger_color), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            rolling_toolbar_label(mut v, "permission-trigger-label-roll", permission_mode_short_label(s.permission_mode), trigger_color, 14.0)
             app_icon(mut v, "permission-trigger-chevron", s, ICON_CHEVRON_DOWN, 14.0)
         }
     }
@@ -9019,7 +9082,9 @@ fn desktop_lookup_command(mut s: DesktopState, command: str, argument: str) -> b
             s.messages.push("Astracode error: usage: /effort low|medium|high|xhigh|default")
             return true
         }
-        s.reasoning_effort = if argument == "default" { "" } else { argument.clone() }
+        let next_reasoning_effort = if argument == "default" { "" } else { argument.clone() }
+        mark_reasoning_effort_roll(mut s, next_reasoning_effort)
+        s.reasoning_effort = move next_reasoning_effort
         let updated = core.load_config_at(root) catch { core.StoreError { .. } => core.default_config() }
         updated.reasoning_effort = s.reasoning_effort.clone()
         core.save_config_at(root, updated) catch { err =>
@@ -14248,6 +14313,8 @@ fn on(
                 let command_parts = desktop_command_parts(text)
                 if is_desktop_command(command_parts.0) {
                     set_composer_text(mut s, "")
+                    s.ui_motion_ticks = 4u64
+                    cmds.after(std.time.millis(16i64), .Tick)
                     if desktop_lookup_command(mut s, command_parts.0, command_parts.1) {
                     } else if command_parts.0 == "/help" {
                         s.messages.push("Astracode: ${desktop_help_text()}")
@@ -14381,6 +14448,15 @@ fn on(
             let any_background_running = false
             for task in s.background_tasks {
                 if task.state == "running" { any_background_running = true }
+            }
+            if s.ui_motion_ticks > 0u64 {
+                s.ui_motion_ticks -= 1u64
+                if s.ui_motion_ticks == 0u64 {
+                    s.reasoning_effort_roll_active = false
+                    s.reasoning_effort_roll_from = ""
+                } else {
+                    cmds.after(std.time.millis(16i64), .Tick)
+                }
             }
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 || (tasks_pane_live && any_background_running) { cmds.after(std.time.millis(80i64), .Tick) }
         }
@@ -14569,6 +14645,8 @@ fn on(
                 s.output_cost_per_million = s.model_output_costs[index]
                 s.context_window = s.model_context_windows[index]
             }
+            s.ui_motion_ticks = 4u64
+            cmds.after(std.time.millis(16i64), .Tick)
         }
         .OpenSession { index } => {
             s.prompt_open = false
@@ -15570,7 +15648,10 @@ fn on(
             }
         }
         .SetReasoningEffortSlider { effort } => {
+            mark_reasoning_effort_roll(mut s, effort)
             s.reasoning_effort = effort.clone()
+            s.ui_motion_ticks = 4u64
+            cmds.after(std.time.millis(16i64), .Tick)
             let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
             updated.reasoning_effort = s.reasoning_effort.clone()
             core.save_config_at(s.config_root, updated) catch { err =>
@@ -15578,7 +15659,10 @@ fn on(
             }
         }
         .SetReasoningEffort { effort } => {
+            mark_reasoning_effort_roll(mut s, effort)
             s.reasoning_effort = effort.clone()
+            s.ui_motion_ticks = 4u64
+            cmds.after(std.time.millis(16i64), .Tick)
             s.model_open = false
             s.effort_open = false
             let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
@@ -15590,6 +15674,8 @@ fn on(
         .SetPermissionMode { mode } => {
             if mode == "plan" && s.permission_mode != "plan" { s.plan_return_mode = s.permission_mode.clone() }
             s.permission_mode = mode.clone()
+            s.ui_motion_ticks = 4u64
+            cmds.after(std.time.millis(16i64), .Tick)
             s.permission_open = false
             core.permission_channel_set_mode(perm.ends, mode)
             let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
@@ -16639,10 +16725,14 @@ fn run_window(
         if service_terminal_file_preview(mut state) { scene.invalidate() }
         state.now_ns = std.sys.Clock.wall().ns.to_u64()
         if service_automations(mut state) { scene.invalidate() }
+        if open && scene.wants_frame() {
+            scene.input_with(mut state, ui.Input.Tick { now_ns: std.sys.Clock.now() }, draw, on)
+        }
         if open {
             let kind = scene.step_host_with(state, mut sh, draw)
-            if !(kind is ui.engine.FrameKind.Idle) {
-                let _ = sh.present(mut scene, kind, scene.wants_frame())
+            let wants_frame = scene.wants_frame()
+            if !(kind is ui.engine.FrameKind.Idle) || wants_frame {
+                let _ = sh.present(mut scene, kind, wants_frame)
             }
         }
     }
@@ -18195,6 +18285,22 @@ test "worktree branch ref output filters arrows and blank lines" {
     assert lines[2u64] == "origin/main"
 }
 
+
+
+
+test "rolling effort label progress is frame driven and captures previous label" {
+    assert rolling_progress(4u64) == 0.0
+    assert rolling_progress(2u64) == 0.5
+    assert rolling_progress(0u64) == 1.0
+    let s = DesktopState {}
+    s.reasoning_effort = "xhigh"
+    mark_reasoning_effort_roll(mut s, "low")
+    assert s.reasoning_effort_roll_active
+    assert s.reasoning_effort_roll_from == "Extra high"
+    assert s.ui_motion_ticks == 4u64
+    mark_reasoning_effort_roll(mut s, "xhigh")
+    assert s.reasoning_effort_roll_from == "Extra high"
+}
 
 test "image checkerboard emits alternating quads" {
     let tris = image_checkerboard_tris(160.0, 100.0, ui.tokens.Theme.Dark)

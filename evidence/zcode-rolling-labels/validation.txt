@@ -1,0 +1,29 @@
+# ZCode rolling toolbar label validation
+
+Implemented:
+- Reasoning-effort toolbar labels now use a Blood-native frame-driven rolling transition instead of a wall-clock-only visual effect.
+- The outgoing label fades while the incoming label enters from 0.75em below, matching the direction and overlap semantics of ZCode's RollingToolbarLabel.
+- During the overlap the container keeps the wider of the outgoing/incoming widths, then springs to the final width; this avoids clipping the outgoing text mid-transition.
+- The same helper is shown in both the composer model trigger and the model menu effort row.
+- Model-name and permission labels use measured-width springs plus Blood presence transitions as a first-pass rolling approximation.
+
+Why frame-driven:
+- Real Linux validation showed that wall-clock/declarative presence animation can complete before the first visible frame when the whole desktop frame is expensive to render or screen recording adds load.
+- The effort label therefore advances over a small number of actually presented UI frames. This preserves visible intermediate states on slow machines instead of skipping directly to the final label.
+
+Real Linux GUI validation:
+- Used the real desktop app, real composer slash command `/effort xhigh`, mock OpenAI configuration, and X11 screen capture at 60fps.
+- `effort-rolling-label.mp4` records the command execution and resulting label transition.
+- `effort-rolling-contact-sheet.png` shows dense frames with `Low` initially solid, `Extra high` entering faintly from below, a real overlapping crossfade, and `Extra high` final.
+- A reverse `/effort low` transition was also exercised and ended in the correct final `Low` state (post-roll screenshot retained as `final-low.png`).
+- Text input responsiveness was checked after reverting an experimental per-event routing loop; typing the full slash command completed normally before recording.
+
+Automated checks:
+- `blood check desktop` passes.
+- Desktop tests pass, including a regression test for the frame-driven progress curve and previous-label capture.
+- Desktop binary builds successfully.
+
+Known boundaries:
+- The outgoing label currently fades in place; it does not yet reproduce ZCode's exact upward -0.75em exit because the current Blood layout composition used here cannot express a negative child offset without additional layout primitives.
+- Under x11grab recording load the frame-driven transition takes longer than ZCode's nominal 200ms, intentionally preserving visible frames rather than skipping them. On a faster frame cadence it is correspondingly shorter.
+- The exact rolling implementation currently covers reasoning-effort labels. Model-name and permission labels still need validation and may only show width motion/presence approximation.
