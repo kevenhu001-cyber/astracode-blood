@@ -5855,19 +5855,19 @@ fn composer_effort_select(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn permission_mode_label(mode: str) -> str {
-    if mode == "auto" { "Auto-edit" }
+    if mode == "auto" { "Autonomous mode" }
     else if mode == "readonly" { "Read only" }
     else if mode == "plan" { "Plan mode" }
     else if mode == "always-approve" { "Full access" }
-    else { "Default permissions" }
+    else { "Ask before changes" }
 }
 
 fn permission_mode_short_label(mode: str) -> str {
-    if mode == "auto" { "Edit automatically" }
+    if mode == "auto" { "Autonomous mode" }
     else if mode == "readonly" { "Read only" }
-    else if mode == "plan" { "Plan" }
+    else if mode == "plan" { "Plan mode" }
     else if mode == "always-approve" { "Full access" }
-    else { "Default" }
+    else { "Ask before changes" }
 }
 
 
@@ -5959,12 +5959,11 @@ fn permission_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f
                 fade_enter: true
                 fade_exit: true
             }), gap: 2.0 }) { mut v =>
-                permission_menu_item(mut v, "permission-plan", ICON_COMPOSE, "Plan mode", "Plan before editing.", "plan", s)
+                permission_menu_item(mut v, "permission-plan", ICON_COMPOSE, "Plan mode", "Inspect the code and present a plan before editing.", "plan", s)
                 permission_menu_separator(mut v, "permission-menu-separator", s)
-                permission_menu_item(mut v, "permission-default", ICON_HAND, "Default", "Use default confirmations.", "default", s)
-                permission_menu_item(mut v, "permission-auto", ICON_SHIELD, "Edit automatically", "Edit files automatically.", "auto", s)
-                permission_menu_item(mut v, "permission-readonly", ICON_SEARCH, "Read only", "Read without making changes.", "readonly", s)
-                permission_menu_item(mut v, "permission-always", ICON_ERROR, "Full access", "Run with fewer confirmations.", "always-approve", s)
+                permission_menu_item(mut v, "permission-default", ICON_HAND, "Ask before changes", "Ask before each file changes.", "default", s)
+                permission_menu_item(mut v, "permission-auto", ICON_SHIELD, "Autonomous mode", "Ask when there’s risk", "auto", s)
+                permission_menu_item(mut v, "permission-always", ICON_ERROR, "Full access", "Edit and run commands with fewer confirmations.", "always-approve", s)
             }
             v.spacer("permission-menu-rest", .Fill, .Fill)
         }
@@ -12917,6 +12916,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         v.col("main-inset", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
         v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
             let topbar_compact = content_w < 700.0
+            if s.messages.len() > 0u64 || !s.show_sidebar {
             v.row("session-topbar", ui.Box { h: .Fixed(44.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center, gap: 6.0, style: top_border }) { mut v =>
                 if s.messages.len() == 0u64 {
                     if !s.show_sidebar {
@@ -12989,6 +12989,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
             }
             v.rect("session-topbar-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+            }
 
 
             v.col("conversation-motion-root", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
@@ -13039,10 +13040,6 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             suggestion_card(mut v, "suggest-fix", s, ICON_BRAIN, "Fix a bug", "Investigate and fix a bug in this workspace. Start by asking what failure to reproduce.", waterfall_progress(s.draft_waterfall_ticks, 1u64))
                             suggestion_card(mut v, "suggest-test", s, ICON_CHECK, "Run checks", "Run the relevant tests or checks for this workspace and report the results.", waterfall_progress(s.draft_waterfall_ticks, 2u64))
                         }
-                    }
-                    v.spacer("empty-suggestions-hint-space", .Fixed(1.0), .Fixed(10.0))
-                    v.row("empty-input-hint", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
-                        v.text("empty-input-hint-label", "Enter to send  ·  Shift+Enter for a new line  ·  @ to mention files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
                     }
                     let empty_perm_h = v.spring("empty-permission-height", permission_card_target_height(s), motion.SETTLE)
                     if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
@@ -19546,12 +19543,12 @@ test "tool icons follow tool semantics" {
     assert tool_icon("write_file: failed", true) == ICON_ERROR
 }
 
-test "permission trigger labels follow Codex wording" {
-    assert permission_mode_label("default") == "Default permissions"
-    assert permission_mode_label("auto") == "Auto-edit"
+test "permission trigger labels follow ZCode wording" {
+    assert permission_mode_label("default") == "Ask before changes"
+    assert permission_mode_label("auto") == "Autonomous mode"
     assert permission_mode_label("always-approve") == "Full access"
-    assert permission_mode_short_label("default") == "Default"
-    assert permission_mode_short_label("plan") == "Plan"
+    assert permission_mode_short_label("default") == "Ask before changes"
+    assert permission_mode_short_label("plan") == "Plan mode"
 }
 
 test "hunk parser reads old and new starts" {
@@ -20734,10 +20731,10 @@ test "toolbar rolling captures model and permission labels" {
     s.permission_mode = "default"
     mark_permission_roll(mut s, "auto")
     assert s.permission_roll_active
-    assert s.permission_roll_from == "Default"
+    assert s.permission_roll_from == "Ask before changes"
     assert s.ui_motion_ticks == 4u64
     mark_permission_roll(mut s, "auto")
-    assert s.permission_roll_from == "Default"
+    assert s.permission_roll_from == "Ask before changes"
     mark_model_roll(mut s, 1u64)
     assert s.model_roll_active
     assert s.model_roll_from == "Alpha"
