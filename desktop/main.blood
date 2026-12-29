@@ -8092,6 +8092,10 @@ fn file_preview_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn settings_body_key(section: str) -> str {
+    "settings-body-$section".clone()
+}
+
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
@@ -8126,7 +8130,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             settings_nav_item(mut v, "settings-nav-terminal", "Terminal", "terminal", s)
                             settings_nav_item(mut v, "settings-nav-appearance", "Appearance", "appearance", s)
                         }
-                    v.scroll("settings-body", ui.Box { w: .Fill, h: .Fill, gap: 24.0, pad: ui.Insets.xy(settings_side_pad, 36.0), style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)) }) }) { mut v =>
+                    v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: 24.0, pad: ui.Insets.xy(settings_side_pad, 36.0), style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
                     if s.settings_section == "model" {
                     section_label(mut v, "settings-model-label", "Model", s.theme)
@@ -18741,6 +18745,12 @@ test "rolling effort label progress is frame driven and captures previous label"
     assert s.ui_motion_ticks == 4u64
     mark_reasoning_effort_roll(mut s, "xhigh")
     assert s.reasoning_effort_roll_from == "Extra high"
+}
+
+test "settings sections use distinct transition keys" {
+    assert settings_body_key("model") == "settings-body-model"
+    assert settings_body_key("terminal") == "settings-body-terminal"
+    assert settings_body_key("model") != settings_body_key("appearance")
 }
 
 test "draft prompt waterfall staggers zcode chip entrances" {
