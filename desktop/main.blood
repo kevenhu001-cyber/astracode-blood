@@ -2545,6 +2545,35 @@ fn paste_text_into_plan_feedback(mut s: DesktopState, paste: str, line: u64) {
     }
 }
 
+fn workspace_mention_is_directory(s: DesktopState, path: str) -> bool {
+    for dir in s.workspace_dirs {
+        if dir == path { return true }
+    }
+    false
+}
+
+fn mention_query_score(path: str, query: str) -> u64 {
+    if query.is_empty() { return 1u64 }
+    let lower_path = ascii_lower(path)
+    if !lower_path.contains(query) { return 0u64 }
+    let lower_name = ascii_lower(path_basename(path))
+    if lower_name.starts_with(query) { return 4u64 }
+    if lower_name.contains(query) { return 3u64 }
+    if lower_path.starts_with(query) { return 2u64 }
+    1u64
+}
+
+fn string_vec_contains(values: Vec<str>, needle: str) -> bool {
+    for value in values {
+        if value == needle { return true }
+    }
+    false
+}
+
+fn push_scored_mention_path(mut out: Vec<str>, path: str, score: u64, minimum: u64) {
+    if score >= minimum && out.len() < 8u64 && !string_vec_contains(out.clone(), path) { out.push(path.clone()) }
+}
+
 fn update_mention_state(mut s: DesktopState) {
     let token = trailing_mention_token(s.composer_text)
     s.mention_items.clear()
@@ -2555,10 +2584,13 @@ fn update_mention_state(mut s: DesktopState) {
     }
     let query = ascii_lower(token.2)
     s.mention_query = token.2.clone()
-    for path in s.workspace_files {
+    for minimum in [4u64, 3u64, 2u64, 1u64] {
         if s.mention_items.len() >= 8u64 { break }
-        if query.is_empty() || ascii_lower(path).contains(query) {
-            s.mention_items.push(path.clone())
+        for path in s.workspace_files {
+            push_scored_mention_path(mut s.mention_items, path.clone(), mention_query_score(path, query), minimum)
+        }
+        for path in s.workspace_dirs {
+            push_scored_mention_path(mut s.mention_items, path.clone(), mention_query_score(path, query), minimum)
         }
     }
     s.mention_open = s.mention_items.len() > 0u64
@@ -2602,12 +2634,12 @@ fn file_mention_present(prompt: str, path: str, directory: bool) -> bool {
     prompt.contains("](./$rel)")
 }
 
-fn replace_trailing_mention(text: str, path: str) -> str {
+fn replace_trailing_mention(text: str, path: str, directory: bool) -> str {
     let token = trailing_mention_token(text)
     let prefix = if token.0 { text[0u64..token.1].clone() } else { text.clone() }
     let out = prefix
     if !out.is_empty() && !out.ends_with(" ") && !out.ends_with("\n") { out.push(" ") }
-    out.push(file_mention_markdown(path, false))
+    out.push(file_mention_markdown(path, directory))
     out.push(" ")
     out
 }
@@ -7987,7 +8019,7 @@ fn mention_menu_item(mut v: ui.View<Msg>, index: u64, path: str, active: bool, s
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 4.0, style: st }) { mut v =>
-        app_icon(mut v, "mention-file-icon-$index", s, command_center_file_icon(path), 16.0)
+        app_icon(mut v, "mention-file-icon-$index", s, if workspace_mention_is_directory(s, path) { ICON_FOLDER } else { command_center_file_icon(path) }, 16.0)
         v.text("mention-file-name-$index", ui.tokens.fit(path_basename(path), 24u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
         let parent_dir = path_parent_dir(path)
         if !parent_dir.is_empty() {
@@ -13525,7 +13557,7 @@ fn on(
             cmds.focus(composer_focus_id(s))
         }
         .PickMentionFile { path } => {
-            set_composer_text(mut s, replace_trailing_mention(s.composer_text, path))
+            set_composer_text(mut s, replace_trailing_mention(s.composer_text, path, workspace_mention_is_directory(s, path)))
             move_composer_caret_end(mut s)
             update_mention_state(mut s)
             cmds.focus(composer_focus_id(s))
@@ -16414,6 +16446,9 @@ test "desktop usage summary compacts tokens and rounds cost" {
     assert effort_slider_index(14.0, 280.0) == 0u64
     assert effort_slider_index(77.0, 280.0) == 1u64
     assert effort_slider_index(266.0, 280.0) == 4u64
+    assert mention_query_score("src", "src") == 4u64
+    assert mention_query_score("src/alpha-one.txt", "src") == 2u64
+    assert mention_query_score("src/alpha-one.txt", "alpha") == 4u64
     assert format_cost_usd(0.046f64) == "$0.05"
     assert desktop_usage_summary(s) == "1.2k in · 860 out · $0.05"
 }
@@ -16932,7 +16967,8 @@ test "mention token replacement and expansion attach real file contents" {
         std.sys.write_text("/repo/src/lib.txt", "library body")?
         let token = trailing_mention_token("explain @sr")
         assert token.0 && token.2 == "sr"
-        assert replace_trailing_mention("explain @sr", "src/lib.txt") == "explain [lib.txt](./src/lib.txt) "
+        assert replace_trailing_mention("explain @sr", "src/lib.txt", false) == "explain [lib.txt](./src/lib.txt) "
+        assert replace_trailing_mention("explain @sr", "src", true) == "explain [src](./src/) "
         assert mention_token_present("explain @src/lib.txt now", "@src/lib.txt")
         assert !mention_token_present("explain @src/lib.txt-extra", "@src/lib.txt")
         let expanded = expand_file_mentions("explain @src/lib.txt now", "/repo", ["src/lib.txt"])
