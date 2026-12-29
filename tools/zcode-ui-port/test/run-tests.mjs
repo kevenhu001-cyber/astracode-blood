@@ -8,6 +8,8 @@ import { generateBloodButton } from '../src/componentBloodgen.mjs';
 import { generateBloodSwitch } from '../src/primitiveBloodgen.mjs';
 import { generateBloodDraftEmptyState, parseSvgPath } from '../src/draftEmptyStateBloodgen.mjs';
 import { generateBloodWorkspaceShell } from '../src/shellBloodgen.mjs';
+import { generateBloodTokens } from '../src/bloodgen.mjs';
+import { generateBloodProjectSidebar } from '../src/projectSidebarBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -65,6 +67,27 @@ test('TSX parser extracts component tree and cva variants through TypeScript AST
   assert.equal(parsed.cvaDefinitions[0].variants[0].values.ghost, 'text-foreground hover:bg-hover');
   assert.equal(parsed.constDeclarations.EXAMPLE_MIN_SIZE, 20);
   assert.deepEqual(parsed.constDeclarations.EXAMPLE_BOUNDARIES, [5, 9, 12]);
+});
+
+
+test('TSX parser unwraps memo components and static template class prefixes', () => {
+  const parsed = parseTsxFile(path.join(here, 'fixtures/memo.tsx'));
+  assert.equal(parsed.components.length, 1);
+  assert.equal(parsed.components[0].name, 'MemoExample');
+  const className = parsed.components[0].root.props.find((prop) => prop.name === 'className');
+  assert.deepEqual(className.staticClasses, ['flex flex-col gap-1 px-2 py-3']);
+});
+
+test('Blood token generation includes opaque desktop window surfaces', () => {
+  const themes = {
+    zaiLight: { resolved: { 'color-background-win-alt': [236, 236, 238, 1], 'color-background-alt': [248, 248, 248, 0.7] } },
+    zaiDark: { resolved: { 'color-background-win-alt': [43, 43, 43, 1], 'color-background-alt': [43, 43, 43, 0.6] } },
+    defaultLight: { resolved: {} },
+    defaultDark: { resolved: {} },
+  };
+  const generated = generateBloodTokens(themes, { repository: 'test', commit: 'fixture' });
+  assert.match(generated.source, /background_win_alt: ui\.Color\.srgb\(43u8, 43u8, 43u8, 1\.0\)/);
+  assert.match(generated.source, /background_alt: ui\.Color\.srgb\(43u8, 43u8, 43u8, 0\.6\)/);
 });
 
 test('button Blood generation preserves cva dimensions and hover tokens', () => {
@@ -158,5 +181,17 @@ test('workspace shell Blood generation uses AST-extracted sidebar constants', ()
   assert.match(generated.source, /sidebar_max_width_ratio: f32 = 0\.5/);
   assert.match(generated.source, /sidebar_resize_step: f32 = 16\.0/);
   assert.match(generated.source, /auto_collapse_side_pane_width: f32 = 480\.0/);
+  assert.equal(generated.report.length, 0);
+});
+
+
+test('project sidebar generation extracts exact navigation geometry from real TSX structure', () => {
+  const generated = generateBloodProjectSidebar(path.join(here, 'fixtures/project-sidebar'), { repository: 'test', commit: 'fixture' });
+  assert.equal(generated.spec.dragStripHeight, 48);
+  assert.equal(generated.spec.navigationPaddingX, 8);
+  assert.equal(generated.spec.newTaskPaddingX, 10);
+  assert.equal(generated.spec.newTaskIconSize, 16);
+  assert.equal(generated.spec.taskRegionPaddingTop, 12);
+  assert.equal(generated.spec.footerPaddingBottom, 16);
   assert.equal(generated.report.length, 0);
 });

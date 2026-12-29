@@ -71,6 +71,7 @@ function parseColorClass(cls, style) {
   const m = cls.match(/^(bg|text|border|fill|stroke|decoration)-(.+)$/);
   if (!m) return false;
   const [, prop, raw] = m;
+  if (prop === 'border' && /^[trbl](?:-(?:0|2|4|8))?$/.test(raw)) return false;
   if (/^(transparent|current|inherit)$/.test(raw)) return true;
   if (!/^[a-z]+(?:-[a-z0-9]+)*(?:\/[0-9.]+)?$/.test(raw)) return false;
   const [name, alpha] = raw.split('/');
@@ -139,6 +140,12 @@ function parseOne(cls) {
   }
   if (!handled && base.match(/^border(?:-(0|2|4|8))?$/)) {
     out.borderWidth = base.includes('-') ? parseFloat(base.split('-')[1]) : 1;
+    handled = true;
+  }
+  if (!handled && base.match(/^border-[trbl](?:-(0|2|4|8))?$/)) {
+    const parts = base.split('-');
+    const width = parts.length > 2 ? parseFloat(parts[2]) : 1;
+    out.borderWidth = { ...(typeof out.borderWidth === 'object' ? out.borderWidth : {}), [parts[1][0]]: width };
     handled = true;
   }
   if (!handled && base.startsWith('font-') && FONT_WEIGHTS[base.slice(5)]) {

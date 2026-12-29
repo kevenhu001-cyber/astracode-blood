@@ -64,6 +64,8 @@ LUCIDE_ICONS = {
     'message_square_plus': 'message-square-plus.svg',
     'globe': 'globe.svg',
     'list_tree': 'list-tree.svg',
+    'blocks': 'blocks.svg',
+    'calendar_clock': 'calendar-clock.svg',
 }
 
 VARIANTS = {

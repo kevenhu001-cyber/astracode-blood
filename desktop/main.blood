@@ -892,7 +892,9 @@ priv const ICON_MESSAGE_PLUS: u64 = 79u64
 priv const ICON_GLOBE: u64 = 80u64
 priv const ICON_LIST_TREE: u64 = 81u64
 priv const ICON_INFO: u64 = 82u64
-priv const ICON_COUNT: u64 = 83u64
+priv const ICON_BLOCKS: u64 = 83u64
+priv const ICON_CALENDAR_CLOCK: u64 = 84u64
+priv const ICON_COUNT: u64 = 85u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1818,8 +1820,12 @@ fn review_pill_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.05) } else { ui.Color.srgb(13u8, 13u8, 13u8, 0.03) }
 }
 
+fn desktop_window_fill(theme: ui.tokens.Theme) -> ui.Color {
+    ztheme(theme).background_win_alt
+}
+
 fn main_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x202020u32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
+    ztheme(theme).background
 }
 
 
@@ -1829,7 +1835,7 @@ fn sidebar_fill(theme: ui.tokens.Theme) -> ui.Color {
 }
 
 fn sidebar_panel_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x161616u32, 1.0) } else { ui.Color.from_rgb(0xf0f0f0u32, 1.0) }
+    desktop_window_fill(theme)
 }
 
 fn sidebar_selected_fill(theme: ui.tokens.Theme) -> ui.Color {
@@ -5001,20 +5007,29 @@ fn toolbar_plain_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, label: st
 }
 
 fn nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, active: bool, s: DesktopState, move msg: Msg) {
+    nav_item_with_shortcut(mut v, key, icon, label, "", active, s, move msg)
+}
+
+fn nav_item_with_shortcut(mut v: ui.View<Msg>, key: str, icon: u64, label: str, shortcut: str, active: bool, s: DesktopState, move msg: Msg) {
     let t = chrome_theme(s.theme)
+    let ps = zcode_project_sidebar_spec()
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(10.0, 0.0)
-        radius: 12.0
+        pad: ui.Insets.xy(ps.new_task_padding_x, 0.0)
+        radius: ps.new_task_radius
         bg: .Some(if active { sidebar_selected_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { sidebar_selected_hover_fill(s.theme) } else { sidebar_hover_fill(s.theme) })
         pressed_bg: .Some(sidebar_pressed_fill(s.theme))
         transition: .Curve(motion.SNAP.enter)
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
-        v.row("${key}-icon-slot", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, pad: ui.Insets.zero() }) { mut v =>
-            app_icon(mut v, "${key}-icon", s, icon, 17.0)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(ps.new_task_height), align: .Center, gap: ps.new_task_gap, style: st }) { mut v =>
+        v.row("${key}-icon-slot", ui.Box { w: .Fixed(ps.new_task_icon_size), h: .Fixed(ps.new_task_icon_size), align: .Center, justify: .Center, pad: ui.Insets.zero() }) { mut v =>
+            app_icon(mut v, "${key}-icon", s, icon, ps.new_task_icon_size)
         }
-        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.text }), font: ui.Font.sized(ps.new_task_font, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+        if !shortcut.is_empty() {
+            v.spacer("${key}-shortcut-fill", .Fill, .Fill)
+            v.text("${key}-shortcut", shortcut, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(ps.new_task_shortcut_font, FONT_REGULAR) }))
+        }
     }
     v.on_click(move msg)
 }
@@ -12675,7 +12690,7 @@ fn review_group_tab(mut v: ui.View<Msg>, key: str, label: str, count: u64, activ
 
 fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let t = chrome_theme(s.theme)
-    let root_bg = v.style(ui.Style { bg: .Some(t.bg) })
+    let root_bg = v.style(ui.Style { bg: .Some(desktop_window_fill(s.theme)) })
     let rail_bg = v.style(ui.Style {
         bg: .Some(t.surface)
         border_w: 0.0
@@ -12691,6 +12706,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let viewport_w = v.width()
     let viewport_h = v.height()
     let shell_spec = zcode_workspace_shell_spec()
+    let project_sidebar_spec = zcode_project_sidebar_spec()
     let sidebar_target_w = if s.show_sidebar { clamp_workspace_sidebar_width(s.sidebar_width, viewport_w) } else { shell_spec.sidebar_collapsed_width }
     let sidebar_spring_w = v.spring("sidebar-width", sidebar_target_w, motion.SETTLE)
     let sidebar_w = if s.sidebar_dragging { sidebar_target_w } else { sidebar_spring_w }
@@ -12718,32 +12734,24 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     }
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
         if sidebar_w > 1.0 {
-            v.col("session-sidebar", ui.Box { w: .Fixed(sidebar_w), h: .Fill, pad: ui.Insets.xy(8.0, 8.0), gap: 2.0, style: panel_bg }) { mut v =>
-                v.row("sidebar-window-controls", ui.Box { h: .Fixed(36.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                    v.text("sidebar-brand", "Astracode", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(20.0, FONT_BOLD) }))
-                    v.spacer("sidebar-window-fill", .Fill, .Fill)
+            v.col("session-sidebar", ui.Box { w: .Fixed(sidebar_w), h: .Fill, pad: ui.Insets.zero(), gap: 0.0, style: panel_bg }) { mut v =>
+                v.row("sidebar-window-controls", ui.Box { h: .Fixed(project_sidebar_spec.drag_strip_height), align: .Center, gap: 4.0, pad: ui.Insets { left: 12.0, top: 4.0, right: 12.0, bottom: 0.0 } }) { mut v =>
                     ghost_icon_button_tip(mut v, "collapse-sidebar", ICON_SIDEBAR, false, s, "Close sidebar", .ToggleSidebar)
-                    ghost_icon_button_tip(mut v, "sidebar-search-action", ICON_SEARCH, s.search_open, s, "Search chats", .ToggleSessionSearch)
+                    v.spacer("sidebar-window-fill", .Fill, .Fill)
                 }
-                nav_item(mut v, "new-chat-nav", ICON_COMPOSE, "New chat", false, s, .NewSession)
-                nav_item(mut v, "search-nav", ICON_SEARCH, "Search", s.search_open, s, .ToggleSessionSearch)
-                nav_item(mut v, "plugins-nav", ICON_PLUGIN, "Plugins", s.plugins_open, s, .TogglePluginsPanel)
-                nav_item(mut v, "automations-nav", ICON_CLOCK, "Automations", s.automations_open, s, .ToggleAutomationsPanel)
-                nav_item(mut v, "skills-nav", ICON_SKILL, "Skills", s.skills_open, s, .ToggleSkillsPanel)
-                if s.search_open {
-                    v.row("session-search-row", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, border_w: 0.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
-                        app_icon(mut v, "session-search-icon", s, ICON_SEARCH, 14.0)
-                        let search_st = v.style(ui.Style {
-                            pad: ui.Insets.xy(2.0, 3.0)
-                            bg: .Some(ui.Color.clear())
-                            color: .Some(if s.session_search.value.is_empty() { t.muted } else { t.text })
-                            font: ui.Font.sized(12.0, FONT_REGULAR)
-                        })
-                        v.text_field("session-search", "Search chats", s.session_search, .{ style: search_st }, |move c| session_search_changed(move c))
-                    }
+                v.col("sidebar-primary-navigation", ui.Box { w: .Fill, h: .Hug, gap: project_sidebar_spec.navigation_gap, pad: ui.Insets.xy(project_sidebar_spec.navigation_padding_x, project_sidebar_spec.navigation_padding_y) }) { mut v =>
+                    nav_item_with_shortcut(mut v, "new-chat-nav", ICON_MESSAGE_PLUS, "New task", "Ctrl+N", false, s, .NewSession)
+                    nav_item(mut v, "automations-nav", ICON_CALENDAR_CLOCK, "Automations", s.automations_open, s, .ToggleAutomationsPanel)
+                    nav_item(mut v, "plugins-nav", ICON_BLOCKS, "Plugin Marketplace", s.plugins_open, s, .TogglePluginsPanel)
                 }
-                v.spacer("sidebar-nav-gap", .Fixed(1.0), .Fixed(10.0))
-                v.scroll("projects-and-sessions", ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+                v.rect("sidebar-navigation-separator", ui.Box { w: .Fill, h: .Fixed(project_sidebar_spec.task_region_border_width), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                v.spacer("sidebar-task-region-top", .Fixed(1.0), .Fixed(project_sidebar_spec.task_region_padding_top))
+                v.row("sidebar-task-list-header", ui.Box { h: .Fixed(project_sidebar_spec.list_header_height), align: .Center, gap: project_sidebar_spec.list_header_gap, pad: ui.Insets { left: project_sidebar_spec.list_header_padding_x + project_sidebar_spec.list_header_title_padding_x, top: 0.0, right: project_sidebar_spec.list_header_padding_x, bottom: project_sidebar_spec.list_header_padding_bottom } }) { mut v =>
+                    v.text("sidebar-task-list-title", "Task list", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(project_sidebar_spec.list_header_title_font, FONT_MEDIUM) }))
+                    v.spacer("sidebar-task-list-fill", .Fill, .Fill)
+                    ghost_icon_button_tip(mut v, "sidebar-command-center-open", ICON_SEARCH, false, s, "Open Command Center", .ToggleCommandCenter)
+                }
+                v.scroll("projects-and-sessions", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                     let query = ascii_lower(s.session_search.value.trim())
                     let any_session_matches = false
                     let any_pinned_matches = false
@@ -12834,10 +12842,10 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 
                     v.spacer("projects-section-gap", .Fixed(1.0), .Fixed(8.0))
                     v.row("chats-header", ui.Box { h: .Fixed(25.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-                        v.text("chats-label", "Recent", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                        v.text("chats-label", "Tasks", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                     }
                     if s.sessions.len() == 0u64 {
-                        v.text("empty-chats", "No chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
+                        v.text("empty-chats", "No tasks yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
                     } else {
                         for i in 0..s.sessions.len() {
                             let pinned = i < s.session_cache.len() && s.session_cache[i].pinned
@@ -12855,11 +12863,11 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         if !any_session_matches && !query.is_empty() {
                             v.text("no-matching-chats", "No matching chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
                         } else if any_pinned_matches && !any_unpinned_matches && query.is_empty() {
-                            v.text("no-unpinned-chats", "No chats", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
+                            v.text("no-unpinned-chats", "No tasks yet", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 8.0) }))
                         }
                     }
                 }
-                v.row("sidebar-profile", ui.Box { h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.row("sidebar-profile", ui.Box { h: .Hug, align: .Center, gap: 8.0, pad: ui.Insets { left: project_sidebar_spec.footer_padding_x, top: project_sidebar_spec.footer_padding_top, right: project_sidebar_spec.footer_padding_x, bottom: project_sidebar_spec.footer_padding_bottom } }) { mut v =>
                     v.row("sidebar-avatar", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(interactive_accent(s.theme)), radius: 12.0, pad: ui.Insets.zero() }) }) { mut v =>
                         v.text("sidebar-avatar-initial", user_initial(s.user_name), v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: ui.Font.sized(12.0, FONT_SEMIBOLD) }))
                     }
@@ -18803,6 +18811,8 @@ fn icon_stem(icon: u64) -> str {
         ICON_GLOBE => "globe",
         ICON_LIST_TREE => "list_tree",
         ICON_INFO => "info",
+        ICON_BLOCKS => "blocks",
+        ICON_CALENDAR_CLOCK => "calendar_clock",
         _ => "plus",
     }
 }
@@ -19550,7 +19560,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 83u64
+    assert ICON_COUNT == 85u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN

@@ -1,0 +1,36 @@
+ZCode project-sidebar extraction and visual integration validation
+==================================================================
+
+Implemented
+-----------
+- Added `projectSidebarBloodgen.mjs`, a repeat-runnable converter stage that reads the real upstream `ProjectSidebar`, `ProjectSidebarNavigation`, `NewTaskButtonGroup`, `ProjectSidebarListHeader`, and `WorkspaceSidebarFooter` TSX files through the TypeScript AST parser.
+- Extracted exact layout facts into `desktop/zcode_project_sidebar_generated.blood`: 48px drag strip, 8/12px navigation padding, 4px navigation gap, 32px New task row, 8px radius, 10px horizontal padding, 8px content gap, 16px icon, 14px label, 10px shortcut, 12px task-region top padding, 1px divider, 32px Task list header geometry, and 16/8/16px footer padding.
+- Wired `sidebar` into the converter CLI and deterministic CI generation.
+- Reworked the real desktop sidebar away from the previous custom Astracode navigation toward ZCode: no brand header, New task + Ctrl+N, Automations, Plugin Marketplace, divider, Task list header with real Command Center search entry, Projects/Tasks sections, and bottom profile controls.
+- Added exact Lucide Blocks and Calendar Clock SVG-derived native raster icons and regenerated the icon pipeline. New task uses the exact message-plus icon.
+- Corrected the dark/light surface hierarchy using newly generated `background-win-alt` / `background-alt` tokens: Linux opaque root/sidebar is `#2b2b2b`, while independent conversation frames are `#161616`; composer input remains `#2b2b2b`. This matches live CDP and pixel measurements of the real ZCode reference.
+- Extended the token generator and tests for opaque desktop window surfaces; extended Tailwind conversion for directional border widths and prevented `border-t` from being misread as a color.
+- Extended TSX conversion for memoized/forward-ref components and static prefixes in dynamic template class names.
+
+Validation performed
+--------------------
+- `cd tools/zcode-ui-port && npm test`: passed, including fixture coverage for project sidebar extraction, memo/template extraction, and desktop window token generation.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop`: 133/133 passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop`: passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-sidebarport2`: passed.
+- Real Linux X11 capture `/tmp/sidebar-port-final.png` (copied here as `desktop.png`) shows the running native client with the corrected sidebar structure, icons, exact dark surface hierarchy, independent inset conversation frame, and bottom profile.
+- CI for previous workspace-shell commit `5f16c0e` completed successfully before this follow-up work.
+
+Measured reference facts used
+-----------------------------
+- Real ZCode DOM: sidebar panel width 264px; navigation rect y=48 height=128 padding `12px 8px`; task region y=176 border-top and top padding 12px; Task list header height 32px padding `0 8px 8px`.
+- Real ZCode computed root surface: `bg-background-win-alt` resolves to `rgb(43,43,43)` in dark Zai; body/frame background resolves to `rgb(22,22,22)`.
+- Real reference screenshot pixels confirm sidebar `(43,43,43)` and main frame `(22,22,22)`.
+
+Boundaries / not yet complete
+-----------------------------
+- The list filter/view menu is not yet ported; grouped/timeline/unread task projections are not implemented.
+- Linux desktop back/forward overlay buttons are not yet implemented; no non-functional placeholders were added.
+- Sidebar project/task rows are still Astracode workspace/session projections rather than ZCode's full virtual-project/task tree.
+- The profile menu, usage summary, locale/interface/zoom menus, and web-remote rows are not yet ported.
+- The generated artifact captures geometry/typography constants, not yet the full component tree/event behavior as pure generated Blood.

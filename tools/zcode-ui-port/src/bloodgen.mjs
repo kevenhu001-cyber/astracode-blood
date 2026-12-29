@@ -1,5 +1,7 @@
 const COLOR_FIELDS = [
   ['background', 'color-background'],
+  ['background_win_alt', 'color-background-win-alt'],
+  ['background_alt', 'color-background-alt'],
   ['sidebar', 'color-sidebar'],
   ['panel', 'color-panel'],
   ['card', 'color-card'],
