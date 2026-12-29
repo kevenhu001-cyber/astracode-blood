@@ -14,6 +14,7 @@ import { generateBloodTokens } from '../src/bloodgen.mjs';
 import { generateBloodProjectSidebar } from '../src/projectSidebarBloodgen.mjs';
 import { writeGeneratedComposer } from '../src/composerBloodgen.mjs';
 import { writeGeneratedProviderSettings } from '../src/providerSettingsBloodgen.mjs';
+import { writeGeneratedSettingsFrame } from '../src/settingsFrameBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -260,4 +261,29 @@ test('provider settings generation extracts split panel and navigation geometry'
   assert.equal(generated.spec.navItemRadius, 8);
   assert.equal(generated.spec.navItemFont, 14);
   assert.match(generated.blood, /nav_width: f32 = 224\.0/);
+});
+
+test('settings frame generation extracts exact desktop shell navigation and content geometry', () => {
+  const root = path.join(here, 'fixtures/settings-frame');
+  const out = path.join(os.tmpdir(), 'zcode-settings-frame-test-generated.blood');
+  const generated = writeGeneratedSettingsFrame(root, out, { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 4);
+  assert.equal(generated.spec.sidebarWidth, 268);
+  assert.equal(generated.spec.panelInsetTop, 4);
+  assert.equal(generated.spec.panelInsetRight, 4);
+  assert.equal(generated.spec.panelInsetBottom, 4);
+  assert.equal(generated.spec.panelRadius, 12);
+  assert.equal(generated.spec.headerHeight, 48);
+  assert.equal(generated.spec.contentMaxWidth, 896);
+  assert.equal(generated.spec.contentPaddingXLarge, 32);
+  assert.equal(generated.spec.contentPaddingBottomLarge, 40);
+  assert.equal(generated.spec.contentGap, 32);
+  assert.equal(generated.spec.navGroupGap, 16);
+  assert.equal(generated.spec.navItemGapY, 4);
+  assert.equal(generated.spec.navItemHeight, 32);
+  assert.equal(generated.spec.navItemRadius, 12);
+  assert.equal(generated.spec.navItemPaddingX, 10);
+  assert.equal(generated.spec.navItemGap, 8);
+  assert.match(generated.blood, /content_max_width: f32 = 896\.0/);
 });

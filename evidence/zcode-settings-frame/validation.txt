@@ -1,0 +1,51 @@
+ZCode settings frame measurement validation
+===========================================
+
+Date: 2026-12-29
+Scope: Linux dark settings shell at a 1280x800 logical viewport. This validates the settings frame/navigation geometry and color compositing, not yet every settings detail page.
+
+Reference capture
+-----------------
+- Real ZCode validation web UI was measured through the live browser DOM at 1280x800 CSS pixels and deviceScaleFactor=1.
+- Command: python3 tools/zcode-ui-port/validation/measure_zcode_settings.py evidence/zcode-settings-frame/zcode-measurements.json --screenshot evidence/zcode-settings-frame/zcode-reference-1280x800.png
+- The web reference lacks Linux desktop-only outer insets, so comparison adjusts frame-only values using the exact pr-1/pb-1/h-1 values extracted from ZCode source.
+
+Blood capture
+-------------
+- Real Astracode Blood desktop binary launched on Linux X11 in /tmp/planpanel-repo with ASTRACODE_HOME=/tmp/providersvisual-dark-home.
+- Settings opened with Ctrl+,.
+- Capture: evidence/zcode-settings-frame/blood-settings-dark.png (2048x1280 physical pixels, scale factor 1.6).
+- Command: python3 tools/zcode-ui-port/validation/measure_blood_settings.py evidence/zcode-settings-frame/blood-settings-dark.png evidence/zcode-settings-frame/blood-measurements.json
+
+Numeric comparison
+------------------
+- Command: python3 tools/zcode-ui-port/validation/compare_settings_measurements.py evidence/zcode-settings-frame/zcode-measurements.json evidence/zcode-settings-frame/blood-measurements.json evidence/zcode-settings-frame/measurement-comparison.json
+- Final result: 15/15 checks passed.
+- Panel interior: x 269.375 vs 269 expected, y 5 vs 5, right 1274.375 vs 1275, bottom 794.375 vs 795 logical px.
+- Settings content inner column: x 356.25 vs 356 expected, width 831.25 vs 832 expected logical px.
+- Back button: x 11.875 vs 12, y 64.375 vs 64, width 243.75 vs 244, height 31.25 vs 32 logical px.
+- Active nav row: x 8.125 vs 8, width 242 after correction, height about 32 logical px.
+- Exact browser-composited dark sRGB colors validated: surface rgb(53,53,53), surface-hover rgb(64,64,64).
+
+Measurement-driven fixes made in this iteration
+-----------------------------------------------
+1. Back button vertical spacing corrected to the measured 64px top position by including the source m-1 margin semantics.
+2. Search trigger corrected from 36px to the measured 32px trigger height and made transparent like the ZCode source control.
+3. Settings content padding corrected: max-w-4xl includes its own px-8 padding, so the inner content/cards start at 356px rather than incorrectly at 324px.
+4. Active navigation width corrected by 10px after the measurement initially failed 251.875px vs 242px. Chromium's overflowing vertical settings navigation reserves a 10px scrollbar column in the reference viewport.
+5. Blood linear-space alpha compositing was found to render white 5%/10% overlays as rgb(76/98) instead of ZCode's browser sRGB composites rgb(53/64). The token generator now emits backdrop-aware opaque composite tokens for the fixed desktop window chrome.
+
+Automated checks
+----------------
+- tools/zcode-ui-port npm test: passed, including settings-frame extraction and the block-bodied .map() parser regression.
+- BLOOD_CC="$HOME/wgpu-cc" blood check desktop: passed.
+- BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-settings-frame6: passed.
+- BLOOD_CC="$HOME/wgpu-cc" blood test desktop: 136/136 passed.
+
+Known boundaries
+----------------
+- Comparison currently covers the Linux dark settings shell, not the light theme or other viewport sizes.
+- Active nav Y position is intentionally not compared because Astracode's settings information architecture is not yet identical to ZCode; width/height/x are compared.
+- Settings detail content inside the frame is still being migrated and is not yet a 1:1 ZCode Model settings page.
+- Blood's public scroll container does not reproduce Chromium scrollbar behavior generally; the measured 10px settings-nav column is currently an explicit validated adaptation.
+- Backdrop-aware alpha composites are generated only for the fixed desktop window chrome. Other translucent tokens over arbitrary backgrounds still need generalized treatment.

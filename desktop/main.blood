@@ -1844,6 +1844,18 @@ fn sidebar_fill(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.from_rgb(0x161616u32, 1.0) } else { ui.Color.from_rgb(0xf0f0f0u32, 1.0) }
 }
 
+fn zcode_settings_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
+    ztheme(theme).surface_on_window_alt
+}
+
+fn zcode_settings_surface_hover_fill(theme: ui.tokens.Theme) -> ui.Color {
+    ztheme(theme).surface_hover_on_window_alt
+}
+
+fn zcode_settings_alpha_border_fill(theme: ui.tokens.Theme) -> ui.Color {
+    ztheme(theme).border_on_window_alt
+}
+
 fn sidebar_panel_fill(theme: ui.tokens.Theme) -> ui.Color {
     desktop_window_fill(theme)
 }
@@ -4673,7 +4685,9 @@ fn theme_switch(mut v: ui.View<Msg>, key: str, on: bool, theme: ui.tokens.Theme,
 
 fn section_label(mut v: ui.View<Msg>, key: str, label: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
-    v.text(key, label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(22.0, FONT_SEMIBOLD), pad: ui.Insets.xy(0.0, 5.0) }))
+    let z = ztheme(theme)
+    let title_size = if v.width() >= 1024.0 { z.text_ui_settings_title_lg } else { z.text_ui_settings_title }
+    v.text(key, label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(title_size, FONT_SEMIBOLD) }))
 }
 
 fn session_age_label(updated_at: str, now_ns: u64) -> str {
@@ -8053,43 +8067,44 @@ fn catalog_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.CatalogModelIn
 }
 
 fn settings_back_button(mut v: ui.View<Msg>, key: str, s: DesktopState) {
-    let t = chrome_theme(s.theme)
+    let z = ztheme(s.theme)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 6.0)
-        radius: 8.0
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(hero_hover_fill(s.theme))
-        pressed_bg: .Some(hero_pressed_fill(s.theme))
-        color: .Some(t.text)
-        font: ui.Font.sized(14.0, FONT_MEDIUM)
+        pad: ui.Insets.xy(6.0, 6.0)
+        radius: 12.0
+        bg: .Some(zcode_settings_surface_fill(s.theme))
+        hover_bg: .Some(zcode_settings_surface_hover_fill(s.theme))
+        pressed_bg: .Some(zcode_settings_surface_hover_fill(s.theme))
+        color: .Some(z.remote_foreground_muted)
+        font: ui.Font.sized(z.text_ui_base, FONT_REGULAR)
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
         app_icon(mut v, "${key}-icon", s, ICON_BACK, 16.0)
-        v.text("${key}-label", "Back to app", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+        v.text("${key}-label", "Back to workspace", v.style(ui.Style { color: .Some(z.remote_foreground_muted), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR) }))
     }
     v.on_click(.ToggleSettings)
 }
 
 fn settings_search_trigger(mut v: ui.View<Msg>, key: str, s: DesktopState) {
-    let t = chrome_theme(s.theme)
+    let z = ztheme(s.theme)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(6.0, 6.0)
+        pad: ui.Insets.xy(6.0, 0.0)
         radius: 12.0
         bg: .Some(ui.Color.clear())
-        hover_bg: .Some(hero_hover_fill(s.theme))
-        pressed_bg: .Some(hero_pressed_fill(s.theme))
-        color: .Some(t.muted)
-        font: ui.Font.sized(14.0, FONT_REGULAR)
+        border_w: 1.0
+        border: .Some(zcode_settings_alpha_border_fill(s.theme))
+        hover_border: .Some(zcode_settings_alpha_border_fill(s.theme))
+        color: .Some(z.foreground_subtlest)
+        font: ui.Font.sized(z.text_ui_base, FONT_REGULAR)
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
         app_icon(mut v, "${key}-icon", s, ICON_SEARCH, 16.0)
-        v.text("${key}-label", "Search settings", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-label", "Search settings", v.style(ui.Style { color: .Some(z.foreground_subtlest), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
     }
     v.on_click(.ToggleSettingsSearch)
 }
@@ -8188,30 +8203,34 @@ fn refresh_command_skills(mut s: DesktopState) needs { std.sys.Fs } {
 }
 
 fn settings_nav_group_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
-    let t = chrome_theme(s.theme)
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(20.0), align: .End, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-        v.text("${key}-text", label, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM), text_trim: .Cap }))
+    let z = ztheme(s.theme)
+    let spec = zcode_settings_frame_spec()
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(20.0), align: .End, pad: ui.Insets.xy(spec.nav_group_label_padding_x, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.text("${key}-text", label, v.style(ui.Style { color: .Some(z.remote_foreground_muted), font: ui.Font.sized(z.text_ui_sm, FONT_MEDIUM), text_trim: .Cap }))
     }
 }
 
 fn settings_nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, section: str, s: DesktopState) {
     let active = s.settings_section == section
-    let t = chrome_theme(s.theme)
+    let z = ztheme(s.theme)
     let id = v.scope_id().child(key)
+    let spec = zcode_settings_frame_spec()
+    let fg = if active { z.foreground } else { z.remote_foreground_muted }
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 6.0)
-        radius: 8.0
-        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
-        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
-        pressed_bg: .Some(hero_pressed_fill(s.theme))
-        color: .Some(if active { t.text } else { t.muted })
-        font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR })
+        pad: ui.Insets.xy(spec.nav_item_padding_x, 0.0)
+        radius: spec.nav_item_radius
+        bg: .Some(if active { zcode_settings_surface_hover_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(zcode_settings_surface_hover_fill(s.theme))
+        pressed_bg: .Some(zcode_settings_surface_hover_fill(s.theme))
+        color: .Some(fg)
+        font: ui.Font.sized(z.text_ui_base, FONT_REGULAR)
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
-        app_icon(mut v, "${key}-icon", s, icon, 16.0)
-        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR }), text_trim: .Cap }))
+    // Chromium's overflowing vertical settings nav reserves a 10px scrollbar column in the 1280x800 reference measurement.
+    v.row(key, ui.Box { w: .Fixed(spec.sidebar_width - spec.nav_padding_x * 2.0 - 10.0), h: .Fixed(spec.nav_item_height), align: .Center, gap: spec.nav_item_gap, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, spec.nav_icon_size)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(fg), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
     }
     v.on_click(.PickSettingsSection { section: section.clone() })
 }
@@ -9467,16 +9486,22 @@ fn provider_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
+    let z = ztheme(s.theme)
     let viewport_w = v.width()
-    let settings_nav_w = 268.0
-    let settings_content_w = 1024.0
-    let settings_available_w = viewport_w - settings_nav_w
-    let settings_side_pad_raw = (settings_available_w - settings_content_w) / 2.0
-    let settings_side_pad = if settings_side_pad_raw < 40.0 { 40.0 } else { settings_side_pad_raw }
-    v.stack("settings-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(main_surface_fill(s.theme)) }), w: .Fill, h: .Fill }) { mut v =>
+    let frame_spec = zcode_settings_frame_spec()
+    let settings_nav_w = frame_spec.sidebar_width
+    let settings_content_w = frame_spec.content_max_width
+    let large_content = viewport_w >= 1024.0
+    let min_content_pad_x = if large_content { frame_spec.content_padding_x_large } else { frame_spec.content_padding_x }
+    let settings_bottom_pad = if large_content { frame_spec.content_padding_bottom_large } else { frame_spec.content_padding_bottom }
+    let settings_available_w = viewport_w - settings_nav_w - frame_spec.panel_inset_right - frame_spec.panel_border_width * 2.0
+    let settings_outer_pad_raw = (settings_available_w - settings_content_w) / 2.0
+    let settings_outer_pad = if settings_outer_pad_raw < 0.0 { 0.0 } else { settings_outer_pad_raw }
+    let settings_side_pad = settings_outer_pad + min_content_pad_x
+    v.stack("settings-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(desktop_window_fill(s.theme)) }), w: .Fill, h: .Fill }) { mut v =>
         v.col("settings-center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("settings-panel", ui.Box { style: v.style(ui.Style {
-                    bg: .Some(main_surface_fill(s.theme))
+                    bg: .Some(ui.Color.clear())
                     border_w: 0.0
                     border: .Some(ui.Color.clear())
                     pad: ui.Insets.zero()
@@ -9487,28 +9512,40 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     v.describe_dialog()
                     v.key(.Escape, ui.Mods {}, .ToggleSettings)
                     v.row("settings-main", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
-                        v.col("settings-nav", ui.Box { w: .Fixed(settings_nav_w), h: .Fill, gap: 4.0, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)) }) }) { mut v =>
-                            settings_back_button(mut v, "settings-back", s)
-                            v.spacer("settings-back-gap", .Fixed(1.0), .Fixed(6.0))
-                            settings_search_trigger(mut v, "settings-search-trigger", s)
-                            v.spacer("settings-search-gap", .Fixed(1.0), .Fixed(10.0))
-                            settings_nav_group_label(mut v, "settings-group-basics", "Basics", s)
-                            settings_nav_item(mut v, "settings-nav-model", ICON_SETTINGS, "Model", "model", s)
-                            settings_nav_item(mut v, "settings-nav-providers", ICON_PLUGIN, "Providers", "providers", s)
-                            settings_nav_item(mut v, "settings-nav-terminal", ICON_TERMINAL, "Terminal", "terminal", s)
-                            settings_nav_item(mut v, "settings-nav-appearance", ICON_SUN, "Appearance", "appearance", s)
-                            v.spacer("settings-group-gap", .Fixed(1.0), .Fixed(12.0))
-                            settings_nav_group_label(mut v, "settings-group-agent", "Agent capabilities", s)
-                            settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
-                            settings_nav_item(mut v, "settings-nav-skills", ICON_SKILL, "Skills", "skills", s)
-                            settings_nav_item(mut v, "settings-nav-commands", ICON_TERMINAL, "Commands", "commands", s)
-                            settings_nav_item(mut v, "settings-nav-subagents", ICON_BRAIN, "Subagents", "subagents", s)
-                            settings_nav_item(mut v, "settings-nav-hooks", ICON_SHIELD, "Hooks", "hooks", s)
-                            settings_nav_item(mut v, "settings-nav-automations", ICON_CLOCK, "Automations", "automations", s)
-                            settings_nav_item(mut v, "settings-nav-plugins", ICON_PLUGIN, "Plugins", "plugins", s)
-                            settings_nav_item(mut v, "settings-nav-mcp", ICON_GLOBE, "MCP", "mcp", s)
+                        v.col("settings-nav", ui.Box { w: .Fixed(settings_nav_w), h: .Fill, gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            v.spacer("settings-nav-drag-strip", .Fixed(1.0), .Fixed(frame_spec.header_height))
+                            v.col("settings-back-wrap", ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 16.0) }) { mut v =>
+                                settings_back_button(mut v, "settings-back", s)
+                            }
+                            v.col("settings-search-wrap", ui.Box { w: .Fill, pad: ui.Insets { left: 12.0, right: 12.0, bottom: 12.0 } }) { mut v =>
+                                settings_search_trigger(mut v, "settings-search-trigger", s)
+                            }
+                            v.col("settings-nav-sections", ui.Box { w: .Fill, gap: frame_spec.nav_group_gap, pad: ui.Insets { left: frame_spec.nav_padding_x, right: frame_spec.nav_padding_x, bottom: frame_spec.nav_padding_bottom } }) { mut v =>
+                                v.col("settings-nav-group-basics", ui.Box { w: .Fill, gap: frame_spec.nav_item_gap_y }) { mut v =>
+                                    settings_nav_group_label(mut v, "settings-group-basics", "Basics", s)
+                                    settings_nav_item(mut v, "settings-nav-model", ICON_SETTINGS, "Model", "model", s)
+                                    settings_nav_item(mut v, "settings-nav-providers", ICON_PLUGIN, "Providers", "providers", s)
+                                    settings_nav_item(mut v, "settings-nav-terminal", ICON_TERMINAL, "Terminal", "terminal", s)
+                                    settings_nav_item(mut v, "settings-nav-appearance", ICON_SUN, "Appearance", "appearance", s)
+                                }
+                                v.col("settings-nav-group-agent", ui.Box { w: .Fill, gap: frame_spec.nav_item_gap_y }) { mut v =>
+                                    settings_nav_group_label(mut v, "settings-group-agent", "Agent capabilities", s)
+                                    settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
+                                    settings_nav_item(mut v, "settings-nav-skills", ICON_SKILL, "Skills", "skills", s)
+                                    settings_nav_item(mut v, "settings-nav-commands", ICON_TERMINAL, "Commands", "commands", s)
+                                    settings_nav_item(mut v, "settings-nav-subagents", ICON_BRAIN, "Subagents", "subagents", s)
+                                    settings_nav_item(mut v, "settings-nav-hooks", ICON_SHIELD, "Hooks", "hooks", s)
+                                    settings_nav_item(mut v, "settings-nav-automations", ICON_CLOCK, "Automations", "automations", s)
+                                    settings_nav_item(mut v, "settings-nav-plugins", ICON_PLUGIN, "Plugins", "plugins", s)
+                                    settings_nav_item(mut v, "settings-nav-mcp", ICON_GLOBE, "MCP", "mcp", s)
+                                }
+                            }
                         }
-                    v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: 24.0, pad: ui.Insets.xy(settings_side_pad, 36.0), style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
+                        v.col("settings-content-outer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: frame_spec.panel_inset_top, right: frame_spec.panel_inset_right, bottom: frame_spec.panel_inset_bottom } }) { mut v =>
+                            v.col("settings-content-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), radius: frame_spec.panel_radius, border_w: frame_spec.panel_border_width, border: .Some(zcode_settings_alpha_border_fill(s.theme)), clip_children: true }) }) { mut v =>
+                                v.row("settings-content-header", ui.Box { w: .Fill, h: .Fixed(frame_spec.header_height) }) { mut v =>
+                                }
+                                v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: frame_spec.content_gap, pad: ui.Insets { left: settings_side_pad, top: 0.0, right: settings_side_pad, bottom: settings_bottom_pad }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
                     if s.settings_section == "model" {
                     section_label(mut v, "settings-model-label", "Model", s.theme)
@@ -9698,6 +9735,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     if s.settings_section == "appearance" {
                         v.text("settings-version", "Astracode 2.0 • Blood native", small_st)
                     }
+                }
+                }
                 }
                 }
         }
@@ -21011,4 +21050,19 @@ test "zcode provider settings spec preserves source extracted geometry" {
     assert spec.nav_item_gap == 8.0
     assert spec.nav_item_radius == 8.0
     assert spec.nav_item_font == 14.0
+}
+
+test "zcode settings frame spec preserves source extracted geometry" {
+    let spec = zcode_settings_frame_spec()
+    assert spec.sidebar_width == 268.0
+    assert spec.panel_inset_top == 4.0
+    assert spec.panel_radius == 12.0
+    assert spec.header_height == 48.0
+    assert spec.content_max_width == 896.0
+    assert spec.content_padding_x_large == 32.0
+    assert spec.content_gap == 32.0
+    assert spec.nav_group_gap == 16.0
+    assert spec.nav_item_height == 32.0
+    assert spec.nav_item_radius == 12.0
+    assert spec.nav_item_padding_x == 10.0
 }

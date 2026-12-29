@@ -28,6 +28,8 @@ const COLOR_FIELDS = [
   ['tab', 'color-tab'],
   ['tab_active', 'color-tab-active'],
   ['surface', 'color-surface'],
+  ['surface_hover', 'color-surface-hover'],
+  ['remote_foreground_muted', 'color-remote-foreground-muted'],
   ['user_message_bubble', 'color-user-message-bubble'],
   ['destructive', 'color-destructive'],
   ['destructive_foreground', 'color-destructive-foreground'],
@@ -45,8 +47,16 @@ const COLOR_FIELDS = [
   ['git_untracked', 'color-git-untracked'],
 ];
 
+
+const WINDOW_COMPOSITE_FIELDS = [
+  ['surface_on_window_alt', 'color-surface'],
+  ['surface_hover_on_window_alt', 'color-surface-hover'],
+  ['border_on_window_alt', 'color-border'],
+];
+
 const TEXT_FIELDS = [
   ['text_ui_settings_title', 'text-ui-settings-title'],
+  ['text_ui_settings_title_lg', 'text-ui-settings-title-lg'],
   ['text_ui_xl', 'text-ui-xl'],
   ['text_ui_lg', 'text-ui-lg'],
   ['text_ui_base', 'text-ui-base'],
@@ -59,6 +69,19 @@ function bloodColor([r, g, b, a]) {
   const alpha = Number(a.toFixed(4));
   const alphaText = Number.isInteger(alpha) ? `${alpha}.0` : `${alpha}`;
   return `ui.Color.srgb(${r}u8, ${g}u8, ${b}u8, ${alphaText})`;
+}
+
+function compositeOverWindow(fg, bg) {
+  if (!Array.isArray(fg) || !Array.isArray(bg)) return null;
+  const alpha = fg[3];
+  const outAlpha = alpha + bg[3] * (1 - alpha);
+  if (outAlpha <= 0) return [0, 0, 0, 0];
+  return [
+    Math.floor((fg[0] * alpha + bg[0] * bg[3] * (1 - alpha)) / outAlpha),
+    Math.floor((fg[1] * alpha + bg[1] * bg[3] * (1 - alpha)) / outAlpha),
+    Math.floor((fg[2] * alpha + bg[2] * bg[3] * (1 - alpha)) / outAlpha),
+    1,
+  ];
 }
 
 function missingColor(field, token, themeName, report) {
@@ -80,6 +103,7 @@ export function generateBloodTokens(themes, upstream) {
   const report = [];
   const structFields = [];
   for (const [field] of COLOR_FIELDS) structFields.push(`    pub ${field}: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)`);
+  for (const [field] of WINDOW_COMPOSITE_FIELDS) structFields.push(`    pub ${field}: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)`);
   for (const [field] of TEXT_FIELDS) structFields.push(`    pub ${field}: f32 = 14.0`);
 
   const emitTheme = (fnName, themeName) => {
@@ -89,6 +113,10 @@ export function generateBloodTokens(themes, upstream) {
     for (const [field, token] of COLOR_FIELDS) {
       const color = theme.resolved[token];
       entries.push(`        ${field}: ${Array.isArray(color) ? bloodColor(color) : missingColor(field, token, themeName, report)}`);
+    }
+    for (const [field, token] of WINDOW_COMPOSITE_FIELDS) {
+      const color = compositeOverWindow(theme.resolved[token], theme.resolved['color-background-win-alt']);
+      entries.push(`        ${field}: ${Array.isArray(color) ? bloodColor(color) : missingColor(field, `${token}-on-window-alt`, themeName, report)}`);
     }
     for (const [field, token] of TEXT_FIELDS) {
       const size = resolveUiSize(theme.resolved[token]);

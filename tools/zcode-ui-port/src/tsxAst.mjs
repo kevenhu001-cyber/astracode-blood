@@ -174,11 +174,14 @@ function expressionChild(expr, source, file, unsupported) {
   if (ts.isCallExpression(expr) && ts.isPropertyAccessExpression(expr.expression) && expr.expression.name.text === 'map' && expr.arguments.length > 0) {
     const callback = expr.arguments[0];
     if (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) {
+      const item = ts.isBlock(callback.body)
+        ? findReturnedJsx(callback.body, source, file, unsupported)
+        : expressionChild(callback.body, source, file, unsupported);
       return {
         type: 'list',
         expression: expr.expression.expression.getText(source),
         text: expr.getText(source),
-        item: expressionChild(callback.body, source, file, unsupported),
+        item,
       };
     }
   }
