@@ -320,6 +320,14 @@ struct DesktopState {
     mcp_editing_id: str = ""
     mcp_confirm_remove_id: str = ""
     mcp_status: str = ""
+    command_edit_name: ui.TextField = ui.TextField {}
+    command_edit_description: ui.TextField = ui.TextField {}
+    command_edit_argument_hint: ui.TextField = ui.TextField {}
+    command_edit_prompt: ui.TextField = ui.TextField {}
+    command_edit_scope: str = "workspace"
+    command_editing_path: str = ""
+    command_confirm_delete_path: str = ""
+    command_status: str = ""
     last_automation_check_ns: u64 = 0
     now_ns: u64 = 0
     extension_status: str = ""
@@ -470,6 +478,15 @@ enum Msg {
     EditMcpServer { index: u64 }
     ToggleMcpServerEnabled { index: u64 }
     RemoveMcpServer { index: u64 }
+    CommandEditName { change: ui.FieldChange }
+    CommandEditDescription { change: ui.FieldChange }
+    CommandEditArgumentHint { change: ui.FieldChange }
+    CommandEditPrompt { change: ui.FieldChange }
+    CycleCommandScope
+    SaveCommand
+    EditCommand { path: str }
+    DeleteCommand { path: str }
+    OpenCommandFile { path: str }
     TrustPlugin { index: u64 }
     UntrustPlugin { index: u64 }
     InsertSkillCommand { index: u64 }
@@ -939,6 +956,22 @@ fn mcp_edit_args_changed(move change: ui.FieldChange) -> Msg {
 
 fn mcp_edit_token_env_changed(move change: ui.FieldChange) -> Msg {
     .McpEditTokenEnv { change: move change }
+}
+
+fn command_edit_name_changed(move change: ui.FieldChange) -> Msg {
+    .CommandEditName { change: move change }
+}
+
+fn command_edit_description_changed(move change: ui.FieldChange) -> Msg {
+    .CommandEditDescription { change: move change }
+}
+
+fn command_edit_argument_hint_changed(move change: ui.FieldChange) -> Msg {
+    .CommandEditArgumentHint { change: move change }
+}
+
+fn command_edit_prompt_changed(move change: ui.FieldChange) -> Msg {
+    .CommandEditPrompt { change: move change }
 }
 
 fn pick_model(index: u64) -> Msg {
@@ -7748,6 +7781,62 @@ fn save_mcp_config(mut s: DesktopState, move config: core.AstraConfig, success: 
     s.mcp_status = success.clone()
 }
 
+fn is_command_skill(skill: core.SkillDef) -> bool {
+    skill.path.contains("/commands/") || skill.path.contains("\\commands\\")
+}
+
+fn command_file_stem(name: str) -> str {
+    ascii_lower(std.text.replace(name.trim(), " ", "-"))
+}
+
+fn command_markdown(name: str, description: str, argument_hint: str, prompt: str) -> str {
+    let out = "---
+"
+    out.push("name: $name
+")
+    if !description.trim().is_empty() { out.push("description: ${description.trim()}
+") }
+    if !argument_hint.trim().is_empty() { out.push("argument-hint: ${argument_hint.trim()}
+") }
+    out.push("---
+
+")
+    out.push(prompt.trim())
+    out.push("
+")
+    out
+}
+
+fn command_body_from_markdown(text: str) -> str {
+    let lines = std.text.split(text, "
+")
+    let start = 0u64
+    if lines.len() > 0u64 && lines[0].trim() == "---" {
+        for i in 1..lines.len() {
+            if lines[i].trim() == "---" {
+                start = i + 1u64
+                break
+            }
+        }
+    }
+    while start < lines.len() && lines[start].trim().is_empty() { start += 1u64 }
+    let out = ""
+    for i in start..lines.len() {
+        if i > start { out.push("
+") }
+        out.push(lines[i])
+    }
+    out.trim()
+}
+
+fn command_root_for_scope(scope: str, workspace: str, config_root: str) -> str {
+    if scope == "user" { std.path.join(config_root, "commands") } else { std.path.join(workspace, ".astra/commands") }
+}
+
+fn refresh_command_skills(mut s: DesktopState) needs { std.sys.Fs } {
+    s.skill_defs = core.discover_skills(s.workspace, s.config_root)
+}
+
 fn settings_nav_group_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
     let t = chrome_theme(s.theme)
     v.row(key, ui.Box { w: .Fill, h: .Fixed(20.0), align: .End, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -8358,6 +8447,8 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Run automation now", section: "automations", section_label: "Automations", keywords: "run now output enable disable delete automation" })
     entries.push(SettingsSearchEntry { title: "Plugins", section: "plugins", section_label: "Plugins", keywords: "plugins trusted untrusted project user scopes components skills commands hooks mcp lsp", is_section: true })
     entries.push(SettingsSearchEntry { title: "Trust plugin", section: "plugins", section_label: "Plugins", keywords: "trust untrust plugin project scope security" })
+    entries.push(SettingsSearchEntry { title: "Commands", section: "commands", section_label: "Commands", keywords: "commands markdown slash user workspace prompt argument hint", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Create command", section: "commands", section_label: "Commands", keywords: "create edit delete open insert command markdown scope" })
     entries.push(SettingsSearchEntry { title: "MCP", section: "mcp", section_label: "MCP", keywords: "mcp model context protocol servers stdio streamable http tools", is_section: true })
     entries.push(SettingsSearchEntry { title: "Add MCP server", section: "mcp", section_label: "MCP", keywords: "add mcp server transport url command args token env" })
     entries.push(SettingsSearchEntry { title: "Enable or remove MCP server", section: "mcp", section_label: "MCP", keywords: "edit enable disable remove mcp server" })
@@ -8524,6 +8615,70 @@ fn settings_search_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
+    let command_count = 0u64
+    for skill in s.skill_defs {
+        if is_command_skill(skill) { command_count += 1u64 }
+    }
+    v.text("settings-commands-note", "$command_count markdown commands · user and workspace scopes are discovered by the slash menu", small_st)
+    v.col("settings-commands-form", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
+        v.row("settings-commands-form-top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.col("settings-command-name-wrap", ui.Box { w: .Fixed(220.0), gap: 4.0 }) { mut v =>
+                v.text("settings-command-name-label", "Command name", small_st)
+                v.text_field("settings-command-name", "review-diff", s.command_edit_name, .{ style: settings_input_style(mut v, s.theme, s.command_edit_name.value.is_empty()) }, |move c| command_edit_name_changed(move c))
+            }
+            v.col("settings-command-scope-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("settings-command-scope-label", "Scope", small_st)
+                secondary_button(mut v, "settings-command-scope", s.command_edit_scope, false, s.theme, .CycleCommandScope)
+            }
+        }
+        v.text("settings-command-description-label", "Description", small_st)
+        v.text_field("settings-command-description", "Review the current diff", s.command_edit_description, .{ style: settings_input_style(mut v, s.theme, s.command_edit_description.value.is_empty()) }, |move c| command_edit_description_changed(move c))
+        v.text("settings-command-hint-label", "Argument hint", small_st)
+        v.text_field("settings-command-hint", "[file or directory]", s.command_edit_argument_hint, .{ style: settings_input_style(mut v, s.theme, s.command_edit_argument_hint.value.is_empty()) }, |move c| command_edit_argument_hint_changed(move c))
+        v.text("settings-command-prompt-label", "Prompt", small_st)
+        v.text_field("settings-command-prompt", "Review the current changes and report concrete issues.", s.command_edit_prompt, .{ style: settings_input_style(mut v, s.theme, s.command_edit_prompt.value.is_empty()) }, |move c| command_edit_prompt_changed(move c))
+        v.row("settings-command-form-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+            solid_button(mut v, "settings-command-save", if s.command_editing_path.is_empty() { "Create command" } else { "Save command" }, 140.0, s.theme, .SaveCommand)
+        }
+    }
+    if !s.command_status.is_empty() {
+        v.text("settings-command-status", s.command_status, small_st)
+    }
+    if command_count == 0u64 {
+        v.col("settings-commands-empty", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(28.0) }) { mut v =>
+            v.text("settings-commands-empty-title", "No markdown commands", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("settings-commands-empty-body", "Create a command above or add a markdown file under .astra/commands. Skills and agents remain in their own sections.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
+    }
+    for i in 0..s.skill_defs.len() {
+        let command = s.skill_defs[i]
+        if is_command_skill(command) {
+            v.row("settings-command-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
+                v.col("settings-command-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.row("settings-command-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                        v.text("settings-command-name-$i", "/${command.name}", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD), text_trim: .Cap }))
+                        v.text("settings-command-scope-$i", command.scope, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
+                        if !command.argument_hint.is_empty() {
+                            v.text("settings-command-hint-$i", command.argument_hint, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
+                        }
+                    }
+                    if !command.description.is_empty() {
+                        v.text("settings-command-description-$i", command.description, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
+                    }
+                    v.text("settings-command-path-$i", ui.tokens.fit(command.path, 104u64, ui.tokens.Cut.Left), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
+                }
+                secondary_button(mut v, "settings-command-insert-$i", "Insert", false, s.theme, .InsertSkillCommand { index: i })
+                secondary_button(mut v, "settings-command-edit-$i", "Edit", false, s.theme, .EditCommand { path: command.path.clone() })
+                secondary_button(mut v, "settings-command-open-$i", "Open", false, s.theme, .OpenCommandFile { path: command.path.clone() })
+                danger_button(mut v, "settings-command-delete-$i", if s.command_confirm_delete_path == command.path { "Confirm" } else { "Delete" }, s.command_confirm_delete_path == command.path, s.theme, .DeleteCommand { path: command.path.clone() })
+            }
+        }
+    }
+}
+
 fn mcp_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
@@ -8621,6 +8776,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             settings_nav_group_label(mut v, "settings-group-agent", "Agent capabilities", s)
                             settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
                             settings_nav_item(mut v, "settings-nav-skills", ICON_SKILL, "Skills", "skills", s)
+                            settings_nav_item(mut v, "settings-nav-commands", ICON_TERMINAL, "Commands", "commands", s)
                             settings_nav_item(mut v, "settings-nav-automations", ICON_CLOCK, "Automations", "automations", s)
                             settings_nav_item(mut v, "settings-nav-plugins", ICON_PLUGIN, "Plugins", "plugins", s)
                             settings_nav_item(mut v, "settings-nav-mcp", ICON_GLOBE, "MCP", "mcp", s)
@@ -8789,6 +8945,12 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     v.col("settings-plugins-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
                         v.text("settings-plugins-note", "${s.plugin_defs.len()} discovered in user and project scopes", small_st)
                         plugins_management_content(mut v, s, "settings-plugins", true)
+                    }
+                    }
+                    if s.settings_section == "commands" {
+                    section_label(mut v, "settings-commands-label", "Commands", s.theme)
+                    v.col("settings-commands-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+                        commands_settings_content(mut v, s)
                     }
                     }
                     if s.settings_section == "mcp" {
@@ -16473,6 +16635,88 @@ fn on(
                 }
             }
         }
+        .CommandEditName { change } => { let _ = s.command_edit_name.apply_change(change) }
+        .CommandEditDescription { change } => { let _ = s.command_edit_description.apply_change(change) }
+        .CommandEditArgumentHint { change } => { let _ = s.command_edit_argument_hint.apply_change(change) }
+        .CommandEditPrompt { change } => { let _ = s.command_edit_prompt.apply_change(change) }
+        .CycleCommandScope => {
+            s.command_edit_scope = if s.command_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() }
+        }
+        .SaveCommand => {
+            let name = s.command_edit_name.value.trim()
+            let prompt = s.command_edit_prompt.value.trim()
+            if name.is_empty() {
+                s.command_status = "Command name is required".clone()
+            } else if name.contains("/") || name.contains("\\") || name.contains("..") {
+                s.command_status = "Command name cannot contain path separators or ..".clone()
+            } else if prompt.is_empty() {
+                s.command_status = "Command prompt is required".clone()
+            } else {
+                let root = command_root_for_scope(s.command_edit_scope, s.workspace, s.config_root)
+                let stem = command_file_stem(name)
+                let path = if s.command_editing_path.is_empty() { std.path.join(root, "$stem.md") } else { s.command_editing_path.clone() }
+                if s.command_editing_path.is_empty() && (std.sys.Fs.exists(path) catch { _ => false }) {
+                    s.command_status = "Command already exists: $name".clone()
+                } else {
+                    std.sys.Fs.make_dir_all(root) catch { _ => () }
+                    let markdown = command_markdown(name, s.command_edit_description.value, s.command_edit_argument_hint.value, prompt)
+                    let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, markdown)?) } catch { err => .Err(err) }
+                    if wrote is .Err(err) {
+                        s.command_status = "Could not save command: $err".clone()
+                    } else {
+                        refresh_command_skills(mut s)
+                        s.command_editing_path = path.clone()
+                        s.command_confirm_delete_path = ""
+                        s.command_status = "Command saved: /$name".clone()
+                    }
+                }
+            }
+        }
+        .EditCommand { path } => {
+            for skill in s.skill_defs {
+                if skill.path == path {
+                    s.command_edit_name.set(skill.name)
+                    s.command_edit_description.set(skill.description)
+                    s.command_edit_argument_hint.set(skill.argument_hint)
+                    let body = if read_text_optional_desktop(path) is .Some(text) { command_body_from_markdown(text) } else { "".clone() }
+                    s.command_edit_prompt.set(body)
+                    s.command_edit_scope = if skill.scope == "user" { "user".clone() } else { "workspace".clone() }
+                    s.command_editing_path = path.clone()
+                    s.command_confirm_delete_path = ""
+                    s.command_status = "Editing /${skill.name}".clone()
+                    break
+                }
+            }
+        }
+        .DeleteCommand { path } => {
+            if s.command_confirm_delete_path != path {
+                s.command_confirm_delete_path = path.clone()
+                s.command_status = "Click Delete again to remove this command".clone()
+            } else {
+                let removed: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(path)?) } catch { err => .Err(err) }
+                if removed is .Err(err) {
+                    s.command_status = "Could not delete command: $err".clone()
+                } else {
+                    refresh_command_skills(mut s)
+                    if s.command_editing_path == path {
+                        s.command_editing_path = ""
+                        s.command_edit_name.set("")
+                        s.command_edit_description.set("")
+                        s.command_edit_argument_hint.set("")
+                        s.command_edit_prompt.set("")
+                    }
+                    s.command_confirm_delete_path = ""
+                    s.command_status = "Command deleted".clone()
+                }
+            }
+        }
+        .OpenCommandFile { path } => {
+            if spawn_system_opener(path) {
+                s.command_status = "Opened command file".clone()
+            } else {
+                s.command_status = "Could not open command file".clone()
+            }
+        }
         .TrustPlugin { index } => {
             if index < s.plugin_defs.len() {
                 let path = s.plugin_defs[index].path.clone()
@@ -19632,4 +19876,15 @@ test "branch dirty count unions staged and unstaged paths" {
     assert dirty_diff_path_union_count(unstaged, staged, []) == 3u64
     assert dirty_diff_path_union_count("", "", ["new.txt"]) == 1u64
     assert dirty_diff_path_union_count("", "", []) == 0u64
+}
+
+test "command markdown helpers preserve editable command content" {
+    let markdown = command_markdown("review-diff", "Review changes", "[path]", "Inspect the diff.
+Report concrete issues.")
+    assert markdown.contains("name: review-diff")
+    assert markdown.contains("argument-hint: [path]")
+    assert command_body_from_markdown(markdown) == "Inspect the diff.
+Report concrete issues."
+    assert command_file_stem("Review Diff") == "review-diff"
+    assert is_command_skill(core.SkillDef { name: "review-diff", path: "/tmp/project/.astra/commands/review-diff.md", scope: "project" })
 }
