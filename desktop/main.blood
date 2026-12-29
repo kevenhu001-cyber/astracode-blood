@@ -22,6 +22,7 @@ struct DesktopToast {
     message: str = ""
     variant: str = "default"
     position: str = "top-center"
+    enter_ticks: u64 = 0
 }
 
 struct ToolMessageInfo {
@@ -6420,9 +6421,18 @@ fn attach_tooltip_bubble_input(mut v: ui.View<Msg>) {
     })
 }
 
+fn toast_enter_scale(enter_ticks: u64) -> f32 {
+    if enter_ticks == 0u64 { return 1.0 }
+    let total = 12.0
+    let raw = ui.clamp01((total - enter_ticks.to_f32()) / total)
+    let inv = 1.0 - raw
+    let eased = 1.0 - inv * inv * inv
+    0.98 + 0.02 * eased
+}
+
 fn toast_message_view(mut v: ui.View<Msg>, key: str, toast: DesktopToast, s: DesktopState) {
     let t = chrome_theme(s.theme)
-    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { radius: 16.0, bg: .Some(zai_toast_fill(s.theme)), frost: 0.60, glass: .Surface, glass_rim: .Some(subtle_glass_rim()), border_w: 1.0, border: .Some(glass_control_border(s.theme)), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: if s.theme is .Dark { 0.28 } else { 0.16 }, fade_enter: true, enter_dy: -4.0, fade_exit: true, clip_children: true }) }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { radius: 16.0, bg: .Some(zai_toast_fill(s.theme)), frost: 0.60, glass: .Surface, glass_rim: .Some(subtle_glass_rim()), border_w: 1.0, border: .Some(glass_control_border(s.theme)), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: if s.theme is .Dark { 0.28 } else { 0.16 }, scale: toast_enter_scale(toast.enter_ticks), transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }), fade_enter: true, enter_dy: -4.0, fade_exit: true, clip_children: true }) }) { mut v =>
         v.text("${key}-message", toast.message, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
     }
 }
@@ -6467,7 +6477,8 @@ fn push_desktop_toast(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, message: str,
     while s.toasts.len() >= 4u64 {
         let _ = s.toasts.remove(0u64) catch { std.NotFound {} => break }
     }
-    s.toasts.push(DesktopToast { id, message: message.clone(), variant: variant.clone(), position: position.clone() })
+    s.toasts.push(DesktopToast { id, message: message.clone(), variant: variant.clone(), position: position.clone(), enter_ticks: 12u64 })
+    cmds.after(std.time.millis(16i64), .Tick)
     cmds.after(std.time.millis(3000i64), .DismissToast { id })
 }
 
@@ -15104,6 +15115,14 @@ fn on(
                     cmds.after(std.time.millis(16i64), .Tick)
                 }
             }
+            let toast_motion = false
+            for toast_i in 0..s.toasts.len() {
+                if s.toasts[toast_i].enter_ticks > 0u64 {
+                    s.toasts[toast_i].enter_ticks -= 1u64
+                    if s.toasts[toast_i].enter_ticks > 0u64 { toast_motion = true }
+                }
+            }
+            if toast_motion { cmds.after(std.time.millis(16i64), .Tick) }
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 || (tasks_pane_live && any_background_running) { cmds.after(std.time.millis(80i64), .Tick) }
         }
         .Stream { .. } | .Reasoning { .. } | .Line { .. } | .ToolStarted { .. } | .ToolFinished { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } | .PlanModeEntered { .. } | .PlanModeExited { .. } => apply_agent_update(mut s, move agent_msg),
@@ -19118,6 +19137,13 @@ test "popover zoom starts at zcode scale and settles" {
     assert popover_scale(s, "model") == 1.0
     s.popover_motion_ticks = 6u64
     assert popover_scale(s, "permission") == 1.0
+}
+
+test "toast zoom starts at zcode scale and settles" {
+    assert toast_enter_scale(12u64) == 0.98
+    let mid = toast_enter_scale(6u64)
+    assert mid > 0.98 && mid < 1.0
+    assert toast_enter_scale(0u64) == 1.0
 }
 
 test "typeahead popovers queue zoom once when they open" {
