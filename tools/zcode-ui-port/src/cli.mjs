@@ -9,6 +9,7 @@ import { mapTailwindClasses } from './tailwind.mjs';
 import { writeGeneratedButton } from './componentBloodgen.mjs';
 import { writeGeneratedSwitch } from './primitiveBloodgen.mjs';
 import { writeGeneratedDraftEmptyState } from './draftEmptyStateBloodgen.mjs';
+import { writeGeneratedWorkspaceShell } from './shellBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -100,17 +101,30 @@ function extractComponent(explicitFile = null) {
   console.log(`component: wrote ${path.relative(repoRoot, out)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
+
+function extractShell() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const file = path.resolve(argValue('--file', path.join(zcodeRoot, 'packages/ui/src/app-shell/WorkspaceShellLayout.tsx')));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_workspace_shell_generated.blood')));
+  const generated = writeGeneratedWorkspaceShell(file, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/WorkspaceShellLayout-shell-report.json')));
+  writeJson(reportPath, { upstream, source: file, generatedBlood: bloodOut, extractedConstants: generated.constants, unsupported: generated.report });
+  console.log(`shell: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
 const command = process.argv[2] ?? 'all';
 if (command === 'all') {
   extractTokens();
   extractComponent(path.join(path.resolve(argValue('--zcode', upstream.localCheckout)), 'packages/ui/src/components/ui/button.tsx'));
   extractComponent(path.join(path.resolve(argValue('--zcode', upstream.localCheckout)), 'packages/ui/src/components/ui/switch.tsx'));
   extractComponent(path.join(path.resolve(argValue('--zcode', upstream.localCheckout)), 'packages/ui/src/v4/ConversationDraftEmptyState.tsx'));
+  extractShell();
 } else {
   if (command === 'tokens') extractTokens();
   if (command === 'component') extractComponent();
+  if (command === 'shell') extractShell();
 }
-if (!['tokens', 'component', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

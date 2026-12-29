@@ -1,0 +1,41 @@
+ZCode workspace shell extraction and integration validation
+============================================================
+
+Implemented
+-----------
+- Added a shell-specific converter stage (`tools/zcode-ui-port/src/shellBloodgen.mjs`) that reads the real upstream `packages/ui/src/app-shell/WorkspaceShellLayout.tsx` through the TypeScript AST parser.
+- Extracted and generated the exact upstream constants: sidebar default/minimum width 264px, maximum width ratio 0.5, keyboard resize step 16px, collapsed Linux width 4px, and conversation auto-collapse thresholds 480/360px.
+- Generated `desktop/zcode_workspace_shell_generated.blood`; regeneration is deterministic and now covered in CI.
+- Integrated the generated shell spec into the real desktop shell. The sidebar width is no longer hardcoded at 272px.
+- Added persistent `sidebar_width` to `AstraConfig` with backward-compatible zero defaults for existing configs.
+- Added a real 4px resize hit area with a 2px rounded indicator and 16px top/bottom insets. Dragging updates the sidebar immediately and writes the final width to config on drag end.
+- Applied the ZCode desktop shell outer inset model to the workspace area: 4px top/right/bottom gap around independent framed panels.
+- Extended the TSX AST parser to unwrap `memo(function Component(...))` / `forwardRef` component initializers and to extract static parts of template-literal class names. This now parses `ProjectSidebarNavigation` and `NewTaskButtonGroup` component trees instead of dropping them.
+- Added converter and Blood regression tests. Core JSON roundtrip now covers persisted sidebar width.
+
+Validation performed
+--------------------
+- `cd tools/zcode-ui-port && npm test`: passed (workspace shell generation test included).
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop`: 133/133 passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test core`: 123/123 passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop`: passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-shellport2`: passed.
+- Real Linux X11 validation in `/tmp/branchswitch-repo` with `ASTRACODE_HOME=/tmp/shellval-home`:
+  - launched the real desktop binary;
+  - captured `/tmp/shell-clean-before.png`;
+  - dragged the sidebar resize handle right using real mouse input;
+  - observed the sidebar and main conversation frame resize live (`/tmp/shell-after-drag-good.png`);
+  - verified `/tmp/shellval-home/config.json` contained `"sidebar_width": 310.875` after drag end.
+
+Evidence files copied beside this document:
+- `before.png`
+- `after-drag.png`
+
+Boundaries / not yet complete
+-----------------------------
+- This is exact shell geometry integration, not yet the full ZCode sidebar content/navigation port.
+- Keyboard resizing (16px step) is extracted but not wired yet.
+- The shell generator currently uses AST-extracted numeric constants plus explicitly documented platform-class facts; it does not yet evaluate TypeScript control flow in `workspaceShellWindowChrome.ts`.
+- The 480/360 auto-collapse thresholds are generated but not yet applied.
+- Sidebar background/content hierarchy still differs from ZCode and is the next migration target.
+- HiDPI screenshots use physical pixels; input coordinates and visual comparison must account for the X11 scale factor.

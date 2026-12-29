@@ -271,6 +271,10 @@ struct DesktopState {
     terminal_height: f32 = 220.0
     terminal_dragging: bool = false
     terminal_drag_height: f32 = 220.0
+    sidebar_width: f32 = 264.0
+    sidebar_dragging: bool = false
+    sidebar_drag_width: f32 = 0.0
+    sidebar_drag_container_w: f32 = 0.0
     side_pane_width: f32 = 0.0
     side_pane_dragging: bool = false
     side_pane_drag_width: f32 = 0.0
@@ -656,6 +660,9 @@ enum Msg {
     TerminalTabsScrollRight
     TerminalTabsWheel { delta: f32, width: f32 }
     TerminalTabsGeometry { width: f32 }
+    SidebarDragStart { width: f32, container_w: f32 }
+    SidebarDragMove { dx: f32 }
+    SidebarDragEnd
     SidePaneDragStart { width: f32, upper_w: f32 }
     SidePaneDragMove { dx: f32 }
     SidePaneDragEnd
@@ -3504,7 +3511,7 @@ fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme
     let mono = ui.Font.sized(14.0, ui.FACE_MONO)
     let line_pitch = 17.0
     let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
-    let sidebar_w = if s.show_sidebar { 272.0 } else { 0.0 }
+    let sidebar_w = desktop_sidebar_width(s)
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.49
     let review_panel_w = if s.side_pane_width > 0.0 { clamp_side_pane_width(s.side_pane_width, upper_w) } else if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
@@ -6997,6 +7004,22 @@ fn session_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, vi
     }
 }
 
+fn clamp_workspace_sidebar_width(width: f32, container_w: f32) -> f32 {
+    let spec = zcode_workspace_shell_spec()
+    let ratio_bound = container_w * spec.sidebar_max_width_ratio
+    let max_w = if ratio_bound < spec.sidebar_min_width { spec.sidebar_min_width } else { ratio_bound }
+    if width < spec.sidebar_min_width { return spec.sidebar_min_width }
+    if width > max_w { return max_w }
+    width
+}
+
+fn desktop_sidebar_width(s: DesktopState) -> f32 {
+    let spec = zcode_workspace_shell_spec()
+    if !s.show_sidebar { return spec.sidebar_collapsed_width }
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    clamp_workspace_sidebar_width(s.sidebar_width, viewport_w)
+}
+
 fn clamp_side_pane_width(width: f32, upper_w: f32) -> f32 {
     let min_w = 320.0
     let content_bound = upper_w - 420.0
@@ -7025,6 +7048,35 @@ fn side_pane_resize_handle(mut v: ui.View<Msg>, s: DesktopState, current_width: 
             .Some(Msg.SidePaneDragMove { dx: ev.dx })
         } else if ev.kind is .End || ev.kind is .Cancel {
             .Some(Msg.SidePaneDragEnd)
+        } else {
+            .None
+        }
+    })
+}
+
+fn workspace_sidebar_resize_handle(mut v: ui.View<Msg>, s: DesktopState, current_width: f32, container_w: f32) {
+    let spec = zcode_workspace_shell_spec()
+    let t = chrome_theme(s.theme)
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(t.text.with_alpha(0.04))
+        pressed_bg: .Some(t.text.with_alpha(0.08))
+        pad: ui.Insets.zero()
+    })
+    v.row("workspace-sidebar-resize", ui.Box { w: .Fixed(spec.resize_handle_width), h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.col("workspace-sidebar-resize-indicator-track", ui.Box { w: .Fixed(spec.resize_indicator_width), h: .Fill, pad: ui.Insets.zero() }) { mut v =>
+            v.spacer("workspace-sidebar-resize-indicator-top", .Fixed(1.0), .Fixed(spec.linux_resize_handle_inset))
+            v.rect("workspace-sidebar-resize-indicator", ui.Box { w: .Fixed(spec.resize_indicator_width), h: .Fill, style: v.style(ui.Style { radius: 999.0, bg: .Some(if s.sidebar_dragging { t.text.with_alpha(0.28) } else { t.subtle.with_alpha(0.18) }), pad: ui.Insets.zero() }) })
+            v.spacer("workspace-sidebar-resize-indicator-bottom", .Fixed(1.0), .Fixed(spec.linux_resize_handle_inset))
+        }
+    }
+    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+        if ev.kind is .Start {
+            .Some(Msg.SidebarDragStart { width: current_width, container_w })
+        } else if ev.kind is .Move {
+            .Some(Msg.SidebarDragMove { dx: ev.dx })
+        } else if ev.kind is .End || ev.kind is .Cancel {
+            .Some(Msg.SidebarDragEnd)
         } else {
             .None
         }
@@ -10942,7 +10994,7 @@ fn file_tree_hierarchy_guides(mut v: ui.View<Msg>, key: str, depth: u64, theme: 
 fn composer_drop_rect(s: DesktopState) -> (f32, f32, f32, f32) {
     let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
     let viewport_h = if s.viewport_h > 1.0 { s.viewport_h } else { 800.0 }
-    let sidebar_w = if s.show_sidebar { 272.0 } else { 0.0 }
+    let sidebar_w = desktop_sidebar_width(s)
     let upper_w = viewport_w - sidebar_w
     let review_auto_w = upper_w * 0.49
     let review_panel_w = if s.side_pane_width > 0.0 { clamp_side_pane_width(s.side_pane_width, upper_w) } else if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
@@ -12638,7 +12690,10 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let small_st = v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) })
     let viewport_w = v.width()
     let viewport_h = v.height()
-    let sidebar_w = v.spring("sidebar-width", if s.show_sidebar { 272.0 } else { 0.0 }, motion.SETTLE)
+    let shell_spec = zcode_workspace_shell_spec()
+    let sidebar_target_w = if s.show_sidebar { clamp_workspace_sidebar_width(s.sidebar_width, viewport_w) } else { shell_spec.sidebar_collapsed_width }
+    let sidebar_spring_w = v.spring("sidebar-width", sidebar_target_w, motion.SETTLE)
+    let sidebar_w = if s.sidebar_dragging { sidebar_target_w } else { sidebar_spring_w }
     let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab == "review"
     let show_manual_side_pane = s.side_pane_manual_open
     let upper_w = viewport_w - sidebar_w
@@ -12815,9 +12870,12 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if s.show_sidebar && sidebar_w > shell_spec.sidebar_min_width * 0.5 {
+            workspace_sidebar_resize_handle(mut v, s, sidebar_w, viewport_w)
+        }
 
-        v.col("workspace-area", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
-            v.row("workspace-upper", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        v.col("workspace-area", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: 4.0, right: 4.0, bottom: 4.0 }, style: root_bg }) { mut v =>
+            v.row("workspace-upper", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.zero() }) { mut v =>
         v.col("main-inset", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
         v.col("main", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
             let topbar_compact = content_w < 700.0
@@ -15415,6 +15473,27 @@ fn on(
                 if state.2 > state.0 + state.1 { s.terminal_tab_scroll += 1u64 }
             } else if delta < 0.0 - 1.0 && s.terminal_tab_scroll > 0u64 {
                 s.terminal_tab_scroll -= 1u64
+            }
+        }
+        .SidebarDragStart { width, container_w } => {
+            s.sidebar_dragging = true
+            s.sidebar_drag_width = width
+            s.sidebar_drag_container_w = container_w
+        }
+        .SidebarDragMove { dx } => {
+            if s.sidebar_dragging {
+                s.sidebar_width = clamp_workspace_sidebar_width(s.sidebar_drag_width + dx, s.sidebar_drag_container_w)
+                cmds.after(std.time.millis(16i64), .Tick)
+            }
+        }
+        .SidebarDragEnd => {
+            if s.sidebar_dragging {
+                s.sidebar_dragging = false
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                updated.sidebar_width = s.sidebar_width.to_f64()
+                core.save_config_at(s.config_root, updated) catch { err =>
+                    s.messages.push("Astracode error: could not save sidebar width: ${err.message}".clone())
+                }
             }
         }
         .SidePaneDragStart { width, upper_w } => {
@@ -18559,7 +18638,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
@@ -19999,6 +20078,14 @@ test "background side pane parses tasks and reads selected output" {
     }
 }
 
+
+
+test "zcode workspace sidebar width follows extracted shell limits" {
+    assert clamp_workspace_sidebar_width(200.0, 1000.0) == 264.0
+    assert clamp_workspace_sidebar_width(300.0, 1000.0) == 300.0
+    assert clamp_workspace_sidebar_width(700.0, 1000.0) == 500.0
+    assert clamp_workspace_sidebar_width(700.0, 400.0) == 264.0
+}
 
 test "side pane width clamp preserves usable conversation width" {
     assert clamp_side_pane_width(200.0, 1000.0) == 320.0

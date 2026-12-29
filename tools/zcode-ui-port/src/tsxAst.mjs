@@ -18,6 +18,15 @@ function staticText(node) {
   return null;
 }
 
+
+function templateStaticParts(node) {
+  if (!ts.isTemplateExpression(node)) return null;
+  const parts = [node.head.text];
+  for (const span of node.templateSpans) parts.push(span.literal.text);
+  const text = parts.join(' ').replace(/\s+/g, ' ').trim();
+  return text || null;
+}
+
 function propValue(prop, source) {
   if (!prop.initializer) return { kind: 'boolean-true', value: true };
   const init = prop.initializer;
@@ -29,10 +38,14 @@ function propValue(prop, source) {
     if (expr && ts.isCallExpression(expr)) {
       const staticClasses = [];
       for (const arg of expr.arguments) {
-        const part = staticText(arg);
+        const part = staticText(arg) ?? templateStaticParts(arg);
         if (part != null) staticClasses.push(part);
       }
       return { kind: expressionKind(expr), text: expr.getText(source), staticClasses };
+    }
+    if (expr && ts.isTemplateExpression(expr)) {
+      const part = templateStaticParts(expr);
+      return { kind: expressionKind(expr), text: expr.getText(source), staticClasses: part ? [part] : [] };
     }
     return { kind: expressionKind(expr), text: expr?.getText(source) ?? '' };
   }
@@ -136,9 +149,18 @@ function componentFromFunction(node, source, file, unsupported) {
   return { name, root, exported: Boolean(node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)), location: positionOf(source, node) };
 }
 
+
+function componentInitializer(node) {
+  let init = node;
+  while (init && ts.isCallExpression(init) && ['memo', 'forwardRef'].includes(init.expression.getText())) {
+    init = init.arguments[0];
+  }
+  return init;
+}
+
 function componentFromVariable(node, source, file, unsupported) {
   if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name) || !/^[A-Z]/.test(node.name.text)) return null;
-  const init = node.initializer;
+  const init = componentInitializer(node.initializer);
   if (!init || !(ts.isArrowFunction(init) || ts.isFunctionExpression(init))) return null;
   let root = null;
   if (ts.isArrowFunction(init) && (ts.isJsxElement(init.body) || ts.isJsxSelfClosingElement(init.body) || ts.isJsxFragment(init.body))) root = jsxNode(init.body, source, file, unsupported);

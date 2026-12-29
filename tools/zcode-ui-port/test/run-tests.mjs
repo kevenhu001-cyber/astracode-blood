@@ -7,6 +7,7 @@ import { parseTsxFile } from '../src/tsxAst.mjs';
 import { generateBloodButton } from '../src/componentBloodgen.mjs';
 import { generateBloodSwitch } from '../src/primitiveBloodgen.mjs';
 import { generateBloodDraftEmptyState, parseSvgPath } from '../src/draftEmptyStateBloodgen.mjs';
+import { generateBloodWorkspaceShell } from '../src/shellBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -148,4 +149,14 @@ test('draft empty-state Blood generation preserves measured layout constants and
   assert.match(generated.source, /greeting_min_font: f32 = 20\.0/);
   assert.match(generated.source, /zcode_empty_logo_stroke_dark/);
   assert.match(generated.source, /dark_st\d+ = ui\.canvas\.StrokeStyle/);
+});
+
+
+test('workspace shell Blood generation uses AST-extracted sidebar constants', () => {
+  const generated = generateBloodWorkspaceShell(path.join(here, 'fixtures/shell.tsx'), { repository: 'test', commit: 'fixture' });
+  assert.match(generated.source, /sidebar_default_width: f32 = 264\.0/);
+  assert.match(generated.source, /sidebar_max_width_ratio: f32 = 0\.5/);
+  assert.match(generated.source, /sidebar_resize_step: f32 = 16\.0/);
+  assert.match(generated.source, /auto_collapse_side_pane_width: f32 = 480\.0/);
+  assert.equal(generated.report.length, 0);
 });
