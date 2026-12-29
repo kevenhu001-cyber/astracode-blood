@@ -6658,6 +6658,11 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
 
 
 
+fn draft_conversation_width(content_width: f32) -> f32 {
+    let guttered = if content_width > 16.0 { content_width - 16.0 } else { content_width }
+    if guttered < 672.0 { guttered } else { 672.0 }
+}
+
 fn active_dock_composer_width(content_width: f32) -> f32 {
     if content_width > 32.0 { content_width - 32.0 } else { content_width }
 }
@@ -10131,7 +10136,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let review_spring_w = v.spring("review-panel-width", right_panel_target, motion.SETTLE)
     let review_w = if s.side_pane_dragging { right_panel_target } else { review_spring_w }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
-    let empty_composer_w = if content_w < 672.0 { content_w } else { 672.0 }
+    let empty_composer_w = draft_conversation_width(content_w)
     let active_composer_ratio_w = content_w
     let active_composer_w = if active_composer_ratio_w < 520.0 { active_composer_ratio_w } else if active_composer_ratio_w > 680.0 { 680.0 } else { active_composer_ratio_w }
     let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, motion.SETTLE)
@@ -16686,7 +16691,13 @@ test "zcode composer editor caps at one hundred sixty pixels" {
     assert composer_shell_height(672.0, 6u64) == 228.0
 }
 
-test "zcode active composer keeps twenty pixel outer side margins" {
+test "zcode draft conversation keeps eight pixel side gutters" {
+    assert draft_conversation_width(680.0) == 664.0
+    assert draft_conversation_width(520.0) == 504.0
+    assert draft_conversation_width(1200.0) == 672.0
+}
+
+test "zcode active composer keeps sixteen pixel outer side margins" {
     assert active_dock_composer_width(680.0) == 648.0
     assert active_dock_composer_width(520.0) == 488.0
 }
