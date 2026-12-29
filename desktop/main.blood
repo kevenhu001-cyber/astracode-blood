@@ -333,6 +333,15 @@ struct DesktopState {
     hook_defs: Vec<core.HookCommand> = []
     hook_workspace_trusted: bool = false
     hook_status: str = ""
+    hook_edit_name: ui.TextField = ui.TextField {}
+    hook_edit_matcher: ui.TextField = ui.TextField {}
+    hook_edit_target: ui.TextField = ui.TextField {}
+    hook_edit_timeout: ui.TextField = ui.TextField {}
+    hook_edit_event: str = "PreToolUse"
+    hook_edit_kind: str = "command"
+    hook_edit_scope: str = "workspace"
+    hook_editing_source: str = ""
+    hook_confirm_delete_source: str = ""
     agent_edit_name: ui.TextField = ui.TextField {}
     agent_edit_description: ui.TextField = ui.TextField {}
     agent_edit_tools: ui.TextField = ui.TextField {}
@@ -506,6 +515,17 @@ enum Msg {
     ToggleWorkspaceHookTrust
     CopyHookCommand { command: str }
     OpenHookSource { source: str }
+    HookEditName { change: ui.FieldChange }
+    HookEditMatcher { change: ui.FieldChange }
+    HookEditTarget { change: ui.FieldChange }
+    HookEditTimeout { change: ui.FieldChange }
+    CycleHookEvent
+    CycleHookKind
+    CycleHookScope
+    SaveHook
+    EditHook { index: u64 }
+    DeleteHook { index: u64 }
+    ClearHookForm
     AgentEditName { change: ui.FieldChange }
     AgentEditDescription { change: ui.FieldChange }
     AgentEditTools { change: ui.FieldChange }
@@ -1003,6 +1023,22 @@ fn command_edit_argument_hint_changed(move change: ui.FieldChange) -> Msg {
 
 fn command_edit_prompt_changed(move change: ui.FieldChange) -> Msg {
     .CommandEditPrompt { change: move change }
+}
+
+fn hook_edit_name_changed(move change: ui.FieldChange) -> Msg {
+    .HookEditName { change: move change }
+}
+
+fn hook_edit_matcher_changed(move change: ui.FieldChange) -> Msg {
+    .HookEditMatcher { change: move change }
+}
+
+fn hook_edit_target_changed(move change: ui.FieldChange) -> Msg {
+    .HookEditTarget { change: move change }
+}
+
+fn hook_edit_timeout_changed(move change: ui.FieldChange) -> Msg {
+    .HookEditTimeout { change: move change }
 }
 
 fn agent_edit_name_changed(move change: ui.FieldChange) -> Msg {
@@ -8831,6 +8867,59 @@ fn agents_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn hook_root_for_scope(scope: str, workspace: str, config_root: str) -> str {
+    if scope == "user" { std.path.join(config_root, "hooks") } else { std.path.join(workspace, ".astra/hooks") }
+}
+
+fn hook_file_stem_from_path(path: str) -> str {
+    let start = 0u64
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == 47u8 || b == 92u8 { start = i + 1u64 }
+    }
+    let base = if start >= path.len() { path.clone() } else { path[start..path.len()].clone() }
+    if base.ends_with(".json") && base.len() > 5u64 { base[0u64..base.len() - 5u64].clone() } else { base }
+}
+
+fn hook_count_for_source(s: DesktopState, source: str) -> u64 {
+    let count = 0u64
+    for hook in s.hook_defs {
+        if hook.source == source { count += 1u64 }
+    }
+    count
+}
+
+fn hook_json(event: str, matcher: str, kind: str, target: str, timeout_seconds: u64) -> str {
+    let quoted_event = core.json_quote(event)
+    let quoted_matcher = core.json_quote(matcher)
+    let quoted_kind = core.json_quote(kind)
+    let target_key = if kind == "http" { "url" } else { "command" }
+    let quoted_target_key = core.json_quote(target_key)
+    let quoted_target = core.json_quote(target)
+    let out = "{\n  \"hooks\": {\n    $quoted_event: [\n      {\n        \"matcher\": $quoted_matcher,\n        \"hooks\": [\n          { \"type\": $quoted_kind, $quoted_target_key: $quoted_target, \"timeout\": $timeout_seconds }\n        ]\n      }\n    ]\n  }\n}\n"
+    out
+}
+
+fn next_hook_event(event: str) -> str {
+    if event == "SessionStart" { return "SessionEnd".clone() }
+    if event == "SessionEnd" { return "PreToolUse".clone() }
+    if event == "PreToolUse" { return "PostToolUse".clone() }
+    if event == "PostToolUse" { return "PostToolUseFailure".clone() }
+    if event == "PostToolUseFailure" { return "UserPromptSubmit".clone() }
+    "SessionStart".clone()
+}
+
+fn clear_hook_form(mut s: DesktopState) {
+    s.hook_edit_name.set("")
+    s.hook_edit_matcher.set("")
+    s.hook_edit_target.set("")
+    s.hook_edit_timeout.set("")
+    s.hook_edit_event = "PreToolUse".clone()
+    s.hook_edit_kind = "command".clone()
+    s.hook_edit_scope = "workspace".clone()
+    s.hook_editing_source = ""
+}
+
 fn hook_target_text(hook: core.HookCommand) -> str {
     if hook.kind == "http" { hook.url.clone() } else { hook.command.clone() }
 }
@@ -8844,6 +8933,47 @@ fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
             v.text("settings-hooks-trust-body", if s.hook_workspace_trusted { "Hooks in .astra/hooks and trusted plugins can run for this workspace." } else { "Project hooks are discovered only after you explicitly trust this workspace." }, small_st)
         }
         solid_button(mut v, "settings-hooks-trust-button", if s.hook_workspace_trusted { "Untrust workspace" } else { "Trust workspace" }, 150.0, s.theme, .ToggleWorkspaceHookTrust)
+    }
+    v.col("settings-hooks-form", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
+        v.row("settings-hooks-form-top", ui.Box { w: .Fill, align: .End, gap: 8.0 }) { mut v =>
+            v.col("settings-hook-file-wrap", ui.Box { w: .Fixed(180.0), gap: 4.0 }) { mut v =>
+                v.text("settings-hook-file-label", "Hook file", small_st)
+                v.text_field("settings-hook-file", "guard", s.hook_edit_name, .{ style: settings_input_style(mut v, s.theme, s.hook_edit_name.value.is_empty()) }, |move c| hook_edit_name_changed(move c))
+            }
+            v.col("settings-hook-event-wrap", ui.Box { w: .Fixed(150.0), gap: 4.0 }) { mut v =>
+                v.text("settings-hook-event-label", "Event", small_st)
+                secondary_button(mut v, "settings-hook-event", s.hook_edit_event, false, s.theme, .CycleHookEvent)
+            }
+            v.col("settings-hook-kind-wrap", ui.Box { w: .Fixed(96.0), gap: 4.0 }) { mut v =>
+                v.text("settings-hook-kind-label", "Type", small_st)
+                secondary_button(mut v, "settings-hook-kind", s.hook_edit_kind, false, s.theme, .CycleHookKind)
+            }
+            v.col("settings-hook-scope-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("settings-hook-scope-label", "Scope", small_st)
+                secondary_button(mut v, "settings-hook-scope", s.hook_edit_scope, false, s.theme, .CycleHookScope)
+            }
+        }
+        v.row("settings-hooks-form-middle", ui.Box { w: .Fill, align: .End, gap: 8.0 }) { mut v =>
+            v.col("settings-hook-matcher-wrap", ui.Box { w: .Fixed(220.0), gap: 4.0 }) { mut v =>
+                v.text("settings-hook-matcher-label", "Matcher", small_st)
+                v.text_field("settings-hook-matcher", "shell or *", s.hook_edit_matcher, .{ style: settings_input_style(mut v, s.theme, s.hook_edit_matcher.value.is_empty()) }, |move c| hook_edit_matcher_changed(move c))
+            }
+            v.col("settings-hook-timeout-wrap", ui.Box { w: .Fixed(90.0), gap: 4.0 }) { mut v =>
+                v.text("settings-hook-timeout-label", "Timeout", small_st)
+                v.text_field("settings-hook-timeout", "5", s.hook_edit_timeout, .{ style: settings_input_style(mut v, s.theme, s.hook_edit_timeout.value.is_empty()) }, |move c| hook_edit_timeout_changed(move c))
+            }
+            v.col("settings-hook-target-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("settings-hook-target-label", if s.hook_edit_kind == "http" { "URL" } else { "Command" }, small_st)
+                v.text_field("settings-hook-target", if s.hook_edit_kind == "http" { "http://127.0.0.1:8080/hook" } else { "echo hook ran" }, s.hook_edit_target, .{ style: settings_input_style(mut v, s.theme, s.hook_edit_target.value.is_empty()) }, |move c| hook_edit_target_changed(move c))
+            }
+        }
+        v.row("settings-hooks-form-actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            solid_button(mut v, "settings-hook-save", if s.hook_editing_source.is_empty() { "Create hook" } else { "Save hook" }, 118.0, s.theme, .SaveHook)
+            if !s.hook_editing_source.is_empty() || !s.hook_edit_name.value.is_empty() || !s.hook_edit_target.value.is_empty() {
+                secondary_button(mut v, "settings-hook-clear", "Clear", false, s.theme, .ClearHookForm)
+            }
+            v.text("settings-hook-form-note", "Basic shell/HTTP hooks; multi-hook files stay read-only", small_st)
+        }
     }
     v.text("settings-hooks-note", "${s.hook_defs.len()} active hooks · user hooks always load; project hooks require workspace trust", small_st)
     if !s.hook_status.is_empty() {
@@ -8870,6 +9000,8 @@ fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                 v.text("settings-hook-target-$i", ui.tokens.fit(hook_target_text(hook), 108u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
                 v.text("settings-hook-source-$i", ui.tokens.fit(hook.source, 108u64, ui.tokens.Cut.Left), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
             }
+            secondary_button(mut v, "settings-hook-edit-$i", "Edit", false, s.theme, .EditHook { index: i })
+            danger_button(mut v, "settings-hook-delete-$i", if s.hook_confirm_delete_source == hook.source { "Confirm" } else { "Delete" }, s.hook_confirm_delete_source == hook.source, s.theme, .DeleteHook { index: i })
             secondary_button(mut v, "settings-hook-copy-$i", "Copy", false, s.theme, .CopyHookCommand { command: hook_target_text(hook) })
             secondary_button(mut v, "settings-hook-open-$i", "Open", false, s.theme, .OpenHookSource { source: hook.source.clone() })
         }
@@ -17042,6 +17174,100 @@ fn on(
                 s.hook_status = "Could not open hook source".clone()
             }
         }
+        .HookEditName { change } => { let _ = s.hook_edit_name.apply_change(change) }
+        .HookEditMatcher { change } => { let _ = s.hook_edit_matcher.apply_change(change) }
+        .HookEditTarget { change } => { let _ = s.hook_edit_target.apply_change(change) }
+        .HookEditTimeout { change } => { let _ = s.hook_edit_timeout.apply_change(change) }
+        .CycleHookEvent => { s.hook_edit_event = next_hook_event(s.hook_edit_event) }
+        .CycleHookKind => { s.hook_edit_kind = if s.hook_edit_kind == "command" { "http".clone() } else { "command".clone() } }
+        .CycleHookScope => { s.hook_edit_scope = if s.hook_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() } }
+        .ClearHookForm => {
+            clear_hook_form(mut s)
+            s.hook_confirm_delete_source = ""
+            s.hook_status = "Hook form cleared".clone()
+        }
+        .SaveHook => {
+            let name = s.hook_edit_name.value.trim()
+            let target = s.hook_edit_target.value.trim()
+            if s.hook_editing_source.is_empty() && name.is_empty() {
+                s.hook_status = "Hook file name is required".clone()
+            } else if !name.is_empty() && (name.contains("/") || name.contains("\\") || name.contains("..")) {
+                s.hook_status = "Hook file name cannot contain path separators or ..".clone()
+            } else if target.is_empty() {
+                s.hook_status = if s.hook_edit_kind == "http" { "Hook URL is required".clone() } else { "Hook command is required".clone() }
+            } else if !s.hook_editing_source.is_empty() && hook_count_for_source(s, s.hook_editing_source) != 1u64 {
+                s.hook_status = "Multi-hook files are read-only in the GUI".clone()
+            } else {
+                let timeout = if s.hook_edit_timeout.value.trim().is_empty() { 5u64 } else { std.num.parse_u64(s.hook_edit_timeout.value.trim()) catch { _ => 0u64 } }
+                if timeout == 0u64 {
+                    s.hook_status = "Timeout must be a positive number of seconds".clone()
+                } else {
+                    let root = hook_root_for_scope(s.hook_edit_scope, s.workspace, s.config_root)
+                    let stem = command_file_stem(name)
+                    let path = if s.hook_editing_source.is_empty() { std.path.join(root, "$stem.json") } else { s.hook_editing_source.clone() }
+                    if s.hook_editing_source.is_empty() && (std.sys.Fs.exists(path) catch { _ => false }) {
+                        s.hook_status = "Hook file already exists: $name".clone()
+                    } else {
+                        std.sys.Fs.make_dir_all(root) catch { _ => () }
+                        let text = hook_json(s.hook_edit_event, s.hook_edit_matcher.value.trim(), s.hook_edit_kind, target, timeout)
+                        let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, text)?) } catch { err => .Err(err) }
+                        if wrote is .Err(err) {
+                            s.hook_status = "Could not save hook: $err".clone()
+                        } else {
+                            s.hook_workspace_trusted = core.is_folder_trusted(s.workspace, s.config_root)
+                            s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                            s.hook_editing_source = path.clone()
+                            s.hook_confirm_delete_source = ""
+                            s.hook_status = "Hook saved: $stem".clone()
+                        }
+                    }
+                }
+            }
+        }
+        .EditHook { index } => {
+            if index < s.hook_defs.len() {
+                let hook = s.hook_defs[index].clone()
+                if !hook.plugin_name.is_empty() {
+                    s.hook_status = "Plugin hooks are read-only; edit the plugin source".clone()
+                } else if hook_count_for_source(s, hook.source) != 1u64 {
+                    s.hook_status = "Multi-hook files are read-only in the GUI".clone()
+                } else {
+                    s.hook_edit_name.set(hook_file_stem_from_path(hook.source))
+                    s.hook_edit_event = hook.event.clone()
+                    s.hook_edit_kind = hook.kind.clone()
+                    s.hook_edit_matcher.set(hook.matcher)
+                    s.hook_edit_target.set(hook_target_text(hook))
+                    s.hook_edit_timeout.set("${hook.timeout_seconds}")
+                    s.hook_edit_scope = if hook.source.contains("/.astra/hooks/") { "workspace".clone() } else { "user".clone() }
+                    s.hook_editing_source = hook.source.clone()
+                    s.hook_confirm_delete_source = ""
+                    s.hook_status = "Editing ${hook.event} hook".clone()
+                }
+            }
+        }
+        .DeleteHook { index } => {
+            if index < s.hook_defs.len() {
+                let hook = s.hook_defs[index].clone()
+                if !hook.plugin_name.is_empty() {
+                    s.hook_status = "Plugin hooks cannot be deleted from settings".clone()
+                } else if hook_count_for_source(s, hook.source) != 1u64 {
+                    s.hook_status = "Multi-hook files are read-only in the GUI".clone()
+                } else if s.hook_confirm_delete_source != hook.source {
+                    s.hook_confirm_delete_source = hook.source.clone()
+                    s.hook_status = "Click Delete again to remove this hook file".clone()
+                } else {
+                    let removed: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(hook.source)?) } catch { err => .Err(err) }
+                    if removed is .Err(err) {
+                        s.hook_status = "Could not delete hook: $err".clone()
+                    } else {
+                        s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                        if s.hook_editing_source == hook.source { clear_hook_form(mut s) }
+                        s.hook_confirm_delete_source = ""
+                        s.hook_status = "Hook deleted".clone()
+                    }
+                }
+            }
+        }
         .AgentEditName { change } => { let _ = s.agent_edit_name.apply_change(change) }
         .AgentEditDescription { change } => { let _ = s.agent_edit_description.apply_change(change) }
         .AgentEditTools { change } => { let _ = s.agent_edit_tools.apply_change(change) }
@@ -20322,6 +20548,15 @@ test "branch dirty count unions staged and unstaged paths" {
     assert dirty_diff_path_union_count(unstaged, staged, []) == 3u64
     assert dirty_diff_path_union_count("", "", ["new.txt"]) == 1u64
     assert dirty_diff_path_union_count("", "", []) == 0u64
+}
+
+test "hook json helper writes executable hook schema" {
+    let text = hook_json("PreToolUse", "shell", "command", "echo ok", 5u64)
+    assert text.contains("\"PreToolUse\"")
+    assert text.contains("\"matcher\": \"shell\"")
+    assert text.contains("\"command\": \"echo ok\"")
+    assert next_hook_event("PreToolUse") == "PostToolUse"
+    assert hook_file_stem_from_path("/tmp/project/.astra/hooks/guard.json") == "guard"
 }
 
 test "command markdown helpers preserve editable command content" {
