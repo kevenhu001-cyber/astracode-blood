@@ -331,6 +331,16 @@ struct DesktopState {
     hook_defs: Vec<core.HookCommand> = []
     hook_workspace_trusted: bool = false
     hook_status: str = ""
+    agent_edit_name: ui.TextField = ui.TextField {}
+    agent_edit_description: ui.TextField = ui.TextField {}
+    agent_edit_tools: ui.TextField = ui.TextField {}
+    agent_edit_model: ui.TextField = ui.TextField {}
+    agent_edit_effort: ui.TextField = ui.TextField {}
+    agent_edit_prompt: ui.TextField = ui.TextField {}
+    agent_edit_scope: str = "workspace"
+    agent_editing_path: str = ""
+    agent_confirm_delete_path: str = ""
+    agent_status: str = ""
     last_automation_check_ns: u64 = 0
     now_ns: u64 = 0
     extension_status: str = ""
@@ -493,6 +503,18 @@ enum Msg {
     ToggleWorkspaceHookTrust
     CopyHookCommand { command: str }
     OpenHookSource { source: str }
+    AgentEditName { change: ui.FieldChange }
+    AgentEditDescription { change: ui.FieldChange }
+    AgentEditTools { change: ui.FieldChange }
+    AgentEditModel { change: ui.FieldChange }
+    AgentEditEffort { change: ui.FieldChange }
+    AgentEditPrompt { change: ui.FieldChange }
+    CycleAgentScope
+    SaveAgent
+    EditAgent { path: str }
+    DeleteAgent { path: str }
+    OpenAgentFile { path: str }
+    InsertAgentMention { index: u64 }
     TrustPlugin { index: u64 }
     UntrustPlugin { index: u64 }
     InsertSkillCommand { index: u64 }
@@ -978,6 +1000,30 @@ fn command_edit_argument_hint_changed(move change: ui.FieldChange) -> Msg {
 
 fn command_edit_prompt_changed(move change: ui.FieldChange) -> Msg {
     .CommandEditPrompt { change: move change }
+}
+
+fn agent_edit_name_changed(move change: ui.FieldChange) -> Msg {
+    .AgentEditName { change: move change }
+}
+
+fn agent_edit_description_changed(move change: ui.FieldChange) -> Msg {
+    .AgentEditDescription { change: move change }
+}
+
+fn agent_edit_tools_changed(move change: ui.FieldChange) -> Msg {
+    .AgentEditTools { change: move change }
+}
+
+fn agent_edit_model_changed(move change: ui.FieldChange) -> Msg {
+    .AgentEditModel { change: move change }
+}
+
+fn agent_edit_effort_changed(move change: ui.FieldChange) -> Msg {
+    .AgentEditEffort { change: move change }
+}
+
+fn agent_edit_prompt_changed(move change: ui.FieldChange) -> Msg {
+    .AgentEditPrompt { change: move change }
 }
 
 fn pick_model(index: u64) -> Msg {
@@ -8453,6 +8499,8 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Run automation now", section: "automations", section_label: "Automations", keywords: "run now output enable disable delete automation" })
     entries.push(SettingsSearchEntry { title: "Plugins", section: "plugins", section_label: "Plugins", keywords: "plugins trusted untrusted project user scopes components skills commands hooks mcp lsp", is_section: true })
     entries.push(SettingsSearchEntry { title: "Trust plugin", section: "plugins", section_label: "Plugins", keywords: "trust untrust plugin project scope security" })
+    entries.push(SettingsSearchEntry { title: "Subagents", section: "subagents", section_label: "Subagents", keywords: "subagents agents delegate spawn model effort tools prompt", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Create subagent", section: "subagents", section_label: "Subagents", keywords: "create edit delete agent prompt scope model effort tools" })
     entries.push(SettingsSearchEntry { title: "Hooks", section: "hooks", section_label: "Hooks", keywords: "hooks lifecycle pretooluse posttooluse workspace trust command http", is_section: true })
     entries.push(SettingsSearchEntry { title: "Workspace hook trust", section: "hooks", section_label: "Hooks", keywords: "trust untrust workspace project hooks security" })
     entries.push(SettingsSearchEntry { title: "Commands", section: "commands", section_label: "Commands", keywords: "commands markdown slash user workspace prompt argument hint", is_section: true })
@@ -8618,6 +8666,118 @@ fn settings_search_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                 }
                 v.spacer("settings-search-right-fill", .Fill, .Fixed(1.0))
+            }
+        }
+    }
+}
+
+fn agent_markdown(name: str, description: str, tools: str, model: str, effort: str, prompt: str) -> str {
+    let out = "---
+"
+    out.push("name: $name
+")
+    if !description.trim().is_empty() { out.push("description: ${description.trim()}
+") }
+    if !tools.trim().is_empty() { out.push("tools: ${tools.trim()}
+") }
+    if !model.trim().is_empty() { out.push("model: ${model.trim()}
+") }
+    if !effort.trim().is_empty() { out.push("effort: ${effort.trim()}
+") }
+    out.push("---
+
+")
+    out.push(prompt.trim())
+    out.push("
+")
+    out
+}
+
+fn agent_root_for_scope(scope: str, workspace: str, config_root: str) -> str {
+    if scope == "user" { std.path.join(config_root, "agents") } else { std.path.join(workspace, ".astra/agents") }
+}
+
+fn refresh_agent_defs(mut s: DesktopState) needs { std.sys.Fs } {
+    s.agent_defs = core.discover_agent_defs(s.workspace, s.config_root)
+}
+
+fn agents_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
+    v.text("settings-agents-note", "${s.agent_defs.len()} spawnable agent profiles · built-ins can be shadowed by project definitions", small_st)
+    v.col("settings-agents-form", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
+        v.row("settings-agents-form-top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.col("settings-agent-name-wrap", ui.Box { w: .Fixed(220.0), gap: 4.0 }) { mut v =>
+                v.text("settings-agent-name-label", "Agent name", small_st)
+                v.text_field("settings-agent-name", "security-review", s.agent_edit_name, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_name.value.is_empty()) }, |move c| agent_edit_name_changed(move c))
+            }
+            v.col("settings-agent-scope-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("settings-agent-scope-label", "Scope", small_st)
+                secondary_button(mut v, "settings-agent-scope", s.agent_edit_scope, false, s.theme, .CycleAgentScope)
+            }
+        }
+        v.text("settings-agent-description-label", "Description", small_st)
+        v.text_field("settings-agent-description", "Review code for security issues", s.agent_edit_description, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_description.value.is_empty()) }, |move c| agent_edit_description_changed(move c))
+        v.text("settings-agent-tools-label", "Allowed tools (space separated, blank means full toolset)", small_st)
+        v.text_field("settings-agent-tools", "read_file search_files lsp", s.agent_edit_tools, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_tools.value.is_empty()) }, |move c| agent_edit_tools_changed(move c))
+        v.row("settings-agent-model-row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.col("settings-agent-model-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("settings-agent-model-label", "Model override", small_st)
+                v.text_field("settings-agent-model", "optional", s.agent_edit_model, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_model.value.is_empty()) }, |move c| agent_edit_model_changed(move c))
+            }
+            v.col("settings-agent-effort-wrap", ui.Box { w: .Fixed(180.0), gap: 4.0 }) { mut v =>
+                v.text("settings-agent-effort-label", "Effort", small_st)
+                v.text_field("settings-agent-effort", "high", s.agent_edit_effort, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_effort.value.is_empty()) }, |move c| agent_edit_effort_changed(move c))
+            }
+        }
+        v.text("settings-agent-prompt-label", "Prompt", small_st)
+        v.text_field("settings-agent-prompt", "You are a focused review subagent...", s.agent_edit_prompt, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_prompt.value.is_empty()) }, |move c| agent_edit_prompt_changed(move c))
+        v.row("settings-agent-form-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+            solid_button(mut v, "settings-agent-save", if s.agent_editing_path.is_empty() { "Create agent" } else { "Save agent" }, 124.0, s.theme, .SaveAgent)
+        }
+    }
+    if !s.agent_status.is_empty() {
+        v.text("settings-agent-status", s.agent_status, small_st)
+    }
+    for i in 0..s.agent_defs.len() {
+        let agent = s.agent_defs[i]
+        v.row("settings-agent-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
+            v.col("settings-agent-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("settings-agent-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                    v.text("settings-agent-name-$i", "@${agent.name}", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD), text_trim: .Cap }))
+                    v.text("settings-agent-scope-$i", agent.scope, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
+                    if !agent.trusted {
+                        v.text("settings-agent-untrusted-$i", "untrusted", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xcf422eu32, 1.0)), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+                    }
+                    if !agent.model.is_empty() {
+                        v.text("settings-agent-model-$i", agent.model, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
+                    }
+                    if !agent.effort.is_empty() {
+                        v.text("settings-agent-effort-$i", agent.effort, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                    }
+                }
+                if !agent.description.is_empty() {
+                    v.text("settings-agent-description-$i", agent.description, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
+                }
+                if agent.tools.len() > 0u64 {
+                    let tools_text = ""
+                    for ti in 0..agent.tools.len() {
+                        if ti > 0u64 { tools_text.push(" ") }
+                        tools_text.push(agent.tools[ti])
+                    }
+                    v.text("settings-agent-tools-$i", ui.tokens.fit(tools_text, 100u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
+                }
+                if !agent.path.is_empty() {
+                    v.text("settings-agent-path-$i", ui.tokens.fit(agent.path, 104u64, ui.tokens.Cut.Left), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
+                }
+            }
+            if agent.trusted {
+                secondary_button(mut v, "settings-agent-insert-$i", "Insert", false, s.theme, .InsertAgentMention { index: i })
+            }
+            if !agent.builtin && !agent.path.is_empty() {
+                secondary_button(mut v, "settings-agent-edit-$i", "Edit", false, s.theme, .EditAgent { path: agent.path.clone() })
+                secondary_button(mut v, "settings-agent-open-$i", "Open", false, s.theme, .OpenAgentFile { path: agent.path.clone() })
+                danger_button(mut v, "settings-agent-delete-$i", if s.agent_confirm_delete_path == agent.path { "Confirm" } else { "Delete" }, s.agent_confirm_delete_path == agent.path, s.theme, .DeleteAgent { path: agent.path.clone() })
             }
         }
     }
@@ -8830,6 +8990,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
                             settings_nav_item(mut v, "settings-nav-skills", ICON_SKILL, "Skills", "skills", s)
                             settings_nav_item(mut v, "settings-nav-commands", ICON_TERMINAL, "Commands", "commands", s)
+                            settings_nav_item(mut v, "settings-nav-subagents", ICON_BRAIN, "Subagents", "subagents", s)
                             settings_nav_item(mut v, "settings-nav-hooks", ICON_SHIELD, "Hooks", "hooks", s)
                             settings_nav_item(mut v, "settings-nav-automations", ICON_CLOCK, "Automations", "automations", s)
                             settings_nav_item(mut v, "settings-nav-plugins", ICON_PLUGIN, "Plugins", "plugins", s)
@@ -9005,6 +9166,12 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     section_label(mut v, "settings-commands-label", "Commands", s.theme)
                     v.col("settings-commands-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
                         commands_settings_content(mut v, s)
+                    }
+                    }
+                    if s.settings_section == "subagents" {
+                    section_label(mut v, "settings-subagents-label", "Subagents", s.theme)
+                    v.col("settings-subagents-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+                        agents_settings_content(mut v, s)
                     }
                     }
                     if s.settings_section == "hooks" {
@@ -16809,6 +16976,107 @@ fn on(
                 s.hook_status = "Could not open hook source".clone()
             }
         }
+        .AgentEditName { change } => { let _ = s.agent_edit_name.apply_change(change) }
+        .AgentEditDescription { change } => { let _ = s.agent_edit_description.apply_change(change) }
+        .AgentEditTools { change } => { let _ = s.agent_edit_tools.apply_change(change) }
+        .AgentEditModel { change } => { let _ = s.agent_edit_model.apply_change(change) }
+        .AgentEditEffort { change } => { let _ = s.agent_edit_effort.apply_change(change) }
+        .AgentEditPrompt { change } => { let _ = s.agent_edit_prompt.apply_change(change) }
+        .CycleAgentScope => {
+            s.agent_edit_scope = if s.agent_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() }
+        }
+        .SaveAgent => {
+            let name = s.agent_edit_name.value.trim()
+            let prompt = s.agent_edit_prompt.value.trim()
+            if name.is_empty() {
+                s.agent_status = "Agent name is required".clone()
+            } else if name.contains("/") || name.contains("\\") || name.contains("..") {
+                s.agent_status = "Agent name cannot contain path separators or ..".clone()
+            } else if prompt.is_empty() {
+                s.agent_status = "Agent prompt is required".clone()
+            } else {
+                let root = agent_root_for_scope(s.agent_edit_scope, s.workspace, s.config_root)
+                let stem = command_file_stem(name)
+                let path = if s.agent_editing_path.is_empty() { std.path.join(root, "$stem.md") } else { s.agent_editing_path.clone() }
+                if s.agent_editing_path.is_empty() && (std.sys.Fs.exists(path) catch { _ => false }) {
+                    s.agent_status = "Agent already exists: $name".clone()
+                } else {
+                    std.sys.Fs.make_dir_all(root) catch { _ => () }
+                    let markdown = agent_markdown(name, s.agent_edit_description.value, s.agent_edit_tools.value, s.agent_edit_model.value, s.agent_edit_effort.value, prompt)
+                    let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, markdown)?) } catch { err => .Err(err) }
+                    if wrote is .Err(err) {
+                        s.agent_status = "Could not save agent: $err".clone()
+                    } else {
+                        refresh_agent_defs(mut s)
+                        s.agent_editing_path = path.clone()
+                        s.agent_confirm_delete_path = ""
+                        s.agent_status = "Agent saved: @$name".clone()
+                    }
+                }
+            }
+        }
+        .EditAgent { path } => {
+            for agent in s.agent_defs {
+                if agent.path == path {
+                    s.agent_edit_name.set(agent.name)
+                    s.agent_edit_description.set(agent.description)
+                    let tools_text = ""
+                    for i in 0..agent.tools.len() {
+                        if i > 0u64 { tools_text.push(" ") }
+                        tools_text.push(agent.tools[i])
+                    }
+                    s.agent_edit_tools.set(tools_text)
+                    s.agent_edit_model.set(agent.model)
+                    s.agent_edit_effort.set(agent.effort)
+                    s.agent_edit_prompt.set(agent.body)
+                    s.agent_edit_scope = if agent.scope == "user" { "user".clone() } else { "workspace".clone() }
+                    s.agent_editing_path = path.clone()
+                    s.agent_confirm_delete_path = ""
+                    s.agent_status = "Editing @${agent.name}".clone()
+                    break
+                }
+            }
+        }
+        .DeleteAgent { path } => {
+            if s.agent_confirm_delete_path != path {
+                s.agent_confirm_delete_path = path.clone()
+                s.agent_status = "Click Delete again to remove this agent".clone()
+            } else {
+                let removed: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(path)?) } catch { err => .Err(err) }
+                if removed is .Err(err) {
+                    s.agent_status = "Could not delete agent: $err".clone()
+                } else {
+                    refresh_agent_defs(mut s)
+                    if s.agent_editing_path == path {
+                        s.agent_editing_path = ""
+                        s.agent_edit_name.set("")
+                        s.agent_edit_description.set("")
+                        s.agent_edit_tools.set("")
+                        s.agent_edit_model.set("")
+                        s.agent_edit_effort.set("")
+                        s.agent_edit_prompt.set("")
+                    }
+                    s.agent_confirm_delete_path = ""
+                    s.agent_status = "Agent deleted".clone()
+                }
+            }
+        }
+        .OpenAgentFile { path } => {
+            if spawn_system_opener(path) {
+                s.agent_status = "Opened agent file".clone()
+            } else {
+                s.agent_status = "Could not open agent file".clone()
+            }
+        }
+        .InsertAgentMention { index } => {
+            if index < s.agent_defs.len() {
+                let name = s.agent_defs[index].name.clone()
+                set_composer_text(mut s, "@$name ")
+                move_composer_caret_end(mut s)
+                if s.show_settings { s.show_settings = false }
+                cmds.focus(composer_focus_id(s))
+            }
+        }
         .TrustPlugin { index } => {
             if index < s.plugin_defs.len() {
                 let path = s.plugin_defs[index].path.clone()
@@ -19981,4 +20249,13 @@ Report concrete issues.")
 Report concrete issues."
     assert command_file_stem("Review Diff") == "review-diff"
     assert is_command_skill(core.SkillDef { name: "review-diff", path: "/tmp/project/.astra/commands/review-diff.md", scope: "project" })
+}
+
+test "agent markdown helper writes executable frontmatter" {
+    let markdown = agent_markdown("security-review", "Review security", "read_file search_files", "mock-model", "high", "Inspect auth and secrets.")
+    assert markdown.contains("name: security-review")
+    assert markdown.contains("tools: read_file search_files")
+    assert markdown.contains("model: mock-model")
+    assert markdown.contains("effort: high")
+    assert markdown.contains("Inspect auth and secrets.")
 }
