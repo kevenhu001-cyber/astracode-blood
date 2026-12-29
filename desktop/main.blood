@@ -4866,10 +4866,19 @@ fn permission_mode_short_label(mode: str) -> str {
 }
 
 
+fn composer_toolbar_compact(width: f32) -> bool {
+    width < 500.0
+}
+
+fn composer_new_task_placeholder(width: f32) -> str {
+    if composer_toolbar_compact(width) { "Ask Astracode anything…" } else { "Ask Astracode anything, @ to add context, / for commands or capabilities" }
+}
+
 fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
+    let compact = composer_toolbar_compact(width)
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 0.0)
+        pad: if compact { ui.Insets.zero() } else { ui.Insets.xy(8.0, 0.0) }
         radius: 8.0
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
@@ -4879,10 +4888,12 @@ fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
     let warning = ui.Color.from_rgb(if s.theme is .Dark { 0xff8a30u32 } else { 0xe07b00u32 }, 1.0)
     let trigger_color = if s.permission_mode == "always-approve" { warning } else { t.text }
     let mode_icon = if s.permission_mode == "plan" { ICON_COMPOSE } else if s.permission_mode == "auto" || s.permission_mode == "always-approve" { ICON_SHIELD } else { ICON_HAND }
-    v.row("permission-trigger", ui.Box { h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+    v.row("permission-trigger", ui.Box { w: if compact { .Fixed(28.0) } else { .Hug }, h: .Fixed(28.0), align: .Center, justify: if compact { .Center } else { .Start }, gap: 4.0, style: st }) { mut v =>
         app_icon(mut v, "permission-trigger-icon", s, mode_icon, 16.0)
-        v.text("permission-trigger-label", permission_mode_short_label(s.permission_mode), v.style(ui.Style { color: .Some(trigger_color), font: ui.Font.sized(14.0, FONT_REGULAR) }))
-        app_icon(mut v, "permission-trigger-chevron", s, ICON_CHEVRON_DOWN, 14.0)
+        if !compact {
+            v.text("permission-trigger-label", permission_mode_short_label(s.permission_mode), v.style(ui.Style { color: .Some(trigger_color), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            app_icon(mut v, "permission-trigger-chevron", s, ICON_CHEVRON_DOWN, 14.0)
+        }
     }
     v.on_click(.TogglePermissionMenu)
 }
@@ -6587,12 +6598,12 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                         let down_id = lines_id.child("prompt-line-row-$down_line").child("prompt-line-$down_line")
                         let newline_id = lines_id.child("prompt-line-row-$next_line").child("prompt-line-$next_line")
                         v.row("prompt-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
-                            composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { "Ask Astracode anything, @ to add context, / for commands or capabilities" } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id)
+                            composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id)
                         }
                     }
                 }
             } else {
-                composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything, @ to add context, / for commands or capabilities" } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id)
+                composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id)
             }
         }
         v.spacer("composer-input-toolbar-gap", .Fixed(1.0), .Fixed(12.0))
@@ -16665,6 +16676,13 @@ test "composer menu backdrop follows open composer menus" {
     assert composer_menu_active(DesktopState { permission_open: true })
     let slash = DesktopState { composer_text: "/" }
     assert composer_menu_active(slash)
+}
+
+test "zcode composer toolbar compacts narrow mode trigger" {
+    assert composer_toolbar_compact(499.0)
+    assert !composer_toolbar_compact(500.0)
+    assert composer_new_task_placeholder(499.0) == "Ask Astracode anything…"
+    assert composer_new_task_placeholder(500.0).contains("@ to add context")
 }
 
 test "zcode composer shell uses exact single line metrics" {
