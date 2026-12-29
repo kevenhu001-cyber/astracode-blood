@@ -478,6 +478,7 @@ enum Msg {
     PickSettingsSection { section: str }
     SetPermissionMode { mode: str }
     SetReasoningEffort { effort: str }
+    SetReasoningEffortSlider { effort: str }
     ToggleSidebar
     ToggleSteps
     ShowFullHistory
@@ -4739,13 +4740,78 @@ fn effort_menu_item(mut v: ui.View<Msg>, key: str, effort: str, label: str, s: D
     v.on_click(.SetReasoningEffort { effort: effort.clone() })
 }
 
+fn reasoning_effort_index(effort: str) -> u64 {
+    if effort == "low" { 1u64 }
+    else if effort == "medium" { 2u64 }
+    else if effort == "high" { 3u64 }
+    else if effort == "xhigh" { 4u64 }
+    else { 0u64 }
+}
+
+fn reasoning_effort_at_index(index: u64) -> str {
+    if index == 1u64 { "low" }
+    else if index == 2u64 { "medium" }
+    else if index == 3u64 { "high" }
+    else if index >= 4u64 { "xhigh" }
+    else { "" }
+}
+
+fn effort_slider_index(x: f32, width: f32) -> u64 {
+    let travel = width - 28.0
+    if travel <= 1.0 { return 0u64 }
+    let clamped_x = if x < 14.0 { 14.0 } else if x > width - 14.0 { width - 14.0 } else { x }
+    let scaled = ((clamped_x - 14.0) * 4.0 / travel) + 0.5
+    let index = scaled.to_u64()
+    if index > 4u64 { 4u64 } else { index }
+}
+
+fn effort_slider(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let width = 280.0
+    let current = reasoning_effort_index(s.reasoning_effort)
+    let travel = width - 28.0
+    let progress = current.to_f32() / 4.0
+    let fill_w = if current == 0u64 { 0.0 } else { 14.0 + (travel * progress) }
+    let thumb_x = travel * progress
+    let track_bg = t.text.with_alpha(0.10)
+    let fill_bg = if s.theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
+    v.stack("model-effort-slider", ui.Box { w: .Fixed(width), h: .Fixed(32.0) }) { mut v =>
+        v.col("model-effort-track-layer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            v.spacer("model-effort-track-top", .Fill, .Fixed(4.0))
+            v.row("model-effort-track", ui.Box { w: .Fill, h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(track_bg), radius: 12.0, border_w: 1.0, border: .Some(t.text.with_alpha(0.10)), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                if fill_w > 0.5 {
+                    v.rect("model-effort-fill", ui.Box { w: .Fixed(fill_w), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(fill_bg), radius: 12.0, pad: ui.Insets.zero() }) })
+                }
+            }
+        }
+        v.row("model-effort-stops-layer", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            v.decorative()
+            for i in 0..5u64 {
+                if i > 0u64 { v.spacer("model-effort-stop-space-$i", .Fill, .Fixed(1.0)) }
+                let filled = i <= current && current > 0u64
+                v.rect("model-effort-stop-$i", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { bg: .Some(if filled { ui.Color.from_rgb(0xffffffu32, 0.30) } else { t.subtle }), radius: 2.0, pad: ui.Insets.zero() }) })
+            }
+        }
+        v.row("model-effort-thumb-layer", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            v.spacer("model-effort-thumb-space", .Fixed(thumb_x), .Fixed(1.0))
+            v.rect("model-effort-thumb", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), radius: 14.0, shadow_blur: 5.0, shadow_alpha: 0.18, pad: ui.Insets.zero() }) })
+        }
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { .. }, x, .. } => .Send(Msg.SetReasoningEffortSlider { effort: reasoning_effort_at_index(effort_slider_index(x, width)) }),
+        _ => .Pass,
+    })
+}
+
 fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     if !s.model_open || s.models.len() == 0u64 { return }
     let t = chrome_theme(s.theme)
     v.row("model-menu-center", ui.Box { w: .Fill }) { mut v =>
         v.spacer("model-menu-left", .Fill, .Fill)
         v.row("model-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug, justify: .Start, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
-            let right_inset = width - 316.0
+            let right_inset = width - 304.0
             let menu_inset = if width < 430.0 || right_inset < 0.0 { 0.0 } else { right_inset }
             v.spacer("model-menu-inset", .Fixed(menu_inset), .Fixed(1.0))
             let menu_st = v.style(ui.Style {
@@ -4764,10 +4830,10 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 enter_dy: 6.0
                 fade_exit: true
             })
-            let model_menu_h = 104.0 + (30.0 * s.models.len().to_f32()) + 152.0
+            let model_menu_h = 34.0 + (32.0 * s.models.len().to_f32()) + 78.0
             let capped_model_menu_h = if model_menu_h > 360.0 { 360.0 } else { model_menu_h }
-            v.scroll("model-menu", ui.Box { style: menu_st, w: .Fixed(300.0), h: .Fixed(capped_model_menu_h), gap: 2.0 }) { mut v =>
-                v.text("model-menu-label", "MODEL", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+            v.scroll("model-menu", ui.Box { style: menu_st, w: .Fixed(288.0), h: .Fixed(capped_model_menu_h), gap: 2.0 }) { mut v =>
+                v.text("model-menu-label", "Models", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 6.0) }))
                 for i in 0..s.models.len() {
                     let active = i == s.selected_model
                     let id = v.scope_id().child("model-item-$i")
@@ -4781,7 +4847,7 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                         transition: .Curve(motion.SNAP.enter)
                         focus_for: id
                     })
-                    v.row("model-item-$i", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: item_st }) { mut v =>
+                    v.row("model-item-$i", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: item_st }) { mut v =>
                         v.text("model-item-label-$i", s.models[i], v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
                         v.spacer("model-item-fill-$i", .Fill, .Fill)
                         if active {
@@ -4790,12 +4856,12 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                     }
                     v.on_click(.PickModel { index: i })
                 }
-                v.text("model-menu-effort-label", "REASONING", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
-                effort_menu_item(mut v, "model-effort-default", "", "Provider default", s)
-                effort_menu_item(mut v, "model-effort-low", "low", "Low", s)
-                effort_menu_item(mut v, "model-effort-medium", "medium", "Medium", s)
-                effort_menu_item(mut v, "model-effort-high", "high", "High", s)
-                effort_menu_item(mut v, "model-effort-xhigh", "xhigh", "Extra high", s)
+                v.rect("model-menu-effort-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border.with_alpha(0.50)), pad: ui.Insets.zero() }) })
+                v.row("model-menu-effort-heading", ui.Box { w: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 7.0) }) { mut v =>
+                    v.text("model-menu-effort-label", "Effort", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
+                    v.text("model-menu-effort-value", if s.reasoning_effort.is_empty() { "Provider default" } else { reasoning_effort_label(s.reasoning_effort) }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                }
+                effort_slider(mut v, s)
             }
         }
         v.spacer("model-menu-right", .Fill, .Fill)
@@ -14960,6 +15026,14 @@ fn on(
                 populate_provider_settings(mut s, current_config)
             }
         }
+        .SetReasoningEffortSlider { effort } => {
+            s.reasoning_effort = effort.clone()
+            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            updated.reasoning_effort = s.reasoning_effort.clone()
+            core.save_config_at(s.config_root, updated) catch { err =>
+                s.messages.push("Astracode error: could not save reasoning effort: ${err.message}".clone())
+            }
+        }
         .SetReasoningEffort { effort } => {
             s.reasoning_effort = effort.clone()
             s.model_open = false
@@ -16337,6 +16411,9 @@ test "desktop usage summary compacts tokens and rounds cost" {
     assert zcode_compact_token_count(128000u64) == "128K"
     assert zcode_compact_token_count(1250u64) == "1.3K"
     assert zcode_compact_token_count(999u64) == "999"
+    assert effort_slider_index(14.0, 280.0) == 0u64
+    assert effort_slider_index(77.0, 280.0) == 1u64
+    assert effort_slider_index(266.0, 280.0) == 4u64
     assert format_cost_usd(0.046f64) == "$0.05"
     assert desktop_usage_summary(s) == "1.2k in · 860 out · $0.05"
 }
