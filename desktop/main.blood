@@ -492,6 +492,7 @@ enum Msg {
     CycleReviewGroup
     PickReviewGroup { group: str }
     PickSidePaneTab { tab: str }
+    CloseAgentSideTab
     ApprovePlan
     RevisePlan
     ToggleFilesPane
@@ -10689,6 +10690,10 @@ fn side_pane_agent_tab_button(mut v: ui.View<Msg>, key: str, active: bool, s: De
     v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         tool_agent_face(mut v, "${key}-face", face_info, s.theme)
         v.text("${key}-label", agent_side_tab_label(s), v.style(ui.Style { color: .Some(if active { t.text } else { t.subtle }), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+        v.row("${key}-close", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 5.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)) }) }) { mut v =>
+            app_icon(mut v, "${key}-close-icon", s, ICON_CLOSE, 10.0)
+        }
+        v.on_click(.CloseAgentSideTab)
     }
     v.on_click(move msg)
 }
@@ -15231,6 +15236,10 @@ fn on(
                     load_artifact_preview(mut s, artifacts[0u64])
                 }
             }
+        }
+        .CloseAgentSideTab => {
+            s.agent_detail = AgentDetailData {}
+            if s.side_pane_tab == "agent" { s.side_pane_tab = "review".clone() }
         }
         .ApprovePlan => {
             if s.running {
