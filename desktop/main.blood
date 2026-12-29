@@ -208,6 +208,18 @@ struct DesktopState {
     provider_model_context_windows: Vec<u64> = []
     provider_model_enabled: Vec<bool> = []
     provider_model_confirm_remove_id: str = ""
+    provider_model_dialog_open: bool = false
+    provider_model_dialog_mode: str = "add"
+    provider_model_dialog_original_id: str = ""
+    provider_model_dialog_provider_id: str = ""
+    provider_model_dialog_backend: ui.TextField = ui.TextField {}
+    provider_model_dialog_display_name: ui.TextField = ui.TextField {}
+    provider_model_dialog_context_window: ui.TextField = ui.TextField {}
+    provider_model_dialog_input_cost: ui.TextField = ui.TextField {}
+    provider_model_dialog_output_cost: ui.TextField = ui.TextField {}
+    provider_model_dialog_reasoning: bool = false
+    provider_model_dialog_enabled: bool = true
+    provider_model_dialog_status: str = ""
     provider_edit_kind: ui.TextField = ui.TextField {}
     provider_edit_base_url: ui.TextField = ui.TextField {}
     provider_edit_api_key: ui.TextField = ui.TextField {}
@@ -228,6 +240,7 @@ struct DesktopState {
     popover_motion_ticks: u64 = 0
     popover_motion_id: str = ""
     popover_motion_pending: bool = false
+    motion_service_ns: u64 = 0
     dialog_close_id: str = ""
     dialog_close_ticks: u64 = 0
     mention_popover_presented: bool = false
@@ -596,6 +609,16 @@ enum Msg {
     AddModelForManagedProvider
     ToggleProviderModelEnabled { model_config_id: str }
     RemoveProviderModel { model_config_id: str }
+    OpenProviderModelEditor { model_config_id: str }
+    CloseProviderModelDialog
+    SaveProviderModelDialog
+    ToggleProviderModelDialogReasoning
+    ToggleProviderModelDialogEnabled
+    ProviderModelDialogBackend { change: ui.FieldChange }
+    ProviderModelDialogDisplayName { change: ui.FieldChange }
+    ProviderModelDialogContextWindow { change: ui.FieldChange }
+    ProviderModelDialogInputCost { change: ui.FieldChange }
+    ProviderModelDialogOutputCost { change: ui.FieldChange }
     Send
     CancelRun
     ToggleAgentMode
@@ -1030,6 +1053,26 @@ fn provider_edit_api_key_changed(move change: ui.FieldChange) -> Msg {
 
 fn provider_edit_api_key_env_changed(move change: ui.FieldChange) -> Msg {
     .ProviderEditApiKeyEnv { change: move change }
+}
+
+fn provider_model_dialog_backend_changed(move change: ui.FieldChange) -> Msg {
+    .ProviderModelDialogBackend { change: move change }
+}
+
+fn provider_model_dialog_display_name_changed(move change: ui.FieldChange) -> Msg {
+    .ProviderModelDialogDisplayName { change: move change }
+}
+
+fn provider_model_dialog_context_window_changed(move change: ui.FieldChange) -> Msg {
+    .ProviderModelDialogContextWindow { change: move change }
+}
+
+fn provider_model_dialog_input_cost_changed(move change: ui.FieldChange) -> Msg {
+    .ProviderModelDialogInputCost { change: move change }
+}
+
+fn provider_model_dialog_output_cost_changed(move change: ui.FieldChange) -> Msg {
+    .ProviderModelDialogOutputCost { change: move change }
 }
 
 fn mcp_edit_id_changed(move change: ui.FieldChange) -> Msg {
@@ -5819,8 +5862,60 @@ fn finish_dialog_close(mut s: DesktopState) {
         s.automations_open = false
         s.automation_status = ""
     }
+    if s.dialog_close_id == "provider-model-dialog" {
+        s.provider_model_dialog_open = false
+        s.provider_model_dialog_status = ""
+    }
     s.dialog_close_id = ""
     s.dialog_close_ticks = 0
+}
+
+fn service_motion_timers(mut s: DesktopState) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns.to_u64()
+    if s.motion_service_ns == 0u64 {
+        s.motion_service_ns = now
+        return false
+    }
+    let frame_ns = 16_000_000u64
+    let elapsed = if now > s.motion_service_ns { now - s.motion_service_ns } else { 0u64 }
+    if elapsed < frame_ns { return false }
+    let steps = elapsed / frame_ns
+    if steps > 12u64 { steps = 12u64 }
+    s.motion_service_ns += steps * frame_ns
+    let changed = false
+    if s.ui_motion_ticks > 0u64 {
+        let dec = if steps > s.ui_motion_ticks { s.ui_motion_ticks } else { steps }
+        s.ui_motion_ticks -= dec
+        changed = true
+        if s.ui_motion_ticks == 0u64 {
+            s.reasoning_effort_roll_active = false
+            s.reasoning_effort_roll_from = ""
+            s.model_roll_active = false
+            s.model_roll_from = ""
+            s.permission_roll_active = false
+            s.permission_roll_from = ""
+        }
+    }
+    if s.popover_motion_ticks > 0u64 {
+        let dec = if steps > s.popover_motion_ticks { s.popover_motion_ticks } else { steps }
+        s.popover_motion_ticks -= dec
+        changed = true
+        if s.popover_motion_ticks == 0u64 { s.popover_motion_id = "" }
+    }
+    if s.dialog_close_ticks > 0u64 {
+        let dec = if steps > s.dialog_close_ticks { s.dialog_close_ticks } else { steps }
+        s.dialog_close_ticks -= dec
+        changed = true
+        if s.dialog_close_ticks == 0u64 { finish_dialog_close(mut s) }
+    }
+    for toast_i in 0..s.toasts.len() {
+        if s.toasts[toast_i].enter_ticks > 0u64 {
+            let dec = if steps > s.toasts[toast_i].enter_ticks { s.toasts[toast_i].enter_ticks } else { steps }
+            s.toasts[toast_i].enter_ticks -= dec
+            changed = true
+        }
+    }
+    changed
 }
 
 fn update_typeahead_popover_motion(mut s: DesktopState) {
@@ -9447,6 +9542,54 @@ fn provider_settings_nav_item(mut v: ui.View<Msg>, index: u64, s: DesktopState) 
     v.on_click(.PickManagedProvider { index })
 }
 
+fn provider_model_context_input_text(context_window: u64) -> str {
+    if context_window == 0u64 { return "".clone() }
+    "$context_window".clone()
+}
+
+fn provider_model_cost_input_text(cost: f64) -> str {
+    if cost == 0.0 { return "".clone() }
+    "$cost".clone()
+}
+
+fn parse_optional_u64_input(text: str) -> (u64, bool) {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return (0u64, true) }
+    let invalid = 18446744073709551615u64
+    let parsed = std.num.parse_u64(trimmed) catch { _ => invalid }
+    if parsed == invalid { return (0u64, false) }
+    (parsed, true)
+}
+
+fn parse_optional_cost_input(text: str) -> (f64, bool) {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return (0.0, true) }
+    let parsed = std.num.parse_f64(trimmed) catch { _ => -1.0 }
+    if parsed < 0.0 { return (0.0, false) }
+    (parsed, true)
+}
+
+fn provider_model_dialog_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_provider_model_dialog_spec()
+    v.text(key, label, v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.label_font, FONT_REGULAR), pad: ui.Insets { bottom: spec.label_margin_bottom } }))
+}
+
+fn provider_model_dialog_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool, mono: bool) -> ui.StyleId {
+    let z = ztheme(theme)
+    v.style(ui.Style {
+        color: .Some(if empty { z.foreground_subtlest } else { z.foreground })
+        font: ui.Font.sized(14.0, if mono { ui.FACE_MONO } else { FONT_REGULAR })
+        bg: .Some(z.input)
+        radius: 8.0
+        border_w: 1.0
+        border: .Some(z.input_border)
+        hover_border: .Some(z.input_border_hover)
+        pad: ui.Insets.xy(12.0, 6.0)
+        transition: .Curve(motion.SNAP.enter)
+    })
+}
+
 fn provider_model_context_label(context_window: u64) -> str {
     if context_window == 0u64 { return "auto".clone() }
     if context_window >= 1000u64 { return "${context_window / 1000u64}K".clone() }
@@ -9473,6 +9616,7 @@ fn provider_model_row(mut v: ui.View<Msg>, index: u64, s: DesktopState) {
             }
             v.spacer("${key}-title-fill", .Fill, .Fill)
         }
+        zcode_icon_only_button_sized(mut v, "${key}-edit", s, ICON_PENCIL, "ghost", "icon-sm", spec.action_icon_size, .OpenProviderModelEditor { model_config_id: s.provider_model_config_ids[index].clone() })
         zcode_icon_only_button_sized(mut v, "${key}-delete", s, ICON_TRASH, "ghost", "icon-sm", spec.action_icon_size, .RemoveProviderModel { model_config_id: s.provider_model_config_ids[index].clone() })
         zcode_switch(mut v, "${key}-switch", s.provider_model_enabled[index], s.theme, .ToggleProviderModelEnabled { model_config_id: s.provider_model_config_ids[index].clone() })
     }
@@ -9723,6 +9867,102 @@ fn memory_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
         }
         if !s.memory_status.is_empty() {
             v.text("memory-status", s.memory_status, v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+}
+
+fn provider_model_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.provider_model_dialog_open { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_provider_model_dialog_spec()
+    let viewport_w = v.width()
+    let max_w = viewport_w - spec.panel_viewport_margin
+    let dialog_w = if max_w < spec.dialog_max_width { max_w } else { spec.dialog_max_width }
+    let scrim = ui.Color.from_rgb(0x000000u32, 0.42)
+    v.stack("provider-model-dialog-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) }), w: .Fill, h: .Fill }) { mut v =>
+        v.rect("provider-model-dialog-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseProviderModelDialog)
+        v.decorative()
+        v.col("provider-model-dialog-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let max_h = s.viewport_h - spec.dialog_viewport_margin
+            if max_h > spec.dialog_max_height { max_h = spec.dialog_max_height }
+            v.col("provider-model-dialog-panel", ui.Box { w: .Fixed(dialog_w), h: .Hug, max_h: max_h, gap: spec.panel_gap, style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(z.popover)
+                border_w: spec.panel_border_width
+                border: .Some(z.border)
+                radius: spec.panel_radius
+                pad: ui.Insets.all(spec.panel_padding)
+                shadow_blur: 20.0
+                shadow_dy: 6.0
+                shadow_alpha: if s.theme is .Dark { 0.40 } else { 0.16 }
+                scale: dialog_motion_scale(s, "provider-model-dialog")
+                fade_enter: true
+                enter_dy: 4.0
+                fade_exit: true
+                clip_children: true
+            }) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .CloseProviderModelDialog)
+                v.row("provider-model-dialog-header", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    v.col("provider-model-dialog-title-wrap", ui.Box { w: .Fill, gap: 4.0, style: v.style(ui.Style { pad: ui.Insets { right: spec.header_padding_right } }) }) { mut v =>
+                        v.text("provider-model-dialog-title", if s.provider_model_dialog_mode == "add" { "Add model" } else { "Edit model" }, v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                        v.text("provider-model-dialog-subtitle", s.provider_model_dialog_provider_id, v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                    }
+                    zcode_icon_only_button(mut v, "provider-model-dialog-close", s, ICON_CLOSE, "ghost", "icon-sm", .CloseProviderModelDialog)
+                }
+                let body_right_inset = spec.body_padding_right + spec.body_negative_margin_right
+                v.col("provider-model-dialog-body", ui.Box { w: .Fill, gap: spec.body_gap, style: v.style(ui.Style { pad: ui.Insets { right: body_right_inset } }) }) { mut v =>
+                    v.col("provider-model-dialog-identity", ui.Box { w: .Fill, gap: spec.identity_gap }) { mut v =>
+                        v.col("provider-model-dialog-backend-wrap", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                            provider_model_dialog_label(mut v, "provider-model-dialog-backend-label", "Model ID", s)
+                            v.text_field("provider-model-dialog-backend", "gpt-5", s.provider_model_dialog_backend, .{ h: .Fixed { pt: 32.0 }, style: provider_model_dialog_input_style(mut v, s.theme, s.provider_model_dialog_backend.value.is_empty(), true) }, |move c| provider_model_dialog_backend_changed(move c))
+                        }
+                        v.col("provider-model-dialog-display-wrap", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                            provider_model_dialog_label(mut v, "provider-model-dialog-display-label", "Display name", s)
+                            v.text_field("provider-model-dialog-display", "GPT-5", s.provider_model_dialog_display_name, .{ h: .Fixed { pt: 32.0 }, style: provider_model_dialog_input_style(mut v, s.theme, s.provider_model_dialog_display_name.value.is_empty(), false) }, |move c| provider_model_dialog_display_name_changed(move c))
+                        }
+                    }
+                    v.col("provider-model-dialog-tokens", ui.Box { w: .Fill, gap: spec.subsection_gap }) { mut v =>
+                        v.col("provider-model-dialog-context-wrap", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                            provider_model_dialog_label(mut v, "provider-model-dialog-context-label", "Context window", s)
+                            v.text_field("provider-model-dialog-context", "128000", s.provider_model_dialog_context_window, .{ h: .Fixed { pt: 32.0 }, style: provider_model_dialog_input_style(mut v, s.theme, s.provider_model_dialog_context_window.value.is_empty(), true) }, |move c| provider_model_dialog_context_window_changed(move c))
+                        }
+                    }
+                    v.col("provider-model-dialog-costs", ui.Box { w: .Fill, gap: spec.subsection_gap }) { mut v =>
+                        v.col("provider-model-dialog-input-cost-wrap", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                            provider_model_dialog_label(mut v, "provider-model-dialog-input-cost-label", "Input cost / million", s)
+                            v.text_field("provider-model-dialog-input-cost", "0.00", s.provider_model_dialog_input_cost, .{ h: .Fixed { pt: 32.0 }, style: provider_model_dialog_input_style(mut v, s.theme, s.provider_model_dialog_input_cost.value.is_empty(), true) }, |move c| provider_model_dialog_input_cost_changed(move c))
+                        }
+                        v.col("provider-model-dialog-output-cost-wrap", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                            provider_model_dialog_label(mut v, "provider-model-dialog-output-cost-label", "Output cost / million", s)
+                            v.text_field("provider-model-dialog-output-cost", "0.00", s.provider_model_dialog_output_cost, .{ h: .Fixed { pt: 32.0 }, style: provider_model_dialog_input_style(mut v, s.theme, s.provider_model_dialog_output_cost.value.is_empty(), true) }, |move c| provider_model_dialog_output_cost_changed(move c))
+                        }
+                    }
+                    v.row("provider-model-dialog-options", ui.Box { w: .Fill, align: .Center, gap: 16.0 }) { mut v =>
+                        v.row("provider-model-dialog-reasoning-row", ui.Box { align: .Center, gap: spec.smart_gap }) { mut v =>
+                            v.text("provider-model-dialog-reasoning-label", "Reasoning", v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(spec.smart_font, FONT_REGULAR) }))
+                            zcode_switch(mut v, "provider-model-dialog-reasoning-switch", s.provider_model_dialog_reasoning, s.theme, .ToggleProviderModelDialogReasoning)
+                        }
+                        v.spacer("provider-model-dialog-options-fill", .Fill, .Fill)
+                        v.row("provider-model-dialog-enabled-row", ui.Box { align: .Center, gap: spec.smart_gap }) { mut v =>
+                            v.text("provider-model-dialog-enabled-label", "Enabled", v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(spec.smart_font, FONT_REGULAR) }))
+                            zcode_switch(mut v, "provider-model-dialog-enabled-switch", s.provider_model_dialog_enabled, s.theme, .ToggleProviderModelDialogEnabled)
+                        }
+                    }
+                }
+                if !s.provider_model_dialog_status.is_empty() {
+                    v.row("provider-model-dialog-feedback", ui.Box { w: .Fill, h: .Fixed(spec.feedback_min_height), align: .Center, gap: spec.feedback_gap, pad: ui.Insets.xy(spec.feedback_padding_x, spec.feedback_padding_y), style: v.style(ui.Style { radius: spec.feedback_radius, border_w: spec.feedback_border_width, border: .Some(z.destructive.scale_alpha(0.3)), bg: .Some(z.destructive_surface) }) }) { mut v =>
+                        app_icon(mut v, "provider-model-dialog-feedback-icon", s, ICON_INFO, 16.0)
+                        v.text("provider-model-dialog-feedback-text", s.provider_model_dialog_status, v.style(ui.Style { color: .Some(z.destructive), font: ui.Font.sized(spec.feedback_font, FONT_MEDIUM), text_trim: .Cap }))
+                    }
+                }
+                v.row("provider-model-dialog-footer", ui.Box { w: .Fill, align: .Center, justify: .End, gap: spec.footer_actions_gap, style: v.style(ui.Style { pad: ui.Insets { top: spec.footer_padding_top } }) }) { mut v =>
+                    zcode_button(mut v, "provider-model-dialog-cancel", "Cancel", 0.0, "ghost", "lg", s.theme, .CloseProviderModelDialog)
+                    zcode_button(mut v, "provider-model-dialog-save", "Save", 0.0, "default", "lg", s.theme, .SaveProviderModelDialog)
+                }
+            }
         }
     }
 }
@@ -13818,6 +14058,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     branch_create_dialog(mut v, s)
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
+    provider_model_dialog(mut v, s)
     settings_search_overlay(mut v, s)
     toast_overlay(mut v, s)
     tooltip_overlay(mut v, s)
@@ -15434,6 +15675,29 @@ fn next_model_config_id(config: core.AstraConfig) -> str {
     }
 }
 
+fn ensure_default_model_route(move config: core.AstraConfig) -> core.AstraConfig {
+    let valid = false
+    for mi in 0..config.models.len() {
+        if config.models[mi].id == config.default_model && config.models[mi].enabled {
+            for pi in 0..config.providers.len() {
+                if config.providers[pi].id == config.models[mi].provider_id && config.providers[pi].enabled { valid = true }
+            }
+        }
+    }
+    if valid { return config }
+    config.default_model = ""
+    for mi in 0..config.models.len() {
+        if config.models[mi].enabled && config.default_model.is_empty() {
+            for pi in 0..config.providers.len() {
+                if config.providers[pi].id == config.models[mi].provider_id && config.providers[pi].enabled && config.default_model.is_empty() {
+                    config.default_model = config.models[mi].id.clone()
+                }
+            }
+        }
+    }
+    config
+}
+
 fn sync_provider_choices(mut s: DesktopState, config: core.AstraConfig) {
     s.provider_choice_ids.clear()
     s.provider_choice_labels.clear()
@@ -16574,43 +16838,6 @@ fn on(
             for task in s.background_tasks {
                 if task.state == "running" { any_background_running = true }
             }
-            if s.ui_motion_ticks > 0u64 {
-                s.ui_motion_ticks -= 1u64
-                if s.ui_motion_ticks == 0u64 {
-                    s.reasoning_effort_roll_active = false
-                    s.reasoning_effort_roll_from = ""
-                    s.model_roll_active = false
-                    s.model_roll_from = ""
-                    s.permission_roll_active = false
-                    s.permission_roll_from = ""
-                } else {
-                    cmds.after(std.time.millis(16i64), .Tick)
-                }
-            }
-            if s.popover_motion_ticks > 0u64 {
-                s.popover_motion_ticks -= 1u64
-                if s.popover_motion_ticks == 0u64 {
-                    s.popover_motion_id = ""
-                } else {
-                    cmds.after(std.time.millis(16i64), .Tick)
-                }
-            }
-            if s.dialog_close_ticks > 0u64 {
-                s.dialog_close_ticks -= 1u64
-                if s.dialog_close_ticks == 0u64 {
-                    cmds.after(std.time.millis(16i64), .FinishDialogClose)
-                } else {
-                    cmds.after(std.time.millis(16i64), .Tick)
-                }
-            }
-            let toast_motion = false
-            for toast_i in 0..s.toasts.len() {
-                if s.toasts[toast_i].enter_ticks > 0u64 {
-                    s.toasts[toast_i].enter_ticks -= 1u64
-                    if s.toasts[toast_i].enter_ticks > 0u64 { toast_motion = true }
-                }
-            }
-            if toast_motion { cmds.after(std.time.millis(16i64), .Tick) }
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 || (tasks_pane_live && any_background_running) { cmds.after(std.time.millis(80i64), .Tick) }
         }
         .Stream { .. } | .Reasoning { .. } | .Line { .. } | .ToolStarted { .. } | .ToolFinished { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } | .PlanModeEntered { .. } | .PlanModeExited { .. } => apply_agent_update(mut s, move agent_msg),
@@ -17261,28 +17488,20 @@ fn on(
             if provider_id.is_empty() {
                 s.provider_status = "Select a provider first".clone()
             } else {
-                let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
-                sync_provider_choices(mut s, current_config)
-                s.settings_section = "model".clone()
-                s.adding_model = true
-                s.confirm_remove_model = false
-                s.settings_status = ""
-                s.settings_display_name.set("")
-                s.settings_model.set("")
-                s.settings_provider_kind.set("openai")
-                s.settings_base_url.set(core.default_base_url("openai"))
-                s.settings_api_key.set("")
-                s.settings_use_existing_provider = false
-                s.settings_provider_index = 0u64
-                for pi in 0..s.provider_choice_ids.len() {
-                    if s.provider_choice_ids[pi] == provider_id {
-                        s.settings_use_existing_provider = true
-                        s.settings_provider_index = pi
-                    }
-                }
-                if !s.settings_use_existing_provider {
-                    s.settings_status = "Enable this provider before adding a model to it".clone()
-                }
+                s.provider_model_dialog_open = true
+                s.provider_model_dialog_mode = "add".clone()
+                s.provider_model_dialog_original_id = ""
+                s.provider_model_dialog_provider_id = provider_id.clone()
+                s.provider_model_dialog_backend.set("")
+                s.provider_model_dialog_display_name.set("")
+                s.provider_model_dialog_context_window.set("")
+                s.provider_model_dialog_input_cost.set("")
+                s.provider_model_dialog_output_cost.set("")
+                s.provider_model_dialog_reasoning = false
+                s.provider_model_dialog_enabled = true
+                s.provider_model_dialog_status = ""
+                s.provider_model_confirm_remove_id = ""
+                start_popover_motion(mut s, mut cmds, "provider-model-dialog")
             }
         }
         .ToggleProviderModelEnabled { model_config_id } => {
@@ -17362,6 +17581,123 @@ fn on(
                         s.provider_status = "Model route removed; provider kept".clone()
                     } else {
                         s.provider_status = "Save failed".clone()
+                    }
+                }
+            }
+        }
+        .OpenProviderModelEditor { model_config_id } => {
+            let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            let found = false
+            for m in current_config.models {
+                if m.id == model_config_id {
+                    s.provider_model_dialog_open = true
+                    s.provider_model_dialog_mode = "edit".clone()
+                    s.provider_model_dialog_original_id = m.id.clone()
+                    s.provider_model_dialog_provider_id = m.provider_id.clone()
+                    s.provider_model_dialog_backend.set(m.model.clone())
+                    s.provider_model_dialog_display_name.set(if m.display_name == m.model { "".clone() } else { m.display_name.clone() })
+                    s.provider_model_dialog_context_window.set(provider_model_context_input_text(m.context_window))
+                    s.provider_model_dialog_input_cost.set(provider_model_cost_input_text(m.input_cost_per_million))
+                    s.provider_model_dialog_output_cost.set(provider_model_cost_input_text(m.output_cost_per_million))
+                    s.provider_model_dialog_reasoning = m.reasoning
+                    s.provider_model_dialog_enabled = m.enabled
+                    s.provider_model_dialog_status = ""
+                    s.provider_model_confirm_remove_id = ""
+                    start_popover_motion(mut s, mut cmds, "provider-model-dialog")
+                    found = true
+                }
+            }
+            if !found { s.provider_status = "Model is not in config".clone() }
+        }
+        .CloseProviderModelDialog => {
+            if s.provider_model_dialog_open { start_dialog_close(mut s, mut cmds, "provider-model-dialog") }
+        }
+        .ToggleProviderModelDialogReasoning => {
+            s.provider_model_dialog_reasoning = !s.provider_model_dialog_reasoning
+        }
+        .ToggleProviderModelDialogEnabled => {
+            s.provider_model_dialog_enabled = !s.provider_model_dialog_enabled
+        }
+        .ProviderModelDialogBackend { change } => { let _ = s.provider_model_dialog_backend.apply_change(change) }
+        .ProviderModelDialogDisplayName { change } => { let _ = s.provider_model_dialog_display_name.apply_change(change) }
+        .ProviderModelDialogContextWindow { change } => { let _ = s.provider_model_dialog_context_window.apply_change(change) }
+        .ProviderModelDialogInputCost { change } => { let _ = s.provider_model_dialog_input_cost.apply_change(change) }
+        .ProviderModelDialogOutputCost { change } => { let _ = s.provider_model_dialog_output_cost.apply_change(change) }
+        .SaveProviderModelDialog => {
+            let backend_model = s.provider_model_dialog_backend.value.trim()
+            let (context_window, context_ok) = parse_optional_u64_input(s.provider_model_dialog_context_window.value)
+            let (input_cost, input_cost_ok) = parse_optional_cost_input(s.provider_model_dialog_input_cost.value)
+            let (output_cost, output_cost_ok) = parse_optional_cost_input(s.provider_model_dialog_output_cost.value)
+            if backend_model.is_empty() {
+                s.provider_model_dialog_status = "Model ID is required".clone()
+            } else if !context_ok {
+                s.provider_model_dialog_status = "Context window must be a non-negative integer".clone()
+            } else if !input_cost_ok || !output_cost_ok {
+                s.provider_model_dialog_status = "Costs must be non-negative numbers".clone()
+            } else {
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                let provider_exists = false
+                for p in updated.providers {
+                    if p.id == s.provider_model_dialog_provider_id { provider_exists = true }
+                }
+                if !provider_exists {
+                    s.provider_model_dialog_status = "Provider is not in config".clone()
+                } else {
+                    let duplicate = false
+                    for m in updated.models {
+                        if m.provider_id == s.provider_model_dialog_provider_id && m.model == backend_model && m.id != s.provider_model_dialog_original_id { duplicate = true }
+                    }
+                    if duplicate {
+                        s.provider_model_dialog_status = "This provider already has that model".clone()
+                    } else {
+                        let display_name = s.provider_model_dialog_display_name.value.trim()
+                        let saved_config_id = s.provider_model_dialog_original_id.clone()
+                        if s.provider_model_dialog_mode == "add" {
+                            let model_config_id = next_model_config_id(updated)
+                            updated.models.push(core.ModelConfig {
+                                id: model_config_id.clone()
+                                provider_id: s.provider_model_dialog_provider_id.clone()
+                                model: backend_model.clone()
+                                display_name: if display_name.is_empty() { backend_model.clone() } else { display_name.clone() }
+                                context_window: context_window
+                                input_cost_per_million: input_cost
+                                output_cost_per_million: output_cost
+                                reasoning: s.provider_model_dialog_reasoning
+                                enabled: s.provider_model_dialog_enabled
+                            })
+                            saved_config_id = model_config_id.clone()
+                        } else {
+                            let found = false
+                            for mi in 0..updated.models.len() {
+                                if updated.models[mi].id == s.provider_model_dialog_original_id {
+                                    updated.models[mi].model = backend_model.clone()
+                                    updated.models[mi].display_name = if display_name.is_empty() { backend_model.clone() } else { display_name.clone() }
+                                    updated.models[mi].context_window = context_window
+                                    updated.models[mi].input_cost_per_million = input_cost
+                                    updated.models[mi].output_cost_per_million = output_cost
+                                    updated.models[mi].reasoning = s.provider_model_dialog_reasoning
+                                    updated.models[mi].enabled = s.provider_model_dialog_enabled
+                                    found = true
+                                }
+                            }
+                            if !found {
+                                s.provider_model_dialog_status = "Model is not in config".clone()
+                            }
+                        }
+                        if s.provider_model_dialog_status.is_empty() {
+                            let updated = ensure_default_model_route(move updated)
+                            let snapshot = updated.clone()
+                            if save_and_replace_router(s.config_root, perm, move updated) {
+                                sync_model_choices(mut s, snapshot)
+                                select_model_config(mut s, saved_config_id)
+                                sync_provider_manager(mut s, snapshot)
+                                populate_managed_provider_settings(mut s, snapshot)
+                                s.provider_status = if s.provider_model_dialog_mode == "add" { "Model added".clone() } else { "Model saved".clone() }
+                                start_dialog_close(mut s, mut cmds, "provider-model-dialog")
+                            } else {
+                                s.provider_model_dialog_status = "Save failed".clone()
+                            }
+                        }
                     }
                 }
             }
@@ -19634,6 +19970,7 @@ fn run_window(
         if service_terminal_file_preview(mut state) { scene.invalidate() }
         state.now_ns = std.sys.Clock.wall().ns.to_u64()
         if service_automations(mut state) { scene.invalidate() }
+        if service_motion_timers(mut state) { scene.invalidate() }
         if open && scene.wants_frame() {
             scene.input_with(mut state, ui.Input.Tick { now_ns: std.sys.Clock.now() }, draw, on)
         }
@@ -21497,4 +21834,23 @@ test "zcode settings frame spec preserves source extracted geometry" {
     assert spec.nav_item_height == 32.0
     assert spec.nav_item_radius == 12.0
     assert spec.nav_item_padding_x == 10.0
+}
+
+test "provider model dialog numeric parsing is strict and optional" {
+    let (empty_context, empty_context_ok) = parse_optional_u64_input("")
+    assert empty_context == 0u64
+    assert empty_context_ok
+    let (context, context_ok) = parse_optional_u64_input("128000")
+    assert context == 128000u64
+    assert context_ok
+    let (_, bad_context_ok) = parse_optional_u64_input("12x")
+    assert !bad_context_ok
+    let (empty_cost, empty_cost_ok) = parse_optional_cost_input("")
+    assert empty_cost == 0.0
+    assert empty_cost_ok
+    let (cost, cost_ok) = parse_optional_cost_input("1.25")
+    assert cost == 1.25
+    assert cost_ok
+    let (_, bad_cost_ok) = parse_optional_cost_input("abc")
+    assert !bad_cost_ok
 }

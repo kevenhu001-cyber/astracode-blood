@@ -17,6 +17,7 @@ import { writeGeneratedProviderSettings } from '../src/providerSettingsBloodgen.
 import { writeGeneratedSettingsFrame } from '../src/settingsFrameBloodgen.mjs';
 import { generateBloodMemorySettings } from '../src/memorySettingsBloodgen.mjs';
 import { generateBloodProviderModels } from '../src/providerModelsBloodgen.mjs';
+import { generateBloodProviderModelDialog } from '../src/providerModelDialogBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -330,4 +331,31 @@ test('provider models generation extracts row badge empty-state and list geometr
   assert.equal(generated.spec.emptyFont, 14);
   assert.equal(generated.boundaries.length, 4);
   assert.match(generated.blood, /context_badge_max_width: f32 = 80\.0/);
+});
+test('provider model dialog generation extracts shell body feedback and footer geometry', () => {
+  const generated = generateBloodProviderModelDialog(path.join(here, 'fixtures/provider-model-dialog'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.spec.panelGap, 16);
+  assert.equal(generated.spec.panelRadius, 16);
+  assert.equal(generated.spec.panelBorderWidth, 1);
+  assert.equal(generated.spec.panelPadding, 16);
+  assert.equal(generated.spec.dialogMaxWidth, 672);
+  assert.equal(generated.spec.dialogMaxHeight, 768);
+  assert.equal(generated.spec.dialogViewportMargin, 64);
+  assert.equal(generated.spec.headerPaddingRight, 32);
+  assert.equal(generated.spec.bodyGap, 16);
+  assert.equal(generated.spec.bodyPaddingRight, 16);
+  assert.equal(generated.spec.bodyNegativeMarginRight, -12);
+  assert.equal(generated.spec.groupGap, 16);
+  assert.equal(generated.spec.identityGap, 16);
+  assert.equal(generated.spec.subsectionGap, 12);
+  assert.equal(generated.spec.labelMarginBottom, 4);
+  assert.equal(generated.spec.labelFont, 14);
+  assert.equal(generated.spec.feedbackMinHeight, 40);
+  assert.equal(generated.spec.feedbackRadius, 8);
+  assert.equal(generated.spec.feedbackPaddingX, 12);
+  assert.equal(generated.spec.footerPaddingTop, 4);
+  assert.equal(generated.spec.footerActionsGap, 8);
+  assert.equal(generated.boundaries.length, 4);
+  assert.match(generated.blood, /dialog_max_width: f32 = 672\.0/);
 });

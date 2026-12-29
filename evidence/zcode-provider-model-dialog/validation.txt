@@ -1,0 +1,62 @@
+ZCode provider model metadata dialog migration validation
+===========================================================
+
+Scope
+-----
+- Added an automated `provider-model-dialog` converter stage pinned to the real ZCode checkout.
+- The stage parses `ProviderModelMetadataDialog.tsx`, `ProviderModelMetadataDialogActions.tsx`, `ProviderModelSettingsGroups.tsx`, and the shared `components/ui/dialog.tsx` through the TypeScript AST/Tailwind pipeline. It is not string substitution.
+- Generated artifact: `desktop/zcode_provider_model_dialog_generated.blood`.
+- Report: `tools/zcode-ui-port/reports/provider-model-dialog-report.json`.
+- The dialog is wired to real Astracode `ModelConfig` persistence and the real provider model table. It is not mock UI.
+
+Real Linux GUI validation
+-------------------------
+Environment: real X11 Linux desktop, `/tmp/zcodevisual-repo`, `ASTRACODE_HOME=/tmp/providermodeldialog-home`, `ASTRACODE_UI_SCALE=1.6`, no commercial API key.
+
+Validated behavior:
+1. Clicking the row pencil opened `Edit model` with real persisted values: backend id `mock-model`, display name `Mock Model`, context window `128000`, input cost `1.25`, output cost `2.5`, enabled state, and reasoning state.
+2. Toggling reasoning and saving persisted `"reasoning": true` to `config.json` for `mock-model` while preserving the pre-existing context window and token costs.
+3. Clicking `Add model` opened the same native dialog in add mode instead of routing to the transitional legacy model catalog.
+4. Typing into the native dialog fields and saving created a real second model row and persisted a new `custom-model-2` entry in `config.json`.
+5. Re-opening that row, editing the backend model id, and saving persisted the edited backend id (`testmodel`) and display name in `config.json`.
+6. Cancel/backdrop close paths use the Blood native dialog close path. During validation a real idle-animation stall was found in the manual tick-driven dialog/popover/toast motion implementation; the run loop now services those motion timers from wall-clock time so close/open motion does not depend on the user continuing to move the mouse.
+
+Synthetic-input note: xdotool typing in this X11 validation environment required slower key events and occasionally dropped trailing characters when sent too quickly. The final save/edit assertions above were checked against the real JSON file, not screenshots alone.
+
+Measurement
+-----------
+Measured the real Blood window screenshot against the AST-extracted ZCode spec using:
+- `tools/zcode-ui-port/validation/measure_blood_provider_model_dialog.py`
+- `tools/zcode-ui-port/validation/compare_provider_model_dialog_measurement.py`
+
+Result: 5/5 checks passed.
+- Dialog shell border-box width: 671.875 logical px vs ZCode `max-w-2xl` 672 px.
+- Left content padding: 16.25 px vs extracted `p-4` 16 px.
+- Right content inset: exactly 20 px, matching panel padding + body padding + negative body margin (`16 + 16 - 12`).
+- Input height: 31.875 px vs ZCode input-lg 32 px.
+- Dialog fill: exact ZCode popover rgb(43,43,43).
+
+Files:
+- `provider-model-dialog-edit-dark.png`
+- `provider-model-dialog-add-dark.png`
+- `provider-model-added-dark.png`
+- `provider-model-edited-dark.png`
+- `measurement.json`
+- `measurement-comparison.json`
+
+Automated checks
+----------------
+- Converter unit tests including the provider-model-dialog fixture: passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop`: passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop`: 139/139 passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-pmd-final`: passed.
+- CI workflow now regenerates and diffs `desktop/zcode_provider_model_dialog_generated.blood` with the other generated artifacts.
+
+Explicit adapter boundaries
+---------------------------
+These are also recorded in the machine-readable report:
+1. ZCode's rich modality/capability metadata is not represented in Astracode `ModelConfig`; the dialog exposes only real persisted fields instead of fake advanced controls.
+2. ZCode smart-config inheritance, override tracking, and Restore are absent because Astracode has no inherited/recommended model configuration resolution layer yet.
+3. Blood does not directly reproduce the CSS grid rows/negative-margin scroll body; the negative margin is folded into the measured effective right inset and the panel has a native max-height constraint. Inner scrolling for very small viewports remains a boundary.
+4. Connectivity testing, vision/modality badges, drag reordering, and the full rich metadata editor remain unimplemented.
+5. Focus-visible input border behavior is still not exact because the current Blood style surface does not expose a separate focused border field.
