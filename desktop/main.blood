@@ -1560,6 +1560,30 @@ fn glass_control_border(theme: ui.tokens.Theme) -> ui.Color {
     if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) } else { ui.Color.srgb(13u8, 13u8, 13u8, 0.10) }
 }
 
+fn zai_border_hover(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.15) } else { ui.Color.srgb(13u8, 13u8, 13u8, 0.15) }
+}
+
+fn zai_surface_hover(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) } else { ui.Color.srgb(13u8, 13u8, 13u8, 0.05) }
+}
+
+fn composer_brand_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x000000u32, 1.0) }
+}
+
+fn composer_brand_hover(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.80) } else { ui.Color.srgb(0u8, 0u8, 0u8, 0.80) }
+}
+
+fn composer_secondary_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x363636u32, 1.0) } else { ui.Color.from_rgb(0xe6e6e6u32, 1.0) }
+}
+
+fn composer_secondary_hover(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.srgb(54u8, 54u8, 54u8, 0.80) } else { ui.Color.srgb(230u8, 230u8, 230u8, 0.80) }
+}
+
 fn subtle_glass_rim() -> ui.GlassRim {
     ui.GlassRim { width: 0.5, glow_spread: 3.0, glow: 0.0, prism: 0.0, sheen: 0.28, corner: 0.42, wash: 0.025 }
 }
@@ -4389,19 +4413,22 @@ fn app_icon_inverted(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, 
 
 fn send_button(mut v: ui.View<Msg>, s: DesktopState) {
     let ready = s.running || !s.composer_text.trim().is_empty()
-    let face = if ready { strong_action_fill(s.theme) } else { hero_primary_solid(s.theme) }
+    let face = if s.running { composer_secondary_fill(s.theme) } else { composer_brand_fill(s.theme) }
+    let hover = if s.running { composer_secondary_hover(s.theme) } else { composer_brand_hover(s.theme) }
     let st = v.style(ui.Style {
-        radius: 17.0
+        radius: 14.0
         bg: .Some(face)
-        hover_bg: .Some(if ready { strong_action_hover(s.theme) } else { hero_primary_solid_hover(s.theme) })
-        pressed_bg: .Some(if ready { strong_action_active(s.theme) } else { hero_primary_solid_active(s.theme) })
-        shadow_blur: if ready { 7.0 } else { 0.0 }
-        shadow_dy: 2.0
-        shadow_alpha: if ready { if s.theme is .Dark { 0.20 } else { 0.16 } } else { 0.0 }
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(hover)
+        opacity: if ready { 1.0 } else { 0.5 }
         transition: .Curve(motion.SNAP.enter)
     })
-    v.row("send", ui.Box { w: .Fixed(34.0), h: .Fixed(34.0), align: .Center, justify: .Center, style: st }) { mut v =>
-        app_icon_inverted(mut v, if s.running { "send-stop-icon" } else { "send-icon" }, s, if s.running { ICON_STOP } else { ICON_SEND }, if s.running { 12.0 } else { 16.0 })
+    v.row("send", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        if s.running {
+            app_icon(mut v, "send-stop-icon", s, ICON_STOP, 16.0)
+        } else {
+            app_icon_inverted(mut v, "send-icon", s, ICON_SEND, 16.0)
+        }
     }
     v.on_click(if s.running { .CancelRun } else { .Send })
 }
@@ -4740,23 +4767,37 @@ fn ghost_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: 
     ghost_icon_button_tip(mut v, key, icon, active, s, "", move msg)
 }
 
+fn composer_plus_button(mut v: ui.View<Msg>, s: DesktopState) {
+    let st = v.style(ui.Style {
+        radius: 8.0
+        bg: .Some(if s.prompt_open { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(motion.SNAP.enter)
+    })
+    v.row("prompt-menu-trigger", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        app_icon(mut v, "prompt-menu-trigger-icon", s, ICON_PLUS, 16.0)
+    }
+    v.on_click(.TogglePromptMenu)
+}
+
 fn composer_model_select(mut v: ui.View<Msg>, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let selected_label = if s.models.len() > s.selected_model { s.models[s.selected_model].clone() } else { "Select model" }
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 5.0)
+        pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 }
         radius: 8.0
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         transition: .Curve(motion.SNAP.enter)
     })
-    v.row("model-trigger", ui.Box { h: .Fixed(32.0), align: .Center, gap: 5.0, style: st }) { mut v =>
-        v.text("model-trigger-label", selected_label, v.style(ui.Style { color: .Some(if s.model_open { t.text } else { t.muted }), font: ui.Font.sized(14.0, if s.model_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
+    v.row("model-trigger", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        v.text("model-trigger-label", selected_label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
         if !s.reasoning_effort.is_empty() {
             v.text("model-trigger-effort", reasoning_effort_label(s.reasoning_effort), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
         }
-        app_icon(mut v, "model-trigger-chevron", s, ICON_CHEVRON_DOWN, 13.0)
+        app_icon(mut v, "model-trigger-chevron", s, ICON_CHEVRON_DOWN, 14.0)
     }
     v.on_click(.ToggleModelMenu)
 }
@@ -4838,16 +4879,20 @@ fn permission_mode_short_label(mode: str) -> str {
 fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 5.0)
+        pad: ui.Insets.xy(8.0, 0.0)
         radius: 8.0
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         transition: .Curve(motion.SNAP.enter)
     })
-    v.row("permission-trigger", ui.Box { h: .Fixed(32.0), align: .Center, gap: 5.0, style: st }) { mut v =>
-        v.text("permission-trigger-label", permission_mode_short_label(s.permission_mode), v.style(ui.Style { color: .Some(if s.permission_open { t.text } else { t.muted }), font: ui.Font.sized(14.0, if s.permission_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
-        app_icon(mut v, "permission-trigger-chevron", s, ICON_CHEVRON_DOWN, 13.0)
+    let warning = ui.Color.from_rgb(if s.theme is .Dark { 0xff8a30u32 } else { 0xe07b00u32 }, 1.0)
+    let trigger_color = if s.permission_mode == "always-approve" { warning } else { t.text }
+    let mode_icon = if s.permission_mode == "plan" { ICON_COMPOSE } else if s.permission_mode == "auto" || s.permission_mode == "always-approve" { ICON_SHIELD } else { ICON_HAND }
+    v.row("permission-trigger", ui.Box { h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+        app_icon(mut v, "permission-trigger-icon", s, mode_icon, 16.0)
+        v.text("permission-trigger-label", permission_mode_short_label(s.permission_mode), v.style(ui.Style { color: .Some(trigger_color), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+        app_icon(mut v, "permission-trigger-chevron", s, ICON_CHEVRON_DOWN, 14.0)
     }
     v.on_click(.TogglePermissionMenu)
 }
@@ -4920,17 +4965,17 @@ fn prompt_menu_action_item(mut v: ui.View<Msg>, key: str, icon: u64, title: str,
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         color: .Some(t.text)
-        pad: ui.Insets.xy(8.0, 4.0)
-        radius: 8.0
+        pad: ui.Insets.xy(12.0, 4.0)
+        radius: 12.0
         bg: .Some(ui.Color.clear())
         hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 12.0, style: st }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 16.0)
-        v.text("${key}-label", title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+        v.text("${key}-label", title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
     }
     v.on_click(move msg)
 }
@@ -4939,35 +4984,66 @@ fn prompt_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, title: str, prompt
     prompt_menu_action_item(mut v, key, icon, title, s, .PromptPreset { text: prompt.clone() })
 }
 
+fn prompt_menu_shortcut_hint(mut v: ui.View<Msg>, key: str, trigger: str, label: str, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let chip_bg = if s.theme is .Dark { ui.Color.from_rgb(0x363636u32, 1.0) } else { ui.Color.from_rgb(0xe6e6e6u32, 1.0) }
+    let chip_fg = if s.theme is .Dark { ui.Color.from_rgb(0xadadadu32, 1.0) } else { ui.Color.from_rgb(0x5c5c5cu32, 1.0) }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 6.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("${key}-chip", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(chip_bg), radius: 4.0 }) }) { mut v =>
+            v.text("${key}-trigger", trigger, v.style(ui.Style { color: .Some(chip_fg), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+        }
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+    }
+}
+
 fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     if !s.prompt_open { return }
     let t = chrome_theme(s.theme)
     v.row("prompt-menu-center", ui.Box { w: .Fill }) { mut v =>
         v.spacer("prompt-menu-left", .Fill, .Fill)
         v.row("prompt-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
-            v.col("prompt-menu", ui.Box { w: .Fixed(300.0), style: v.style(ui.Style {
-                pad: ui.Insets.all(4.0)
-                radius: 8.0
+            v.col("prompt-menu", ui.Box { w: .Fixed(width), style: v.style(ui.Style {
+                pad: ui.Insets.xy(4.0, 3.0)
+                radius: 16.0
                 overlay: true
-                frost: 0.88
-                bg: .Some(glass_menu_fill(s.theme))
-                glass: .Surface
-                glass_rim: .Some(subtle_glass_rim())
-                border_w: 0.5
+                bg: .Some(composer_surface_fill(s.theme))
+                border_w: 1.0
                 border: .Some(glass_control_border(s.theme))
-                shadow_blur: 18.0
-                shadow_dy: 10.0
-                shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                shadow_blur: 2.0
+                shadow_dy: 1.0
+                shadow_alpha: 0.05
                 fade_enter: true
-                enter_dy: -5.0
                 fade_exit: true
             }), gap: 2.0 }) { mut v =>
-                v.text("prompt-menu-heading", "INSERT", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
-                prompt_menu_action_item(mut v, "prompt-mention-file", ICON_FILE_CODE, "Mention a file", s, .InsertMentionToken)
-                v.text("prompt-menu-preset-heading", "PROMPTS", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_SEMIBOLD), pad: ui.Insets.xy(8.0, 5.0) }))
+                v.row("prompt-menu-heading-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.text("prompt-menu-heading", "ADD", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_SEMIBOLD) }))
+                }
+                prompt_menu_action_item(mut v, "prompt-mention-file", ICON_ATTACH, "Add attachment", s, .InsertMentionToken)
+                v.row("prompt-menu-preset-heading-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.text("prompt-menu-preset-heading", "PROMPTS", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_SEMIBOLD) }))
+                }
                 prompt_menu_item(mut v, "prompt-explain", ICON_SEARCH, "Explain this repo", "Explain this repository's structure and key modules.", s)
                 prompt_menu_item(mut v, "prompt-fix", ICON_FILE_CODE, "Find a bug", "Inspect this repository for a concrete bug and propose a minimal fix.", s)
                 prompt_menu_item(mut v, "prompt-feature", ICON_COMPOSE, "Add a feature", "Implement a small useful feature in this repository and validate it.", s)
+                if width >= 620.0 {
+                    v.row("prompt-menu-footer", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 14.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        prompt_menu_shortcut_hint(mut v, "prompt-hint-at", "@", "Add context", s)
+                        prompt_menu_shortcut_hint(mut v, "prompt-hint-slash", "/", "Choose capabilities", s)
+                        prompt_menu_shortcut_hint(mut v, "prompt-hint-dollar", "$", "Choose skills", s)
+                        v.text("prompt-menu-search-hint", ui.tokens.fit("Type to search plugins, files, and chats", 44u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                    }
+                } else {
+                    v.col("prompt-menu-footer", ui.Box { w: .Fill, h: .Fixed(64.0), gap: 4.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.row("prompt-menu-footer-shortcuts", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, gap: 14.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            prompt_menu_shortcut_hint(mut v, "prompt-hint-at", "@", "Add context", s)
+                            prompt_menu_shortcut_hint(mut v, "prompt-hint-slash", "/", "Choose capabilities", s)
+                            prompt_menu_shortcut_hint(mut v, "prompt-hint-dollar", "$", "Choose skills", s)
+                        }
+                        v.row("prompt-menu-footer-search-row", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            v.text("prompt-menu-search-hint", ui.tokens.fit("Type to search plugins, files, and chats", 44u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                        }
+                    }
+                }
             }
             v.spacer("prompt-menu-rest", .Fill, .Fill)
         }
@@ -6386,7 +6462,7 @@ fn composer_line_count(s: DesktopState) -> u64 {
 
 fn composer_visible_line_count(s: DesktopState) -> u64 {
     let count = composer_line_count(s)
-    if count > 5u64 { 5u64 } else { count }
+    if count > 6u64 { 6u64 } else { count }
 }
 
 fn composer_first_visible_line(s: DesktopState) -> u64 {
@@ -6400,12 +6476,11 @@ fn composer_first_visible_line(s: DesktopState) -> u64 {
 }
 
 fn composer_shell_height(width: f32, line_count: u64) -> f32 {
-    let base = if width < 640.0 { 104.0 } else { 112.0 }
-    base + ((line_count - 1u64).to_f32() * 24.0)
+    108.0 + ((line_count - 1u64).to_f32() * 24.0)
 }
 
-fn composer_card_height(width: f32, line_count: u64) -> f32 {
-    composer_shell_height(width, line_count) + 40.0
+fn composer_card_height(width: f32, line_count: u64, empty_draft: bool) -> f32 {
+    composer_shell_height(width, line_count) + (if empty_draft { 46.0 } else { 6.0 })
 }
 
 
@@ -6417,53 +6492,87 @@ fn desktop_context_usage_percent(s: DesktopState) -> u64 {
 }
 
 fn composer_context_meter(mut v: ui.View<Msg>, key: str, s: DesktopState) {
-    let pct = desktop_context_usage_percent(s)
     if s.context_window == 0u64 { return }
+    let pct = desktop_context_usage_percent(s)
     let t = chrome_theme(s.theme)
-    let meter_color = if pct >= 90u64 {
-        ui.Color.from_rgb(if s.theme is .Dark { 0xff5c5cu32 } else { 0xe03131u32 }, 1.0)
-    } else if pct >= 75u64 {
-        ui.Color.from_rgb(if s.theme is .Dark { 0xff8a30u32 } else { 0xe07b00u32 }, 1.0)
-    } else {
-        ui.Color.from_rgb(if s.theme is .Dark { 0x4099ffu32 } else { 0x0b7fffu32 }, 1.0)
-    }
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(7.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
-        v.text("${key}-pct", "$pct%", v.style(ui.Style { color: .Some(if pct >= 75u64 { meter_color } else { t.muted }), font: ui.Font.sized(10.0, FONT_MEDIUM) }))
-        v.row("${key}-track", ui.Box { w: .Fixed(22.0), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(hero_pressed_fill(s.theme)), radius: 1.5, clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
-            let fill_w = (22.0f32 * pct.to_f32()) / 100.0f32
-            if fill_w > 0.5 {
-                v.rect("${key}-fill", ui.Box { w: .Fixed(fill_w), h: .Fill, style: v.style(ui.Style { bg: .Some(meter_color), radius: 1.5, pad: ui.Insets.zero() }) })
+    let base_ink = t.muted.with_alpha(0.25)
+    let fill_ink = t.muted.with_alpha(0.70)
+    let level = pct.to_f32() / 100.0
+    let st = v.style(ui.Style {
+        radius: 8.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(motion.SNAP.enter)
+    })
+    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.canvas_static("${key}-ring", ui.Size { w: 14.0, h: 14.0 }, |mut c| {
+            let center = ui.canvas.Pt.new(7.0, 7.0)
+            let base = ui.canvas.StrokeStyle { width: 2.333, ink: base_ink, caps: ui.CAP_ROUND }
+            c.ring(center, 5.833, -1.5707963, 4.712389, 1.0, base)
+            if level > 0.001 {
+                let fill = ui.canvas.StrokeStyle { width: 2.333, ink: fill_ink, caps: ui.CAP_ROUND }
+                c.ring(center, 5.833, -1.5707963, 4.712389, level, fill)
             }
-        }
+        })
     }
 }
 
 fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let t = chrome_theme(s.theme)
+    let drag_over = file_drag_over_composer(s, s.file_drag_x, s.file_drag_y)
+    let empty_draft = s.messages.len() == 0u64
     let shell_st = v.style(ui.Style {
-        radius: 20.0
-        bg: .Some(glass_control_fill(s.theme))
-        glass: .Surface
-        glass_rim: .Some(subtle_glass_rim())
-        border_w: 0.5
-        border: .Some(if file_drag_over_composer(s, s.file_drag_x, s.file_drag_y) { interactive_accent(s.theme) } else { glass_control_border(s.theme) })
-        shadow_blur: if s.theme is .Dark { 22.0 } else { 18.0 }
-        shadow_dy: 3.0
-        shadow_alpha: if s.theme is .Dark { 0.10 } else { 0.12 }
+        radius: 16.0
+        bg: .Some(if empty_draft { main_surface_fill(s.theme) } else { composer_surface_fill(s.theme) })
+        border_w: if empty_draft { 0.0 } else if drag_over { 1.0 } else { 0.5 }
+        border: .Some(if drag_over { composer_brand_fill(s.theme) } else { glass_control_border(s.theme) })
+        hover_border: .Some(zai_border_hover(s.theme))
+        shadow_blur: if empty_draft { 20.0 } else if s.theme is .Light { 18.0 } else { 0.0 }
+        shadow_dy: if empty_draft { 8.0 } else if s.theme is .Light { 6.0 } else { 0.0 }
+        shadow_alpha: if empty_draft { 0.05 } else if s.theme is .Light { 0.04 } else { 0.0 }
         animate: true
         clip_children: true
     })
     let shell_id = v.scope_id().child("composer-shell")
-    let empty_draft = s.messages.len() == 0u64
     let line_count = composer_line_count(s)
     let visible_line_count = composer_visible_line_count(s)
     let first_visible_line = composer_first_visible_line(s)
     let last_visible_line = if first_visible_line + visible_line_count > line_count { line_count } else { first_visible_line + visible_line_count }
-    let shell_h = composer_shell_height(width, visible_line_count)
-    let input_h = 48.0 + ((visible_line_count - 1u64).to_f32() * 24.0)
-    let shell_pad_y = if empty_draft { 8.0 } else { 7.0 }
-    v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets { left: 0.0, top: shell_pad_y, right: 0.0, bottom: 7.0 }, gap: 0.0 }) { mut v =>
-        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(input_h), align: .Start, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+    let editor_h = composer_shell_height(width, visible_line_count)
+    let shell_h = editor_h + (if empty_draft { 40.0 } else { 0.0 })
+    let input_h = 40.0 + ((visible_line_count - 1u64).to_f32() * 24.0)
+    v.col("composer-shell", ui.Box { style: shell_st, w: .Fixed(width), h: .Fixed(shell_h), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+        if empty_draft {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 40.0, width, editor_h), fill: composer_surface_fill(s.theme), radius: 0.0, border_w: if drag_over { 1.0 } else { 0.5 }, border_color: if drag_over { composer_brand_fill(s.theme) } else { glass_control_border(s.theme) } })
+            v.row("composer-context-header", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 0.0, pad: ui.Insets.all(6.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                let control_st = v.style(ui.Style {
+                    radius: 999.0
+                    pad: ui.Insets { left: 12.0, top: 0.0, right: 8.0, bottom: 0.0 }
+                    bg: .Some(ui.Color.clear())
+                    hover_bg: .Some(zai_surface_hover(s.theme))
+                    pressed_bg: .Some(zai_surface_hover(s.theme))
+                    transition: .Curve(motion.SNAP.enter)
+                })
+                v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: control_st }) { mut v =>
+                    app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 16.0)
+                    v.text("composer-workspace", ui.tokens.fit(path_leaf_display(s.workspace), 34u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                    app_icon(mut v, "composer-workspace-chevron", s, ICON_CHEVRON_DOWN, 14.0)
+                }
+                v.on_click(.ToggleWorktreeMenu)
+                if !s.workspace_branch.is_empty() {
+                    v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: control_st }) { mut v =>
+                        app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 16.0)
+                        v.text("composer-branch", ui.tokens.fit(s.workspace_branch, 14u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                        app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 14.0)
+                    }
+                    v.on_click(.ToggleWorktreeMenu)
+                }
+                v.spacer("composer-context-header-fill", .Fill, .Fill)
+            }
+        }
+        v.spacer("composer-input-top-inset", .Fixed(1.0), .Fixed(12.0))
+        v.row("composer-input-row", ui.Box { w: .Fill, h: .Fixed(input_h), align: .Start, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             let slash_open = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed).len() > 0u64
             let input_row_id = v.scope_id()
             let lines_id = input_row_id.child("prompt-lines")
@@ -6484,59 +6593,35 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                         let down_id = lines_id.child("prompt-line-row-$down_line").child("prompt-line-$down_line")
                         let newline_id = lines_id.child("prompt-line-row-$next_line").child("prompt-line-$next_line")
                         v.row("prompt-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center }) { mut v =>
-                            composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { "Ask Astracode anything, @ to mention files" } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id)
+                            composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { "Ask Astracode anything, @ to add context, / for commands or capabilities" } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id)
                         }
                     }
                 }
             } else {
-                composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything, @ to mention files" } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id)
+                composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { "Ask Astracode anything, @ to add context, / for commands or capabilities" } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id)
             }
         }
-        v.spacer("composer-input-toolbar-space", .Fixed(1.0), .Fill)
-        v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, gap: 5.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
-            ghost_icon_button(mut v, "prompt-menu-trigger", ICON_PLUS, s.prompt_open, s, .TogglePromptMenu)
-            composer_permission_select(mut v, s, width)
-            if line_count > visible_line_count {
-                let shown_first = first_visible_line + 1u64
-                v.text("composer-line-window", "$shown_first–$last_visible_line/$line_count", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_MEDIUM) }))
+        v.spacer("composer-input-toolbar-gap", .Fixed(1.0), .Fixed(12.0))
+        v.row("composer-toolbar", ui.Box { w: .Fill, h: .Fixed(32.0), align: .End, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.row("composer-leading-actions", ui.Box { w: .Hug, h: .Fill, align: .End, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                composer_plus_button(mut v, s)
+                composer_permission_select(mut v, s, width)
+                if line_count > visible_line_count {
+                    let shown_first = first_visible_line + 1u64
+                    v.text("composer-line-window", "$shown_first–$last_visible_line/$line_count", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(10.0, FONT_MEDIUM) }))
+                }
             }
             v.spacer("composer-toolbar-fill", .Fill, .Fill)
-            composer_context_meter(mut v, "composer-context-meter", s)
-            ghost_icon_button(mut v, "composer-attach", ICON_ATTACH, s.mention_open, s, .InsertMentionToken)
-            composer_model_select(mut v, s)
-            v.spacer("composer-model-send-space", .Fixed(4.0), .Fixed(1.0))
-            send_button(mut v, s)
-        }
-    }
-    v.spacer("composer-shell-workspace-space", .Fixed(1.0), .Fixed(4.0))
-    let control_st = v.style(ui.Style {
-        radius: 7.0
-        pad: ui.Insets.xy(6.0, 3.0)
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(hero_hover_fill(s.theme))
-        pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(motion.SNAP.enter)
-    })
-    v.row("composer-work-strip", ui.Box { w: .Fixed(width), h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
-        v.row("composer-workspace-control", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 5.0, style: control_st }) { mut v =>
-            app_icon(mut v, "composer-workspace-icon", s, ICON_FOLDER, 13.0)
-            v.text("composer-workspace", "Work locally", v.style(ui.Style { color: .Some(if s.worktree_open { t.text } else { t.muted }), font: ui.Font.sized(12.0, if s.worktree_open { FONT_MEDIUM } else { FONT_REGULAR }) }))
-            app_icon(mut v, "composer-workspace-chevron", s, ICON_CHEVRON_DOWN, 11.0)
-        }
-        v.on_click(.ToggleWorktreeMenu)
-        v.spacer("composer-work-strip-gap", .Fixed(12.0), .Fixed(1.0))
-        if !s.workspace_branch.is_empty() {
-            v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 5.0, style: control_st }) { mut v =>
-                app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 13.0)
-                v.text("composer-branch", s.workspace_branch, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-                app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 11.0)
+            v.row("composer-trailing-actions", ui.Box { w: .Hug, h: .Fill, align: .End, gap: 6.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                composer_context_meter(mut v, "composer-context-meter", s)
+                composer_model_select(mut v, s)
+                send_button(mut v, s)
             }
-            v.on_click(.ToggleWorktreeMenu)
         }
-        v.spacer("composer-work-strip-fill", .Fill, .Fill)
     }
     v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(6.0))
 }
+
 fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     composer_card(mut v, s, width)
 }
@@ -6545,7 +6630,11 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
     let terminal_extra = if terminal_h > 220.0 { terminal_h - 220.0 } else { 0.0 }
     let raw_top_space = (viewport_h - terminal_h) * 0.27 - terminal_extra
     let top_space = if raw_top_space < 24.0 { 24.0 } else { raw_top_space }
-    44.0 + top_space + 40.0 + 58.0
+    45.0 + top_space + 24.0 + 12.0 + 40.0 + 42.0
+}
+
+fn prompt_menu_extent(width: f32) -> f32 {
+    if width < 620.0 { 228.0 } else { 204.0 }
 }
 
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, terminal_h: f32, empty_composer_w: f32, active_composer_w: f32) {
@@ -6559,12 +6648,12 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
     let mention_extent = 36.0 + (30.0 * s.mention_items.len().to_f32())
     let raw_worktree_extent = 76.0 + (42.0 * s.worktree_paths.len().to_f32())
     let worktree_extent = if raw_worktree_extent > 320.0 { 320.0 } else { raw_worktree_extent }
-    let menu_extent = if s.prompt_open { 145.0 } else if s.model_open { capped_model_extent } else if s.effort_open { 206.0 } else if s.permission_open { 164.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
-    let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_composer_w }
-    let card_h = composer_card_height(composer_w, composer_visible_line_count(s))
+    let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_dock_composer_width(active_composer_w) }
+    let card_h = composer_card_height(composer_w, composer_visible_line_count(s), s.messages.len() == 0u64)
+    let menu_extent = if s.prompt_open { prompt_menu_extent(composer_w) } else if s.model_open { capped_model_extent } else if s.effort_open { 206.0 } else if s.permission_open { 164.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
     let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - card_h - 10.0 }
-    let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else if s.messages.len() == 0u64 { composer_top + card_h + 8.0 } else { composer_top - menu_extent - 8.0 }
+    let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else { composer_top - menu_extent - 4.0 }
     let menu_top = if raw_menu_top < 8.0 { 8.0 } else { raw_menu_top }
     let overlay_st = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("composer-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
@@ -6598,6 +6687,10 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
             }
         }
     }
+}
+
+fn active_dock_composer_width(content_width: f32) -> f32 {
+    if content_width > 32.0 { content_width - 32.0 } else { content_width }
 }
 
 fn composer_zone(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
@@ -8580,7 +8673,7 @@ fn composer_drop_rect(s: DesktopState) -> (f32, f32, f32, f32) {
     let review_w = if (show_review || s.side_pane_manual_open) && upper_w >= 760.0 { review_panel_w } else { 0.0 }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
     let composer_w = if s.messages.len() == 0u64 {
-        if content_w < 680.0 { content_w } else { 680.0 }
+        if content_w < 672.0 { content_w } else { 672.0 }
     } else if content_w < 520.0 {
         content_w
     } else if content_w > 680.0 {
@@ -8589,7 +8682,7 @@ fn composer_drop_rect(s: DesktopState) -> (f32, f32, f32, f32) {
         content_w
     }
     let terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
-    let card_h = composer_card_height(composer_w, composer_visible_line_count(s))
+    let card_h = composer_card_height(composer_w, composer_visible_line_count(s), s.messages.len() == 0u64)
     let top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, terminal_h) } else { viewport_h - terminal_h - card_h - 10.0 }
     let main_x = sidebar_w + 4.0
     let main_w = viewport_w - sidebar_w - review_w - 12.0
@@ -10075,7 +10168,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let review_spring_w = v.spring("review-panel-width", right_panel_target, motion.SETTLE)
     let review_w = if s.side_pane_dragging { right_panel_target } else { review_spring_w }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
-    let empty_composer_w = if content_w < 680.0 { content_w } else { 680.0 }
+    let empty_composer_w = if content_w < 672.0 { content_w } else { 672.0 }
     let active_composer_ratio_w = content_w
     let active_composer_w = if active_composer_ratio_w < 520.0 { active_composer_ratio_w } else if active_composer_ratio_w > 680.0 { 680.0 } else { active_composer_ratio_w }
     let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, motion.SETTLE)
@@ -10405,14 +10498,14 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 if perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                     v.row("permission-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("permission-left", .Fill, .Fill)
-                        v.col("permission-shell", ui.Box { w: .Fixed(active_composer_w), h: .Fixed(perm_h), pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                        v.col("permission-shell", ui.Box { w: .Fixed(active_dock_composer_width(active_composer_w)), h: .Fixed(perm_h), pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
                             permission_card(mut v, s.pending_permissions[0u64], s.theme, s)
                         }
                         v.spacer("permission-right", .Fill, .Fill)
                     }
                 }
-                v.col("composer-area", ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 12.0), gap: 0.0 }) { mut v =>
-                    composer_zone(mut v, s, active_composer_w)
+                v.col("composer-area", ui.Box { w: .Fill, pad: ui.Insets.xy(0.0, 12.0), gap: 0.0 }) { mut v =>
+                    composer_zone(mut v, s, active_dock_composer_width(active_composer_w))
                 }
             }
         }
@@ -16189,9 +16282,9 @@ test "diff chunks split git and plain multi-file diffs" {
 }
 
 test "empty composer overlay anchor follows terminal-aware layout" {
-    assert empty_composer_top(800.0, 0.0) == 358.0
-    assert empty_composer_top(800.0, 220.0) == 298.600006
-    assert empty_composer_top(500.0, 300.0) == 166.0
+    assert empty_composer_top(800.0, 0.0) == 379.0
+    assert empty_composer_top(800.0, 220.0) == 319.600006
+    assert empty_composer_top(500.0, 300.0) == 187.0
 }
 
 
@@ -16440,7 +16533,7 @@ test "multiline composer helpers preserve empty lines and cap visible height" {
     let s = DesktopState {}
     set_composer_text(mut s, "1\n2\n3\n4\n5\n6\n7")
     assert composer_line_count(s) == 7u64
-    assert composer_visible_line_count(s) == 5u64
+    assert composer_visible_line_count(s) == 6u64
 }
 
 test "plan side panel uses the latest assistant markdown" {
@@ -16601,6 +16694,34 @@ test "running shimmer sweep softens then rests" {
     let swept = running_shimmer_softness(0.5, 13u64)
     assert swept > 0.0
     assert running_shimmer_softness(0.5, 25u64) == 0.0
+}
+
+test "zcode composer shell uses exact single line metrics" {
+    assert composer_shell_height(700.0, 1u64) == 108.0
+    assert composer_shell_height(700.0, 3u64) == 156.0
+}
+
+
+test "zcode composer editor caps at one hundred sixty pixels" {
+    let s = DesktopState {}
+    set_composer_text(mut s, "1\n2\n3\n4\n5\n6\n7")
+    assert composer_visible_line_count(s) == 6u64
+    assert composer_shell_height(672.0, 6u64) == 228.0
+}
+
+test "zcode active composer keeps twenty pixel outer side margins" {
+    assert active_dock_composer_width(680.0) == 648.0
+    assert active_dock_composer_width(520.0) == 488.0
+}
+
+test "zcode prompt menu footer wraps below responsive width" {
+    assert prompt_menu_extent(672.0) == 204.0
+    assert prompt_menu_extent(520.0) == 228.0
+}
+
+test "zcode draft composer reserves exact context header height" {
+    assert composer_card_height(672.0, 1u64, true) == 154.0
+    assert composer_card_height(672.0, 1u64, false) == 114.0
 }
 
 test "list dir uses zcode search family label" {
