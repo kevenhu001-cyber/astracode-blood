@@ -7753,7 +7753,7 @@ fn file_line_number_label(n: u64) -> str {
     if n < 10u64 { "   $n" } else if n < 100u64 { "  $n" } else if n < 1000u64 { " $n" } else { "$n" }
 }
 
-fn extension_panel_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme) -> ui.StyleId {
+fn extension_panel_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, scale: f32) -> ui.StyleId {
     v.style(ui.Style {
         overlay: true
         blocks_input: true
@@ -7765,6 +7765,7 @@ fn extension_panel_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme) -> ui.Styl
         shadow_blur: 20.0
         shadow_dy: 6.0
         shadow_alpha: if theme is .Dark { 0.40 } else { 0.16 }
+        scale: scale
         fade_enter: true
         enter_dy: 8.0
         fade_exit: true
@@ -7846,7 +7847,7 @@ fn plugins_dialog(mut v: ui.View<Msg>, s: DesktopState) {
         v.on_click(.TogglePluginsPanel)
         v.decorative()
         v.col("plugins-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.col("plugins-panel", ui.Box { style: extension_panel_style(mut v, s.theme), w: .Fixed(640.0), h: .Fixed(480.0), gap: 12.0 }) { mut v =>
+            v.col("plugins-panel", ui.Box { style: extension_panel_style(mut v, s.theme, popover_scale(s, "plugins-dialog")), w: .Fixed(640.0), h: .Fixed(480.0), gap: 12.0 }) { mut v =>
                 v.describe_dialog()
                 v.key(.Escape, ui.Mods {}, .TogglePluginsPanel)
                 v.row("plugins-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
@@ -7917,7 +7918,7 @@ fn skills_dialog(mut v: ui.View<Msg>, s: DesktopState) {
         v.on_click(.ToggleSkillsPanel)
         v.decorative()
         v.col("skills-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.col("skills-panel", ui.Box { style: extension_panel_style(mut v, s.theme), w: .Fixed(640.0), h: .Fixed(480.0), gap: 12.0 }) { mut v =>
+            v.col("skills-panel", ui.Box { style: extension_panel_style(mut v, s.theme, popover_scale(s, "skills-dialog")), w: .Fixed(640.0), h: .Fixed(480.0), gap: 12.0 }) { mut v =>
                 v.describe_dialog()
                 v.key(.Escape, ui.Mods {}, .ToggleSkillsPanel)
                 v.row("skills-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
@@ -8030,7 +8031,7 @@ fn automations_dialog(mut v: ui.View<Msg>, s: DesktopState) {
         v.on_click(.ToggleAutomationsPanel)
         v.decorative()
         v.col("automations-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.col("automations-panel", ui.Box { style: extension_panel_style(mut v, s.theme), w: .Fixed(680.0), h: .Fixed(520.0), gap: 12.0 }) { mut v =>
+            v.col("automations-panel", ui.Box { style: extension_panel_style(mut v, s.theme, popover_scale(s, "automations-dialog")), w: .Fixed(680.0), h: .Fixed(520.0), gap: 12.0 }) { mut v =>
                 v.describe_dialog()
                 v.key(.Escape, ui.Mods {}, .ToggleAutomationsPanel)
                 v.row("automations-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
@@ -8447,8 +8448,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
     let viewport_w = v.width()
-    let settings_nav_w = 300.0
-    let settings_content_w = 860.0
+    let settings_nav_w = 268.0
+    let settings_content_w = 1024.0
     let settings_available_w = viewport_w - settings_nav_w
     let settings_side_pad_raw = (settings_available_w - settings_content_w) / 2.0
     let settings_side_pad = if settings_side_pad_raw < 40.0 { 40.0 } else { settings_side_pad_raw }
@@ -16101,6 +16102,7 @@ fn on(
             s.automations_open = false
             s.extension_status = ""
             if s.plugins_open {
+                start_popover_motion(mut s, mut cmds, "plugins-dialog")
                 s.plugin_defs = core.discover_plugins(s.workspace, s.config_root)
                 s.session_menu_open = false
                 s.open_menu_open = false
@@ -16112,6 +16114,7 @@ fn on(
             s.automations_open = false
             s.extension_status = ""
             if s.skills_open {
+                start_popover_motion(mut s, mut cmds, "skills-dialog")
                 s.skill_defs = core.discover_skills(s.workspace, s.config_root)
                 s.agent_defs = core.discover_agent_defs(s.workspace, s.config_root)
                 s.session_menu_open = false
@@ -16124,6 +16127,7 @@ fn on(
             s.skills_open = false
             s.automation_status = ""
             if s.automations_open {
+                start_popover_motion(mut s, mut cmds, "automations-dialog")
                 let _ = core.sync_automation_statuses_at(s.config_root)
                 s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
                 s.session_menu_open = false
@@ -19242,6 +19246,14 @@ test "toast zoom starts at zcode scale and settles" {
     let mid = toast_enter_scale(6u64)
     assert mid > 0.98 && mid < 1.0
     assert toast_enter_scale(0u64) == 1.0
+}
+
+test "extension dialogs can use zcode zoom scale" {
+    let s = DesktopState {}
+    s.popover_motion_id = "plugins-dialog"
+    s.popover_motion_ticks = 6u64
+    assert popover_scale(s, "plugins-dialog") == 0.95
+    assert popover_scale(s, "skills-dialog") == 1.0
 }
 
 test "typeahead popovers queue zoom once when they open" {
