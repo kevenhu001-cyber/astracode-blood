@@ -1930,9 +1930,7 @@ fn tool_kind_label(name: str, running: bool) -> str {
         "SubAgent"
     } else if name == "read_file" {
         if running { "Reading" } else { "Read" }
-    } else if name == "list_dir" {
-        if running { "Listing" } else { "Listed" }
-    } else if name == "search_files" {
+    } else if name == "list_dir" || name == "search_files" {
         if running { "Searching" } else { "Searched" }
     } else if tool_is_shell_family(name) {
         if running { "Running" } else { "Ran" }
@@ -1966,9 +1964,11 @@ fn tool_primary_text(info: ToolMessageInfo) -> str {
     if tool_is_edit_family(info.name) || info.name == "read_file" {
         core.json_field_or_empty(args, "path")
     } else if info.name == "search_files" {
-        core.json_field_or_empty(args, "query")
+        let query = core.json_field_or_empty(args, "query").trim()
+        if query.is_empty() { "Find" } else { "Find $query" }
     } else if info.name == "list_dir" {
-        core.json_field_or_empty(args, "path")
+        let path = core.json_field_or_empty(args, "path").trim()
+        if path.is_empty() { "List" } else { "List in $path" }
     } else if tool_is_shell_family(info.name) {
         let command = core.json_field_or_empty(args, "command")
         if command.is_empty() { core.json_field_or_empty(args, "args") } else { command }
@@ -3479,7 +3479,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
     let is_agent = tool_is_agent_family(info.name)
     let agent_openable = is_agent && !agent_transcript_path(info).is_empty()
     let row_actionable = can_expand || agent_openable
-    let is_file_tool = tool_is_edit_family(info.name) || info.name == "read_file" || info.name == "list_dir"
+    let is_file_tool = tool_is_edit_family(info.name) || info.name == "read_file"
     let primary = tool_primary_text(info)
     let output_json = json_object_tail(info.output)
     let diff_text = core.json_field_or_empty(output_json, "diff")
@@ -16595,6 +16595,20 @@ test "running shimmer sweep softens then rests" {
     let swept = running_shimmer_softness(0.5, 13u64)
     assert swept > 0.0
     assert running_shimmer_softness(0.5, 25u64) == 0.0
+}
+
+test "list dir uses zcode search family label" {
+    assert tool_kind_label("list_dir", false) == "Searched"
+    assert tool_kind_label("list_dir", true) == "Searching"
+}
+
+test "search summaries follow zcode phrasing" {
+    let search = ToolMessageInfo { valid: true, name: "search_files", status: "completed", arguments_json: "{\"query\":\"alpha\"}" }
+    let empty_search = ToolMessageInfo { valid: true, name: "search_files", status: "completed", arguments_json: "{\"query\":\"\"}" }
+    let list = ToolMessageInfo { valid: true, name: "list_dir", status: "completed", arguments_json: "{\"path\":\"src\"}" }
+    assert tool_primary_text(search) == "Find alpha"
+    assert tool_primary_text(empty_search) == "Find"
+    assert tool_primary_text(list) == "List in src"
 }
 
 test "group stats shimmer only when tail run has no active child" {
