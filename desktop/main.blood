@@ -2786,11 +2786,8 @@ fn expand_file_mentions(prompt: str, workspace: str, candidates: Vec<str>, direc
 }
 
 fn composer_prompt_parent_id(empty: bool) -> ui.Id {
-    if empty {
-        ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row")
-    } else {
-        ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row")
-    }
+    let _ = empty
+    ui.key("root-stack").child("root").child("workspace-area").child("workspace-upper").child("main-inset").child("main").child("conversation-motion-root").child("composer-area").child("composer-center").child("composer-stage").child("composer-shell").child("composer-input-row")
 }
 
 fn composer_prompt_id(empty: bool) -> ui.Id {
@@ -6865,7 +6862,6 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         shadow_blur: if empty_draft { 20.0 } else if s.theme is .Light { 18.0 } else { 0.0 }
         shadow_dy: if empty_draft { 8.0 } else if s.theme is .Light { 6.0 } else { 0.0 }
         shadow_alpha: if empty_draft { 0.05 } else if s.theme is .Light { 0.04 } else { 0.0 }
-        animate: true
         clip_children: true
     })
     let shell_id = v.scope_id().child("composer-shell")
@@ -11320,45 +11316,46 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             v.rect("session-topbar-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
 
 
+            v.col("conversation-motion-root", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
             if s.messages.len() == 0u64 {
                 let empty_terminal_h = terminal_h
-                v.row("empty-center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    v.spacer("empty-left", .Fill, .Fill)
-                    v.col("empty-content", ui.Box { w: .Fixed(content_w), h: .Fill, align: .Center, gap: 0.0 }) { mut v =>
-                        let terminal_extra = if empty_terminal_h > 220.0 { empty_terminal_h - 220.0 } else { 0.0 }
-                        let empty_top_space = (viewport_h - empty_terminal_h) * 0.27 - terminal_extra
-                        v.spacer("empty-top-space", .Fixed(1.0), .Fixed(if empty_top_space < 24.0 { 24.0 } else { empty_top_space }))
-                        v.row("welcome-eyebrow", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 999.0, bg: .Some(hero_segment(s.theme)), }) }) { mut v =>
-                            v.text("welcome-eyebrow-label", "BLOOD NATIVE AGENT", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(10.0, FONT_SEMIBOLD) }))
-                        }
-                        v.spacer("empty-eyebrow-title-space", .Fixed(1.0), .Fixed(12.0))
-                        v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
-                            v.text("welcome-title", "What should we work on?", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, FONT_MEDIUM) }))
-                        }
-                        v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(42.0))
-                        composer_with_menus(mut v, s, empty_composer_w)
-                        v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
-                        v.row("empty-suggestions", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(82.0), gap: 10.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
-                            suggestion_card(mut v, "suggest-review", "↗", t.muted, "Review changes", "Inspect the working tree and summarize what changed.", "Review the current working tree and summarize what changed.", s.theme)
-                            suggestion_card(mut v, "suggest-fix", "✦", t.muted, "Fix a bug", "Describe a failure and let Astracode trace and patch it.", "Investigate and fix a bug in this workspace. Start by asking what failure to reproduce.", s.theme)
-                            suggestion_card(mut v, "suggest-test", "✓", t.muted, "Run checks", "Run relevant tests or checks and report the results.", "Run the relevant tests or checks for this workspace and report the results.", s.theme)
-                        }
-                        v.spacer("empty-suggestions-hint-space", .Fixed(1.0), .Fixed(10.0))
-                        v.row("empty-input-hint", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
-                            v.text("empty-input-hint-label", "Enter to send  ·  Shift+Enter for a new line  ·  @ to mention files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                        }
-                        let empty_perm_h = v.spring("empty-permission-height", permission_card_target_height(s), motion.SETTLE)
-                        if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
-                            v.spacer("empty-composer-permission-space", .Fixed(1.0), .Fixed(12.0))
-                            v.col("empty-permission-shell", ui.Box { w: .Fill, h: .Fixed(empty_perm_h) }) { mut v =>
-                                permission_card(mut v, s.pending_permissions[0u64], s.theme, s)
-                            }
+                v.col("draft-precontent", ui.Box { w: .Fixed(content_w), h: .Hug, align: .Center, gap: 0.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 10.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                    let terminal_extra = if empty_terminal_h > 220.0 { empty_terminal_h - 220.0 } else { 0.0 }
+                    let empty_top_space = (viewport_h - empty_terminal_h) * 0.27 - terminal_extra
+                    v.spacer("empty-top-space", .Fixed(1.0), .Fixed(if empty_top_space < 24.0 { 24.0 } else { empty_top_space }))
+                    v.row("welcome-eyebrow", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 999.0, bg: .Some(hero_segment(s.theme)), }) }) { mut v =>
+                        v.text("welcome-eyebrow-label", "BLOOD NATIVE AGENT", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(10.0, FONT_SEMIBOLD) }))
+                    }
+                    v.spacer("empty-eyebrow-title-space", .Fixed(1.0), .Fixed(12.0))
+                    v.row("welcome-title-row", ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
+                        v.text("welcome-title", "What should we work on?", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(28.0, FONT_MEDIUM) }))
+                    }
+                    v.spacer("empty-title-composer-space", .Fixed(1.0), .Fixed(42.0))
+                }
+                v.col("composer-area", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { animate: true, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                    composer_zone(mut v, s, empty_composer_w)
+                }
+                v.col("draft-postcontent", ui.Box { w: .Fixed(empty_composer_w), h: .Hug, align: .Center, gap: 0.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 12.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                    v.spacer("empty-composer-suggestions-space", .Fixed(1.0), .Fixed(12.0))
+                    v.row("empty-suggestions", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(82.0), gap: 10.0, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 8.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                        suggestion_card(mut v, "suggest-review", "↗", t.muted, "Review changes", "Inspect the working tree and summarize what changed.", "Review the current working tree and summarize what changed.", s.theme)
+                        suggestion_card(mut v, "suggest-fix", "✦", t.muted, "Fix a bug", "Describe a failure and let Astracode trace and patch it.", "Investigate and fix a bug in this workspace. Start by asking what failure to reproduce.", s.theme)
+                        suggestion_card(mut v, "suggest-test", "✓", t.muted, "Run checks", "Run relevant tests or checks and report the results.", "Run the relevant tests or checks for this workspace and report the results.", s.theme)
+                    }
+                    v.spacer("empty-suggestions-hint-space", .Fixed(1.0), .Fixed(10.0))
+                    v.row("empty-input-hint", ui.Box { w: .Fixed(empty_composer_w), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
+                        v.text("empty-input-hint-label", "Enter to send  ·  Shift+Enter for a new line  ·  @ to mention files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                    }
+                    let empty_perm_h = v.spring("empty-permission-height", permission_card_target_height(s), motion.SETTLE)
+                    if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
+                        v.spacer("empty-composer-permission-space", .Fixed(1.0), .Fixed(12.0))
+                        v.col("empty-permission-shell", ui.Box { w: .Fill, h: .Fixed(empty_perm_h) }) { mut v =>
+                            permission_card(mut v, s.pending_permissions[0u64], s.theme, s)
                         }
                     }
-                    v.spacer("empty-right", .Fill, .Fill)
                 }
             } else {
-                v.scroll("conversation", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.scroll("conversation", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { fade_enter: true, fade_exit: true, enter_dy: 12.0, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
                     v.row("conversation-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("conversation-left", .Fill, .Fill)
                         v.col("conversation-content", ui.Box { w: .Fixed(active_composer_w), h: .Hug, pad: ui.Insets.xy(16.0, 22.0), gap: 16.0 }) { mut v =>
@@ -11416,9 +11413,10 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.spacer("permission-right", .Fill, .Fill)
                     }
                 }
-                v.col("composer-area", ui.Box { w: .Fill, pad: ui.Insets.xy(0.0, 12.0), gap: 0.0 }) { mut v =>
+                v.col("composer-area", ui.Box { w: .Fill, pad: ui.Insets.xy(0.0, 12.0), gap: 0.0, style: v.style(ui.Style { animate: true, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
                     composer_zone(mut v, s, active_dock_composer_width(active_composer_w))
                 }
+            }
             }
         }
         }
@@ -11429,7 +11427,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         if review_w > 1.0 {
             let active_diff = active_review_diff(s)
             if s.side_pane_tab == "agent" {
-                v.col("workspace-agent-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
+                v.col("workspace-agent-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true, fade_enter: true, fade_exit: true, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     v.row("workspace-agent-head", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                         v.row("side-pane-tabs-agent", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                             side_pane_tab_button(mut v, "side-tab-review-agent", "Review", false, s, .PickSidePaneTab { tab: "review" })
@@ -11449,7 +11447,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
             } else if s.side_pane_tab == "files" {
                 v.col("workspace-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
-                    v.col("workspace-files-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
+                    v.col("workspace-files-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true, fade_enter: true, fade_exit: true, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                         v.row("workspace-files-head", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                             v.row("side-pane-tabs-files", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                                 side_pane_tab_button(mut v, "side-tab-review-files", "Review", false, s, .PickSidePaneTab { tab: "review" })
@@ -11472,7 +11470,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     }
                 }
             } else if s.side_pane_tab == "plan" {
-                v.col("workspace-plan-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
+                v.col("workspace-plan-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true, fade_enter: true, fade_exit: true, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     v.row("workspace-plan-head", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                         v.row("side-pane-tabs-plan", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                             side_pane_tab_button(mut v, "side-tab-review-plan", "Review", false, s, .PickSidePaneTab { tab: "review" })
@@ -11492,7 +11490,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     plan_side_panel(mut v, s, review_w)
                 }
             } else if s.side_pane_tab == "artifacts" {
-                v.col("workspace-artifacts-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
+                v.col("workspace-artifacts-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true, fade_enter: true, fade_exit: true, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     v.row("workspace-artifacts-head", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                         v.row("side-pane-tabs-artifacts", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                             side_pane_tab_button(mut v, "side-tab-review-artifacts", "Review", false, s, .PickSidePaneTab { tab: "review" })
@@ -11514,7 +11512,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     artifact_panel(mut v, s, review_w)
                 }
             } else if s.side_pane_tab == "tasks" {
-                v.col("workspace-tasks-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }) }) { mut v =>
+                v.col("workspace-tasks-panel", ui.Box { w: .Fixed(review_w), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true, fade_enter: true, fade_exit: true, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     v.row("workspace-tasks-head", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                         v.row("side-pane-tabs-tasks", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                             side_pane_tab_button(mut v, "side-tab-review-tasks", "Review", false, s, .PickSidePaneTab { tab: "review" })
@@ -11537,7 +11535,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
             } else {
             v.col("review-panel-outer", ui.Box { w: .Fixed(review_w), h: .Fill }) { mut v =>
-            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+            v.col("review-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(hero_surface_secondary(s.theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(s.theme)), clip_children: true, fade_enter: true, fade_exit: true, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                 let stats = diff_stats(active_diff)
                 let file_chunks = split_diff_file_chunks(active_diff)
                 let add_color = if s.theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
@@ -13697,12 +13695,7 @@ fn on(
             if insert_argument {
                 set_composer_text(mut s, "$command ")
                 s.slash_menu_dismissed = false
-                let prompt_id = if s.messages.len() == 0u64 {
-                    ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
-                } else {
-                    ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row").child("prompt")
-                }
-                cmds.focus(prompt_id)
+                cmds.focus(composer_prompt_id(s.messages.len() == 0u64))
             } else {
                 set_composer_text(mut s, command)
                 s.slash_menu_dismissed = true
@@ -17068,6 +17061,10 @@ test "linux system theme probes recognize dark preference" {
 ")
     assert !linux_color_scheme_is_dark("'default'
 ")
+}
+
+test "desktop composer prompt identity is stable across draft and active modes" {
+    assert composer_prompt_id(true) == composer_prompt_id(false)
 }
 
 test "desktop theme command persists selected theme" {
