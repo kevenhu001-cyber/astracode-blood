@@ -310,6 +310,16 @@ struct DesktopState {
     automation_output_id: str = ""
     automation_output_lines: Vec<str> = []
     automation_cli_path: str = ""
+    mcp_server_defs: Vec<core.McpServerConfig> = []
+    mcp_edit_id: ui.TextField = ui.TextField {}
+    mcp_edit_url: ui.TextField = ui.TextField {}
+    mcp_edit_command: ui.TextField = ui.TextField {}
+    mcp_edit_args: ui.TextField = ui.TextField {}
+    mcp_edit_token_env: ui.TextField = ui.TextField {}
+    mcp_edit_kind: str = "http"
+    mcp_editing_id: str = ""
+    mcp_confirm_remove_id: str = ""
+    mcp_status: str = ""
     last_automation_check_ns: u64 = 0
     now_ns: u64 = 0
     extension_status: str = ""
@@ -450,6 +460,16 @@ enum Msg {
     ShowAutomationOutput { index: u64 }
     DeleteAutomation { index: u64 }
     ToggleAutomationEnabled { index: u64 }
+    McpEditId { change: ui.FieldChange }
+    McpEditUrl { change: ui.FieldChange }
+    McpEditCommand { change: ui.FieldChange }
+    McpEditArgs { change: ui.FieldChange }
+    McpEditTokenEnv { change: ui.FieldChange }
+    CycleMcpKind
+    SaveMcpServer
+    EditMcpServer { index: u64 }
+    ToggleMcpServerEnabled { index: u64 }
+    RemoveMcpServer { index: u64 }
     TrustPlugin { index: u64 }
     UntrustPlugin { index: u64 }
     InsertSkillCommand { index: u64 }
@@ -899,6 +919,26 @@ fn provider_edit_api_key_changed(move change: ui.FieldChange) -> Msg {
 
 fn provider_edit_api_key_env_changed(move change: ui.FieldChange) -> Msg {
     .ProviderEditApiKeyEnv { change: move change }
+}
+
+fn mcp_edit_id_changed(move change: ui.FieldChange) -> Msg {
+    .McpEditId { change: move change }
+}
+
+fn mcp_edit_url_changed(move change: ui.FieldChange) -> Msg {
+    .McpEditUrl { change: move change }
+}
+
+fn mcp_edit_command_changed(move change: ui.FieldChange) -> Msg {
+    .McpEditCommand { change: move change }
+}
+
+fn mcp_edit_args_changed(move change: ui.FieldChange) -> Msg {
+    .McpEditArgs { change: move change }
+}
+
+fn mcp_edit_token_env_changed(move change: ui.FieldChange) -> Msg {
+    .McpEditTokenEnv { change: move change }
 }
 
 fn pick_model(index: u64) -> Msg {
@@ -7671,6 +7711,43 @@ fn settings_search_trigger(mut v: ui.View<Msg>, key: str, s: DesktopState) {
     v.on_click(.ToggleSettingsSearch)
 }
 
+fn mcp_args_from_text(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in std.text.split(text, " ") {
+        let item = part.trim()
+        if !item.is_empty() { out.push(item.clone()) }
+    }
+    out
+}
+
+fn mcp_server_target(server: core.McpServerConfig) -> str {
+    if server.kind == "stdio" {
+        if server.args.len() == 0u64 { return server.command.clone() }
+        let out = server.command.clone()
+        for arg in server.args {
+            out.push(" ")
+            out.push(arg)
+        }
+        return out
+    }
+    server.url.clone()
+}
+
+fn reload_user_mcp_servers(mut s: DesktopState) needs { std.sys.Fs } {
+    let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+    s.mcp_server_defs = config.mcp_servers.clone()
+}
+
+fn save_mcp_config(mut s: DesktopState, move config: core.AstraConfig, success: str) needs { std.sys.Fs } {
+    let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_config_at(s.config_root, config)?) } catch { err => .Err(err) }
+    if saved is .Err(err) {
+        s.mcp_status = "Could not save MCP settings: ${err.message}".clone()
+        return
+    }
+    reload_user_mcp_servers(mut s)
+    s.mcp_status = success.clone()
+}
+
 fn settings_nav_group_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
     let t = chrome_theme(s.theme)
     v.row(key, ui.Box { w: .Fill, h: .Fixed(20.0), align: .End, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -8281,6 +8358,9 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Run automation now", section: "automations", section_label: "Automations", keywords: "run now output enable disable delete automation" })
     entries.push(SettingsSearchEntry { title: "Plugins", section: "plugins", section_label: "Plugins", keywords: "plugins trusted untrusted project user scopes components skills commands hooks mcp lsp", is_section: true })
     entries.push(SettingsSearchEntry { title: "Trust plugin", section: "plugins", section_label: "Plugins", keywords: "trust untrust plugin project scope security" })
+    entries.push(SettingsSearchEntry { title: "MCP", section: "mcp", section_label: "MCP", keywords: "mcp model context protocol servers stdio streamable http tools", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Add MCP server", section: "mcp", section_label: "MCP", keywords: "add mcp server transport url command args token env" })
+    entries.push(SettingsSearchEntry { title: "Enable or remove MCP server", section: "mcp", section_label: "MCP", keywords: "edit enable disable remove mcp server" })
     entries.push(SettingsSearchEntry { title: "Terminal", section: "terminal", section_label: "Terminal", keywords: "terminal shell profile environment", is_section: true })
     entries.push(SettingsSearchEntry { title: "Inherit system terminal profile", section: "terminal", section_label: "Terminal", keywords: "inherit system terminal profile path proxy kubeconfig locale login shell" })
     entries.push(SettingsSearchEntry { title: "Appearance", section: "appearance", section_label: "Appearance", keywords: "appearance theme light dark auto", is_section: true })
@@ -8444,6 +8524,66 @@ fn settings_search_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn mcp_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
+    v.text("settings-mcp-note", "${s.mcp_server_defs.len()} user-scope servers · project and trusted plugin servers are merged at runtime", small_st)
+    v.col("settings-mcp-form", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
+        v.row("settings-mcp-form-top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.col("settings-mcp-id-wrap", ui.Box { w: .Fixed(220.0), gap: 4.0 }) { mut v =>
+                v.text("settings-mcp-id-label", "Server id", small_st)
+                v.text_field("settings-mcp-id", "filesystem", s.mcp_edit_id, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_id.value.is_empty()) }, |move c| mcp_edit_id_changed(move c))
+            }
+            v.col("settings-mcp-kind-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("settings-mcp-kind-label", "Transport", small_st)
+                secondary_button(mut v, "settings-mcp-kind", if s.mcp_edit_kind == "stdio" { "stdio" } else { "streamable HTTP" }, false, s.theme, .CycleMcpKind)
+            }
+        }
+        if s.mcp_edit_kind == "stdio" {
+            v.text("settings-mcp-command-label", "Command", small_st)
+            v.text_field("settings-mcp-command", "python3 /path/to/server.py", s.mcp_edit_command, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_command.value.is_empty()) }, |move c| mcp_edit_command_changed(move c))
+            v.text("settings-mcp-args-label", "Arguments", small_st)
+            v.text_field("settings-mcp-args", "--fast --stdio", s.mcp_edit_args, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_args.value.is_empty()) }, |move c| mcp_edit_args_changed(move c))
+        } else {
+            v.text("settings-mcp-url-label", "URL", small_st)
+            v.text_field("settings-mcp-url", "http://127.0.0.1:8000/mcp", s.mcp_edit_url, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_url.value.is_empty()) }, |move c| mcp_edit_url_changed(move c))
+        }
+        v.text("settings-mcp-token-label", "Token environment variable (optional)", small_st)
+        v.text_field("settings-mcp-token-env", "MCP_TOKEN", s.mcp_edit_token_env, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_token_env.value.is_empty()) }, |move c| mcp_edit_token_env_changed(move c))
+        v.row("settings-mcp-form-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+            solid_button(mut v, "settings-mcp-save", if s.mcp_editing_id.is_empty() { "Add server" } else { "Save server" }, 112.0, s.theme, .SaveMcpServer)
+        }
+    }
+    if !s.mcp_status.is_empty() {
+        v.text("settings-mcp-status", s.mcp_status, small_st)
+    }
+    if s.mcp_server_defs.len() == 0u64 {
+        v.col("settings-mcp-empty", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(28.0) }) { mut v =>
+            v.text("settings-mcp-empty-title", "No user MCP servers", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("settings-mcp-empty-body", "Add a streamable HTTP or stdio server. Project and trusted plugin MCP configuration still appears in agent runs.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
+    }
+    for i in 0..s.mcp_server_defs.len() {
+        let server = s.mcp_server_defs[i]
+        v.row("settings-mcp-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
+            v.col("settings-mcp-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("settings-mcp-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                    v.text("settings-mcp-name-$i", server.id, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD), text_trim: .Cap }))
+                    v.text("settings-mcp-kind-$i", server.kind, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
+                    v.text("settings-mcp-enabled-$i", if server.enabled { "enabled" } else { "disabled" }, v.style(ui.Style { color: .Some(if server.enabled { ui.Color.from_rgb(0x1e8a3eu32, 1.0) } else { t.subtle }), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+                }
+                v.text("settings-mcp-target-$i", ui.tokens.fit(mcp_server_target(server), 96u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+                if !server.token_env.is_empty() {
+                    v.text("settings-mcp-token-$i", "token env: ${server.token_env}", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                }
+            }
+            secondary_button(mut v, "settings-mcp-edit-$i", "Edit", false, s.theme, .EditMcpServer { index: i })
+            secondary_button(mut v, "settings-mcp-toggle-$i", if server.enabled { "Disable" } else { "Enable" }, false, s.theme, .ToggleMcpServerEnabled { index: i })
+            danger_button(mut v, "settings-mcp-remove-$i", if s.mcp_confirm_remove_id == server.id { "Confirm" } else { "Remove" }, s.mcp_confirm_remove_id == server.id, s.theme, .RemoveMcpServer { index: i })
+        }
+    }
+}
+
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
@@ -8483,6 +8623,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             settings_nav_item(mut v, "settings-nav-skills", ICON_SKILL, "Skills", "skills", s)
                             settings_nav_item(mut v, "settings-nav-automations", ICON_CLOCK, "Automations", "automations", s)
                             settings_nav_item(mut v, "settings-nav-plugins", ICON_PLUGIN, "Plugins", "plugins", s)
+                            settings_nav_item(mut v, "settings-nav-mcp", ICON_GLOBE, "MCP", "mcp", s)
                         }
                     v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: 24.0, pad: ui.Insets.xy(settings_side_pad, 36.0), style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
@@ -8648,6 +8789,12 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     v.col("settings-plugins-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
                         v.text("settings-plugins-note", "${s.plugin_defs.len()} discovered in user and project scopes", small_st)
                         plugins_management_content(mut v, s, "settings-plugins", true)
+                    }
+                    }
+                    if s.settings_section == "mcp" {
+                    section_label(mut v, "settings-mcp-label", "MCP", s.theme)
+                    v.col("settings-mcp-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+                        mcp_settings_content(mut v, s)
                     }
                     }
                     if s.settings_section == "terminal" {
@@ -16237,6 +16384,95 @@ fn on(
                 }
             }
         }
+        .McpEditId { change } => { let _ = s.mcp_edit_id.apply_change(change) }
+        .McpEditUrl { change } => { let _ = s.mcp_edit_url.apply_change(change) }
+        .McpEditCommand { change } => { let _ = s.mcp_edit_command.apply_change(change) }
+        .McpEditArgs { change } => { let _ = s.mcp_edit_args.apply_change(change) }
+        .McpEditTokenEnv { change } => { let _ = s.mcp_edit_token_env.apply_change(change) }
+        .CycleMcpKind => {
+            s.mcp_edit_kind = if s.mcp_edit_kind == "http" { "stdio".clone() } else { "http".clone() }
+        }
+        .SaveMcpServer => {
+            let id = s.mcp_edit_id.value.trim()
+            if id.is_empty() {
+                s.mcp_status = "Server id is required".clone()
+            } else {
+                let kind = s.mcp_edit_kind.clone()
+                let url = s.mcp_edit_url.value.trim()
+                let command = s.mcp_edit_command.value.trim()
+                if kind == "http" && url.is_empty() {
+                    s.mcp_status = "HTTP URL is required".clone()
+                } else if kind == "stdio" && command.is_empty() {
+                    s.mcp_status = "stdio command is required".clone()
+                } else {
+                    let enabled = true
+                    for existing in s.mcp_server_defs {
+                        if existing.id == id { enabled = existing.enabled }
+                    }
+                    let server = core.McpServerConfig {
+                        id: id.clone()
+                        kind: kind.clone()
+                        url: if kind == "http" { url.clone() } else { "".clone() }
+                        command: if kind == "stdio" { command.clone() } else { "".clone() }
+                        args: if kind == "stdio" { mcp_args_from_text(s.mcp_edit_args.value) } else { [] }
+                        token_env: s.mcp_edit_token_env.value.trim()
+                        enabled
+                    }
+                    let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                    let updated = core.upsert_mcp_server(move config, server)
+                    save_mcp_config(mut s, move updated, "MCP server saved")
+                    if s.mcp_status == "MCP server saved" {
+                        s.mcp_editing_id = id.clone()
+                        s.mcp_confirm_remove_id = ""
+                    }
+                }
+            }
+        }
+        .EditMcpServer { index } => {
+            if index < s.mcp_server_defs.len() {
+                let server = s.mcp_server_defs[index]
+                s.mcp_edit_id.set(server.id)
+                s.mcp_edit_url.set(server.url)
+                s.mcp_edit_command.set(server.command)
+                let args_text = ""
+                for i in 0..server.args.len() {
+                    if i > 0u64 { args_text.push(" ") }
+                    args_text.push(server.args[i])
+                }
+                s.mcp_edit_args.set(args_text)
+                s.mcp_edit_token_env.set(server.token_env)
+                s.mcp_edit_kind = server.kind.clone()
+                s.mcp_editing_id = server.id.clone()
+                s.mcp_confirm_remove_id = ""
+                s.mcp_status = "Editing ${server.id}".clone()
+            }
+        }
+        .ToggleMcpServerEnabled { index } => {
+            if index < s.mcp_server_defs.len() {
+                let id = s.mcp_server_defs[index].id.clone()
+                let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                if index < config.mcp_servers.len() && config.mcp_servers[index].id == id {
+                    config.mcp_servers[index].enabled = !config.mcp_servers[index].enabled
+                    let label = if config.mcp_servers[index].enabled { "MCP server enabled" } else { "MCP server disabled" }
+                    save_mcp_config(mut s, move config, label)
+                }
+            }
+        }
+        .RemoveMcpServer { index } => {
+            if index < s.mcp_server_defs.len() {
+                let id = s.mcp_server_defs[index].id.clone()
+                if s.mcp_confirm_remove_id != id {
+                    s.mcp_confirm_remove_id = id.clone()
+                    s.mcp_status = "Click Remove again to delete $id".clone()
+                } else {
+                    let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                    let updated = core.remove_mcp_server(move config, id.clone())
+                    save_mcp_config(mut s, move updated, "MCP server removed")
+                    s.mcp_confirm_remove_id = ""
+                    if s.mcp_editing_id == id { s.mcp_editing_id = "" }
+                }
+            }
+        }
         .TrustPlugin { index } => {
             if index < s.plugin_defs.len() {
                 let path = s.plugin_defs[index].path.clone()
@@ -16514,6 +16750,7 @@ fn on(
                 s.skill_defs = core.discover_skills(s.workspace, s.config_root)
                 s.agent_defs = core.discover_agent_defs(s.workspace, s.config_root)
                 s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
+                reload_user_mcp_servers(mut s)
             }
         }
         .SetReasoningEffortSlider { effort } => {
@@ -19311,6 +19548,12 @@ test "settings navigation includes real skills management section" {
     }
     assert plugin_entry
     assert settings_body_key("plugins") == "settings-body-plugins"
+    let mcp_entry = false
+    for entry in entries {
+        if entry.section == "mcp" && entry.is_section { mcp_entry = true }
+    }
+    assert mcp_entry
+    assert settings_body_key("mcp") == "settings-body-mcp"
 }
 
 test "settings sections use distinct transition keys" {
