@@ -4812,8 +4812,8 @@ fn toolbar_plain_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, label: st
 fn nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, active: bool, s: DesktopState, move msg: Msg) {
     let t = chrome_theme(s.theme)
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(8.0, 6.0)
-        radius: 8.0
+        pad: ui.Insets.xy(10.0, 0.0)
+        radius: 12.0
         bg: .Some(if active { sidebar_selected_fill(s.theme) } else { ui.Color.clear() })
         hover_bg: .Some(if active { sidebar_selected_hover_fill(s.theme) } else { sidebar_hover_fill(s.theme) })
         pressed_bg: .Some(sidebar_pressed_fill(s.theme))
@@ -7671,7 +7671,14 @@ fn settings_search_trigger(mut v: ui.View<Msg>, key: str, s: DesktopState) {
     v.on_click(.ToggleSettingsSearch)
 }
 
-fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s: DesktopState) {
+fn settings_nav_group_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(20.0), align: .End, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.text("${key}-text", label, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM), text_trim: .Cap }))
+    }
+}
+
+fn settings_nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, section: str, s: DesktopState) {
     let active = s.settings_section == section
     let t = chrome_theme(s.theme)
     let id = v.scope_id().child(key)
@@ -7686,8 +7693,9 @@ fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s:
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(40.0), align: .Center, gap: 10.0, style: st }) { mut v =>
-        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(15.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR }), text_trim: .Cap }))
     }
     v.on_click(.PickSettingsSection { section: section.clone() })
 }
@@ -7839,6 +7847,51 @@ fn plugins_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn skill_management_rows(mut v: ui.View<Msg>, s: DesktopState, prefix: str, embedded: bool) {
+    let t = chrome_theme(s.theme)
+    if s.skill_defs.len() == 0u64 {
+        v.col("${prefix}-empty", ui.Box { w: .Fill, h: if embedded { .Hug } else { .Fill }, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(if embedded { 28.0 } else { 0.0 }) }) { mut v =>
+            v.text("${prefix}-empty-title", "No skills discovered", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("${prefix}-empty-body", "Add SKILL.md files to project, user, or trusted plugin skill directories.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
+    }
+    for i in 0..s.skill_defs.len() {
+        let skill = s.skill_defs[i]
+        v.row("${prefix}-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
+            v.col("${prefix}-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("${prefix}-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
+                    v.text("${prefix}-name-$i", "/${skill.name}", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
+                    v.text("${prefix}-scope-$i", skill.scope, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
+                    if !skill.user_invocable {
+                        v.text("${prefix}-model-only-$i", "model-only", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+                    }
+                }
+                if !skill.description.is_empty() {
+                    v.text("${prefix}-description-$i", ui.tokens.fit(skill.description, 96u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+                }
+                if !skill.when_to_use.is_empty() {
+                    v.text("${prefix}-when-$i", ui.tokens.fit(skill.when_to_use, 96u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+                }
+            }
+            if skill.user_invocable {
+                secondary_button(mut v, "${prefix}-insert-$i", "Insert", false, s.theme, .InsertSkillCommand { index: i })
+            }
+        }
+    }
+}
+
+fn skills_management_content(mut v: ui.View<Msg>, s: DesktopState, prefix: str, embedded: bool) {
+    if embedded {
+        v.col("${prefix}-list", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            skill_management_rows(mut v, s, prefix, embedded)
+        }
+    } else {
+        v.scroll("${prefix}-list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            skill_management_rows(mut v, s, prefix, embedded)
+        }
+    }
+}
+
 fn skills_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.skills_open { return }
     let t = chrome_theme(s.theme)
@@ -7859,37 +7912,7 @@ fn skills_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     ghost_icon_button(mut v, "skills-close", ICON_CLOSE, false, s, .ToggleSkillsPanel)
                 }
-                v.scroll("skills-list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-                    if s.skill_defs.len() == 0u64 {
-                        v.col("skills-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
-                            v.text("skills-empty-title", "No skills discovered", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
-                            v.text("skills-empty-body", "Add SKILL.md files to project, user, or trusted plugin skill directories.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-                        }
-                    }
-                    for i in 0..s.skill_defs.len() {
-                        let skill = s.skill_defs[i]
-                        v.row("skill-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
-                            v.col("skill-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                                v.row("skill-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-                                    v.text("skill-name-$i", "/${skill.name}", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
-                                    v.text("skill-scope-$i", skill.scope, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
-                                    if !skill.user_invocable {
-                                        v.text("skill-model-only-$i", "model-only", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
-                                    }
-                                }
-                                if !skill.description.is_empty() {
-                                    v.text("skill-description-$i", ui.tokens.fit(skill.description, 96u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-                                }
-                                if !skill.when_to_use.is_empty() {
-                                    v.text("skill-when-$i", ui.tokens.fit(skill.when_to_use, 96u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                                }
-                            }
-                            if skill.user_invocable {
-                                secondary_button(mut v, "skill-insert-$i", "Insert", false, s.theme, .InsertSkillCommand { index: i })
-                            }
-                        }
-                    }
-                }
+                skills_management_content(mut v, s, "skills-dialog", false)
             }
         }
     }
@@ -8214,6 +8237,8 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Read only", section: "permissions", section_label: "Permissions", keywords: "read only inspection readonly tools" })
     entries.push(SettingsSearchEntry { title: "Plan mode", section: "permissions", section_label: "Permissions", keywords: "plan mode inspect implementation plan" })
     entries.push(SettingsSearchEntry { title: "Full access", section: "permissions", section_label: "Permissions", keywords: "full access always approve trusted workspace" })
+    entries.push(SettingsSearchEntry { title: "Skills", section: "skills", section_label: "Skills", keywords: "skills skill md agents instructions user invocable", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Discovered skills", section: "skills", section_label: "Skills", keywords: "discovered skills project user trusted plugin directories insert" })
     entries.push(SettingsSearchEntry { title: "Terminal", section: "terminal", section_label: "Terminal", keywords: "terminal shell profile environment", is_section: true })
     entries.push(SettingsSearchEntry { title: "Inherit system terminal profile", section: "terminal", section_label: "Terminal", keywords: "inherit system terminal profile path proxy kubeconfig locale login shell" })
     entries.push(SettingsSearchEntry { title: "Appearance", section: "appearance", section_label: "Appearance", keywords: "appearance theme light dark auto", is_section: true })
@@ -8405,11 +8430,15 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             v.spacer("settings-back-gap", .Fixed(1.0), .Fixed(6.0))
                             settings_search_trigger(mut v, "settings-search-trigger", s)
                             v.spacer("settings-search-gap", .Fixed(1.0), .Fixed(10.0))
-                            settings_nav_item(mut v, "settings-nav-model", "Model", "model", s)
-                            settings_nav_item(mut v, "settings-nav-providers", "Providers", "providers", s)
-                            settings_nav_item(mut v, "settings-nav-permissions", "Permissions", "permissions", s)
-                            settings_nav_item(mut v, "settings-nav-terminal", "Terminal", "terminal", s)
-                            settings_nav_item(mut v, "settings-nav-appearance", "Appearance", "appearance", s)
+                            settings_nav_group_label(mut v, "settings-group-basics", "Basics", s)
+                            settings_nav_item(mut v, "settings-nav-model", ICON_SETTINGS, "Model", "model", s)
+                            settings_nav_item(mut v, "settings-nav-providers", ICON_PLUGIN, "Providers", "providers", s)
+                            settings_nav_item(mut v, "settings-nav-terminal", ICON_TERMINAL, "Terminal", "terminal", s)
+                            settings_nav_item(mut v, "settings-nav-appearance", ICON_SUN, "Appearance", "appearance", s)
+                            v.spacer("settings-group-gap", .Fixed(1.0), .Fixed(12.0))
+                            settings_nav_group_label(mut v, "settings-group-agent", "Agent capabilities", s)
+                            settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
+                            settings_nav_item(mut v, "settings-nav-skills", ICON_SKILL, "Skills", "skills", s)
                         }
                     v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: 24.0, pad: ui.Insets.xy(settings_side_pad, 36.0), style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
@@ -8554,6 +8583,13 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             settings_permission_row(mut v, "perm-plan", "plan", "Plan mode", "Inspect first, then produce a concrete implementation plan", s)
                             settings_permission_row(mut v, "perm-always", "always-approve", "Full access", "Run all tool actions without asking; use only in trusted workspaces", s)
                         }
+                    }
+                    }
+                    if s.settings_section == "skills" {
+                    section_label(mut v, "settings-skills-label", "Skills", s.theme)
+                    v.col("settings-skills-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
+                        v.text("settings-skills-note", "${s.skill_defs.len()} discovered for this workspace", small_st)
+                        skills_management_content(mut v, s, "settings-skills", true)
                     }
                     }
                     if s.settings_section == "terminal" {
@@ -16169,6 +16205,7 @@ fn on(
                 set_composer_text(mut s, "/$name ")
                 move_composer_caret_end(mut s)
                 s.skills_open = false
+                if s.show_settings { s.show_settings = false }
                 let prompt_id = if s.messages.len() == 0u64 {
                     ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
                 } else {
@@ -19179,6 +19216,16 @@ test "settings search uses zcode style whitespace insensitive subsequence matchi
     let terminal_rows = settings_search_rows(s)
     assert terminal_rows.len() >= 1u64
     assert terminal_rows[0u64].section == "terminal"
+}
+
+test "settings navigation includes real skills management section" {
+    let entries = settings_search_entries()
+    let found = false
+    for entry in entries {
+        if entry.section == "skills" && entry.is_section { found = true }
+    }
+    assert found
+    assert settings_body_key("skills") == "settings-body-skills"
 }
 
 test "settings sections use distinct transition keys" {
