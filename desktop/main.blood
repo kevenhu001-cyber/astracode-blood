@@ -272,6 +272,8 @@ struct DesktopState {
     terminal_dragging: bool = false
     terminal_drag_height: f32 = 220.0
     sidebar_width: f32 = 264.0
+    sidebar_view: str = "projects"
+    sidebar_view_menu_open: bool = false
     sidebar_dragging: bool = false
     sidebar_drag_width: f32 = 0.0
     sidebar_drag_container_w: f32 = 0.0
@@ -660,6 +662,8 @@ enum Msg {
     TerminalTabsScrollRight
     TerminalTabsWheel { delta: f32, width: f32 }
     TerminalTabsGeometry { width: f32 }
+    ToggleSidebarViewMenu
+    PickSidebarView { view: str }
     SidebarDragStart { width: f32, container_w: f32 }
     SidebarDragMove { dx: f32 }
     SidebarDragEnd
@@ -7069,6 +7073,21 @@ fn side_pane_resize_handle(mut v: ui.View<Msg>, s: DesktopState, current_width: 
     })
 }
 
+fn sidebar_view_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, move view: str, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let selected = s.sidebar_view == view
+    let row_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if selected { sidebar_selected_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(sidebar_hover_fill(s.theme)), pressed_bg: .Some(sidebar_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+        v.spacer("${key}-fill", .Fill, .Fill)
+        if selected {
+            app_icon(mut v, "${key}-selected", s, ICON_CHECK, 14.0)
+        }
+    }
+    v.on_click(.PickSidebarView { view })
+}
+
 fn workspace_sidebar_resize_handle(mut v: ui.View<Msg>, s: DesktopState, current_width: f32, container_w: f32) {
     let spec = zcode_workspace_shell_spec()
     let t = chrome_theme(s.theme)
@@ -12750,6 +12769,15 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     v.text("sidebar-task-list-title", "Task list", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(project_sidebar_spec.list_header_title_font, FONT_MEDIUM) }))
                     v.spacer("sidebar-task-list-fill", .Fill, .Fill)
                     ghost_icon_button_tip(mut v, "sidebar-command-center-open", ICON_SEARCH, false, s, "Open Command Center", .ToggleCommandCenter)
+                    ghost_icon_button_tip(mut v, "sidebar-view-menu", ICON_LIST, s.sidebar_view_menu_open, s, "Task list view", .ToggleSidebarViewMenu)
+                }
+                if s.sidebar_view_menu_open {
+                    v.col("sidebar-view-menu-inline", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 8.0 } }) { mut v =>
+                        v.col("sidebar-view-menu-card", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets.all(4.0), style: v.style(ui.Style { bg: .Some(ztheme(s.theme).menu), radius: 8.0, border_w: 0.5, border: .Some(ztheme(s.theme).border), shadow_blur: 12.0, shadow_dy: 6.0, shadow_alpha: 0.18, fade_enter: true, enter_dy: -4.0 }) }) { mut v =>
+                            sidebar_view_menu_item(mut v, "sidebar-view-projects", ICON_FOLDER, "Projects", "projects", s)
+                            sidebar_view_menu_item(mut v, "sidebar-view-timeline", ICON_CLOCK, "Recently updated", "timeline", s)
+                        }
+                    }
                 }
                 v.scroll("projects-and-sessions", ui.Box { h: .Fill, gap: 1.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                     let query = ascii_lower(s.session_search.value.trim())
@@ -12787,6 +12815,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.spacer("pinned-section-gap", .Fixed(1.0), .Fixed(8.0))
                     }
 
+                    if s.sidebar_view == "projects" {
                     v.row("projects-header", ui.Box { h: .Fixed(25.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                         v.text("projects-label", "Projects", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                         v.spacer("projects-header-fill", .Fill, .Fill)
@@ -12840,6 +12869,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         }
                     }
 
+                    }
                     v.spacer("projects-section-gap", .Fixed(1.0), .Fixed(8.0))
                     v.row("chats-header", ui.Box { h: .Fixed(25.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                         v.text("chats-label", "Tasks", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
@@ -14518,6 +14548,7 @@ fn close_menu_overlays(mut s: DesktopState) {
     if s.review_context_open { s.review_context_open = false }
     if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
     if s.open_menu_open { s.open_menu_open = false }
+    if s.sidebar_view_menu_open { s.sidebar_view_menu_open = false }
     if s.search_open { s.search_open = false; s.session_search.set("") }
     if s.command_center_open { s.command_center_open = false; s.command_center_query.set(""); s.command_center_active = 0u64; s.command_center_expanded.clear() }
 }
@@ -15481,6 +15512,20 @@ fn on(
                 if state.2 > state.0 + state.1 { s.terminal_tab_scroll += 1u64 }
             } else if delta < 0.0 - 1.0 && s.terminal_tab_scroll > 0u64 {
                 s.terminal_tab_scroll -= 1u64
+            }
+        }
+        .ToggleSidebarViewMenu => {
+            let next_open = !s.sidebar_view_menu_open
+            close_menu_overlays(mut s)
+            s.sidebar_view_menu_open = next_open
+        }
+        .PickSidebarView { view } => {
+            s.sidebar_view = view.clone()
+            s.sidebar_view_menu_open = false
+            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            updated.sidebar_view = view.clone()
+            core.save_config_at(s.config_root, updated) catch { err =>
+                s.messages.push("Astracode error: could not save sidebar view: ${err.message}".clone())
             }
         }
         .SidebarDragStart { width, container_w } => {
@@ -18646,7 +18691,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
