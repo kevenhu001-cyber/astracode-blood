@@ -149,6 +149,9 @@ struct DesktopState {
     running: bool = false
     show_settings: bool = false
     settings_section: str = "model"
+    settings_search_open: bool = false
+    settings_search_query: ui.TextField = ui.TextField {}
+    settings_search_active: u64 = 0
     show_sidebar: bool = true
     prompt_open: bool = false
     search_open: bool = false
@@ -506,6 +509,14 @@ enum Msg {
     SetTheme { theme: str }
     ToggleSettings
     PickSettingsSection { section: str }
+    ToggleSettingsSearch
+    CloseSettingsSearch
+    ClearSettingsSearchQuery
+    SettingsSearch { change: ui.FieldChange }
+    SettingsSearchMove { forward: bool }
+    PickSettingsSearchSelection
+    SettingsSearchEscape
+    PickSettingsSearchResult { section: str }
     SetPermissionMode { mode: str }
     SetReasoningEffort { effort: str }
     SetReasoningEffortSlider { effort: str }
@@ -834,6 +845,10 @@ fn session_search_changed(move change: ui.FieldChange) -> Msg {
 
 fn command_center_search_changed(move change: ui.FieldChange) -> Msg {
     .CommandCenterSearch { change: move change }
+}
+
+fn settings_search_changed(move change: ui.FieldChange) -> Msg {
+    .SettingsSearch { change: move change }
 }
 
 fn session_rename_changed(move change: ui.FieldChange) -> Msg {
@@ -7576,6 +7591,27 @@ fn settings_back_button(mut v: ui.View<Msg>, key: str, s: DesktopState) {
     v.on_click(.ToggleSettings)
 }
 
+fn settings_search_trigger(mut v: ui.View<Msg>, key: str, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(6.0, 6.0)
+        radius: 12.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        color: .Some(t.muted)
+        font: ui.Font.sized(14.0, FONT_REGULAR)
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_SEARCH, 16.0)
+        v.text("${key}-label", "Search settings", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+    }
+    v.on_click(.ToggleSettingsSearch)
+}
+
 fn settings_nav_item(mut v: ui.View<Msg>, key: str, label: str, section: str, s: DesktopState) {
     let active = s.settings_section == section
     let t = chrome_theme(s.theme)
@@ -8092,8 +8128,193 @@ fn file_preview_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+struct SettingsSearchEntry {
+    title: str = ""
+    section: str = ""
+    section_label: str = ""
+    keywords: str = ""
+    is_section: bool = false
+}
+
+fn settings_search_entries() -> Vec<SettingsSearchEntry> {
+    let entries: Vec<SettingsSearchEntry> = []
+    entries.push(SettingsSearchEntry { title: "Model", section: "model", section_label: "Model", keywords: "model provider context backend api key catalog models dev", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Backend model", section: "model", section_label: "Model", keywords: "backend model identifier deployment" })
+    entries.push(SettingsSearchEntry { title: "Display name", section: "model", section_label: "Model", keywords: "display name label model" })
+    entries.push(SettingsSearchEntry { title: "API base URL", section: "model", section_label: "Model", keywords: "api base url endpoint model" })
+    entries.push(SettingsSearchEntry { title: "API key", section: "model", section_label: "Model", keywords: "api key credential model provider" })
+    entries.push(SettingsSearchEntry { title: "models.dev catalog", section: "model", section_label: "Model", keywords: "models dev catalog sync browse openai anthropic gemini" })
+    entries.push(SettingsSearchEntry { title: "Providers", section: "providers", section_label: "Providers", keywords: "providers openai anthropic gemini compatible endpoint", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Provider kind", section: "providers", section_label: "Providers", keywords: "provider kind openai anthropic gemini compatible" })
+    entries.push(SettingsSearchEntry { title: "Provider API base URL", section: "providers", section_label: "Providers", keywords: "provider api base url endpoint" })
+    entries.push(SettingsSearchEntry { title: "Provider API key environment variable", section: "providers", section_label: "Providers", keywords: "provider api key environment variable env" })
+    entries.push(SettingsSearchEntry { title: "Enable or disable provider", section: "providers", section_label: "Providers", keywords: "enable disable provider remove save" })
+    entries.push(SettingsSearchEntry { title: "Permissions", section: "permissions", section_label: "Permissions", keywords: "permissions approval security mode", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Default permissions", section: "permissions", section_label: "Permissions", keywords: "default permissions ask writing files shell commands" })
+    entries.push(SettingsSearchEntry { title: "Auto-edit", section: "permissions", section_label: "Permissions", keywords: "auto edit file git edits shell asks" })
+    entries.push(SettingsSearchEntry { title: "Read only", section: "permissions", section_label: "Permissions", keywords: "read only inspection readonly tools" })
+    entries.push(SettingsSearchEntry { title: "Plan mode", section: "permissions", section_label: "Permissions", keywords: "plan mode inspect implementation plan" })
+    entries.push(SettingsSearchEntry { title: "Full access", section: "permissions", section_label: "Permissions", keywords: "full access always approve trusted workspace" })
+    entries.push(SettingsSearchEntry { title: "Terminal", section: "terminal", section_label: "Terminal", keywords: "terminal shell profile environment", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Inherit system terminal profile", section: "terminal", section_label: "Terminal", keywords: "inherit system terminal profile path proxy kubeconfig locale login shell" })
+    entries.push(SettingsSearchEntry { title: "Appearance", section: "appearance", section_label: "Appearance", keywords: "appearance theme light dark auto", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Theme", section: "appearance", section_label: "Appearance", keywords: "theme auto light dark neutral surfaces" })
+    entries
+}
+
+fn compact_settings_search_text(text: str) -> str {
+    let lower = ascii_lower(text)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(lower.len())
+    for i in 0..lower.len() {
+        let b = lower.byte(i)
+        if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 {
+            out.push_byte(b)
+        }
+    }
+    out.into_str_lossy()
+}
+
+fn settings_subsequence_match(needle: str, haystack: str) -> bool {
+    if needle.is_empty() { return true }
+    let offset = 0u64
+    for i in 0..needle.len() {
+        let ch = needle.byte(i)
+        let found = false
+        while offset < haystack.len() {
+            let b = haystack.byte(offset)
+            offset += 1u64
+            if b == ch {
+                found = true
+                break
+            }
+        }
+        if !found { return false }
+    }
+    true
+}
+
+fn settings_entry_name_matches(query: str, entry: SettingsSearchEntry) -> bool {
+    let needle = compact_settings_search_text(query)
+    if needle.is_empty() { return true }
+    if settings_subsequence_match(needle, compact_settings_search_text(entry.title)) { return true }
+    if settings_subsequence_match(needle, compact_settings_search_text(entry.section_label)) { return true }
+    false
+}
+
+fn settings_entry_description_matches(query: str, entry: SettingsSearchEntry) -> bool {
+    let needle = compact_settings_search_text(query)
+    if needle.is_empty() { return false }
+    compact_settings_search_text(entry.keywords).contains(needle)
+}
+
+fn settings_search_rows(s: DesktopState) -> Vec<SettingsSearchEntry> {
+    let rows: Vec<SettingsSearchEntry> = []
+    let description_rows: Vec<SettingsSearchEntry> = []
+    for entry in settings_search_entries() {
+        if settings_entry_name_matches(s.settings_search_query.value, entry) {
+            rows.push(entry.clone())
+        } else if settings_entry_description_matches(s.settings_search_query.value, entry) {
+            description_rows.push(entry.clone())
+        }
+    }
+    for entry in description_rows { rows.push(entry.clone()) }
+    rows
+}
+
+fn settings_search_input_id() -> ui.Id {
+    ui.key("root-stack").child("settings-search-overlay").child("settings-search-positioner").child("settings-search-center").child("settings-search-dialog").child("settings-search-input-wrap").child("settings-search-input-row").child("settings-search-input")
+}
+
 fn settings_body_key(section: str) -> str {
     "settings-body-$section".clone()
+}
+
+fn settings_search_overlay(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.show_settings || !s.settings_search_open { return }
+    let t = chrome_theme(s.theme)
+    let rows = settings_search_rows(s)
+    let viewport_w = v.width()
+    let viewport_h = v.height()
+    let available_w = viewport_w - 32.0
+    let dialog_w = if available_w < 576.0 { available_w } else { 576.0 }
+    let top_inset = viewport_h * 0.15
+    let max_list_h = viewport_h * 0.55
+    let row_count = rows.len()
+    let natural_list_h = if row_count == 0u64 { 72.0 } else { row_count.to_f32() * 49.0 + 8.0 }
+    let list_h = if natural_list_h > max_list_h { max_list_h } else { natural_list_h }
+    let input_id = settings_search_input_id()
+    v.stack("settings-search-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("settings-search-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.45)), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseSettingsSearch)
+        v.col("settings-search-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("settings-search-top-inset", .Fixed(1.0), .Fixed(top_inset))
+            v.row("settings-search-center", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("settings-search-left-fill", .Fill, .Fixed(1.0))
+                v.col("settings-search-dialog", ui.Box { w: .Fixed(dialog_w), h: .Hug, pad: ui.Insets.all(8.0), style: v.style(ui.Style {
+                    radius: 12.0
+                    bg: .Some(glass_menu_fill(s.theme))
+                    border_w: 0.5
+                    border: .Some(glass_control_border(s.theme))
+                    shadow_blur: 12.0
+                    shadow_dy: 4.0
+                    shadow_alpha: if s.theme is .Dark { 0.32 } else { 0.16 }
+                    clip_children: true
+                    fade_enter: true
+                    fade_exit: true
+                }) }) { mut v =>
+                    v.col("settings-search-input-wrap", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.all(4.0), style: v.style(ui.Style { border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.row("settings-search-input-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), border_w: 0.5, border: .Some(ui.Color.clear()) }) }) { mut v =>
+                            v.text_field("settings-search-input", "Search settings", s.settings_search_query, .{ style: v.style(ui.Style {
+                                pad: ui.Insets.xy(0.0, 2.0)
+                                radius: 8.0
+                                bg: .Some(ui.Color.clear())
+                                color: .Some(if s.settings_search_query.value.is_empty() { t.subtle } else { t.text })
+                                font: ui.Font.sized(14.0, FONT_REGULAR)
+                                focus_for: input_id
+                            }) }, |move c| settings_search_changed(move c))
+                            v.on_input(|move e| match move e {
+                                ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => .Send(Msg.SettingsSearchMove { forward: true }),
+                                ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => .Send(Msg.SettingsSearchMove { forward: false }),
+                                ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.PickSettingsSearchSelection),
+                                ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => .Send(Msg.SettingsSearchEscape),
+                                _ => .Pass,
+                            })
+                            if !s.settings_search_query.value.is_empty() {
+                                let clear_id = v.scope_id().child("settings-search-clear")
+                                v.row("settings-search-clear", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), focus_for: clear_id }) }) { mut v =>
+                                    app_icon(mut v, "settings-search-clear-icon", s, ICON_CLOSE, 12.0)
+                                }
+                                v.on_click(.ClearSettingsSearchQuery)
+                            }
+                            app_icon(mut v, "settings-search-icon", s, ICON_SEARCH, 16.0)
+                        }
+                    }
+                    v.rect("settings-search-input-border", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                    v.scroll("settings-search-results", ui.Box { w: .Fill, h: .Fixed(list_h), pad: ui.Insets.xy(4.0, 4.0), gap: 1.0 }) { mut v =>
+                        if rows.len() == 0u64 {
+                            v.row("settings-search-empty-row", ui.Box { w: .Fill, h: .Fixed(64.0), align: .Center, justify: .Center }) { mut v =>
+                                v.text("settings-search-empty", "No settings found", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                            }
+                        } else {
+                            for row_i in 0..rows.len() {
+                                let row = rows[row_i]
+                                let active = row_i == s.settings_search_active
+                                let row_id = v.scope_id().child("settings-search-row-$row_i")
+                                v.row("settings-search-row-$row_i", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(8.0, 8.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+                                    v.col("settings-search-row-copy-$row_i", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0 }) { mut v =>
+                                        v.text("settings-search-row-title-$row_i", row.title, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                                        v.text("settings-search-row-meta-$row_i", if row.is_section { "Section" } else { row.section_label }, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
+                                    }
+                                }
+                                v.on_click(.PickSettingsSearchResult { section: row.section.clone() })
+                            }
+                        }
+                    }
+                }
+                v.spacer("settings-search-right-fill", .Fill, .Fixed(1.0))
+            }
+        }
+    }
 }
 
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
@@ -8108,8 +8329,6 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     v.stack("settings-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(main_surface_fill(s.theme)) }), w: .Fill, h: .Fill }) { mut v =>
         v.col("settings-center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("settings-panel", ui.Box { style: v.style(ui.Style {
-                    overlay: true
-                    blocks_input: true
                     bg: .Some(main_surface_fill(s.theme))
                     border_w: 0.0
                     border: .Some(ui.Color.clear())
@@ -8123,7 +8342,9 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     v.row("settings-main", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
                         v.col("settings-nav", ui.Box { w: .Fixed(settings_nav_w), h: .Fill, gap: 4.0, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)) }) }) { mut v =>
                             settings_back_button(mut v, "settings-back", s)
-                            v.spacer("settings-back-gap", .Fixed(1.0), .Fixed(12.0))
+                            v.spacer("settings-back-gap", .Fixed(1.0), .Fixed(6.0))
+                            settings_search_trigger(mut v, "settings-search-trigger", s)
+                            v.spacer("settings-search-gap", .Fixed(1.0), .Fixed(10.0))
                             settings_nav_item(mut v, "settings-nav-model", "Model", "model", s)
                             settings_nav_item(mut v, "settings-nav-providers", "Providers", "providers", s)
                             settings_nav_item(mut v, "settings-nav-permissions", "Permissions", "permissions", s)
@@ -12102,6 +12323,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     branch_create_dialog(mut v, s)
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
+    settings_search_overlay(mut v, s)
     toast_overlay(mut v, s)
     tooltip_overlay(mut v, s)
     }
@@ -15632,6 +15854,63 @@ fn on(
         .SetTheme { theme } => {
             apply_desktop_theme(mut s, theme)
         }
+        .ToggleSettingsSearch => {
+            s.settings_search_open = !s.settings_search_open
+            if s.settings_search_open {
+                s.settings_search_query.set("")
+                s.settings_search_active = 0u64
+                cmds.focus(settings_search_input_id())
+            }
+        }
+        .CloseSettingsSearch => {
+            s.settings_search_open = false
+            s.settings_search_query.set("")
+            s.settings_search_active = 0u64
+        }
+        .ClearSettingsSearchQuery => {
+            s.settings_search_query.set("")
+            s.settings_search_active = 0u64
+            cmds.focus(settings_search_input_id())
+        }
+        .SettingsSearch { change } => {
+            let _ = s.settings_search_query.apply_change(change)
+            s.settings_search_active = 0u64
+        }
+        .SettingsSearchMove { forward } => {
+            let count = settings_search_rows(s).len()
+            if count > 0u64 {
+                if forward {
+                    s.settings_search_active = (s.settings_search_active + 1u64) % count
+                } else if s.settings_search_active == 0u64 {
+                    s.settings_search_active = count - 1u64
+                } else {
+                    s.settings_search_active = s.settings_search_active - 1u64
+                }
+            }
+        }
+        .SettingsSearchEscape => {
+            if s.settings_search_query.value.is_empty() {
+                s.settings_search_open = false
+                s.settings_search_active = 0u64
+            } else {
+                s.settings_search_query.set("")
+                s.settings_search_active = 0u64
+                cmds.focus(settings_search_input_id())
+            }
+        }
+        .PickSettingsSearchSelection => {
+            let rows = settings_search_rows(s)
+            if s.settings_search_active < rows.len() {
+                let section = rows[s.settings_search_active].section.clone()
+                cmds.send(.PickSettingsSearchResult { section })
+            }
+        }
+        .PickSettingsSearchResult { section } => {
+            s.settings_section = section.clone()
+            s.settings_search_open = false
+            s.settings_search_query.set("")
+            s.settings_search_active = 0u64
+        }
         .PickSettingsSection { section } => { s.settings_section = section.clone() }
         .TogglePluginsPanel => {
             s.plugins_open = !s.plugins_open
@@ -16035,6 +16314,11 @@ fn on(
         }
         .ToggleSettings => {
             s.show_settings = !s.show_settings
+            if !s.show_settings {
+                s.settings_search_open = false
+                s.settings_search_query.set("")
+                s.settings_search_active = 0u64
+            }
             if s.show_settings {
                 let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
                 populate_provider_settings(mut s, current_config)
@@ -16701,6 +16985,7 @@ fn on(
         }
         .CloseOverlays => {
             close_menu_overlays(mut s)
+            if s.settings_search_open { s.settings_search_open = false; s.settings_search_query.set(""); s.settings_search_active = 0u64 }
             if s.show_settings { s.show_settings = false }
             if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
             if s.commit_open { s.commit_open = false; s.commit_status = "" }
@@ -18745,6 +19030,21 @@ test "rolling effort label progress is frame driven and captures previous label"
     assert s.ui_motion_ticks == 4u64
     mark_reasoning_effort_roll(mut s, "xhigh")
     assert s.reasoning_effort_roll_from == "Extra high"
+}
+
+test "settings search uses zcode style whitespace insensitive subsequence matching" {
+    assert compact_settings_search_text(" API   Key ") == "apikey"
+    assert settings_subsequence_match("ak", "apikey")
+    assert !settings_subsequence_match("ka", "apikey")
+    let s = DesktopState {}
+    s.settings_search_query.set("fullacc")
+    let rows = settings_search_rows(s)
+    assert rows.len() == 1u64
+    assert rows[0u64].title == "Full access"
+    s.settings_search_query.set("termprof")
+    let terminal_rows = settings_search_rows(s)
+    assert terminal_rows.len() >= 1u64
+    assert terminal_rows[0u64].section == "terminal"
 }
 
 test "settings sections use distinct transition keys" {
