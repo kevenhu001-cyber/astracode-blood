@@ -3421,7 +3421,40 @@ fn face_quad(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, p: ui.canva
     c.tri_solid(a, p, d, ink, 0u32)
 }
 
-fn agent_face_eye_marks(mut v: ui.View<Msg>, key: str, status: str) {
+fn face_seed(seed: str) -> u64 {
+    let hash = 0u64
+    for i in 0..seed.len() {
+        hash = (hash * 31u64 + seed.byte(i).to_u64()) % 1000003u64
+    }
+    hash
+}
+
+fn scanning_face_state_ms(seed: str, clock_ms: u64) -> (f32, u64) {
+    let hash = face_seed(seed)
+    let cycle_len = 1400u64 + hash % 600u64
+    let clock = clock_ms + hash % cycle_len
+    let cycle = clock / cycle_len
+    let phase = clock % cycle_len
+    if phase < 120u64 || (phase >= 180u64 && phase < 300u64) { return (0.0, 3u64) }
+    let glance_target: f32 = if cycle % 2u64 == 0u64 { -3.2 } else { 0.0 }
+    let glance_x: f32 = if phase < 360u64 { 0.0 } else { glance_target }
+    let special_roll = (hash + cycle * 17u64) % 10u64
+    if phase >= 450u64 && phase < 1100u64 {
+        if special_roll < 2u64 { return (glance_x, 1u64) }
+        if special_roll < 4u64 { return (glance_x, 2u64) }
+    }
+    (glance_x, 0u64)
+}
+
+fn scanning_face_state(seed: str, tick: u64) -> (f32, u64) {
+    scanning_face_state_ms(seed, tick * 80u64)
+}
+
+fn canvas_eye_segment(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, ink: ui.Color) {
+    c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND })
+}
+
+fn agent_face_eye_marks(mut v: ui.View<Msg>, key: str, status: str, seed: str) {
     let eye = ui.Color.from_rgb(0xffffffu32, 1.0)
     if status == "failed" {
         v.canvas_static(key, ui.Size { w: 16.0, h: 16.0 }, |mut c| {
@@ -3435,8 +3468,25 @@ fn agent_face_eye_marks(mut v: ui.View<Msg>, key: str, status: str) {
         face_mark(mut v, 5.6, 6.4, 3.2, 2.4, 0.0, eye)
         face_mark(mut v, 10.4, 6.4, 3.2, 2.4, 0.0, eye)
     } else if status == "running" {
-        face_mark(mut v, 5.6, 4.8, 3.2, 4.8, 1.6, eye)
-        face_mark(mut v, 10.4, 4.8, 3.2, 4.8, 1.6, eye)
+        v.canvas(key, ui.Size { w: 16.0, h: 16.0 }, |mut c, time| {
+            let ink = ui.Color.from_rgb(0xffffffu32, 1.0)
+            let motion_state = scanning_face_state_ms(seed, time.millis().to_u64())
+            let shift = motion_state.0
+            let expression = motion_state.1
+            if expression == 3u64 {
+                canvas_eye_segment(mut c, 6.4 + shift, 7.2, 8.0 + shift, 7.2, 1.6, ink)
+                canvas_eye_segment(mut c, 11.2 + shift, 7.2, 12.8 + shift, 7.2, 1.6, ink)
+            } else if expression == 1u64 {
+                face_quad(mut c, ui.canvas.Pt.new(5.6 + shift, 4.8), ui.canvas.Pt.new(8.8 + shift, 6.4), ui.canvas.Pt.new(8.8 + shift, 8.0), ui.canvas.Pt.new(5.6 + shift, 8.0), ink)
+                face_quad(mut c, ui.canvas.Pt.new(10.4 + shift, 6.4), ui.canvas.Pt.new(13.6 + shift, 4.8), ui.canvas.Pt.new(13.6 + shift, 8.0), ui.canvas.Pt.new(10.4 + shift, 8.0), ink)
+            } else if expression == 2u64 {
+                canvas_eye_segment(mut c, 7.2 + shift, 6.4, 7.2 + shift, 8.0, 3.2, ink)
+                canvas_eye_segment(mut c, 12.0 + shift, 8.0, 12.0 + shift, 8.0, 3.2, ink)
+            } else {
+                canvas_eye_segment(mut c, 7.2 + shift, 6.4, 7.2 + shift, 8.0, 3.2, ink)
+                canvas_eye_segment(mut c, 12.0 + shift, 6.4, 12.0 + shift, 8.0, 3.2, ink)
+            }
+        })
     } else {
         face_dot(mut v, 4.0, 8.0, 1.2, eye)
         face_dot(mut v, 8.0, 8.0, 1.2, eye)
@@ -3494,9 +3544,9 @@ fn tool_agent_face(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: 
         let result = agent_face_result(info.status)
         if result == "failed" {
             agent_result_badge_marks(mut v, "${key}-badge-strokes", result, theme)
-            agent_face_eye_marks(mut v, "${key}-eyes", info.status)
+            agent_face_eye_marks(mut v, "${key}-eyes", info.status, name)
         } else {
-            agent_face_eye_marks(mut v, "${key}-eyes", info.status)
+            agent_face_eye_marks(mut v, "${key}-eyes", info.status, name)
             if !result.is_empty() {
                 agent_result_badge_marks(mut v, "${key}-badge-strokes", result, theme)
             }
@@ -18090,6 +18140,22 @@ test "agent face result badge states follow zcode semantics" {
     assert agent_face_result("cancelled") == "stopped"
     assert agent_face_result("running") == ""
     assert agent_face_result("pending") == ""
+}
+
+
+test "scanning agent face motion is deterministic and cycles blink plus glance" {
+    let first = scanning_face_state("plan", 20u64)
+    let again = scanning_face_state("plan", 20u64)
+    assert first.0 == again.0 && first.1 == again.1
+    let saw_closed = false
+    let saw_glance = false
+    for tick in 0..300u64 {
+        let state = scanning_face_state("plan", tick)
+        if state.1 == 3u64 { saw_closed = true }
+        if state.0 != 0.0 { saw_glance = true }
+    }
+    assert saw_closed
+    assert saw_glance
 }
 
 

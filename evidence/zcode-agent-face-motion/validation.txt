@@ -1,0 +1,30 @@
+ZCode workflow face motion validation
+Date: 2026-12-29
+
+Implemented:
+- Running subagent faces now use Blood's time-aware canvas painter instead of static paint.
+- The scanning state follows ZCode's WorkflowAgentFace behavior in a Blood-native deterministic form:
+  pill eyes, intermittent double blink, alternating left/right glance, and occasional focused/confused expressions.
+- Eye shapes are drawn as round-cap canvas segments or focused triangular geometry inside the same 16px face coordinate system already used by Astracode.
+- Motion is deterministic per agent name rather than globally synchronized.
+
+Real Linux GUI validation:
+- Used the real desktop app, real spawn_agent flow, and a validation-only mock OpenAI server that delays the child plan response for 15 seconds so the running state remains observable.
+- Recorded agent-face-motion.mp4 at 20fps on the Linux desktop.
+- Pixel-level frame comparison showed:
+  - base pill eyes at 6.0s;
+  - vertically compressed double-blink eyes at 6.4s;
+  - both eyes glanced left at 6.8s;
+  - a confused asymmetric-eye expression at 10.0s;
+  - later alternating blink/glance states before completion.
+- agent-face-motion-proof.png is a 2x2 crop sheet showing base, blink, glance, and confused states.
+
+Automated validation:
+- blood test desktop: 117/117 passed
+- blood check desktop: passed
+- blood build desktop: passed
+
+Known boundaries:
+- Waiting dots, sad shake/float, and completed happy hop are not implemented yet; completed/failed states remain static with their result badges.
+- The canvas repaints through Astracode's existing 80ms agent tick rather than a separate display-linked animation clock. On very slow machines blink frames can be sparse, although the visual state itself is wall-clock based.
+- Randomness is deterministic per agent name and wall-clock cycle, not ZCode's Math.random scheduling.
