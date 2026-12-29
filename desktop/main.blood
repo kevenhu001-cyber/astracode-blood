@@ -5617,6 +5617,18 @@ fn finish_dialog_close(mut s: DesktopState) {
         s.branch_create_open = false
         s.branch_create_name.set("")
     }
+    if s.dialog_close_id == "plugins-dialog" {
+        s.plugins_open = false
+        s.extension_status = ""
+    }
+    if s.dialog_close_id == "skills-dialog" {
+        s.skills_open = false
+        s.extension_status = ""
+    }
+    if s.dialog_close_id == "automations-dialog" {
+        s.automations_open = false
+        s.automation_status = ""
+    }
     s.dialog_close_id = ""
     s.dialog_close_ticks = 0
 }
@@ -8099,7 +8111,7 @@ fn plugins_dialog(mut v: ui.View<Msg>, s: DesktopState) {
         v.on_click(.TogglePluginsPanel)
         v.decorative()
         v.col("plugins-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.col("plugins-panel", ui.Box { style: extension_panel_style(mut v, s.theme, popover_scale(s, "plugins-dialog")), w: .Fixed(640.0), h: .Fixed(480.0), gap: 12.0 }) { mut v =>
+            v.col("plugins-panel", ui.Box { style: extension_panel_style(mut v, s.theme, dialog_motion_scale(s, "plugins-dialog")), w: .Fixed(640.0), h: .Fixed(480.0), gap: 12.0 }) { mut v =>
                 v.describe_dialog()
                 v.key(.Escape, ui.Mods {}, .TogglePluginsPanel)
                 v.row("plugins-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
@@ -8170,7 +8182,7 @@ fn skills_dialog(mut v: ui.View<Msg>, s: DesktopState) {
         v.on_click(.ToggleSkillsPanel)
         v.decorative()
         v.col("skills-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.col("skills-panel", ui.Box { style: extension_panel_style(mut v, s.theme, popover_scale(s, "skills-dialog")), w: .Fixed(640.0), h: .Fixed(480.0), gap: 12.0 }) { mut v =>
+            v.col("skills-panel", ui.Box { style: extension_panel_style(mut v, s.theme, dialog_motion_scale(s, "skills-dialog")), w: .Fixed(640.0), h: .Fixed(480.0), gap: 12.0 }) { mut v =>
                 v.describe_dialog()
                 v.key(.Escape, ui.Mods {}, .ToggleSkillsPanel)
                 v.row("skills-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
@@ -8283,7 +8295,7 @@ fn automations_dialog(mut v: ui.View<Msg>, s: DesktopState) {
         v.on_click(.ToggleAutomationsPanel)
         v.decorative()
         v.col("automations-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.col("automations-panel", ui.Box { style: extension_panel_style(mut v, s.theme, popover_scale(s, "automations-dialog")), w: .Fixed(680.0), h: .Fixed(520.0), gap: 12.0 }) { mut v =>
+            v.col("automations-panel", ui.Box { style: extension_panel_style(mut v, s.theme, dialog_motion_scale(s, "automations-dialog")), w: .Fixed(680.0), h: .Fixed(520.0), gap: 12.0 }) { mut v =>
                 v.describe_dialog()
                 v.key(.Escape, ui.Mods {}, .ToggleAutomationsPanel)
                 v.row("automations-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
@@ -14255,11 +14267,15 @@ fn close_menu_overlays(mut s: DesktopState) {
     if s.review_context_open { s.review_context_open = false }
     if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
     if s.open_menu_open { s.open_menu_open = false }
-    if s.plugins_open { s.plugins_open = false; s.extension_status = "" }
-    if s.skills_open { s.skills_open = false; s.extension_status = "" }
-    if s.automations_open { s.automations_open = false; s.automation_status = "" }
     if s.search_open { s.search_open = false; s.session_search.set("") }
     if s.command_center_open { s.command_center_open = false; s.command_center_query.set(""); s.command_center_active = 0u64; s.command_center_expanded.clear() }
+}
+
+fn close_menu_overlays_with_dialogs(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) {
+    close_menu_overlays(mut s)
+    if s.plugins_open { start_dialog_close(mut s, mut cmds, "plugins-dialog") }
+    if s.skills_open { start_dialog_close(mut s, mut cmds, "skills-dialog") }
+    if s.automations_open { start_dialog_close(mut s, mut cmds, "automations-dialog") }
 }
 
 fn apply_agent_update(mut s: DesktopState, move msg: Msg) needs { std.sys.Fs, std.sys.Process } {
@@ -15887,7 +15903,7 @@ fn on(
         .ToggleContextMenu => {
             s.context_open = !s.context_open
             if s.context_open {
-                close_menu_overlays(mut s)
+                close_menu_overlays_with_dialogs(mut s, mut cmds)
                 s.context_open = true
                 start_popover_motion(mut s, mut cmds, "context")
             }
@@ -16677,11 +16693,13 @@ fn on(
         }
         .PickSettingsSection { section } => { s.settings_section = section.clone() }
         .TogglePluginsPanel => {
-            s.plugins_open = !s.plugins_open
-            s.skills_open = false
-            s.automations_open = false
-            s.extension_status = ""
             if s.plugins_open {
+                start_dialog_close(mut s, mut cmds, "plugins-dialog")
+            } else {
+                s.plugins_open = true
+                s.skills_open = false
+                s.automations_open = false
+                s.extension_status = ""
                 start_popover_motion(mut s, mut cmds, "plugins-dialog")
                 s.plugin_defs = core.discover_plugins(s.workspace, s.config_root)
                 s.session_menu_open = false
@@ -16689,11 +16707,13 @@ fn on(
             }
         }
         .ToggleSkillsPanel => {
-            s.skills_open = !s.skills_open
-            s.plugins_open = false
-            s.automations_open = false
-            s.extension_status = ""
             if s.skills_open {
+                start_dialog_close(mut s, mut cmds, "skills-dialog")
+            } else {
+                s.skills_open = true
+                s.plugins_open = false
+                s.automations_open = false
+                s.extension_status = ""
                 start_popover_motion(mut s, mut cmds, "skills-dialog")
                 s.skill_defs = core.discover_skills(s.workspace, s.config_root)
                 s.agent_defs = core.discover_agent_defs(s.workspace, s.config_root)
@@ -16702,11 +16722,13 @@ fn on(
             }
         }
         .ToggleAutomationsPanel => {
-            s.automations_open = !s.automations_open
-            s.plugins_open = false
-            s.skills_open = false
-            s.automation_status = ""
             if s.automations_open {
+                start_dialog_close(mut s, mut cmds, "automations-dialog")
+            } else {
+                s.automations_open = true
+                s.plugins_open = false
+                s.skills_open = false
+                s.automation_status = ""
                 start_popover_motion(mut s, mut cmds, "automations-dialog")
                 let _ = core.sync_automation_statuses_at(s.config_root)
                 s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
@@ -17853,7 +17875,7 @@ fn on(
             cmds.focus(composer_focus_id(s))
         }
         .OpenImagePreviewMenu { x, y } => {
-            close_menu_overlays(mut s)
+            close_menu_overlays_with_dialogs(mut s, mut cmds)
             s.image_menu_open = true
             s.image_menu_x = x
             s.image_menu_y = y
@@ -17999,7 +18021,7 @@ fn on(
             s.file_preview_menu_open = false
         }
         .OpenReviewContext { path, x, y } => {
-            close_menu_overlays(mut s)
+            close_menu_overlays_with_dialogs(mut s, mut cmds)
             s.review_context_open = true
             s.review_context_path = path.clone()
             s.review_context_x = x
@@ -18067,14 +18089,15 @@ fn on(
             s.file_preview_surface = "dialog"
         }
         .CloseOverlays => {
-            close_menu_overlays(mut s)
+            close_menu_overlays_with_dialogs(mut s, mut cmds)
             if s.settings_search_open { s.settings_search_open = false; s.settings_search_query.set(""); s.settings_search_active = 0u64 }
             if s.show_settings { s.show_settings = false }
             if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
-            if s.commit_open { s.commit_open = false; s.commit_status = "" }
+            if s.commit_open { start_dialog_close(mut s, mut cmds, "commit-dialog") }
+            if s.branch_create_open { start_dialog_close(mut s, mut cmds, "branch-create-dialog") }
         }
         .CloseMenus => {
-            close_menu_overlays(mut s)
+            close_menu_overlays_with_dialogs(mut s, mut cmds)
         }
         .NewSession => {
             run_desktop_session_end(s, s.session_id.clone(), "clear")
@@ -20154,6 +20177,10 @@ test "extension dialogs can use zcode zoom scale" {
     assert dialog_motion_scale(s, "branch-create-dialog") == 1.0
     s.dialog_close_ticks = 0u64
     assert dialog_motion_scale(s, "branch-create-dialog") == 0.95
+    s.dialog_close_id = "plugins-dialog"
+    assert dialog_motion_scale(s, "plugins-dialog") == 0.95
+    s.dialog_close_id = "automations-dialog"
+    assert dialog_motion_scale(s, "automations-dialog") == 0.95
 }
 
 test "typeahead popovers queue zoom once when they open" {
