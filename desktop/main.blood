@@ -4681,7 +4681,6 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             let menu_st = v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                overlay: true
                 frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
                 glass: .Surface
@@ -4691,7 +4690,6 @@ fn model_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 shadow_blur: 18.0
                 shadow_dy: 10.0
                 shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
-                blocks_input: true
                 fade_enter: true
                 enter_dy: 6.0
                 fade_exit: true
@@ -4813,7 +4811,6 @@ fn effort_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
             let menu_st = v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                overlay: true
                 frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
                 glass: .Surface
@@ -4823,7 +4820,6 @@ fn effort_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
                 shadow_blur: 18.0
                 shadow_dy: 10.0
                 shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
-                blocks_input: true
                 fade_enter: true
                 enter_dy: 6.0
                 fade_exit: true
@@ -4943,14 +4939,12 @@ fn permission_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f
             v.col("permission-menu", ui.Box { w: .Fixed(256.0), style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                overlay: true
                 bg: .Some(composer_surface_fill(s.theme))
                 border_w: 1.0
                 border: .Some(glass_control_border(s.theme))
                 shadow_blur: 2.0
                 shadow_dy: 1.0
                 shadow_alpha: 0.05
-                blocks_input: true
                 fade_enter: true
                 fade_exit: true
             }), gap: 2.0 }) { mut v =>
@@ -5012,7 +5006,6 @@ fn prompt_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
             v.col("prompt-menu", ui.Box { w: .Fixed(width), style: v.style(ui.Style {
                 pad: ui.Insets.xy(4.0, 3.0)
                 radius: 16.0
-                overlay: true
                 bg: .Some(composer_surface_fill(s.theme))
                 border_w: 1.0
                 border: .Some(glass_control_border(s.theme))
@@ -6630,12 +6623,22 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
 }
 
 fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
-    v.col("composer-stage", ui.Box { w: .Fixed(width), h: .Hug, gap: 4.0, justify: .End }) { mut v =>
+    let stage_h = composer_shell_height(width, composer_visible_line_count(s)) + (if s.messages.len() == 0u64 { 40.0 } else { 0.0 })
+    v.col("composer-stage", ui.Box { w: .Fixed(width), h: .Fixed(stage_h), gap: 4.0, justify: .End }) { mut v =>
         if s.prompt_open {
             prompt_menu_above_composer(mut v, s, width)
-        }
-        if s.permission_open {
+        } else if s.permission_open {
             permission_menu_above_composer(mut v, s, width)
+        } else if s.model_open {
+            model_menu_above_composer(mut v, s, width)
+        } else if s.effort_open {
+            effort_menu_above_composer(mut v, s, width)
+        } else if s.worktree_open {
+            worktree_menu_above_composer(mut v, s, width)
+        } else if s.mention_open {
+            mention_menu_above_composer(mut v, s, width)
+        } else {
+            slash_menu_above_composer(mut v, s, width)
         }
         composer_card(mut v, s, width)
     }
@@ -6648,57 +6651,7 @@ fn empty_composer_top(viewport_h: f32, terminal_h: f32) -> f32 {
     45.0 + top_space + 24.0 + 12.0 + 40.0 + 42.0
 }
 
-fn prompt_menu_extent(width: f32) -> f32 {
-    if width < 620.0 { 228.0 } else { 204.0 }
-}
 
-fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, terminal_h: f32, empty_composer_w: f32, active_composer_w: f32) {
-    let slash_matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
-    let slash_open = !s.prompt_open && !s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && slash_matches.len() > 0u64
-    if s.prompt_open || s.permission_open || (!s.model_open && !s.effort_open && !s.mention_open && !s.worktree_open && !slash_open) { return }
-    let model_menu_extent = 104.0 + (30.0 * s.models.len().to_f32()) + 152.0
-    let capped_model_extent = if model_menu_extent > 360.0 { 360.0 } else { model_menu_extent }
-    let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
-    let slash_extent = if raw_slash_extent > 286.0 { 286.0 } else { raw_slash_extent }
-    let mention_extent = 36.0 + (30.0 * s.mention_items.len().to_f32())
-    let raw_worktree_extent = 76.0 + (42.0 * s.worktree_paths.len().to_f32())
-    let worktree_extent = if raw_worktree_extent > 320.0 { 320.0 } else { raw_worktree_extent }
-    let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_dock_composer_width(active_composer_w) }
-    let card_h = composer_card_height(composer_w, composer_visible_line_count(s), s.messages.len() == 0u64)
-    let menu_extent = if s.prompt_open { prompt_menu_extent(composer_w) } else if s.model_open { capped_model_extent } else if s.effort_open { 206.0 } else if s.permission_open { 286.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
-    let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
-    let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - card_h - 10.0 }
-    let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else { composer_top - menu_extent - 4.0 }
-    let menu_top = if raw_menu_top < 8.0 { 8.0 } else { raw_menu_top }
-    let overlay_st = v.style(ui.Style { overlay: true, blocks_input: true })
-    v.stack("composer-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: overlay_st }) { mut v =>
-        v.rect("composer-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
-        v.on_input(|move e| match move e {
-            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseMenus),
-            _ => .Pass,
-        })
-        v.col("composer-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.spacer("composer-menu-top", .Fixed(1.0), .Fixed(menu_top))
-            v.row("composer-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                v.spacer("composer-menu-sidebar-space", .Fixed(sidebar_w), .Fixed(1.0))
-                v.col("composer-menu-main-space", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-                    if s.model_open {
-                        model_menu_above_composer(mut v, s, composer_w)
-                    } else if s.effort_open {
-                        effort_menu_above_composer(mut v, s, composer_w)
-                    } else if s.worktree_open {
-                        worktree_menu_above_composer(mut v, s, composer_w)
-                    } else if s.mention_open {
-                        mention_menu_above_composer(mut v, s, composer_w)
-                    } else {
-                        slash_menu_above_composer(mut v, s, composer_w)
-                    }
-                }
-                v.spacer("composer-menu-review-space", .Fixed(review_w), .Fixed(1.0))
-            }
-        }
-    }
-}
 
 fn active_dock_composer_width(content_width: f32) -> f32 {
     if content_width > 32.0 { content_width - 32.0 } else { content_width }
@@ -7698,7 +7651,6 @@ fn worktree_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32
             v.scroll("worktree-menu", ui.Box { w: .Fixed(390.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                overlay: true
                 frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
                 glass: .Surface
@@ -7708,7 +7660,6 @@ fn worktree_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32
                 shadow_blur: 18.0
                 shadow_dy: 10.0
                 shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
-                blocks_input: true
                 fade_enter: true
                 enter_dy: -5.0
                 fade_exit: true
@@ -7757,7 +7708,6 @@ fn mention_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32)
             v.scroll("mention-menu", ui.Box { w: .Fixed(430.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                overlay: true
                 frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
                 glass: .Surface
@@ -7767,7 +7717,6 @@ fn mention_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32)
                 shadow_blur: 18.0
                 shadow_dy: 10.0
                 shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
-                blocks_input: true
                 fade_enter: true
                 enter_dy: -5.0
                 fade_exit: true
@@ -7819,7 +7768,6 @@ fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             v.scroll("slash-menu", ui.Box { w: .Fixed(390.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
-                overlay: true
                 frost: 0.88
                 bg: .Some(glass_menu_fill(s.theme))
                 glass: .Surface
@@ -7829,7 +7777,6 @@ fn slash_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 shadow_blur: 18.0
                 shadow_dy: 10.0
                 shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
-                blocks_input: true
                 fade_enter: true
                 enter_dy: -5.0
                 fade_exit: true
@@ -10707,7 +10654,6 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 
     }
     command_center_overlay(mut v, s)
-    composer_menu_overlay(mut v, s, sidebar_w, review_w, viewport_h, terminal_h, empty_composer_w, active_composer_w)
     open_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
     session_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
     file_preview_menu_overlay(mut v, s, viewport_w)
@@ -16725,10 +16671,7 @@ test "zcode active composer keeps twenty pixel outer side margins" {
     assert active_dock_composer_width(520.0) == 488.0
 }
 
-test "zcode prompt menu footer wraps below responsive width" {
-    assert prompt_menu_extent(672.0) == 204.0
-    assert prompt_menu_extent(520.0) == 228.0
-}
+
 
 test "zcode draft composer reserves exact context header height" {
     assert composer_card_height(672.0, 1u64, true) == 154.0
