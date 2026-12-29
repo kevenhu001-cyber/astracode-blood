@@ -98,6 +98,10 @@ struct DesktopState {
     workspace_upstream: str = ""
     run_command: str = ""
     worktree_open: bool = false
+    branch_menu_open: bool = false
+    worktree_start_ref: str = ""
+    worktree_local_branches: Vec<str> = []
+    worktree_remote_branches: Vec<str> = []
     worktree_paths: Vec<str> = []
     worktree_branches: Vec<str> = []
     workspaces: Vec<str> = []
@@ -450,6 +454,8 @@ enum Msg {
     ToggleEffortMenu
     TogglePermissionMenu
     ToggleWorktreeMenu
+    ToggleBranchMenu
+    PickWorktreeStartRef { ref: str }
     PickWorktree { index: u64 }
     CreateWorktree
     PickModel { index: u64 }
@@ -926,7 +932,7 @@ fn generated_worktree_names(main_path: str, serial: u64) -> (str, str) {
     (std.path.join_in(flavor, parent, "$base-wt-$serial"), "astracode/wt-$serial")
 }
 
-fn create_workspace_worktree(workspace: str, now_ns: u64) -> (bool, str, str) needs { std.sys.Fs, std.sys.Process } {
+fn create_workspace_worktree(workspace: str, now_ns: u64, start_ref: str) -> (bool, str, str) needs { std.sys.Fs, std.sys.Process } {
     let discovered = discover_workspace_worktrees(workspace)
     if discovered.0.len() == 0u64 { return (false, "", "no git worktree root found".clone()) }
     let main_path = discovered.0[0u64].clone()
@@ -952,13 +958,37 @@ fn create_workspace_worktree(workspace: str, now_ns: u64) -> (bool, str, str) ne
     if chosen_path.is_empty() {
         return (false, "", "could not allocate a unique worktree name".clone())
     }
-    let args: Vec<str> = ["worktree", "add", "-q", "-b", chosen_branch.clone(), chosen_path.clone()]
+    let args: Vec<str> = if start_ref.trim().is_empty() { ["worktree", "add", "-q", "-b", chosen_branch.clone(), chosen_path.clone()] } else { ["worktree", "add", "-q", "-b", chosen_branch.clone(), chosen_path.clone(), start_ref.trim().clone()] }
     let result = run_workspace_git(workspace, args)
     if result.0 != 0i64 {
         let detail = if result.2.trim().is_empty() { result.1.trim().clone() } else { result.2.trim().clone() }
         return (false, "", if detail.is_empty() { "git worktree add failed".clone() } else { detail })
     }
     (true, chosen_path, chosen_branch)
+}
+
+fn git_output_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if !line.is_empty() && !line.contains(" -> ") {
+            out.push(line.clone())
+        }
+    }
+    out
+}
+
+fn workspace_git_stdout_lines(workspace: str, args: Vec<str>) -> Vec<str> needs { std.sys.Process } {
+    let result = run_workspace_git(workspace, args)
+    if result.0 != 0i64 { return [] }
+    git_output_lines(result.1)
+}
+
+fn refresh_worktree_start_refs(mut s: DesktopState) needs { std.sys.Process } {
+    let local_args: Vec<str> = ["branch", "--format=%(refname:short)"]
+    s.worktree_local_branches = workspace_git_stdout_lines(s.workspace, local_args)
+    let remote_args: Vec<str> = ["branch", "-r", "--format=%(refname:short)"]
+    s.worktree_remote_branches = workspace_git_stdout_lines(s.workspace, remote_args)
 }
 
 fn workspace_git_upstream(workspace: str) -> str needs { std.sys.Process } {
@@ -6601,10 +6631,10 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 if !s.workspace_branch.is_empty() {
                     v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: control_st }) { mut v =>
                         app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 16.0)
-                        v.text("composer-branch", ui.tokens.fit(s.workspace_branch, 14u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                        v.text("composer-branch", ui.tokens.fit(if s.worktree_start_ref.is_empty() { s.workspace_branch.clone() } else { s.worktree_start_ref.clone() }, 14u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                         app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 14.0)
                     }
-                    v.on_click(.ToggleWorktreeMenu)
+                    v.on_click(.ToggleBranchMenu)
                 }
                 v.spacer("composer-context-header-fill", .Fill, .Fill)
             }
@@ -6661,7 +6691,7 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
 }
 
 fn composer_menu_active(s: DesktopState) -> bool {
-    if s.prompt_open || s.permission_open || s.model_open || s.effort_open || s.worktree_open || s.mention_open { return true }
+    if s.prompt_open || s.permission_open || s.model_open || s.effort_open || s.worktree_open || s.branch_menu_open || s.mention_open { return true }
     slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed).len() > 0u64
 }
 
@@ -6678,6 +6708,8 @@ fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             effort_menu_above_composer(mut v, s, width)
         } else if s.worktree_open {
             worktree_menu_above_composer(mut v, s, width)
+        } else if s.branch_menu_open {
+            worktree_branch_menu_above_composer(mut v, s, width)
         } else if s.mention_open {
             mention_menu_above_composer(mut v, s, width)
         } else {
@@ -7686,7 +7718,7 @@ fn worktree_create_item(mut v: ui.View<Msg>, s: DesktopState) {
         app_icon(mut v, "worktree-create-icon", s, ICON_PLUS, 15.0)
         v.col("worktree-create-text", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
             v.text("worktree-create-title", "New worktree", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_MEDIUM), text_trim: .Cap }))
-            v.text("worktree-create-subtitle", "From current HEAD", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
+            v.text("worktree-create-subtitle", if s.worktree_start_ref.is_empty() { "From current HEAD".clone() } else { "From ${s.worktree_start_ref}" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
         }
     }
     v.on_click(.CreateWorktree)
@@ -7726,6 +7758,74 @@ fn worktree_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32
             v.spacer("worktree-menu-rest", .Fill, .Fill)
         }
         v.spacer("worktree-menu-right", .Fill, .Fill)
+    }
+}
+
+fn worktree_start_ref_item(mut v: ui.View<Msg>, key: str, label: str, ref: str, selected: bool, mono: bool, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let item_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if selected { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if selected { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: item_id }) }) { mut v =>
+        v.text("${key}-label", ui.tokens.fit(label, 32u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(if mono { 12.0 } else { 14.0 }, if mono { ui.FACE_MONO } else { FONT_REGULAR }), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fill)
+        if selected { app_icon(mut v, "${key}-check", s, ICON_CHECK, 16.0) }
+    }
+    v.on_click(.PickWorktreeStartRef { ref: ref.clone() })
+}
+
+fn worktree_branch_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    if !s.branch_menu_open { return }
+    let t = chrome_theme(s.theme)
+    v.row("branch-menu-center", ui.Box { w: .Fill }) { mut v =>
+        v.spacer("branch-menu-left", .Fill, .Fill)
+        v.row("branch-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+            let row_count = 3u64 + s.worktree_local_branches.len() + s.worktree_remote_branches.len() + (if s.worktree_local_branches.len() > 0u64 { 1u64 } else { 0u64 }) + (if s.worktree_remote_branches.len() > 0u64 { 1u64 } else { 0u64 })
+            let raw_h = 58.0 + (31.0 * row_count.to_f32())
+            let menu_h = if raw_h > 320.0 { 320.0 } else { raw_h }
+            v.scroll("branch-menu", ui.Box { w: .Fixed(288.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
+                pad: ui.Insets.all(4.0)
+                radius: 8.0
+                frost: 0.88
+                bg: .Some(glass_menu_fill(s.theme))
+                glass: .Surface
+                glass_rim: .Some(subtle_glass_rim())
+                border_w: 0.5
+                border: .Some(glass_control_border(s.theme))
+                shadow_blur: 18.0
+                shadow_dy: 10.0
+                shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                fade_enter: true
+                enter_dy: -5.0
+                fade_exit: true
+            }) }) { mut v =>
+                v.text("branch-menu-heading", "Create the new worktree from", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 6.0) }))
+                let current_label = if s.workspace_branch.is_empty() { "Current HEAD" } else { "Current HEAD (${s.workspace_branch})" }
+                worktree_start_ref_item(mut v, "branch-current-head", current_label, "", s.worktree_start_ref.is_empty(), false, s)
+                if s.worktree_local_branches.len() > 0u64 {
+                    v.rect("branch-local-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                    v.text("branch-local-heading", "Local branches", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 5.0) }))
+                    for i in 0..s.worktree_local_branches.len() {
+                        let branch = s.worktree_local_branches[i].clone()
+                        if i < 30u64 {
+                            worktree_start_ref_item(mut v, "branch-local-$i", branch.clone(), branch.clone(), s.worktree_start_ref == branch, true, s)
+                        }
+                    }
+                }
+                if s.worktree_remote_branches.len() > 0u64 {
+                    v.rect("branch-remote-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                    v.text("branch-remote-heading", "Remote branches", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 5.0) }))
+                    for i in 0..s.worktree_remote_branches.len() {
+                        let branch = s.worktree_remote_branches[i].clone()
+                        if i < 30u64 {
+                            worktree_start_ref_item(mut v, "branch-remote-$i", branch.clone(), branch.clone(), s.worktree_start_ref == branch, true, s)
+                        }
+                    }
+                }
+                v.rect("branch-note-separator", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+                v.text("branch-menu-note", "The new worktree is created from the selected branch. Your local branch does not change. Uncommitted changes are not included.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR), pad: ui.Insets.xy(8.0, 6.0) }))
+            }
+            v.spacer("branch-menu-rest", .Fill, .Fill)
+        }
+        v.spacer("branch-menu-right", .Fill, .Fill)
     }
 }
 
@@ -12076,6 +12176,7 @@ fn close_menu_overlays(mut s: DesktopState) {
     if s.prompt_open { s.prompt_open = false }
     if s.permission_open { s.permission_open = false }
     if s.worktree_open { s.worktree_open = false }
+    if s.branch_menu_open { s.branch_menu_open = false }
     if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
     if s.open_menu_open { s.open_menu_open = false }
     if s.plugins_open { s.plugins_open = false; s.extension_status = "" }
@@ -13244,7 +13345,7 @@ fn on(
         }
         .TogglePromptMenu => {
             s.prompt_open = !s.prompt_open
-            if s.prompt_open { s.model_open = false; s.permission_open = false; s.worktree_open = false }
+            if s.prompt_open { s.model_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false }
         }
         .ToggleCommandCenter => {
             s.command_center_open = !s.command_center_open
@@ -13594,15 +13695,15 @@ fn on(
         }
         .ToggleModelMenu => {
             s.model_open = !s.model_open
-            if s.model_open { s.prompt_open = false; s.effort_open = false; s.permission_open = false; s.worktree_open = false }
+            if s.model_open { s.prompt_open = false; s.effort_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false }
         }
         .ToggleEffortMenu => {
             s.effort_open = !s.effort_open
-            if s.effort_open { s.prompt_open = false; s.model_open = false; s.permission_open = false; s.worktree_open = false }
+            if s.effort_open { s.prompt_open = false; s.model_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false }
         }
         .TogglePermissionMenu => {
             s.permission_open = !s.permission_open
-            if s.permission_open { s.prompt_open = false; s.model_open = false; s.effort_open = false; s.worktree_open = false }
+            if s.permission_open { s.prompt_open = false; s.model_open = false; s.effort_open = false; s.worktree_open = false; s.branch_menu_open = false }
         }
         .ToggleWorktreeMenu => {
             s.worktree_open = !s.worktree_open
@@ -13612,14 +13713,30 @@ fn on(
                 s.model_open = false
                 s.effort_open = false
                 s.permission_open = false
+                s.branch_menu_open = false
             }
+        }
+        .ToggleBranchMenu => {
+            s.branch_menu_open = !s.branch_menu_open
+            if s.branch_menu_open {
+                refresh_worktree_start_refs(mut s)
+                s.prompt_open = false
+                s.model_open = false
+                s.effort_open = false
+                s.permission_open = false
+                s.worktree_open = false
+            }
+        }
+        .PickWorktreeStartRef { ref } => {
+            s.worktree_start_ref = move ref
+            s.branch_menu_open = false
         }
         .CreateWorktree => {
             s.worktree_open = false
             if s.running {
                 s.messages.push("Finish or cancel the current run before creating a worktree.".clone())
             } else {
-                let created = create_workspace_worktree(s.workspace, std.sys.Clock.now())
+                let created = create_workspace_worktree(s.workspace, std.sys.Clock.now(), s.worktree_start_ref)
                 if created.0 {
                     let target = created.1.clone()
                     let branch = created.2.clone()
@@ -13641,6 +13758,7 @@ fn on(
                         s.workspaces.len() - 1u64
                     }
                     s.messages.push("Created worktree $branch".clone())
+                    s.worktree_start_ref = ""
                     cmds.send(.SelectWorkspace { index: target_index })
                 } else {
                     s.messages.push("Could not create worktree: ${created.2}".clone())
@@ -13833,6 +13951,8 @@ fn on(
                             let _ = try { core.save_session_at(s.config_root, snapshot)? } catch { core.StoreError { .. } => () }
                         }
                         s.workspace = next_workspace.clone()
+                        s.worktree_start_ref = ""
+                        s.branch_menu_open = false
                         s.project_sessions_expanded = false
                         let attach_watch = WatchRequest { workspace: next_workspace.clone(), operation: "attach" }
                         let _ = watch_req_sink.try_send(move attach_watch)
@@ -15273,6 +15393,8 @@ fn on(
             s.show_full_history = false
             s.expanded_session_change_files.clear()
             s.prompt_open = false
+            s.branch_menu_open = false
+            s.worktree_start_ref = ""
             s.last_duration_ms = 0u64
             s.session_seq += 1u64
             s.session_id = "${s.session_id}-${s.session_seq}".clone()
@@ -17176,4 +17298,13 @@ test "agent transcript detail parses messages and nested tool calls" {
     assert detail.messages[1u64].tool_calls.len() == 1u64
     let linked = agent_detail_tool_output(detail.messages, "c1")
     assert linked.0 == "body" && !linked.1
+}
+
+
+test "worktree branch ref output filters arrows and blank lines" {
+    let lines = git_output_lines("master\nui-start\norigin/HEAD -> origin/master\norigin/main\n\n")
+    assert lines.len() == 3u64
+    assert lines[0u64] == "master"
+    assert lines[1u64] == "ui-start"
+    assert lines[2u64] == "origin/main"
 }

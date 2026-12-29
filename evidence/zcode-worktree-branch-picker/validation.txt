@@ -1,0 +1,42 @@
+ZCode worktree branch picker validation
+=======================================
+
+Copied baseline
+---------------
+- Source copied from `/home/ubuntu/repos/zcode/packages/ui/src/managed-worktrees/WorktreeComposerControls.tsx`.
+- Exact product copy copied from `en-US.ts`: `Create the new worktree from`, `Current HEAD (...)`, `Local branches`, `Remote branches`, and the full note that the local branch does not change and uncommitted changes are not included.
+- Menu follows the ZCode shape: top-anchored composer dropdown, width 288px, max height 320px, compact rows, selected check, mono branch names, separators and explanatory note.
+
+Implemented behavior
+--------------------
+- The draft composer branch pill is now separate from the project/worktree pill.
+- Opening it queries real git refs with `git branch --format=%(refname:short)` and `git branch -r --format=%(refname:short)`.
+- `origin/HEAD -> ...` aliases and blank lines are filtered.
+- Selecting a ref updates the composer branch pill and the worktree creation row (`From ui-start`).
+- Creating a worktree passes the selected ref as the real start point to `git worktree add -b <new> <path> <start-ref>`.
+- The selection is reset after successful creation, when switching workspace, and when starting a new chat, matching ZCode's draft-scoped semantics.
+
+Real Linux GUI validation
+-------------------------
+- Validation repo `/tmp/planpanel-repo` had branches `master` and `ui-start`; `ui-start` pointed at commit `7b335e2 init` while master pointed at `2e4e726 app`.
+- Opened the branch menu in the real desktop app: current HEAD, both local branches, checkmark, and full note were visible.
+- Selected `ui-start`: composer pill changed to `ui-start` and the worktree menu showed `From ui-start`.
+- Clicked `New worktree`; the app created and selected `/tmp/planpanel-repo-wt-21571` on branch `astracode/wt-21571`.
+- Verified in the new worktree: `git log --oneline --max-count=3` printed only `7b335e2 init`, proving the worktree started from the selected ref rather than current master.
+- Screenshots are unmodified real GUI captures:
+  - `branch-picker-menu-dark.png`
+  - `worktree-selected-ref-dark.png`
+  - `created-worktree-dark.png`
+
+Automated validation
+--------------------
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop`: 113/113 passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop`: passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build desktop`: passed.
+
+Honest boundaries
+-----------------
+- Only the first 30 local and first 30 remote refs are rendered, matching ZCode's cap, but Blood's vertical-only scroll makes overflow behavior less exact than the web menu.
+- Remote-ref behavior is implemented but was not separately validated because the local validation repository has no remote.
+- The project pill still opens Astracode's worktree/project menu rather than a complete ZCode project picker.
+- ZCode's checkbox-style managed-worktree draft toggle is not yet copied; Astracode still exposes worktree creation through its existing menu.
