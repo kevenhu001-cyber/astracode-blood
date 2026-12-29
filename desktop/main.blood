@@ -4868,10 +4868,10 @@ fn permission_mode_label(mode: str) -> str {
 }
 
 fn permission_mode_short_label(mode: str) -> str {
-    if mode == "auto" { "Auto" }
+    if mode == "auto" { "Edit automatically" }
     else if mode == "readonly" { "Read only" }
     else if mode == "plan" { "Plan" }
-    else if mode == "always-approve" { "Full" }
+    else if mode == "always-approve" { "Full access" }
     else { "Default" }
 }
 
@@ -4897,31 +4897,41 @@ fn composer_permission_select(mut v: ui.View<Msg>, s: DesktopState, width: f32) 
     v.on_click(.TogglePermissionMenu)
 }
 
-fn permission_menu_item(mut v: ui.View<Msg>, key: str, label: str, mode: str, s: DesktopState) {
+fn permission_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, description: str, mode: str, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let active = s.permission_mode == mode
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR })
-        pad: ui.Insets.xy(8.0, 4.0)
+        pad: ui.Insets.xy(8.0, 8.0)
         radius: 6.0
-        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
-        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(hero_hover_fill(s.theme))
         pressed_bg: .Some(hero_pressed_fill(s.theme))
         color: .Some(t.text)
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, gap: 8.0, style: st }) { mut v =>
-        let item_icon = if mode == "default" { ICON_HAND } else if mode == "auto" { ICON_SHIELD } else if mode == "readonly" { ICON_SEARCH } else if mode == "plan" { ICON_COMPOSE } else { ICON_ERROR }
-        app_icon(mut v, "${key}-icon", s, item_icon, 14.0)
-        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
-        v.spacer("${key}-fill", .Fill, .Fill)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(52.0), align: .Start, gap: 12.0, style: st }) { mut v =>
+        v.row("${key}-icon-slot", ui.Box { w: .Fixed(18.0), h: .Fixed(22.0), align: .Center, justify: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            app_icon(mut v, "${key}-icon", s, icon, 18.0)
+        }
+        v.col("${key}-copy", ui.Box { w: .Fill, h: .Fill, gap: 2.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            v.text("${key}-description", description, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
         if active {
-            app_icon(mut v, "${key}-check", s, ICON_CHECK, 15.0)
+            v.row("${key}-check-slot", ui.Box { w: .Fixed(20.0), h: .Fixed(22.0), align: .Center, justify: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                app_icon(mut v, "${key}-check", s, ICON_CHECK, 16.0)
+            }
         }
     }
     v.on_click(.SetPermissionMode { mode: mode.clone() })
+}
+
+fn permission_menu_separator(mut v: ui.View<Msg>, key: str, s: DesktopState) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(5.0), pad: ui.Insets.xy(4.0, 2.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.rect("${key}-line", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
+    }
 }
 
 fn permission_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
@@ -4930,29 +4940,26 @@ fn permission_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f
     v.row("permission-menu-center", ui.Box { w: .Fill }) { mut v =>
         v.spacer("permission-menu-left", .Fill, .Fill)
         v.row("permission-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
-            v.col("permission-menu", ui.Box { w: .Fixed(250.0), style: v.style(ui.Style {
+            v.col("permission-menu", ui.Box { w: .Fixed(256.0), style: v.style(ui.Style {
                 pad: ui.Insets.all(4.0)
                 radius: 8.0
                 overlay: true
-                frost: 0.88
-                bg: .Some(glass_menu_fill(s.theme))
-                glass: .Surface
-                glass_rim: .Some(subtle_glass_rim())
-                border_w: 0.5
+                bg: .Some(composer_surface_fill(s.theme))
+                border_w: 1.0
                 border: .Some(glass_control_border(s.theme))
-                shadow_blur: 18.0
-                shadow_dy: 10.0
-                shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                shadow_blur: 2.0
+                shadow_dy: 1.0
+                shadow_alpha: 0.05
                 blocks_input: true
                 fade_enter: true
-                enter_dy: -5.0
                 fade_exit: true
             }), gap: 2.0 }) { mut v =>
-                permission_menu_item(mut v, "permission-default", "Default permissions", "default", s)
-                permission_menu_item(mut v, "permission-auto", "Auto-edit", "auto", s)
-                permission_menu_item(mut v, "permission-readonly", "Read only", "readonly", s)
-                permission_menu_item(mut v, "permission-plan", "Plan mode", "plan", s)
-                permission_menu_item(mut v, "permission-always", "Full access", "always-approve", s)
+                permission_menu_item(mut v, "permission-plan", ICON_COMPOSE, "Plan mode", "Plan before editing.", "plan", s)
+                permission_menu_separator(mut v, "permission-menu-separator", s)
+                permission_menu_item(mut v, "permission-default", ICON_HAND, "Default", "Use default confirmations.", "default", s)
+                permission_menu_item(mut v, "permission-auto", ICON_SHIELD, "Edit automatically", "Edit files automatically.", "auto", s)
+                permission_menu_item(mut v, "permission-readonly", ICON_SEARCH, "Read only", "Read without making changes.", "readonly", s)
+                permission_menu_item(mut v, "permission-always", ICON_ERROR, "Full access", "Run with fewer confirmations.", "always-approve", s)
             }
             v.spacer("permission-menu-rest", .Fill, .Fill)
         }
@@ -6627,6 +6634,9 @@ fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         if s.prompt_open {
             prompt_menu_above_composer(mut v, s, width)
         }
+        if s.permission_open {
+            permission_menu_above_composer(mut v, s, width)
+        }
         composer_card(mut v, s, width)
     }
 }
@@ -6645,7 +6655,7 @@ fn prompt_menu_extent(width: f32) -> f32 {
 fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, review_w: f32, viewport_h: f32, terminal_h: f32, empty_composer_w: f32, active_composer_w: f32) {
     let slash_matches = slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed)
     let slash_open = !s.prompt_open && !s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && slash_matches.len() > 0u64
-    if s.prompt_open || (!s.model_open && !s.effort_open && !s.permission_open && !s.mention_open && !s.worktree_open && !slash_open) { return }
+    if s.prompt_open || s.permission_open || (!s.model_open && !s.effort_open && !s.mention_open && !s.worktree_open && !slash_open) { return }
     let model_menu_extent = 104.0 + (30.0 * s.models.len().to_f32()) + 152.0
     let capped_model_extent = if model_menu_extent > 360.0 { 360.0 } else { model_menu_extent }
     let raw_slash_extent = 36.0 + (30.0 * slash_matches.len().to_f32())
@@ -6655,7 +6665,7 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
     let worktree_extent = if raw_worktree_extent > 320.0 { 320.0 } else { raw_worktree_extent }
     let composer_w = if s.messages.len() == 0u64 { empty_composer_w } else { active_dock_composer_width(active_composer_w) }
     let card_h = composer_card_height(composer_w, composer_visible_line_count(s), s.messages.len() == 0u64)
-    let menu_extent = if s.prompt_open { prompt_menu_extent(composer_w) } else if s.model_open { capped_model_extent } else if s.effort_open { 206.0 } else if s.permission_open { 164.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
+    let menu_extent = if s.prompt_open { prompt_menu_extent(composer_w) } else if s.model_open { capped_model_extent } else if s.effort_open { 206.0 } else if s.permission_open { 286.0 } else if s.worktree_open { worktree_extent } else if s.mention_open { mention_extent } else { slash_extent }
     let empty_terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
     let composer_top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, empty_terminal_h) } else { viewport_h - terminal_h - card_h - 10.0 }
     let raw_menu_top = if s.permission_open { composer_top + 54.0 - menu_extent } else { composer_top - menu_extent - 4.0 }
@@ -6676,8 +6686,6 @@ fn composer_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, r
                         model_menu_above_composer(mut v, s, composer_w)
                     } else if s.effort_open {
                         effort_menu_above_composer(mut v, s, composer_w)
-                    } else if s.permission_open {
-                        permission_menu_above_composer(mut v, s, composer_w)
                     } else if s.worktree_open {
                         worktree_menu_above_composer(mut v, s, composer_w)
                     } else if s.mention_open {
