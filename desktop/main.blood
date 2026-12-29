@@ -3856,7 +3856,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
             enter_dy: 5.0
             fade_exit: false
         })
-        v.col(key, ui.Box { style: st, w: .Fill, h: .Hug, max_w: 696.0, gap: 4.0 }) { mut v =>
+        v.col(key, ui.Box { style: st, w: .Fill, h: .Hug, max_w: 1152.0, gap: 4.0 }) { mut v =>
             if kind != "assistant" && kind != "system" && kind != "step" {
                 v.row("meta", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     app_icon(mut v, "tool-icon-image", s, if kind == "thinking" { ICON_BRAIN } else { tool_icon(parts.2, kind == "error") }, 14.0)
@@ -6657,6 +6657,10 @@ fn draft_conversation_width(content_width: f32) -> f32 {
     if guttered < 672.0 { guttered } else { 672.0 }
 }
 
+fn active_conversation_width(content_width: f32) -> f32 {
+    if content_width > 1152.0 { 1152.0 } else { content_width }
+}
+
 fn active_dock_composer_width(content_width: f32) -> f32 {
     if content_width > 32.0 { content_width - 32.0 } else { content_width }
 }
@@ -8634,15 +8638,7 @@ fn composer_drop_rect(s: DesktopState) -> (f32, f32, f32, f32) {
     let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab == "review"
     let review_w = if (show_review || s.side_pane_manual_open) && upper_w >= 760.0 { review_panel_w } else { 0.0 }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
-    let composer_w = if s.messages.len() == 0u64 {
-        if content_w < 672.0 { content_w } else { 672.0 }
-    } else if content_w < 520.0 {
-        content_w
-    } else if content_w > 680.0 {
-        680.0
-    } else {
-        content_w
-    }
+    let composer_w = if s.messages.len() == 0u64 { draft_conversation_width(content_w) } else { active_dock_composer_width(active_conversation_width(content_w)) }
     let terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
     let card_h = composer_card_height(composer_w, composer_visible_line_count(s), s.messages.len() == 0u64)
     let top = if s.messages.len() == 0u64 { empty_composer_top(viewport_h, terminal_h) } else { viewport_h - terminal_h - card_h - 10.0 }
@@ -10131,8 +10127,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let review_w = if s.side_pane_dragging { right_panel_target } else { review_spring_w }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
     let empty_composer_w = draft_conversation_width(content_w)
-    let active_composer_ratio_w = content_w
-    let active_composer_w = if active_composer_ratio_w < 520.0 { active_composer_ratio_w } else if active_composer_ratio_w > 680.0 { 680.0 } else { active_composer_ratio_w }
+    let active_composer_w = active_conversation_width(content_w)
     let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, motion.SETTLE)
 
     v.stack("root-stack", ui.Box.fill()) { mut v =>
@@ -16689,6 +16684,11 @@ test "zcode draft conversation keeps eight pixel side gutters" {
     assert draft_conversation_width(680.0) == 664.0
     assert draft_conversation_width(520.0) == 504.0
     assert draft_conversation_width(1200.0) == 672.0
+}
+
+test "zcode active conversation caps at six extra large width" {
+    assert active_conversation_width(900.0) == 900.0
+    assert active_conversation_width(1400.0) == 1152.0
 }
 
 test "zcode active composer keeps sixteen pixel outer side margins" {
