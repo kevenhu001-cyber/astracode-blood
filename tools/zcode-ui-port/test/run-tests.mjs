@@ -15,6 +15,7 @@ import { generateBloodProjectSidebar } from '../src/projectSidebarBloodgen.mjs';
 import { writeGeneratedComposer } from '../src/composerBloodgen.mjs';
 import { writeGeneratedProviderSettings } from '../src/providerSettingsBloodgen.mjs';
 import { writeGeneratedSettingsFrame } from '../src/settingsFrameBloodgen.mjs';
+import { generateBloodMemorySettings } from '../src/memorySettingsBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -91,7 +92,7 @@ test('TSX parser unwraps memo components and static template class prefixes', ()
 test('Blood token generation includes opaque desktop window surfaces', () => {
   const themes = {
     zaiLight: { resolved: { 'color-background-win-alt': [236, 236, 238, 1], 'color-background-alt': [248, 248, 248, 0.7] } },
-    zaiDark: { resolved: { 'color-background-win-alt': [43, 43, 43, 1], 'color-background-alt': [43, 43, 43, 0.6] } },
+    zaiDark: { resolved: { 'color-background': [22, 22, 22, 1], 'color-background-win-alt': [43, 43, 43, 1], 'color-background-alt': [43, 43, 43, 0.6], 'color-surface': [255, 255, 255, 0.05] } },
     defaultLight: { resolved: {} },
     defaultDark: { resolved: {} },
   };
@@ -102,6 +103,8 @@ test('Blood token generation includes opaque desktop window surfaces', () => {
   assert.match(generated.source, /pub input_focused: ui\.Color/);
   assert.match(generated.source, /pub card_selected: ui\.Color/);
   assert.match(generated.source, /pub brand: ui\.Color/);
+  assert.match(generated.source, /pub surface_on_background: ui\.Color/);
+  assert.match(generated.source, /surface_on_background: ui\.Color\.srgb\(33u8, 33u8, 33u8, 1\.0\)/);
 });
 
 test('button Blood generation preserves cva dimensions and hover tokens', () => {
@@ -286,4 +289,21 @@ test('settings frame generation extracts exact desktop shell navigation and cont
   assert.equal(generated.spec.navItemPaddingX, 10);
   assert.equal(generated.spec.navItemGap, 8);
   assert.match(generated.blood, /content_max_width: f32 = 896\.0/);
+});
+
+
+test('memory settings generation extracts list row empty-state and search geometry', () => {
+  const generated = generateBloodMemorySettings(path.join(here, 'fixtures/memory-settings'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.spec.sectionGap, 16);
+  assert.equal(generated.spec.headerGap, 12);
+  assert.equal(generated.spec.searchWidth, 256);
+  assert.equal(generated.spec.filesHeaderMinHeight, 28);
+  assert.equal(generated.spec.listRadius, 12);
+  assert.equal(generated.spec.separatorAlpha, 0.5);
+  assert.equal(generated.spec.rowPaddingX, 16);
+  assert.equal(generated.spec.rowPaddingY, 12);
+  assert.equal(generated.spec.iconBoxSize, 36);
+  assert.equal(generated.spec.emptyPaddingY, 32);
+  assert.equal(generated.boundaries.length, 3);
 });

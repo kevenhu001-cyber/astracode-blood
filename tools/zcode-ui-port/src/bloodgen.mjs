@@ -54,6 +54,12 @@ const WINDOW_COMPOSITE_FIELDS = [
   ['border_on_window_alt', 'color-border'],
 ];
 
+const BACKGROUND_COMPOSITE_FIELDS = [
+  ['surface_on_background', 'color-surface'],
+  ['surface_hover_on_background', 'color-surface-hover'],
+  ['hover_on_background', 'color-hover'],
+];
+
 const TEXT_FIELDS = [
   ['text_ui_settings_title', 'text-ui-settings-title'],
   ['text_ui_settings_title_lg', 'text-ui-settings-title-lg'],
@@ -104,6 +110,7 @@ export function generateBloodTokens(themes, upstream) {
   const structFields = [];
   for (const [field] of COLOR_FIELDS) structFields.push(`    pub ${field}: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)`);
   for (const [field] of WINDOW_COMPOSITE_FIELDS) structFields.push(`    pub ${field}: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)`);
+  for (const [field] of BACKGROUND_COMPOSITE_FIELDS) structFields.push(`    pub ${field}: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)`);
   for (const [field] of TEXT_FIELDS) structFields.push(`    pub ${field}: f32 = 14.0`);
 
   const emitTheme = (fnName, themeName) => {
@@ -117,6 +124,10 @@ export function generateBloodTokens(themes, upstream) {
     for (const [field, token] of WINDOW_COMPOSITE_FIELDS) {
       const color = compositeOverWindow(theme.resolved[token], theme.resolved['color-background-win-alt']);
       entries.push(`        ${field}: ${Array.isArray(color) ? bloodColor(color) : missingColor(field, `${token}-on-window-alt`, themeName, report)}`);
+    }
+    for (const [field, token] of BACKGROUND_COMPOSITE_FIELDS) {
+      const color = compositeOverWindow(theme.resolved[token], theme.resolved['color-background']);
+      entries.push(`        ${field}: ${Array.isArray(color) ? bloodColor(color) : missingColor(field, `${token}-on-background`, themeName, report)}`);
     }
     for (const [field, token] of TEXT_FIELDS) {
       const size = resolveUiSize(theme.resolved[token]);

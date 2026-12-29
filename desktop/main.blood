@@ -155,6 +155,10 @@ struct DesktopState {
     settings_search_open: bool = false
     settings_search_query: ui.TextField = ui.TextField {}
     settings_search_active: u64 = 0
+    memory_entries: Vec<core.MemoryEntry> = []
+    memory_search: ui.TextField = ui.TextField {}
+    confirm_remove_memory_id: str = ""
+    memory_status: str = ""
     show_sidebar: bool = true
     prompt_open: bool = false
     search_open: bool = false
@@ -625,6 +629,9 @@ enum Msg {
     PickSettingsSearchSelection
     SettingsSearchEscape
     PickSettingsSearchResult { section: str }
+    SettingsMemorySearch { change: ui.FieldChange }
+    RefreshMemorySettings
+    RemoveMemoryEntry { id: str }
     SetPermissionMode { mode: str }
     SetReasoningEffort { effort: str }
     SetReasoningEffortSlider { effort: str }
@@ -965,6 +972,10 @@ fn command_center_search_changed(move change: ui.FieldChange) -> Msg {
 
 fn settings_search_changed(move change: ui.FieldChange) -> Msg {
     .SettingsSearch { change: move change }
+}
+
+fn settings_memory_search_changed(move change: ui.FieldChange) -> Msg {
+    .SettingsMemorySearch { change: move change }
 }
 
 fn session_rename_changed(move change: ui.FieldChange) -> Msg {
@@ -8834,6 +8845,8 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Run automation now", section: "automations", section_label: "Automations", keywords: "run now output enable disable delete automation" })
     entries.push(SettingsSearchEntry { title: "Plugins", section: "plugins", section_label: "Plugins", keywords: "plugins trusted untrusted project user scopes components skills commands hooks mcp lsp", is_section: true })
     entries.push(SettingsSearchEntry { title: "Trust plugin", section: "plugins", section_label: "Plugins", keywords: "trust untrust plugin project scope security" })
+    entries.push(SettingsSearchEntry { title: "Memory", section: "memory", section_label: "Memory", keywords: "memory saved memories persistent user facts remember search", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Saved memories", section: "memory", section_label: "Memory", keywords: "saved memories persistent user memory search delete refresh" })
     entries.push(SettingsSearchEntry { title: "Subagents", section: "subagents", section_label: "Subagents", keywords: "subagents agents delegate spawn model effort tools prompt", is_section: true })
     entries.push(SettingsSearchEntry { title: "Create subagent", section: "subagents", section_label: "Subagents", keywords: "create edit delete agent prompt scope model effort tools" })
     entries.push(SettingsSearchEntry { title: "Hooks", section: "hooks", section_label: "Hooks", keywords: "hooks lifecycle pretooluse posttooluse workspace trust command http", is_section: true })
@@ -9499,6 +9512,132 @@ fn provider_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn memory_entry_matches_query(entry: core.MemoryEntry, query: str) -> bool {
+    if query.is_empty() { return true }
+    if ascii_lower(entry.text).contains(query) { return true }
+    for tag in entry.tags {
+        if ascii_lower(tag).contains(query) { return true }
+    }
+    false
+}
+
+fn memory_age_label(now_ns: u64, created_ns: u64) -> str {
+    if created_ns == 0u64 || now_ns <= created_ns { return "Just now".clone() }
+    let elapsed = (now_ns - created_ns) / 1000000000u64
+    if elapsed < 60u64 { return "Just now".clone() }
+    let minutes = elapsed / 60u64
+    if minutes < 60u64 { return "${minutes} min ago".clone() }
+    let hours = minutes / 60u64
+    if hours < 24u64 { return "${hours} hr ago".clone() }
+    let days = hours / 24u64
+    "${days} days ago".clone()
+}
+
+fn memory_meta_label(entry: core.MemoryEntry, now_ns: u64) -> str {
+    let label = memory_age_label(now_ns, entry.created_ns)
+    if entry.tags.len() > 0u64 {
+        label.push(" · ")
+        for ti in 0..entry.tags.len() {
+            if ti > 0u64 { label.push(", ") }
+            label.push(entry.tags[ti])
+        }
+    }
+    label
+}
+
+fn memory_empty_panel(mut v: ui.View<Msg>, key: str, text: str, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_memory_settings_spec()
+    v.col(key, ui.Box { w: .Fill, pad: ui.Insets.xy(spec.empty_padding_x, spec.empty_padding_y), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(z.border), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.text("${key}-text", text, v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+    }
+}
+
+fn memory_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.MemoryEntry, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_memory_settings_spec()
+    let confirming = s.confirm_remove_memory_id == entry.id
+    let key = "memory-entry-$index"
+    v.row(key, ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(z.hover_on_background), transition: .Curve(motion.SNAP.enter), pad: ui.Insets.zero() }) }) { mut v =>
+        v.row("${key}-main", ui.Box { w: .Fill, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y) }) { mut v =>
+            v.row("${key}-icon-box", ui.Box { w: .Fixed(spec.icon_box_size), h: .Fixed(spec.icon_box_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.icon_box_radius, bg: .Some(z.background), pad: ui.Insets.zero() }) }) { mut v =>
+                app_icon(mut v, "${key}-icon", s, ICON_BRAIN, 16.0)
+            }
+            v.col("${key}-copy", ui.Box { w: .Fill, gap: spec.meta_gap }) { mut v =>
+                v.text("${key}-text", entry.text, v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(spec.title_font, FONT_MEDIUM), text_trim: .Cap }))
+                v.text("${key}-meta", memory_meta_label(entry, s.now_ns), v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.meta_font, FONT_REGULAR), text_trim: .Cap }))
+            }
+        }
+        v.row("${key}-actions", ui.Box { w: .Hug, align: .Center, pad: ui.Insets { right: 12.0 } }) { mut v =>
+            danger_button(mut v, "${key}-remove", if confirming { "Confirm" } else { "Delete" }, confirming, s.theme, .RemoveMemoryEntry { id: entry.id.clone() })
+        }
+    }
+}
+
+fn memory_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_memory_settings_spec()
+    let query = ascii_lower(s.memory_search.value.trim())
+    let visible_count = 0u64
+    for entry in s.memory_entries {
+        if memory_entry_matches_query(entry, query) { visible_count += 1u64 }
+    }
+    v.col("memory-settings-root", ui.Box { w: .Fill, gap: spec.section_gap }) { mut v =>
+        v.row("memory-settings-top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: spec.header_gap }) { mut v =>
+            v.row("memory-settings-scope", ui.Box { w: .Hug, align: .Center, gap: 12.0 }) { mut v =>
+                v.row("memory-scope-label", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(z.surface_on_background), border_w: 1.0, border: .Some(z.border) }) }) { mut v =>
+                    app_icon(mut v, "memory-scope-icon", s, ICON_BRAIN, 16.0)
+                    v.text("memory-scope-text", "User memory", v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                }
+                v.rect("memory-scope-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(z.border), pad: ui.Insets.zero() }) })
+                v.text("memory-count", if s.memory_entries.len() == 1u64 { "1 memory" } else { "${s.memory_entries.len()} memories" }, v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.count_font, FONT_REGULAR), text_trim: .Cap }))
+            }
+            v.row("memory-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(32.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(z.input), radius: 8.0, border_w: 1.0, border: .Some(z.input_border), hover_border: .Some(z.input_border_hover) }) }) { mut v =>
+                app_icon(mut v, "memory-search-icon", s, ICON_SEARCH, 14.0)
+                let memory_search_style = v.style(ui.Style {
+                    pad: ui.Insets.xy(0.0, 1.0)
+                    bg: .Some(ui.Color.clear())
+                    hover_bg: .Some(ui.Color.clear())
+                    pressed_bg: .Some(ui.Color.clear())
+                    border: .Some(ui.Color.clear())
+                    hover_border: .Some(ui.Color.clear())
+                    pressed_border: .Some(ui.Color.clear())
+                    color: .Some(if s.memory_search.value.is_empty() { z.foreground_subtlest } else { z.foreground })
+                    font: ui.Font.sized(z.text_ui_base, FONT_REGULAR)
+                })
+                v.text_field("memory-search-input", "Search memory…", s.memory_search, .{ style: memory_search_style }, |move c| settings_memory_search_changed(move c))
+            }
+        }
+        v.row("memory-files-header", ui.Box { w: .Fill, h: .Fixed(spec.files_header_min_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+            v.text("memory-files-title", "Saved memories", v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_base, FONT_MEDIUM) }))
+            zcode_icon_only_button(mut v, "memory-refresh", s, ICON_REFRESH, "outline", "icon-md", .RefreshMemorySettings)
+        }
+        if s.memory_entries.len() == 0u64 {
+            memory_empty_panel(mut v, "memory-empty", "No saved memories", s)
+        } else if visible_count == 0u64 {
+            memory_empty_panel(mut v, "memory-search-empty", "No memory files found.", s)
+        } else {
+            v.col("memory-list", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                let row_index = 0u64
+                for ri in 0..s.memory_entries.len() {
+                    let index = s.memory_entries.len() - ri - 1u64
+                    let entry = s.memory_entries[index]
+                    if memory_entry_matches_query(entry, query) {
+                        if row_index > 0u64 {
+                            v.rect("memory-separator-$row_index", ui.Box { w: .Fill, h: .Fixed(spec.separator_height), style: v.style(ui.Style { bg: .Some(z.border.scale_alpha(spec.separator_alpha)), pad: ui.Insets.zero() }) })
+                        }
+                        memory_entry_row(mut v, row_index, entry, s)
+                        row_index += 1u64
+                    }
+                }
+            }
+        }
+        if !s.memory_status.is_empty() {
+            v.text("memory-status", s.memory_status, v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+}
+
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
@@ -9549,6 +9688,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                     settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
                                     settings_nav_item(mut v, "settings-nav-skills", ICON_SKILL, "Skills", "skills", s)
                                     settings_nav_item(mut v, "settings-nav-commands", ICON_TERMINAL, "Commands", "commands", s)
+                                    settings_nav_item(mut v, "settings-nav-memory", ICON_BRAIN, "Memory", "memory", s)
                                     settings_nav_item(mut v, "settings-nav-subagents", ICON_BRAIN, "Subagents", "subagents", s)
                                     settings_nav_item(mut v, "settings-nav-hooks", ICON_SHIELD, "Hooks", "hooks", s)
                                     settings_nav_item(mut v, "settings-nav-automations", ICON_CLOCK, "Automations", "automations", s)
@@ -9702,6 +9842,10 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     v.col("settings-commands-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
                         commands_settings_content(mut v, s)
                     }
+                    }
+                    if s.settings_section == "memory" {
+                    section_label(mut v, "settings-memory-label", "Memory", s.theme)
+                    memory_settings_content(mut v, s)
                     }
                     if s.settings_section == "subagents" {
                     section_label(mut v, "settings-subagents-label", "Subagents", s.theme)
@@ -17257,7 +17401,42 @@ fn on(
             s.settings_search_query.set("")
             s.settings_search_active = 0u64
         }
-        .PickSettingsSection { section } => { s.settings_section = section.clone() }
+        .SettingsMemorySearch { change } => {
+            let _ = s.memory_search.apply_change(change)
+            s.confirm_remove_memory_id = ""
+        }
+        .RefreshMemorySettings => {
+            s.memory_entries = core.load_memory_at(s.config_root)
+            s.confirm_remove_memory_id = ""
+            s.memory_status = "Memory refreshed".clone()
+        }
+        .RemoveMemoryEntry { id } => {
+            if s.confirm_remove_memory_id != id {
+                s.confirm_remove_memory_id = id.clone()
+                s.memory_status = "Click Confirm to delete this memory".clone()
+            } else {
+                let removed: std.Result<bool, core.StoreError> = try {
+                    .Ok(core.remove_memory_at(s.config_root, id.clone())?)
+                } catch {
+                    err => .Err(err),
+                }
+                if removed is .Err(err) {
+                    s.memory_status = "could not delete memory: ${err.message}".clone()
+                } else {
+                    s.memory_entries = core.load_memory_at(s.config_root)
+                    s.confirm_remove_memory_id = ""
+                    s.memory_status = if removed is .Ok(value) && value { "Memory deleted".clone() } else { "Memory was already absent".clone() }
+                }
+            }
+        }
+        .PickSettingsSection { section } => {
+            s.settings_section = section.clone()
+            if s.settings_section == "memory" {
+                s.memory_entries = core.load_memory_at(s.config_root)
+                s.confirm_remove_memory_id = ""
+                s.memory_status = ""
+            }
+        }
         .TogglePluginsPanel => {
             if s.plugins_open {
                 start_dialog_close(mut s, mut cmds, "plugins-dialog")
@@ -18085,6 +18264,9 @@ fn on(
                 reload_user_mcp_servers(mut s)
                 s.hook_workspace_trusted = core.is_folder_trusted(s.workspace, s.config_root)
                 s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                s.memory_entries = core.load_memory_at(s.config_root)
+                s.confirm_remove_memory_id = ""
+                s.memory_status = ""
             }
         }
         .SetReasoningEffortSlider { effort } => {
@@ -18940,7 +19122,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
@@ -21063,6 +21245,31 @@ test "zcode provider settings spec preserves source extracted geometry" {
     assert spec.nav_item_gap == 8.0
     assert spec.nav_item_radius == 8.0
     assert spec.nav_item_font == 14.0
+}
+
+
+test "zcode memory settings spec preserves source extracted geometry" {
+    let spec = zcode_memory_settings_spec()
+    assert spec.section_gap == 16.0
+    assert spec.header_gap == 12.0
+    assert spec.search_width == 256.0
+    assert spec.files_header_min_height == 28.0
+    assert spec.list_radius == 12.0
+    assert spec.separator_alpha == 0.5
+    assert spec.row_padding_x == 16.0
+    assert spec.row_padding_y == 12.0
+    assert spec.icon_box_size == 36.0
+    assert spec.empty_padding_y == 32.0
+}
+
+test "memory settings filtering and age labels are deterministic" {
+    let entry = core.MemoryEntry { id: "mem-test", created_ns: 1_000_000_000u64, text: "Use Blood native UI", tags: ["Project", "blood"] }
+    assert memory_entry_matches_query(entry, "")
+    assert memory_entry_matches_query(entry, "blood")
+    assert memory_entry_matches_query(entry, "proj")
+    assert !memory_entry_matches_query(entry, "missing")
+    assert memory_age_label(1_000_000_000u64, 1_000_000_000u64) == "Just now"
+    assert memory_age_label(1_000_000_000u64 + 3_600_000_000_000u64, 1_000_000_000u64) == "1 hr ago"
 }
 
 test "zcode settings frame spec preserves source extracted geometry" {

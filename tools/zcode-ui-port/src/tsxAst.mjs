@@ -244,7 +244,7 @@ function jsxFromReturnedExpression(expr, source, file, unsupported) {
   return null;
 }
 
-function findReturnedJsx(body, source, file, unsupported) {
+function findAllReturnedJsx(body, source, file, unsupported) {
   const returns = [];
   const visit = (node, root = false) => {
     if (!root && (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node))) return;
@@ -252,19 +252,21 @@ function findReturnedJsx(body, source, file, unsupported) {
     ts.forEachChild(node, (child) => visit(child, false));
   };
   if (body) visit(body, true);
-  for (let i = returns.length - 1; i >= 0; i -= 1) {
-    const root = jsxFromReturnedExpression(returns[i].expression, source, file, unsupported);
-    if (root) return root;
-  }
-  return null;
+  return returns.map((statement) => jsxFromReturnedExpression(statement.expression, source, file, unsupported)).filter(Boolean);
+}
+
+function findReturnedJsx(body, source, file, unsupported) {
+  const roots = findAllReturnedJsx(body, source, file, unsupported);
+  return roots.length > 0 ? roots[roots.length - 1] : null;
 }
 
 function componentFromFunction(node, source, file, unsupported) {
   const name = node.name?.text;
   if (!name || !/^[A-Z]/.test(name)) return null;
-  const root = findReturnedJsx(node.body, source, file, unsupported);
+  const returnRoots = findAllReturnedJsx(node.body, source, file, unsupported);
+  const root = returnRoots.length > 0 ? returnRoots[returnRoots.length - 1] : null;
   if (!root) return null;
-  return { name, root, exported: Boolean(node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)), location: positionOf(source, node) };
+  return { name, root, returnRoots, exported: Boolean(node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)), location: positionOf(source, node) };
 }
 
 
@@ -282,9 +284,10 @@ function componentFromVariable(node, source, file, unsupported) {
   if (!init || !(ts.isArrowFunction(init) || ts.isFunctionExpression(init))) return null;
   let root = null;
   if (ts.isArrowFunction(init) && (ts.isJsxElement(init.body) || ts.isJsxSelfClosingElement(init.body) || ts.isJsxFragment(init.body))) root = jsxNode(init.body, source, file, unsupported);
-  if (!root) root = findReturnedJsx(init.body, source, file, unsupported);
+  const returnRoots = findAllReturnedJsx(init.body, source, file, unsupported);
+  if (!root && returnRoots.length > 0) root = returnRoots[returnRoots.length - 1];
   if (!root) return null;
-  return { name: node.name.text, root, exported: Boolean(node.parent?.parent?.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)), location: positionOf(source, node) };
+  return { name: node.name.text, root, returnRoots, exported: Boolean(node.parent?.parent?.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)), location: positionOf(source, node) };
 }
 
 

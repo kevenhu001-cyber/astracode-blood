@@ -1,0 +1,45 @@
+ZCode Memory settings migration validation
+==========================================
+
+Date: 2026-12-29
+Scope: first Memory settings surface in Astracode desktop, using ZCode MemorySettingsViewer.tsx as the UI source and Astracode's real persistent memory.jsonl store as the business data source.
+
+Implemented
+-----------
+- Added a real Memory entry under Settings > Agent capabilities, matching ZCode's settings information architecture position.
+- Added a Memory viewer with the ZCode row/list structure: scope/count row, 256px search field, Saved memories header, refresh action, rounded surface list, 36px icon boxes, two-line memory rows, separators and empty states.
+- Connected the page to real persistent memory entries loaded from memory.jsonl; no static rows or mock memory service are used.
+- Added case-insensitive search across memory text and tags.
+- Added refresh and two-step persistent delete. Delete writes the real memory.jsonl file.
+- Extended the automated ZCode UI porting pipeline with memorySettingsBloodgen.mjs and added background-aware opaque composite tokens so Blood does not incorrectly composite translucent ZCode surfaces in linear color space. The list, row, search, separator and empty-state geometry are extracted from the real ZCode TSX AST/Tailwind classes into desktop/zcode_memory_settings_generated.blood.
+- Extended the TSX parser IR with returnRoots so early-return JSX states are preserved instead of silently dropping empty/loading/error branches.
+
+Real Linux GUI validation
+-------------------------
+- Launched the real Blood desktop app with a validation ASTRACODE_HOME containing two real memory.jsonl entries.
+- Opened Settings and selected Memory.
+- Verified both memory rows render with real text, relative age and tags; see memory-page-dark.png. A final pixel probe also matches the browser-composited ZCode surface color exactly: settings background rgb(22,22,22), memory list rgb(33,33,33).
+- Clicked the memory search field and typed `blood`; only the matching memory remained visible; see memory-search-blood-dark.png.
+- Clicked Delete twice for the visible Blood memory. memory.jsonl went from 2 lines to 1 line, and the remaining line was the unrelated preference memory. This validates real persistence rather than a visual-only deletion.
+
+Automated validation
+--------------------
+- BLOOD_CC="$HOME/wgpu-cc" blood test desktop: 138/138 passed.
+- BLOOD_CC="$HOME/wgpu-cc" blood check desktop: passed.
+- node tools/zcode-ui-port/test/run-tests.mjs: all converter tests passed, including memory settings extraction.
+- node tools/zcode-ui-port/src/cli.mjs all: completed and regenerated the memory settings artifact.
+
+Artifacts
+---------
+- memory-page-dark.png
+- memory-search-blood-dark.png
+- memory-after-delete-dark.png
+- ../../desktop/zcode_memory_settings_generated.blood
+- ../../tools/zcode-ui-port/reports/memory-settings-report.json
+
+Known boundaries
+----------------
+- Astracode memory is currently user-level memory.jsonl, not ZCode's per-workspace MEMORY.md catalog. The scope control honestly says User memory rather than inventing workspace grouping.
+- Memory rows support persistent delete, but not ZCode's WorkspaceEditorButtonGroup open/edit actions yet.
+- Empty states use the extracted dimensions but a solid border because Blood Style has no dashed border primitive yet.
+- These boundaries are recorded in the generated memory-settings report rather than silently hidden.
