@@ -2668,7 +2668,7 @@ fn mention_token_present(prompt: str, token: str) -> bool {
     false
 }
 
-fn expand_file_mentions(prompt: str, workspace: str, candidates: Vec<str>) -> str needs { std.sys.Fs } {
+fn expand_file_mentions(prompt: str, workspace: str, candidates: Vec<str>, directory_candidates: Vec<str>) -> str needs { std.sys.Fs } {
     let expanded = prompt.clone()
     let attached = 0u64
     for rel in candidates {
@@ -2684,6 +2684,30 @@ fn expand_file_mentions(prompt: str, workspace: str, candidates: Vec<str>) -> st
             expanded.push("\n--- End file: ")
             expanded.push(rel)
             expanded.push(" ---")
+            attached += 1u64
+        }
+    }
+    for rel in directory_candidates {
+        if attached >= 3u64 { break }
+        let token = "@$rel"
+        if !mention_token_present(prompt, token) && !file_mention_present(prompt, rel, true) { continue }
+        let prefix = "$rel/"
+        let members: Vec<str> = []
+        for file in candidates {
+            if members.len() >= 40u64 { break }
+            if file.starts_with(prefix) { members.push(file.clone()) }
+        }
+        if members.len() > 0u64 {
+            expanded.push("\n\n--- Attached directory listing: ")
+            expanded.push(rel)
+            expanded.push("/ ---\n")
+            for member in members {
+                expanded.push(member)
+                expanded.push("\n")
+            }
+            expanded.push("--- End directory listing: ")
+            expanded.push(rel)
+            expanded.push("/ ---")
             attached += 1u64
         }
     }
@@ -13861,7 +13885,7 @@ fn on(
                     let reason = if prompt_hook.reason.is_empty() { "prompt blocked by hook".clone() } else { prompt_hook.reason.clone() }
                     s.messages.push("Astracode error: $reason".clone())
                 } else {
-                let expanded_text = expand_file_mentions(text, s.workspace, s.workspace_files.clone())
+                let expanded_text = expand_file_mentions(text, s.workspace, s.workspace_files.clone(), s.workspace_dirs.clone())
                 s.history.push(core.ChatMessage.user(expanded_text.clone()))
                 let req = AgentRequest {
                     prompt: expanded_text.clone(), model_id: s.model_id.clone(), workspace: s.workspace.clone(),
@@ -16974,12 +16998,17 @@ test "mention token replacement and expansion attach real file contents" {
         assert replace_trailing_mention("explain @sr", "src", true) == "explain [src](./src/) "
         assert mention_token_present("explain @src/lib.txt now", "@src/lib.txt")
         assert !mention_token_present("explain @src/lib.txt-extra", "@src/lib.txt")
-        let expanded = expand_file_mentions("explain @src/lib.txt now", "/repo", ["src/lib.txt"])
+        let expanded = expand_file_mentions("explain @src/lib.txt now", "/repo", ["src/lib.txt"], [])
         assert expanded.contains("--- Attached file: src/lib.txt ---")
         assert expanded.contains("library body")
-        let markdown_expanded = expand_file_mentions("explain [lib.txt](./src/lib.txt)", "/repo", ["src/lib.txt"])
+        let markdown_expanded = expand_file_mentions("explain [lib.txt](./src/lib.txt)", "/repo", ["src/lib.txt"], [])
         assert markdown_expanded.contains("--- Attached file: src/lib.txt ---")
         assert markdown_expanded.contains("library body")
+        let dir_expanded = expand_file_mentions("explain [src](./src/)", "/repo", ["src/lib.txt", "src/nested/deep.txt", "other.txt"], ["src"])
+        assert dir_expanded.contains("--- Attached directory listing: src/ ---")
+        assert dir_expanded.contains("src/lib.txt")
+        assert dir_expanded.contains("src/nested/deep.txt")
+        assert !dir_expanded.contains("other.txt")
     }
 }
 
