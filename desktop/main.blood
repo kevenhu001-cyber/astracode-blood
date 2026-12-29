@@ -3673,6 +3673,77 @@ fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, c
     }
 }
 
+fn reasoning_streaming_summary(text: str) -> str {
+    let lines = split_exact_lines(std.text.replace(std.text.replace(text, "\r\n", "\n"), "\r", "\n"))
+    let i = lines.len()
+    while i > 0u64 {
+        i -= 1u64
+        let line = lines[i].trim()
+        if !line.is_empty() { return line.clone() }
+    }
+    ""
+}
+
+fn reasoning_is_live(s: DesktopState, text: str) -> bool {
+    s.running && s.messages.len() > 0u64 && s.messages[s.messages.len() - 1u64] == "Thinking: $text"
+}
+
+fn reasoning_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme, s: DesktopState, content_width: f32) {
+    let t = chrome_theme(theme)
+    let expand_id = "reasoning:$key"
+    let expanded = tool_message_expanded(s, expand_id)
+    let live = reasoning_is_live(s, text)
+    let summary = reasoning_streaming_summary(text)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        let row_id = v.scope_id().child("${key}-summary")
+        let row_hovered = v.hovered() == row_id
+        let row_st = v.style(ui.Style {
+            radius: 6.0
+            bg: .Some(ui.Color.clear())
+            transition: .Curve(motion.SNAP.enter)
+            focus_for: row_id
+        })
+        v.row("${key}-summary", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 8.0, pad: ui.Insets.zero(), style: row_st }) { mut v =>
+            app_icon(mut v, "${key}-brain", s, ICON_BRAIN, 16.0)
+            if live && !expanded {
+                running_shimmer_text(mut v, "${key}-thinking-shimmer", "Thinking", s.tick, theme)
+                if !summary.is_empty() {
+                    v.text("${key}-streaming-summary", ui.tokens.fit(summary, 72u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                }
+            } else {
+                v.text("${key}-thought", "Thought", v.style(ui.Style { color: .Some(if row_hovered { t.text } else { t.muted }), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                v.text("${key}-duration", "for a few seconds", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+            }
+            if expanded || row_hovered {
+                app_icon(mut v, "${key}-chevron", s, if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, 16.0)
+            } else {
+                v.spacer("${key}-chevron-space", .Fixed(16.0), .Fixed(16.0))
+            }
+        }
+        v.on_click(.ToggleToolMessage { id: expand_id.clone() })
+        if expanded {
+            v.spacer("${key}-content-top", .Fixed(1.0), .Fixed(12.0))
+            let font = ui.Font.sized(14.0, FONT_REGULAR)
+            let text_width = if content_width > 23.0 { content_width - 23.0 } else { content_width }
+            let visual_lines = estimated_visual_lines(mut v, text, text_width, font)
+            let content_h = (visual_lines.to_f32() * 17.0) + 2.0
+            let viewport_h = if content_h > 240.0 { 240.0 } else { content_h }
+            v.row("${key}-content-shell", ui.Box { w: .Fill, h: .Hug, align: .Start, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.spacer("${key}-guide-indent", .Fixed(8.0), .Fixed(1.0))
+                v.rect("${key}-guide", ui.Box { w: .Fixed(1.0), h: .Fixed(viewport_h), style: v.style(ui.Style { bg: .Some(if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) } else { ui.Color.srgb(13u8, 13u8, 13u8, 0.10) }), pad: ui.Insets.zero() }) })
+                v.spacer("${key}-guide-gap", .Fixed(14.0), .Fixed(1.0))
+                if content_h > 240.0 {
+                    v.scroll("${key}-content-scroll", ui.Box { w: .Fill, h: .Fixed(240.0), pad: ui.Insets.zero() }) { mut v =>
+                        v.text("${key}-content", text, v.style(ui.Style { color: .Some(t.subtle), font }))
+                    }
+                } else {
+                    v.text("${key}-content", text, v.style(ui.Style { color: .Some(t.subtle), font }))
+                }
+            }
+        }
+    }
+}
+
 fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme, s: DesktopState, content_width: f32) {
     if encoded_tool_message(text) {
         tool_message_card(mut v, key, text, theme, s)
@@ -3717,13 +3788,15 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
             }
         }
     } else {
+        if kind == "thinking" {
+            reasoning_card(mut v, key, parts.2, theme, s, content_width)
+            return
+        }
         let bare = kind == "assistant"
         let bg = if bare {
             ui.Color.clear()
         } else if kind == "error" {
             ui.Color.over_srgb(t.surface, red, 0.055)
-        } else if kind == "thinking" {
-            ui.Color.over_srgb(t.surface, interactive_accent(theme), 0.065)
         } else if kind == "tool" {
             ui.Color.over_srgb(t.surface, amber, 0.045)
         } else if kind == "tool-done" {
@@ -3773,8 +3846,6 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
                 }
             } else if kind == "assistant" {
                 markdown_blocks(mut v, parts.2, theme, s, content_width - 8.0)
-            } else if kind == "thinking" {
-                v.text("text", parts.2, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(13.0, FONT_REGULAR) }))
             } else if kind != "tool" {
                 v.text("text", parts.2, v.style(ui.Style { color: .Some(if kind == "system" || kind == "step" { t.muted } else { t.text }), font: ui.Font.sized(if mono || kind == "system" || kind == "step" { 12.0 } else { 14.0 }, if mono { ui.FACE_MONO } else { FONT_REGULAR }) }))
             }
@@ -16510,6 +16581,11 @@ test "running shimmer sweep softens then rests" {
     let swept = running_shimmer_softness(0.5, 13u64)
     assert swept > 0.0
     assert running_shimmer_softness(0.5, 25u64) == 0.0
+}
+
+test "reasoning streaming summary uses last nonempty line" {
+    assert reasoning_streaming_summary("first\n\nsecond thought\n") == "second thought"
+    assert reasoning_streaming_summary("\n\n") == ""
 }
 
 test "agent titlecase capitalizes hyphenated words" {

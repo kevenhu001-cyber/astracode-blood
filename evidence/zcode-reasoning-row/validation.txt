@@ -1,0 +1,48 @@
+ZCode reasoning-row validation
+
+Source facts copied from ZCode:
+- v4/ConversationRowView.tsx renders streaming and complete reasoning collapsed by default; the user can
+  manually expand it. Empty streaming reasoning is hidden.
+- components/ai-elements/reasoning.tsx renders a fit-width inline summary with BrainIcon at size-4,
+  gap-2, text-ui-base, and a chevron that is hidden until hover or expansion and rotates 90 degrees open.
+- A collapsed streaming row uses the animated foreground-color shimmer on `Thinking` and shows the last
+  non-empty reasoning line as the streaming summary in foreground-subtlest.
+- A completed row without measured duration shows `Thought` in foreground-subtle plus `for a few seconds`
+  in foreground-subtlest.
+- Expanded content has pt-3, max-h-60 (240px), overflow scrolling, plain whitespace-preserving text in
+  foreground-subtlest, and the default variant uses ml-2, a border-l guide, and pl-3.5.
+- The group nested variant removes the duplicate guide because the surrounding group supplies it.
+
+Astracode implementation:
+- Reasoning no longer uses the old tinted always-expanded card. It is now a fit-width collapsed row with
+  the same 16px brain icon, 8px rhythm, subdued `Thought / for a few seconds` label, and hover/open
+  chevron behavior.
+- Live tail reasoning uses the existing exact monochrome shimmer for `Thinking` and the last non-empty
+  line as a subdued streaming summary.
+- Expansion is in-memory per row, shows plain whitespace-preserving reasoning text after a 12px top gap,
+  uses the same 1px 10%-alpha guide with 8px left offset and 14px content padding, and caps long content
+  in an independently scrollable 240px viewport.
+- Nested reasoning rendered inside the subagent detail transcript still uses the same primitive; group
+  guide deduplication is not yet context-sensitive.
+
+Validation performed:
+- Built and ran the real Linux desktop binary with Blood 0.0.24 against a validation session containing a
+  24-line reasoning payload.
+- `reasoning-collapsed.png` shows the compact default row and the restored transcript below it.
+- Clicking the row opened the reasoning detail in `reasoning-expanded.png`.
+- Scrolling inside the detail moved from the first reasoning lines to lines 04-10 without scrolling the
+  whole conversation, shown in `reasoning-scrolled.png`.
+- Clicking the row again collapsed it in `reasoning-recollapsed.png`.
+- `blood check desktop`: passed.
+- `blood test desktop`: 100/100 passed.
+
+Boundaries:
+- Astracode does not currently persist per-reasoning durations, so restored rows use ZCode's exact
+  no-duration fallback `for a few seconds` rather than `for N seconds`.
+- Streaming summary width/end-following and horizontal edge masks are approximated with right-side text
+  truncation; Blood's public Scroll API is vertical-only and exposes no horizontal scroll control.
+- Expanded reasoning lacks ZCode's 24px top/bottom scroll masks, bottom-following behavior, and 300ms
+  height-collapse animation because Blood does not expose the needed scroll metrics/offset controls.
+- Brain/chevron bitmap icons cannot dynamically tint on hover, although the label does intensify.
+- Linux wrapped-line pitch remains approximate because the Blood Linux text host ignores custom line-height
+  in wrapped text runs.
