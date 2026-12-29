@@ -1,0 +1,41 @@
+ZCode subagent summary-row validation
+
+Source facts copied from ZCode:
+- components/workflow-timeline/WorkflowAgentFace.tsx hashes the raw agent name with a base-31 modulo-360
+  hash, then selects one of the nine exact face colors #54B9A6, #F19D38, #6464EF, #885CF5, #3C82F6,
+  #ED712E, #EB4699, #5BC67A, #EA4045.
+- renderers/agent.tsx places the face and display name in one flex row with gap-2 and colors both with
+  the identity color when present. AgentNameText is normal-weight text-ui-base, leading 1.5, and capped
+  at max-w-36 (144px); hyphenated lowercase agent ids are displayed as capitalized words.
+- Failed agent rows put a Lucide XIcon at size-3.5 before the dotted failure status word.
+- AgentResultBadge uses exact theme success/destructive tokens. Active Zai dark uses success #46bf72 with
+  a black check and destructive #ff5c5c with a white mark; active Zai light uses success #1e8a3e and
+  destructive #e03131 with white marks.
+
+Astracode implementation:
+- The face and name now hash the raw lowercase agent id rather than the capitalized display label. For
+  example `plan` now selects the exact green palette entry #5BC67A instead of the incorrect purple caused
+  by hashing `Plan`.
+- Display names are title-cased word by word (`code-reviewer` -> `Code Reviewer`), rendered regular
+  weight in the identity color, and capped at 144px.
+- Failed rows draw a 14px X before the existing ZCode-style dotted `Failed` status with 6px separation.
+- Completion/failure badge fills and glyph foregrounds use the exact active Zai token colors above.
+
+Validation performed:
+- Built and ran the real Linux desktop binary with Blood 0.0.24 using successful and failed `spawn_agent`
+  transcript fixtures.
+- `agent-success.png` and `agent-success-zoom.png` show the correct green Plan identity color and the
+  completed badge.
+- `agent-failed.png` and `agent-failed-zoom.png` show the correct green Plan identity color, 14px X,
+  dotted failure word, sad face, and failure badge.
+- `blood check desktop`: passed.
+- `blood test desktop`: 99/99 passed.
+
+Boundaries:
+- ZCode's randomized blink/glance/hop/morph face-motion system is still not implemented.
+- Happy/sad eye silhouettes are vector approximations; they do not reproduce every SVG arc and rounded
+  corner exactly.
+- Browser-native `title` hover text and exact CSS ellipsis rendering are not available through Blood's
+  public text API; long names are clipped within the 144px cap.
+- Live child-tool summaries in the running parent row still require a live subagent event architecture;
+  this change only corrects the persistent/completed/failed summary row presentation.
