@@ -119,6 +119,7 @@ struct DesktopState {
     selected_model: u64 = 0
     model_open: bool = false
     effort_open: bool = false
+    context_open: bool = false
     permission_open: bool = false
     composer: ui.TextField = ui.TextField {}
     composer_text: str = ""
@@ -456,6 +457,7 @@ enum Msg {
     ToggleAgentMode
     ToggleModelMenu
     ToggleEffortMenu
+    ToggleContextMenu
     TogglePermissionMenu
     ToggleWorktreeMenu
     ToggleBranchMenu
@@ -6568,9 +6570,13 @@ fn composer_card_height(width: f32, line_count: u64, empty_draft: bool) -> f32 {
 }
 
 
+fn desktop_context_used_tokens(s: DesktopState) -> u64 {
+    core.approximate_tokens(s.history.clone())
+}
+
 fn desktop_context_usage_percent(s: DesktopState) -> u64 {
     if s.context_window == 0u64 { return 0u64 }
-    let used = core.approximate_tokens(s.history.clone())
+    let used = desktop_context_used_tokens(s)
     let pct = (used * 100u64) / s.context_window
     if pct > 100u64 { 100u64 } else { pct }
 }
@@ -6600,6 +6606,7 @@ fn composer_context_meter(mut v: ui.View<Msg>, key: str, s: DesktopState) {
             }
         })
     }
+    v.on_click(.ToggleContextMenu)
 }
 
 fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
@@ -6706,8 +6713,61 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(6.0))
 }
 
+fn zcode_compact_token_count(n: u64) -> str {
+    if n >= 1000000u64 {
+        let tenths = (n + 50000u64) / 100000u64
+        let whole = tenths / 10u64
+        let rem = tenths % 10u64
+        if rem == 0u64 { "${whole}M" } else { "${whole}.${rem}M" }
+    } else if n >= 1000u64 {
+        let tenths = (n + 50u64) / 100u64
+        let whole = tenths / 10u64
+        let rem = tenths % 10u64
+        if rem == 0u64 { "${whole}K" } else { "${whole}.${rem}K" }
+    } else {
+        "$n"
+    }
+}
+
+fn context_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    if !s.context_open || s.context_window == 0u64 { return }
+    let t = chrome_theme(s.theme)
+    v.row("context-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+        v.spacer("context-menu-left", .Fill, .Fill)
+        v.col("context-menu", ui.Box { w: .Fixed(320.0), h: .Hug, gap: 12.0, style: v.style(ui.Style {
+            pad: ui.Insets.all(12.0)
+            radius: 12.0
+            bg: .Some(glass_menu_fill(s.theme))
+            border_w: 0.5
+            border: .Some(glass_control_border(s.theme))
+            shadow_blur: 18.0
+            shadow_dy: 8.0
+            shadow_alpha: if s.theme is .Dark { 0.22 } else { 0.12 }
+            fade_enter: true
+            enter_dy: -4.0
+            fade_exit: true
+        }) }) { mut v =>
+            let used = desktop_context_used_tokens(s)
+            let pct = desktop_context_usage_percent(s)
+            v.row("context-menu-heading", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+                v.text("context-menu-title", "Context windows", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
+                v.spacer("context-menu-heading-fill", .Fill, .Fill)
+                v.text("context-menu-summary", "${zcode_compact_token_count(used)}/${zcode_compact_token_count(s.context_window)} ($pct%)", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+            }
+            v.row("context-menu-progress", ui.Box { w: .Fill, h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 4.0, clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                let fill_w = (296.0 * pct.to_f32()) / 100.0
+                if fill_w > 0.5 {
+                    let usage_ink = if s.theme is .Dark { ui.Color.from_rgb(0x0ea5e9u32, 1.0) } else { ui.Color.from_rgb(0x0284c7u32, 1.0) }
+                    v.rect("context-menu-progress-fill", ui.Box { w: .Fixed(fill_w), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(usage_ink), radius: 4.0, pad: ui.Insets.zero() }) })
+                }
+            }
+        }
+        v.spacer("context-menu-right", .Fixed(1.0), .Fixed(1.0))
+    }
+}
+
 fn composer_menu_active(s: DesktopState) -> bool {
-    if s.prompt_open || s.permission_open || s.model_open || s.effort_open || s.worktree_open || s.branch_menu_open || s.mention_open { return true }
+    if s.prompt_open || s.permission_open || s.model_open || s.effort_open || s.context_open || s.worktree_open || s.branch_menu_open || s.mention_open { return true }
     slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed).len() > 0u64
 }
 
@@ -6726,6 +6786,8 @@ fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
             worktree_menu_above_composer(mut v, s, width)
         } else if s.branch_menu_open {
             worktree_branch_menu_above_composer(mut v, s, width)
+        } else if s.context_open {
+            context_menu_above_composer(mut v, s, width)
         } else if s.mention_open {
             mention_menu_above_composer(mut v, s, width)
         } else {
@@ -12268,6 +12330,7 @@ fn close_menu_overlays(mut s: DesktopState) {
     if s.permission_open { s.permission_open = false }
     if s.worktree_open { s.worktree_open = false }
     if s.branch_menu_open { s.branch_menu_open = false }
+    if s.context_open { s.context_open = false }
     if s.review_context_open { s.review_context_open = false }
     if s.session_menu_open { s.session_menu_open = false; s.confirm_delete_session = false; s.session_menu_status = ""; s.renaming_session = false; s.session_rename.set("") }
     if s.open_menu_open { s.open_menu_open = false }
@@ -13792,6 +13855,13 @@ fn on(
         .ToggleEffortMenu => {
             s.effort_open = !s.effort_open
             if s.effort_open { s.prompt_open = false; s.model_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false }
+        }
+        .ToggleContextMenu => {
+            s.context_open = !s.context_open
+            if s.context_open {
+                close_menu_overlays(mut s)
+                s.context_open = true
+            }
         }
         .TogglePermissionMenu => {
             s.permission_open = !s.permission_open
@@ -16264,6 +16334,9 @@ test "desktop usage summary compacts tokens and rounds cost" {
     assert compact_token_count(999u64) == "999"
     assert compact_token_count(1250u64) == "1.2k"
     assert compact_token_count(1250000u64) == "1.2m"
+    assert zcode_compact_token_count(128000u64) == "128K"
+    assert zcode_compact_token_count(1250u64) == "1.3K"
+    assert zcode_compact_token_count(999u64) == "999"
     assert format_cost_usd(0.046f64) == "$0.05"
     assert desktop_usage_summary(s) == "1.2k in · 860 out · $0.05"
 }
