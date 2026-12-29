@@ -149,6 +149,7 @@ struct DesktopState {
     pending_plan_feedback: str = ""
     messages: Vec<str> = []
     expanded_tool_messages: Vec<str> = []
+    expanded_user_messages: Vec<str> = []
     running: bool = false
     show_settings: bool = false
     settings_section: str = "providers"
@@ -774,6 +775,7 @@ enum Msg {
     ImagePreviewDownload
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
+    ToggleUserMessageExpanded { id: str }
     OpenAgentDetail { path: str, title: str }
     ToolStarted { id: str, name: str, arguments_json: str }
     ToolFinished { id: str, name: str, arguments_json: str, output: str, is_error: bool }
@@ -2348,6 +2350,30 @@ fn toggle_tool_message(mut s: DesktopState, id: str) {
     }
 }
 
+fn user_message_expanded(s: DesktopState, id: str) -> bool {
+    let found = false
+    for existing in s.expanded_user_messages {
+        if existing == id { found = true }
+    }
+    found
+}
+
+fn toggle_user_message_expanded(mut s: DesktopState, id: str) {
+    let found = false
+    let found_ix = 0u64
+    for i in 0..s.expanded_user_messages.len() {
+        if s.expanded_user_messages[i] == id {
+            found = true
+            found_ix = i
+        }
+    }
+    if found {
+        let _ = s.expanded_user_messages.remove(found_ix) catch { std.NotFound {} => "" }
+    } else {
+        s.expanded_user_messages.push(id.clone())
+    }
+}
+
 fn tool_is_read_family(name: str) -> bool {
     name == "read_file" || name == "list_dir" || name == "search_files"
 }
@@ -3442,6 +3468,37 @@ fn markdown_inline_unit(mut v: ui.View<Msg>, key: str, token: InlineMarkdownToke
     }
 }
 
+fn markdown_visual_line_count(mut v: ui.View<Msg>, line: str, max_width: f32) -> u64 {
+    let tokens = parse_inline_markdown(line)
+    let units = split_inline_markdown_units(tokens)
+    let count = 0u64
+    let current_len = 0u64
+    let current_w: f32 = 0.0
+    let had_newline = false
+    for unit in units {
+        if unit.kind == "newline" {
+            had_newline = true
+            count += 1u64
+            current_len = 0u64
+            current_w = 0.0
+            continue
+        }
+        let unit_w = markdown_unit_width(mut v, unit)
+        let leading_space = current_len == 0u64 && markdown_unit_is_space(unit)
+        if !leading_space && current_len > 0u64 && current_w + unit_w > max_width {
+            count += 1u64
+            current_len = 0u64
+            current_w = 0.0
+        }
+        if !(current_len == 0u64 && markdown_unit_is_space(unit)) {
+            current_len += 1u64
+            current_w += unit_w
+        }
+    }
+    if current_len > 0u64 || had_newline { count += 1u64 }
+    if count == 0u64 { 1u64 } else { count }
+}
+
 fn markdown_inline_rich(mut v: ui.View<Msg>, key: str, line: str, max_width: f32, theme: ui.tokens.Theme, s: DesktopState) {
     let tokens = parse_inline_markdown(line)
     let units = split_inline_markdown_units(tokens)
@@ -3516,6 +3573,75 @@ fn markdown_display_max_width(mut v: ui.View<Msg>, text: str) -> f32 {
         }
     }
     if current > widest { current } else { widest }
+}
+
+fn user_message_toggle_button(mut v: ui.View<Msg>, key: str, id: str, expanded: bool, body_spec: ZCodeUserInputBodySpec, theme: ui.tokens.Theme, s: DesktopState) {
+    let button_spec = zcode_button_spec(ztheme(theme), "outline", "sm")
+    button_spec.radius = body_spec.toggle_radius
+    let width = body_spec.toggle_width
+    let target_id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: button_spec.radius
+        bg: .Some(ztheme(theme).background)
+        hover_bg: .Some(button_spec.hover_bg)
+        pressed_bg: .Some(button_spec.hover_bg)
+        border_w: button_spec.border_w
+        border: .Some(zcode_border_over(theme, ztheme(theme).background, false))
+        hover_border: .Some(zcode_border_over(theme, ztheme(theme).background, true))
+        shadow_blur: 2.0
+        shadow_dy: 1.0
+        shadow_alpha: 0.05
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: target_id
+    })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(body_spec.toggle_height), align: .Center, justify: .Center, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, if expanded { ICON_CHEVRON_UP } else { ICON_CHEVRON_DOWN }, body_spec.toggle_icon_size)
+    }
+    v.on_click(.ToggleUserMessageExpanded { id: id.clone() })
+}
+
+fn user_message_collapsible_body(mut v: ui.View<Msg>, key: str, text: str, max_width: f32, theme: ui.tokens.Theme, s: DesktopState, bubble_bg: ui.Color) {
+    let body_spec = zcode_user_input_body_spec()
+    let visual_lines = markdown_visual_line_count(mut v, text, max_width)
+    let natural_content_h = visual_lines.to_f32() * zcode_body_line_height()
+    let expandable = natural_content_h > body_spec.collapsed_max_height + body_spec.overflow_tolerance
+    let expansion_id = "${s.session_id}:$key"
+    let expanded = user_message_expanded(s, expansion_id)
+    let viewport_h = natural_content_h
+    if expandable && !expanded { viewport_h = body_spec.collapsed_max_height }
+    let duration = body_spec.transition_duration_ms / 1000.0
+    v.col(key, ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+        v.stack("content-stack", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.col("content-viewport", ui.Box { w: .Fill, h: .Fixed(viewport_h), style: v.style(ui.Style {
+                clip_children: true
+                pad: ui.Insets.zero()
+                transition: .Curve(motion.Spring { duration, bounce: 0.0 })
+            }) }) { mut v =>
+                markdown_inline_rich(mut v, "text", text, max_width, theme, s)
+            }
+            v.spring_size()
+            if expandable && !expanded {
+                let fade_h = body_spec.collapsed_max_height * (body_spec.mask_fade_end_percent - body_spec.mask_fade_start_percent) / 100.0
+                v.col("toggle-overlay", ui.Box { w: .Fill, h: .Fill, justify: .End, style: v.style(ui.Style { blocks_input: false, pad: ui.Insets.zero() }) }) { mut v =>
+                    v.stack("fade-toggle-stack", ui.Box { w: .Fill, h: .Fixed(fade_h) }) { mut v =>
+                        v.rect("collapse-fade", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style {
+                            gradient: .Some(ui.Gradient { from: bubble_bg.with_alpha(0.0), to: bubble_bg, vertical: true })
+                            blocks_input: false
+                            pad: ui.Insets.zero()
+                        }) })
+                        v.row("toggle-row", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Center, style: v.style(ui.Style { pad: ui.Insets.zero() }) }) { mut v =>
+                            user_message_toggle_button(mut v, "collapse-toggle", expansion_id, expanded, body_spec, theme, s)
+                        }
+                    }
+                }
+            }
+        }
+        if expandable && expanded {
+            v.row("expanded-toggle-row", ui.Box { w: .Fill, align: .Center, justify: .Center, pad: ui.Insets { top: body_spec.expanded_toggle_top_padding } }) { mut v =>
+                user_message_toggle_button(mut v, "collapse-toggle", expansion_id, expanded, body_spec, theme, s)
+            }
+        }
+    }
 }
 
 fn markdown_code_block(mut v: ui.View<Msg>, key: str, lines: Vec<str>, language: str, theme: ui.tokens.Theme, s: DesktopState) {
@@ -4545,7 +4671,7 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
             if desired_w > responsive_max { desired_w = responsive_max }
             if desired_w < 1.0 { desired_w = 1.0 }
             v.col("bubble", ui.Box { style: st, w: .Fixed(desired_w), h: .Hug, max_w: responsive_max, gap: spec.gap }) { mut v =>
-                markdown_inline_rich(mut v, "text", parts.2, responsive_max - horizontal_inset, theme, s)
+                user_message_collapsible_body(mut v, key, parts.2, responsive_max - horizontal_inset, theme, s, bubble_bg)
             }
         }
     } else {
@@ -19456,6 +19582,9 @@ fn on(
         .ToggleToolMessage { id } => {
             toggle_tool_message(mut s, id)
         }
+        .ToggleUserMessageExpanded { id } => {
+            toggle_user_message_expanded(mut s, id)
+        }
         .CopyArtifact => {
             if artifact_text_copyable(s.file_preview_path) && !s.file_preview_text.is_empty() {
                 s.clipboard_write_request = s.file_preview_text.clone()
@@ -21948,4 +22077,29 @@ test "provider model dialog numeric parsing is strict and optional" {
     assert cost_ok
     let (_, bad_cost_ok) = parse_optional_cost_input("abc")
     assert !bad_cost_ok
+}
+
+test "zcode user input body spec carries collapse geometry" {
+    let spec = zcode_user_input_body_spec()
+    assert spec.collapsed_max_height == 120.0
+    assert spec.overflow_tolerance == 1.0
+    assert spec.transition_duration_ms == 300.0
+    assert spec.mask_fade_start_percent == 70.0
+    assert spec.mask_fade_end_percent == 100.0
+    assert spec.expanded_toggle_top_padding == 8.0
+    assert spec.toggle_height == 24.0
+    assert spec.toggle_padding_x == 8.0
+    assert spec.toggle_icon_size == 16.0
+    assert spec.toggle_border_width == 1.0
+    assert spec.toggle_width == 34.0
+    assert spec.toggle_radius == 9999.0
+}
+
+test "user message expansion state toggles by stable row key" {
+    let s = DesktopState {}
+    assert !user_message_expanded(s, "message-3")
+    toggle_user_message_expanded(mut s, "message-3")
+    assert user_message_expanded(s, "message-3")
+    toggle_user_message_expanded(mut s, "message-3")
+    assert !user_message_expanded(s, "message-3")
 }

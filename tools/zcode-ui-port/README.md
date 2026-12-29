@@ -20,6 +20,7 @@ node src/cli.mjs provider-models --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs provider-model-dialog --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs provider-detail --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs user-message --zcode /home/ubuntu/repos/zcode
+node src/cli.mjs user-input-body --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs all --zcode /home/ubuntu/repos/zcode
 ```
 
@@ -37,6 +38,7 @@ Outputs:
 - `desktop/zcode_provider_model_dialog_generated.blood` — generated provider-model metadata dialog shell, body, feedback and footer spec.
 - `desktop/zcode_provider_detail_generated.blood` — generated provider detail header, connection input and API-key geometry spec.
 - `desktop/zcode_user_message_generated.blood` — generated user-message bubble radius, padding, typography and responsive-width spec.
+- `desktop/zcode_user_input_body_generated.blood` — generated user-message collapse threshold, fade, motion timing and expand-toggle geometry spec.
 - `tools/zcode-ui-port/intermediate/*.ir.json` — serializable UI intermediate representation.
 - `tools/zcode-ui-port/reports/*.json` — conversion and unsupported-feature reports.
 
@@ -51,4 +53,4 @@ Generated files carry `@generated` headers and must not be edited by hand. Hand-
 
 ## Boundary
 
-The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation covers tokens, several primitives, shell/sidebar/composer geometry, provider-settings shell geometry, provider-model table/dialog geometry, provider detail geometry, user-message bubble geometry, and memory-settings viewer geometry. It is a working repeatable stage of the porting pipeline, not a claim of complete React conversion. Adapter-boundary reports must stay explicit whenever behavior or assets cannot yet be ported.
+The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation covers tokens, several primitives, shell/sidebar/composer geometry, provider-settings shell geometry, provider-model table/dialog geometry, provider detail geometry, user-message bubble/collapse geometry, and memory-settings viewer geometry. It is a working repeatable stage of the porting pipeline, not a claim of complete React conversion. Adapter-boundary reports must stay explicit whenever behavior or assets cannot yet be ported.

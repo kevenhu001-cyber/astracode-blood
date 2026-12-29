@@ -20,6 +20,7 @@ import { generateBloodProviderModels } from '../src/providerModelsBloodgen.mjs';
 import { generateBloodProviderModelDialog } from '../src/providerModelDialogBloodgen.mjs';
 import { generateBloodProviderDetail } from '../src/providerDetailBloodgen.mjs';
 import { generateBloodUserMessage } from '../src/userMessageBloodgen.mjs';
+import { generateBloodUserInputBody } from '../src/userInputBodyBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -398,4 +399,23 @@ test('user message generation extracts exact bubble radii padding and responsive
   assert.equal(generated.spec.maxWidth, 576);
   assert.equal(generated.boundaries.length, 4);
   assert.match(generated.blood, /top_right_radius: f32 = 2\.0/);
+});
+
+test('user input body generation extracts collapse fade timing and toggle geometry', () => {
+  const generated = generateBloodUserInputBody(path.join(here, 'fixtures/user-input-body'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.spec.collapsedMaxHeight, 120);
+  assert.equal(generated.spec.overflowTolerance, 1);
+  assert.equal(generated.spec.transitionDurationMs, 300);
+  assert.equal(generated.spec.maskFadeStartPercent, 70);
+  assert.equal(generated.spec.maskFadeEndPercent, 100);
+  assert.equal(generated.spec.expandedToggleTopPadding, 8);
+  assert.equal(generated.spec.toggleHeight, 24);
+  assert.equal(generated.spec.togglePaddingX, 8);
+  assert.equal(generated.spec.toggleIconSize, 16);
+  assert.equal(generated.spec.toggleBorderWidth, 1);
+  assert.equal(generated.spec.toggleWidth, 34);
+  assert.equal(generated.spec.toggleRadius, 9999);
+  assert.equal(generated.boundaries.length, 3);
+  assert.match(generated.blood, /collapsed_max_height: f32 = 120\.0/);
 });
