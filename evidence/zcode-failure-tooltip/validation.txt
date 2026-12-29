@@ -1,0 +1,65 @@
+ZCode failed-tool tooltip validation
+
+Source facts copied from ZCode:
+- packages/ui/src/ToolCallBlocks/ToolLayout.tsx renders a failed status word with
+  whitespace-nowrap, normal-weight 14px text-ui-base, a dotted underline, 2px underline offset,
+  cursor-help semantics, and a tooltip above the row aligned to the trigger start, with the default
+  sideOffset of 0.
+- ToolLayout also keeps non-running kind labels foreground-subtle even for failures, and renderers keep
+  the tool-specific icon instead of swapping in an error icon. ToolSummaryRow places the status word in
+  the same foreground-subtle summary content color.
+- The failure tooltip content is fit-width capped at max-w-96 (384px), uses a flex row with gap-2,
+  line-clamps the error to three lines with whitespace-pre-wrap/break-words behavior, and includes a ghost icon-md copy
+  button.
+- components/ui/button.tsx defines icon-md as size-7 (28px) and rounded-lg; ToolLayout explicitly
+  renders Copy/Check at size-3 (12px).
+- Clicking copy swaps Copy for Check and restores Copy after 1500ms.
+- packages/ui/src/components/ui/tooltip.tsx uses rounded-lg, border, bg-tooltip, px-3 py-1.5, and
+  text-ui-sm; the failure path overrides the generic max width with max-w-96.
+
+Astracode implementation:
+- Failed non-agent and subagent tool rows now render `Failed` in foreground-subtle with manually drawn
+  1px dotted underline segments at the same visual offset; the leading icon remains tool-specific.
+- Hovering the word opens a fit-width tooltip capped at 384px above and start-aligned to the trigger.
+- Shell stderr/stdout and common JSON error/message fields are extracted as the visible failure text.
+- Text is word-wrapped, long unbroken words are hard-wrapped, and the display is clamped to three
+  lines with an ellipsis.
+- The tooltip is interactive: moving into it cancels the pending close; moving away closes it after
+  a short grace period and the normal fade exit.
+- The copy control is 28x28 with an 8px radius and 12px icon. Clicking writes the complete untruncated
+  failure text to the host clipboard and swaps copy -> check for 1500ms.
+
+Validation performed:
+- Built and ran the real Linux desktop binary with Blood 0.0.24 against a validation session whose
+  shell tool result had error=true, exit_code=2, and a multiline stderr message.
+- `failure-tooltip-open.png` shows the reset/copy state and three-line word-wrapped tooltip;
+  `failure-tooltip-zoom.png` is the enlarged detail.
+- `failure-status-zoom.png` shows the subdued dotted underline under `Failed`.
+- Moving the pointer from the trigger into the tooltip kept it open; clicking the copy control changed
+  the icon to the check state in `failure-tooltip-copied.png`.
+- The system clipboard was read back through a separate XCB client, not through Astracode itself.
+  `clipboard-readback.txt` contains the exact full 234-byte untruncated stderr text.
+- After 1500ms the control returned to the copy icon.
+- Moving away closed the tooltip after the grace period and normal fade; `failure-tooltip-exit.png`
+  captures the final hidden state. Before the fix in this change the tooltip remained stuck open because
+  the hover flag was not cleared on leave.
+- `blood check desktop`: passed.
+- `blood test desktop`: 98/98 passed.
+
+Boundaries:
+- Blood has no CSS text engine. Wrapping uses Unicode scalar-width units rather than browser pixel
+  measurement, so line breaks are close to break-words behavior but not byte-for-byte identical.
+- The dotted underline is manually assembled from 1px rectangles rather than a native text decoration.
+- Hover transfer uses a fixed 220ms grace delay rather than Radix/Floating UI pointer-grace geometry.
+- Placement chooses above or below and clamps horizontally, but does not implement the full Floating UI
+  collision/flip/shift middleware stack.
+- Clipboard success feedback is optimistic in the UI because Blood clipboard writes are serviced outside
+  the update handler, but the Linux X11 readback in this validation confirmed the real clipboard contents
+  for the tested path.
+- Tooltip entry currently uses fade only; ZCode also has a subtle zoom/slide transform that Blood does
+  not yet reproduce.
+- Failure status/dots intentionally use foreground-subtle rather than destructive red, matching
+  ToolSummaryRow; destructive red is not applied by ZCode in this row.
+- Blood exposes no pointer-cursor API here, so the CSS cursor-help affordance is not reproduced.
+- Visual validation here used the dark Zai theme; the same code path uses theme colors in light mode
+  but was not separately screenshotted in this pass.

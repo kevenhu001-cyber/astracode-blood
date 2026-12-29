@@ -154,6 +154,10 @@ struct DesktopState {
     next_toast_id: u64 = 0
     tooltip_visible: bool = false
     tooltip_text: str = ""
+    tooltip_copy_text: str = ""
+    tooltip_copy_copied: bool = false
+    tooltip_hovering: bool = false
+    tooltip_hide_serial: u64 = 0
     tooltip_x: f32 = 0.0
     tooltip_y: f32 = 0.0
     tooltip_w: f32 = 0.0
@@ -381,8 +385,12 @@ enum Msg {
     ToggleCommandCenterHistoryExpanded
     ClearCommandCenterHistory
     DismissToast { id: u64 }
-    TooltipShow { text: str, x: f32, y: f32, w: f32, h: f32 }
+    TooltipShow { text: str, copy_text: str, x: f32, y: f32, w: f32, h: f32 }
     TooltipHide
+    TooltipHideNow { serial: u64 }
+    TooltipBubbleEnter
+    TooltipCopyFailure
+    TooltipCopyReset
     ToggleSessionMenu
     ToggleOpenMenu
     RevealWorkspace
@@ -1931,8 +1939,7 @@ fn tool_kind_label(name: str, running: bool) -> str {
     }
 }
 
-fn tool_message_icon(name: str, failed: bool) -> u64 {
-    if failed { return ICON_ERROR }
+fn tool_message_icon(name: str) -> u64 {
     if tool_is_agent_family(name) { ICON_BRAIN }
     else if tool_is_shell_family(name) { ICON_TERMINAL }
     else if tool_is_edit_family(name) { ICON_PENCIL }
@@ -3256,6 +3263,157 @@ fn running_shimmer_text(mut v: ui.View<Msg>, key: str, text: str, tick: u64, the
     }
 }
 
+fn failure_text_units(text: str) -> u64 {
+    let width = 0u64
+    for c in text.chars() {
+        let cw = ui.tokens.scalar_width(c)
+        width += if cw == 0u64 { 1u64 } else if cw == 1u64 { 1u64 } else { 2u64 }
+    }
+    width
+}
+
+fn failure_space_byte(b: u8) -> bool {
+    b == 32u8 || b == 9u8
+}
+
+fn hard_wrap_failure_text(text: str, max_units: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let current = ""
+    let width = 0u64
+    for c in text.chars() {
+        let cw = ui.tokens.scalar_width(c)
+        let cell_w = if cw == 0u64 { 1u64 } else if cw == 1u64 { 1u64 } else { 2u64 }
+        if width + cell_w > max_units && width > 0u64 {
+            out.push(current.clone())
+            current = ""
+            width = 0u64
+        }
+        current.push_char(c)
+        width += cell_w
+        if width >= max_units {
+            out.push(current.clone())
+            current = ""
+            width = 0u64
+        }
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    if out.len() == 0u64 { out.push(" ".clone()) }
+    out
+}
+
+fn wrap_failure_line_units(line: str, max_units: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if line.is_empty() {
+        out.push(" ".clone())
+        return out
+    }
+    let max = if max_units < 8u64 { 8u64 } else { max_units }
+    let current = ""
+    let current_w = 0u64
+    let i = 0u64
+    while i < line.len() {
+        let whitespace = failure_space_byte(line.byte(i))
+        let j = i
+        while j < line.len() && failure_space_byte(line.byte(j)) == whitespace {
+            j += 1u64
+        }
+        let token = line[i..j].clone()
+        let token_w = failure_text_units(token)
+        if whitespace {
+            if current_w + token_w > max && current_w > 0u64 {
+                out.push(current.clone())
+                current = ""
+                current_w = 0u64
+            } else {
+                current.push(token)
+                current_w += token_w
+            }
+        } else if token_w > max {
+            if current_w > 0u64 {
+                out.push(current.clone())
+                current = ""
+                current_w = 0u64
+            }
+            let chunks = hard_wrap_failure_text(token, max)
+            if chunks.len() > 0u64 {
+                for chunk_i in 0..chunks.len() - 1u64 {
+                    out.push(chunks[chunk_i].clone())
+                }
+                current = chunks[chunks.len() - 1u64].clone()
+                current_w = failure_text_units(current)
+            }
+        } else if current_w + token_w > max && current_w > 0u64 {
+            out.push(current.clone())
+            current = token.clone()
+            current_w = token_w
+        } else {
+            current.push(token)
+            current_w += token_w
+        }
+        i = j
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    if out.len() == 0u64 { out.push(" ".clone()) }
+    out
+}
+
+fn failure_tooltip_display_lines(text: str) -> Vec<str> {
+    let normalized = text.trim()
+    let all: Vec<str> = []
+    if normalized.is_empty() {
+        all.push("Tool failed.".clone())
+    } else {
+        for raw in split_exact_lines(normalized) {
+            for line in wrap_failure_line_units(raw, 48u64) {
+                all.push(line.clone())
+            }
+        }
+    }
+    if all.len() == 0u64 { all.push("Tool failed.".clone()) }
+    let out: Vec<str> = []
+    for i in 0..all.len() {
+        if i >= 3u64 { break }
+        let line = all[i].clone()
+        if i == 2u64 && all.len() > 3u64 { line.push("…") }
+        out.push(line)
+    }
+    out
+}
+
+fn tool_failure_visible_text(info: ToolMessageInfo) -> str {
+    let output_json = json_object_tail(info.output)
+    if tool_is_shell_family(info.name) {
+        let stdout = core.json_field_or_empty(output_json, "stdout")
+        let stderr = core.json_field_or_empty(output_json, "stderr")
+        let shell_out = if !stderr.trim().is_empty() { stderr } else { stdout }
+        if !shell_out.trim().is_empty() { return shell_out.trim().clone() }
+    }
+    if !output_json.is_empty() {
+        for field in ["error", "message", "stderr", "stdout"] {
+            let value = core.json_field_or_empty(output_json, field)
+            if !value.trim().is_empty() { return value.trim().clone() }
+        }
+    }
+    let plain = info.output.trim()
+    if plain.is_empty() { "Tool failed." } else { plain.clone() }
+}
+
+fn tool_failed_status(mut v: ui.View<Msg>, key: str, error_text: str, theme: ui.tokens.Theme) {
+    let status_color = chrome_theme(theme).muted
+    let font = ui.Font.sized(14.0, FONT_REGULAR)
+    let width = v.measure_text("Failed", font)
+    let dot_count = if width > 3.0 { ((width + 1.0) / 3.0).to_u64() } else { 1u64 }
+    v.col(key, ui.Box { w: .Fixed(width), h: .Fixed(20.0), align: .Start, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.text("${key}-label", "Failed", v.style(ui.Style { color: .Some(status_color), font }))
+        v.row("${key}-dots", ui.Box { w: .Fixed(width), h: .Fixed(1.0), align: .Start, gap: 2.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            for i in 0..dot_count {
+                v.rect("${key}-dot-$i", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(status_color), pad: ui.Insets.zero() }) })
+            }
+        }
+    }
+    attach_failure_tooltip(mut v, error_text)
+}
+
 fn tool_noop_detail(mut v: ui.View<Msg>, key: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(theme)) }) }) { mut v =>
@@ -3283,8 +3441,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
     let stats = diff_stats(diff_text)
     let add_color = if theme is .Dark { ui.Color.from_rgb(0x9bcd97u32, 1.0) } else { ui.Color.from_rgb(0x3a8437u32, 1.0) }
     let del_color = if theme is .Dark { ui.Color.from_rgb(0xfaa494u32, 1.0) } else { ui.Color.from_rgb(0xed4831u32, 1.0) }
-    let error_color = ui.Color.from_rgb(0xef4444u32, 1.0)
-    let label_color = if failed { error_color } else if running { interactive_accent(theme) } else { t.muted }
+    let label_color = if running { interactive_accent(theme) } else { t.muted }
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
         let row_id = v.scope_id().child("${key}-summary")
         let row_hovered = row_actionable && v.hovered() == row_id
@@ -3298,7 +3455,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             if is_agent {
                 tool_agent_face(mut v, "${key}-agent-face", info, theme)
             } else {
-                app_icon(mut v, "${key}-icon", s, tool_message_icon(info.name, failed), 16.0)
+                app_icon(mut v, "${key}-icon", s, tool_message_icon(info.name), 16.0)
             }
             if !is_agent {
                 let kind_label = tool_kind_label(info.name, running)
@@ -3317,7 +3474,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                     v.text("${key}-agent-primary", ui.tokens.fit(primary, 58u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                 }
                 if failed {
-                    v.text("${key}-agent-failed", "Failed", v.style(ui.Style { color: .Some(error_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                    tool_failed_status(mut v, "${key}-agent-failed", tool_failure_visible_text(info), theme)
                 }
             } else {
                 if !primary.is_empty() && !(expanded && tool_is_shell_family(info.name)) {
@@ -3332,7 +3489,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                     v.text("${key}-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
                 }
                 if failed {
-                    v.text("${key}-failed", "Failed", v.style(ui.Style { color: .Some(error_color), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                    tool_failed_status(mut v, "${key}-failed", tool_failure_visible_text(info), theme)
                 }
             }
             if can_expand {
@@ -3442,7 +3599,7 @@ fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, c
             focus_for: row_id
         })
         v.row("${key}-summary", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 8.0, pad: ui.Insets.zero(), style: row_st }) { mut v =>
-            app_icon(mut v, "${key}-icon", s, if live_summary { tool_message_icon(last_info.name, last_info.status == "failed") } else { tool_group_icon(messages, start, count) }, 16.0)
+            app_icon(mut v, "${key}-icon", s, if live_summary { tool_message_icon(last_info.name) } else { tool_group_icon(messages, start, count) }, 16.0)
             if live_summary && !tool_is_agent_family(last_info.name) {
                 let live_kind = tool_kind_label(last_info.name, last_info.status == "running")
                 running_shimmer_text(mut v, "${key}-kind-shimmer", live_kind, s.tick, theme)
@@ -5223,23 +5380,51 @@ fn zai_tooltip_text(theme: ui.tokens.Theme) -> ui.Color {
 fn tooltip_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.tooltip_visible || s.tooltip_text.is_empty() { return }
     let font = ui.Font.sized(12.0, FONT_MEDIUM)
+    let failure_copy = !s.tooltip_copy_text.is_empty()
+    let failure_lines = if failure_copy { failure_tooltip_display_lines(s.tooltip_text) } else { Vec.new<str>() }
     let text_w = v.measure_text(s.tooltip_text, font)
-    let bubble_w = text_w + 24.0
-    let bubble_h = 28.0
+    let failure_text_w: f32 = 0.0
+    if failure_copy {
+        let failure_font = ui.Font.sized(12.0, FONT_REGULAR)
+        for line in failure_lines {
+            let line_w = v.measure_text(line, failure_font)
+            if line_w > failure_text_w { failure_text_w = line_w }
+        }
+    }
+    let natural_failure_w = failure_text_w + 60.0
+    let bubble_w = if failure_copy { if natural_failure_w > 384.0 { 384.0 } else { natural_failure_w } } else { text_w + 24.0 }
+    let failure_col_w = bubble_w - 60.0
+    let bubble_h = if failure_copy { 12.0 + (failure_lines.len().to_f32() * 18.0) } else { 28.0 }
     let viewport_w = v.width()
     let viewport_h = v.height()
-    let ideal_x = s.tooltip_x + (s.tooltip_w * 0.5) - (bubble_w * 0.5)
+    let ideal_x = if failure_copy { s.tooltip_x } else { s.tooltip_x + (s.tooltip_w * 0.5) - (bubble_w * 0.5) }
     let x = if ideal_x < 8.0 { 8.0 } else if ideal_x + bubble_w > viewport_w - 8.0 { viewport_w - bubble_w - 8.0 } else { ideal_x }
-    let above_y = s.tooltip_y - bubble_h - 6.0
-    let below_y = s.tooltip_y + s.tooltip_h + 6.0
+    let above_y = s.tooltip_y - bubble_h
+    let below_y = s.tooltip_y + s.tooltip_h
     let y = if above_y >= 8.0 { above_y } else if below_y + bubble_h <= viewport_h - 8.0 { below_y } else { 8.0 }
     v.col("zai-tooltip-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.spacer("tooltip-top-space", .Fixed(0.0), .Fixed(if y > 0.0 { y } else { 0.0 }))
         v.row("tooltip-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero() }) { mut v =>
             v.spacer("tooltip-left-space", .Fixed(if x > 0.0 { x } else { 0.0 }), .Fixed(1.0))
-            v.row("tooltip-bubble", ui.Box { w: .Fixed(bubble_w), h: .Fixed(bubble_h), align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(zai_tooltip_fill(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)), fade_enter: true, fade_exit: true, clip_children: true }) }) { mut v =>
-                v.text("tooltip-label", s.tooltip_text, v.style(ui.Style { color: .Some(zai_tooltip_text(s.theme)), font, text_trim: .Cap }))
+            v.row("tooltip-bubble", ui.Box { w: .Fixed(bubble_w), h: .Fixed(bubble_h), align: if failure_copy { ui.Align.Start } else { ui.Align.Center }, justify: .Center, pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(zai_tooltip_fill(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)), fade_enter: true, fade_exit: true, clip_children: true }) }) { mut v =>
+                if failure_copy {
+                    v.row("tooltip-failure-row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.col("tooltip-failure-text", ui.Box { w: .Fixed(failure_col_w), h: .Fill, align: .Start, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            for i in 0..failure_lines.len() {
+                                v.text("tooltip-failure-line-$i", failure_lines[i], v.style(ui.Style { color: .Some(zai_tooltip_text(s.theme)), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
+                            }
+                        }
+                        let copy_id = v.scope_id().child("tooltip-copy")
+                        v.row("tooltip-copy", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: copy_id }) }) { mut v =>
+                            app_icon(mut v, "tooltip-copy-icon", s, if s.tooltip_copy_copied { ICON_CHECK } else { ICON_COPY }, 12.0)
+                        }
+                        v.on_click(.TooltipCopyFailure)
+                    }
+                } else {
+                    v.text("tooltip-label", s.tooltip_text, v.style(ui.Style { color: .Some(zai_tooltip_text(s.theme)), font, text_trim: .Cap }))
+                }
             }
+            if failure_copy { attach_tooltip_bubble_input(mut v) }
         }
     }
 }
@@ -5247,7 +5432,24 @@ fn tooltip_overlay(mut v: ui.View<Msg>, s: DesktopState) {
 fn attach_zai_tooltip(mut v: ui.View<Msg>, text: str) {
     let label = text.clone()
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TooltipShow { text: label.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TooltipShow { text: label.clone(), copy_text: "", x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        ui.InputEvent { kind: .Leave, .. } => .Send(Msg.TooltipHide),
+        _ => .Pass,
+    })
+}
+
+fn attach_failure_tooltip(mut v: ui.View<Msg>, text: str) {
+    let label = text.clone()
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TooltipShow { text: label.clone(), copy_text: label.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        ui.InputEvent { kind: .Leave, .. } => .Send(Msg.TooltipHide),
+        _ => .Pass,
+    })
+}
+
+fn attach_tooltip_bubble_input(mut v: ui.View<Msg>) {
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Move, .. } => .Send(Msg.TooltipBubbleEnter),
         ui.InputEvent { kind: .Leave, .. } => .Send(Msg.TooltipHide),
         _ => .Pass,
     })
@@ -13885,16 +14087,49 @@ fn on(
                 i += 1u64
             }
         }
-        .TooltipShow { text, x, y, w, h } => {
+        .TooltipShow { text, copy_text, x, y, w, h } => {
+            let changed = s.tooltip_text != text || s.tooltip_copy_text != copy_text
+            s.tooltip_hide_serial += 1u64
+            if changed {
+                s.tooltip_copy_copied = false
+                s.tooltip_hovering = false
+            }
             s.tooltip_visible = true
             s.tooltip_text = move text
+            s.tooltip_copy_text = move copy_text
             s.tooltip_x = x
             s.tooltip_y = y
             s.tooltip_w = w
             s.tooltip_h = h
         }
         .TooltipHide => {
-            s.tooltip_visible = false
+            s.tooltip_hide_serial += 1u64
+            s.tooltip_hovering = false
+            if s.tooltip_copy_text.is_empty() {
+                s.tooltip_visible = false
+                s.tooltip_hovering = false
+            } else {
+                cmds.after(std.time.millis(220i64), .TooltipHideNow { serial: s.tooltip_hide_serial })
+            }
+        }
+        .TooltipHideNow { serial } => {
+            if serial == s.tooltip_hide_serial && !s.tooltip_hovering {
+                s.tooltip_visible = false
+            }
+        }
+        .TooltipBubbleEnter => {
+            s.tooltip_hide_serial += 1u64
+            if !s.tooltip_copy_text.is_empty() { s.tooltip_hovering = true }
+        }
+        .TooltipCopyFailure => {
+            if !s.tooltip_copy_text.is_empty() {
+                s.clipboard_write_request = s.tooltip_copy_text.clone()
+                s.tooltip_copy_copied = true
+                cmds.after(std.time.millis(1500i64), .TooltipCopyReset)
+            }
+        }
+        .TooltipCopyReset => {
+            s.tooltip_copy_copied = false
         }
         .ToggleSessionMenu => {
             s.session_menu_open = !s.session_menu_open
@@ -16235,6 +16470,25 @@ test "running shimmer sweep softens then rests" {
     let swept = running_shimmer_softness(0.5, 13u64)
     assert swept > 0.0
     assert running_shimmer_softness(0.5, 25u64) == 0.0
+}
+
+test "failure tooltip extracts shell stderr" {
+    let info = ToolMessageInfo { valid: true, name: "shell", output: "{\"stdout\":\"\",\"stderr\":\"compile failed\\nsecond detail\"}" }
+    assert tool_failure_visible_text(info) == "compile failed\nsecond detail"
+}
+
+test "failure tooltip clamps to three display lines" {
+    let long = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"
+    let lines = failure_tooltip_display_lines(long)
+    assert lines.len() == 3u64
+    assert lines[2u64].ends_with("…")
+}
+
+test "failure tooltip wraps at word boundaries" {
+    let lines = wrap_failure_line_units("Type error: argument of type string is not assignable to parameter", 48u64)
+    assert lines.len() >= 2u64
+    assert lines[0u64].trim() == "Type error: argument of type string is not"
+    assert lines[1u64].starts_with("assignable")
 }
 
 test "tool group estimate crosses the zcode scroll ceiling" {
