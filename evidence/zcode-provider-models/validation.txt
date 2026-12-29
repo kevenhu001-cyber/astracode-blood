@@ -1,0 +1,66 @@
+ZCode provider model table validation
+=====================================
+
+Scope
+-----
+This iteration converts ZCode's ProviderModelsSection and ModelRowInput geometry through the repeatable AST/Tailwind pipeline, then wires the generated Blood spec into the real Astracode provider settings page. It is not a static visual mock.
+
+Automated conversion
+--------------------
+- tools/zcode-ui-port/src/providerModelsBloodgen.mjs parses the pinned ZCode TSX files through the TypeScript AST parser.
+- It extracts the section header, list container, row padding/gap, context-window badge, empty state, typography and border dimensions from Tailwind classes.
+- desktop/zcode_provider_models_generated.blood is generated output and must not be edited by hand.
+- tools/zcode-ui-port/reports/provider-models-report.json records four explicit adapter boundaries: rich metadata dialog/editor, drag reordering, connectivity testing, and dashed empty-state borders.
+- The generator unit test passes with zero unsupported extraction diagnostics for the fixture.
+- CI now regenerates and diffs memory-settings and provider-models generated Blood artifacts as well as the earlier artifacts.
+
+Blood integration
+-----------------
+The provider detail page now renders a ZCode-shaped model table for the selected managed provider:
+- row content uses extracted 12px horizontal and 8px vertical padding;
+- rows show the backend model id in mono, the extracted 20px context badge, a ghost trash icon action, and the generated small ZCode switch;
+- rows no longer invent a second display-name line, so the single-row list matches the extracted 36px row content height plus list borders;
+- the badge surface is browser-compatible sRGB-composited white5 over the dark input surface, measured as exact rgb(54,54,54);
+- the empty state uses extracted 48px height, gap, radius, border and padding, with a solid border because Blood has no dashed-border primitive yet.
+
+Real Linux GUI behavior validated
+---------------------------------
+Using /tmp/providermodels-home with real providers mock and alt-provider:
+1. Clicked the model switch for mock-model in the final icon-based UI lineage. config.json changed mock-model enabled true -> false and default_model moved to alt-model.
+2. Clicked the trash icon twice for mock-model. config.json changed from two model routes to only alt-model; both providers remained present. This validates destructive-row persistence and confirms provider deletion is not incorrectly coupled to model deletion.
+3. Clicked Add model. The real transitional Model catalog add form opened with mock preselected as the existing provider.
+4. Typed backend model restored-model and display name Restored Model, then clicked Save. config.json gained a real enabled route custom-model-2 for provider mock, and default_model became custom-model-2.
+5. Returned to Model settings and observed the added row in the provider table.
+6. Selected alt-provider and clicked its model switch. config.json changed alt-model enabled true -> false. Since no enabled model remained, default_model became empty rather than pointing at a disabled route.
+
+Measurement validation
+----------------------
+Command:
+  python3 tools/zcode-ui-port/validation/measure_blood_provider_models.py provider-model-toggle-dark.png measurement.json
+  python3 tools/zcode-ui-port/validation/compare_provider_models_measurement.py measurement.json measurement-comparison.json
+
+Result: 4/4 measurement checks passed.
+Measured highlights:
+- list outer border-box height: 38.125 logical px versus expected 38.0 (one extracted 36px row plus two 1px borders);
+- row text starts 11.875 logical px after the list border versus extracted 12px padding;
+- context badge interior height 17.5 logical px versus expected 18px interior for the extracted 20px border box;
+- context badge fill is exact rgb(54,54,54);
+- list width is recorded in measurement.json; width itself is container-dependent, so the pass/fail checks cover only extracted ZCode row height, padding, badge height and exact badge color.
+
+Automated checks
+----------------
+- BLOOD_CC="$HOME/wgpu-cc" blood test desktop: 138/138 passed.
+- BLOOD_CC="$HOME/wgpu-cc" blood check desktop: passed.
+- blood build desktop: passed.
+- node test/run-tests.mjs: all converter tests passed, including provider model generation.
+- git diff --check: clean.
+
+Measurement-note: the comparison intentionally does not treat rasterized rounded-corner horizontal border width as a ZCode spec value; that width is container-dependent and pixel-rounding-sensitive. Recorded widths remain available for review in measurement.json.
+
+Honest remaining boundaries
+---------------------------
+- Add model still routes to Astracode's real transitional Model catalog form; ZCode's rich ProviderModelMetadataDialog is not yet converted.
+- Existing rows cannot edit metadata in place, run connectivity tests, show vision badges, or drag-reorder.
+- The trash action uses Astracode's safer two-click deletion flow even though ZCode deletes through its parent feedback/undo model; the icon and row geometry match ZCode, while the confirmation semantics are intentionally safer.
+- Empty-state border is solid rather than dashed because Blood lacks dashed border drawing.
+- The surrounding provider connection form remains a transitional Astracode form and is not yet a full ZCode InlineEditableProviderCard.

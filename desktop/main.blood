@@ -151,7 +151,7 @@ struct DesktopState {
     expanded_tool_messages: Vec<str> = []
     running: bool = false
     show_settings: bool = false
-    settings_section: str = "model"
+    settings_section: str = "providers"
     settings_search_open: bool = false
     settings_search_query: ui.TextField = ui.TextField {}
     settings_search_active: u64 = 0
@@ -201,6 +201,13 @@ struct DesktopState {
     provider_manage_enabled: Vec<bool> = []
     provider_manage_ready: Vec<bool> = []
     provider_manage_index: u64 = 0
+    provider_model_config_ids: Vec<str> = []
+    provider_model_provider_ids: Vec<str> = []
+    provider_model_backend_ids: Vec<str> = []
+    provider_model_display_names: Vec<str> = []
+    provider_model_context_windows: Vec<u64> = []
+    provider_model_enabled: Vec<bool> = []
+    provider_model_confirm_remove_id: str = ""
     provider_edit_kind: ui.TextField = ui.TextField {}
     provider_edit_base_url: ui.TextField = ui.TextField {}
     provider_edit_api_key: ui.TextField = ui.TextField {}
@@ -586,6 +593,9 @@ enum Msg {
     ToggleManagedProviderEnabled
     RefreshProviderSettings
     RemoveManagedProvider
+    AddModelForManagedProvider
+    ToggleProviderModelEnabled { model_config_id: str }
+    RemoveProviderModel { model_config_id: str }
     Send
     CancelRun
     ToggleAgentMode
@@ -2074,7 +2084,7 @@ fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: Desktop
     v.on_click(move msg)
 }
 
-fn zcode_icon_only_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, variant: str, size: str, move msg: Msg) {
+fn zcode_icon_only_button_sized(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, variant: str, size: str, icon_size: f32, move msg: Msg) {
     let spec = zcode_button_spec(ztheme(s.theme), variant, size)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
@@ -2085,11 +2095,15 @@ fn zcode_icon_only_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: 
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    let icon_size = if size == "icon-xs" { 10.0 } else if size == "icon-sm" { 12.0 } else if size == "icon" || size == "icon-md" || size == "icon-lg" { 16.0 } else { 14.0 }
     v.row(key, ui.Box { w: .Fixed(spec.width), h: .Fixed(spec.height), align: .Center, justify: .Center, style: st }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, icon_size)
     }
     v.on_click(move msg)
+}
+
+fn zcode_icon_only_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, variant: str, size: str, move msg: Msg) {
+    let icon_size = if size == "icon-xs" { 10.0 } else if size == "icon-sm" { 12.0 } else if size == "icon" || size == "icon-md" || size == "icon-lg" { 16.0 } else { 14.0 }
+    zcode_icon_only_button_sized(mut v, key, s, icon, variant, size, icon_size, move msg)
 }
 
 fn solid_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, theme: ui.tokens.Theme, move msg: Msg) {
@@ -9433,6 +9447,77 @@ fn provider_settings_nav_item(mut v: ui.View<Msg>, index: u64, s: DesktopState) 
     v.on_click(.PickManagedProvider { index })
 }
 
+fn provider_model_context_label(context_window: u64) -> str {
+    if context_window == 0u64 { return "auto".clone() }
+    if context_window >= 1000u64 { return "${context_window / 1000u64}K".clone() }
+    "$context_window".clone()
+}
+
+fn provider_model_surface_over_input(theme: ui.tokens.Theme) -> ui.Color {
+    let z = ztheme(theme)
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    let alpha = if theme is .Dark { 0.05 } else { 0.03 }
+    ui.Color.over_srgb(z.input, ink, alpha)
+}
+
+fn provider_model_row(mut v: ui.View<Msg>, index: u64, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_provider_models_spec()
+    let key = "provider-model-row-$index"
+    let confirming = s.provider_model_confirm_remove_id == s.provider_model_config_ids[index]
+    v.row(key, ui.Box { w: .Fill, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        v.row("${key}-title-line", ui.Box { w: .Fill, align: .Center, gap: spec.row_gap }) { mut v =>
+            v.text("${key}-backend", s.provider_model_backend_ids[index], v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_base, ui.FACE_MONO), text_trim: .Cap }))
+            v.row("${key}-context-badge", ui.Box { w: .Hug, h: .Fixed(spec.context_badge_height), align: .Center, pad: ui.Insets.xy(spec.context_badge_padding_x, 0.0), style: v.style(ui.Style { radius: spec.context_badge_radius, border_w: spec.context_badge_border_width, border: .Some(z.border), bg: .Some(provider_model_surface_over_input(s.theme)) }) }) { mut v =>
+                v.text("${key}-context", provider_model_context_label(s.provider_model_context_windows[index]), v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.context_badge_font, ui.FACE_MONO), text_trim: .Cap }))
+            }
+            v.spacer("${key}-title-fill", .Fill, .Fill)
+        }
+        zcode_icon_only_button_sized(mut v, "${key}-delete", s, ICON_TRASH, "ghost", "icon-sm", spec.action_icon_size, .RemoveProviderModel { model_config_id: s.provider_model_config_ids[index].clone() })
+        zcode_switch(mut v, "${key}-switch", s.provider_model_enabled[index], s.theme, .ToggleProviderModelEnabled { model_config_id: s.provider_model_config_ids[index].clone() })
+    }
+    if confirming {
+        v.text("${key}-confirm-note", "Click the trash button again to confirm deletion", v.style(ui.Style { color: .Some(z.destructive), font: ui.Font.sized(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+    }
+}
+
+fn provider_models_section(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_provider_models_spec()
+    let provider_id = selected_managed_provider_id(s)
+    if provider_id.is_empty() { return }
+    let count = 0u64
+    for i in 0..s.provider_model_config_ids.len() {
+        if s.provider_model_provider_ids[i] == provider_id { count += 1u64 }
+    }
+    v.col("provider-models-section", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+        v.row("provider-models-header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: spec.header_gap, style: v.style(ui.Style { pad: ui.Insets { bottom: spec.header_margin_bottom } }) }) { mut v =>
+            v.text("provider-models-title", "Models", v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.title_font, FONT_REGULAR) }))
+            zcode_icon_label_button_with_radius(mut v, "provider-models-add", s, ICON_PLUS, "Add model", "secondary", "default", spec.list_radius, .AddModelForManagedProvider)
+        }
+        if count == 0u64 {
+            v.rect("provider-models-empty-margin", ui.Box { w: .Fill, h: .Fixed(spec.empty_margin_top), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+            v.row("provider-models-empty", ui.Box { w: .Fill, h: .Fixed(spec.empty_height), align: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_padding_x, 0.0), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(z.border), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                app_icon(mut v, "provider-models-empty-icon", s, ICON_INFO, 16.0)
+                v.text("provider-models-empty-text", "No models configured for this provider.", v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.empty_font, FONT_REGULAR), text_trim: .Cap }))
+            }
+        } else {
+            v.col("provider-models-list", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, border_w: spec.list_border_width, border: .Some(z.input_border), bg: .Some(z.input), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                let row_index = 0u64
+                for i in 0..s.provider_model_config_ids.len() {
+                    if s.provider_model_provider_ids[i] == provider_id {
+                        if row_index > 0u64 {
+                            v.rect("provider-model-separator-$row_index", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(z.input_border), pad: ui.Insets.zero() }) })
+                        }
+                        provider_model_row(mut v, i, s)
+                        row_index += 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn provider_settings_detail(mut v: ui.View<Msg>, s: DesktopState) {
     let spec = zcode_provider_settings_spec()
     let z = ztheme(s.theme)
@@ -9468,6 +9553,9 @@ fn provider_settings_detail(mut v: ui.View<Msg>, s: DesktopState) {
                     } else {
                         danger_button(mut v, "remove-managed-provider", if s.confirm_remove_provider { "Confirm delete" } else { "Delete" }, s.confirm_remove_provider, s.theme, .RemoveManagedProvider)
                     }
+                }
+                if !s.adding_provider {
+                    provider_models_section(mut v, s)
                 }
                 if !s.provider_status.is_empty() {
                     v.text("provider-manager-status", s.provider_status, small_st)
@@ -15368,6 +15456,20 @@ fn sync_provider_manager(mut s: DesktopState, config: core.AstraConfig) needs { 
     s.provider_manage_ids.clear()
     s.provider_manage_enabled.clear()
     s.provider_manage_ready.clear()
+    s.provider_model_config_ids.clear()
+    s.provider_model_provider_ids.clear()
+    s.provider_model_backend_ids.clear()
+    s.provider_model_display_names.clear()
+    s.provider_model_context_windows.clear()
+    s.provider_model_enabled.clear()
+    for m in config.models {
+        s.provider_model_config_ids.push(m.id.clone())
+        s.provider_model_provider_ids.push(m.provider_id.clone())
+        s.provider_model_backend_ids.push(m.model.clone())
+        s.provider_model_display_names.push(if m.display_name.is_empty() { m.model.clone() } else { m.display_name.clone() })
+        s.provider_model_context_windows.push(m.context_window)
+        s.provider_model_enabled.push(m.enabled)
+    }
     for p in config.providers {
         s.provider_manage_ids.push(p.id.clone())
         s.provider_manage_enabled.push(p.enabled)
@@ -17148,6 +17250,116 @@ fn on(
                         sync_provider_manager(mut s, snapshot)
                         populate_managed_provider_settings(mut s, snapshot)
                         s.provider_status = "Provider and $removed_models model routes removed".clone()
+                    } else {
+                        s.provider_status = "Save failed".clone()
+                    }
+                }
+            }
+        }
+        .AddModelForManagedProvider => {
+            let provider_id = selected_managed_provider_id(s)
+            if provider_id.is_empty() {
+                s.provider_status = "Select a provider first".clone()
+            } else {
+                let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                sync_provider_choices(mut s, current_config)
+                s.settings_section = "model".clone()
+                s.adding_model = true
+                s.confirm_remove_model = false
+                s.settings_status = ""
+                s.settings_display_name.set("")
+                s.settings_model.set("")
+                s.settings_provider_kind.set("openai")
+                s.settings_base_url.set(core.default_base_url("openai"))
+                s.settings_api_key.set("")
+                s.settings_use_existing_provider = false
+                s.settings_provider_index = 0u64
+                for pi in 0..s.provider_choice_ids.len() {
+                    if s.provider_choice_ids[pi] == provider_id {
+                        s.settings_use_existing_provider = true
+                        s.settings_provider_index = pi
+                    }
+                }
+                if !s.settings_use_existing_provider {
+                    s.settings_status = "Enable this provider before adding a model to it".clone()
+                }
+            }
+        }
+        .ToggleProviderModelEnabled { model_config_id } => {
+            let active_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
+            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            let found = false
+            let now_enabled = true
+            for mi in 0..updated.models.len() {
+                if updated.models[mi].id == model_config_id {
+                    updated.models[mi].enabled = !updated.models[mi].enabled
+                    now_enabled = updated.models[mi].enabled
+                    found = true
+                }
+            }
+            if !found {
+                s.provider_status = "Model is not in config".clone()
+            } else {
+                if !now_enabled && updated.default_model == model_config_id { updated.default_model = "" }
+                if updated.default_model.is_empty() {
+                    for mi in 0..updated.models.len() {
+                        if updated.models[mi].enabled && updated.default_model.is_empty() {
+                            for pi in 0..updated.providers.len() {
+                                if updated.providers[pi].id == updated.models[mi].provider_id && updated.providers[pi].enabled && updated.default_model.is_empty() {
+                                    updated.default_model = updated.models[mi].id.clone()
+                                }
+                            }
+                        }
+                    }
+                }
+                let snapshot = updated.clone()
+                if save_and_replace_router(s.config_root, perm, move updated) {
+                    sync_model_choices(mut s, snapshot)
+                    select_model_config(mut s, active_config_id)
+                    sync_provider_manager(mut s, snapshot)
+                    populate_managed_provider_settings(mut s, snapshot)
+                    s.provider_model_confirm_remove_id = ""
+                    s.provider_status = if now_enabled { "Model enabled".clone() } else { "Model disabled".clone() }
+                } else {
+                    s.provider_status = "Save failed".clone()
+                }
+            }
+        }
+        .RemoveProviderModel { model_config_id } => {
+            if s.provider_model_confirm_remove_id != model_config_id {
+                s.provider_model_confirm_remove_id = model_config_id.clone()
+                s.provider_status = "Click the trash button again to delete this model route".clone()
+            } else {
+                let active_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                let exists = false
+                for m in updated.models {
+                    if m.id == model_config_id { exists = true }
+                }
+                if !exists {
+                    s.provider_status = "Model is not in config".clone()
+                    s.provider_model_confirm_remove_id = ""
+                } else {
+                    let updated = core.remove_model(move updated, model_config_id.clone())
+                    if updated.default_model.is_empty() {
+                        for mi in 0..updated.models.len() {
+                            if updated.models[mi].enabled && updated.default_model.is_empty() {
+                                for pi in 0..updated.providers.len() {
+                                    if updated.providers[pi].id == updated.models[mi].provider_id && updated.providers[pi].enabled && updated.default_model.is_empty() {
+                                        updated.default_model = updated.models[mi].id.clone()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let snapshot = updated.clone()
+                    if save_and_replace_router(s.config_root, perm, move updated) {
+                        sync_model_choices(mut s, snapshot)
+                        select_model_config(mut s, active_config_id)
+                        sync_provider_manager(mut s, snapshot)
+                        populate_managed_provider_settings(mut s, snapshot)
+                        s.provider_model_confirm_remove_id = ""
+                        s.provider_status = "Model route removed; provider kept".clone()
                     } else {
                         s.provider_status = "Save failed".clone()
                     }

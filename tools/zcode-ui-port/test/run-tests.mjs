@@ -16,6 +16,7 @@ import { writeGeneratedComposer } from '../src/composerBloodgen.mjs';
 import { writeGeneratedProviderSettings } from '../src/providerSettingsBloodgen.mjs';
 import { writeGeneratedSettingsFrame } from '../src/settingsFrameBloodgen.mjs';
 import { generateBloodMemorySettings } from '../src/memorySettingsBloodgen.mjs';
+import { generateBloodProviderModels } from '../src/providerModelsBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -306,4 +307,27 @@ test('memory settings generation extracts list row empty-state and search geomet
   assert.equal(generated.spec.iconBoxSize, 36);
   assert.equal(generated.spec.emptyPaddingY, 32);
   assert.equal(generated.boundaries.length, 3);
+});
+test('provider models generation extracts row badge empty-state and list geometry', () => {
+  const generated = generateBloodProviderModels(path.join(here, 'fixtures/provider-models'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.spec.headerMarginBottom, 4);
+  assert.equal(generated.spec.headerGap, 12);
+  assert.equal(generated.spec.titleFont, 14);
+  assert.equal(generated.spec.listRadius, 8);
+  assert.equal(generated.spec.listBorderWidth, 1);
+  assert.equal(generated.spec.rowPaddingX, 12);
+  assert.equal(generated.spec.rowPaddingY, 8);
+  assert.equal(generated.spec.rowGap, 8);
+  assert.equal(generated.spec.contextBadgeHeight, 20);
+  assert.equal(generated.spec.contextBadgeMaxWidth, 80);
+  assert.equal(generated.spec.contextBadgeRadius, 6);
+  assert.equal(generated.spec.contextBadgePaddingX, 6);
+  assert.equal(generated.spec.contextBadgeFont, 12);
+  assert.equal(generated.spec.emptyMarginTop, 4);
+  assert.equal(generated.spec.emptyHeight, 48);
+  assert.equal(generated.spec.emptyPaddingX, 16);
+  assert.equal(generated.spec.emptyFont, 14);
+  assert.equal(generated.boundaries.length, 4);
+  assert.match(generated.blood, /context_badge_max_width: f32 = 80\.0/);
 });
