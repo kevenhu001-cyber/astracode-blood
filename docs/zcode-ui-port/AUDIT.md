@@ -117,3 +117,14 @@ ZCode styles.css/TSX
 - 目前已接入真实桌面端的是 token 和 Button primitive；完整页面自动转换仍在推进。
 - 生成的 token 是 CSS 计算语义的原生 Blood 表达，不依赖浏览器。
 - 复杂动态组件仍需适配层；适配层必须连接 AstraCode 真实状态，不能用 mock 数据冒充。
+
+## 2026-12-29 进度补记
+
+下列内容已经超越上文“第一阶段”表述，后续整理文档时应合并而不是删除：
+
+- Switch、draft empty state、workspace shell、project sidebar、composer、missing-model banner、provider-settings split panel 都已经有独立 AST/CSS 提取生成器或生成 spec，并接入真实 Blood 桌面端。
+- Provider settings 当前使用源码提取的 16px section gap、12px card radius、576px split min-height、224px navigation column、24/96px detail padding、28px group title 和 32px navigation row；`provider-settings-report.json` 记录 5 个显式适配边界。
+- ZCode input/card-selected/input-border/input-focused/brand tokens 已纳入生成 token；设置表单输入已改用这些真实 token。
+- Provider navigation 状态点连接真实配置解析：disabled 灰色、可解析凭据绿色、启用了但凭据不可解析 warning 色；不是静态装饰。
+- Linux 实机验证发现“外层 settings Scroll 内嵌 detail Scroll”会让 detail 输入/按钮命中错误；当前有界表单先使用静态 detail column，并把恢复 ScrollArea/内在 min-height 扩展记录为显式转换边界。
+- 仍未完成：dnd-kit provider 排序、vendor preset/coding-plan entries、完整 InlineEditableProviderCard/model table/auto-save/rename/API key visibility/connectivity probe、品牌 logo 资产迁移、CSS min-height 内容扩展语义。

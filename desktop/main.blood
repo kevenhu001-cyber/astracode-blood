@@ -194,7 +194,8 @@ struct DesktopState {
     settings_provider_index: u64 = 0
     settings_use_existing_provider: bool = false
     provider_manage_ids: Vec<str> = []
-    provider_manage_labels: Vec<str> = []
+    provider_manage_enabled: Vec<bool> = []
+    provider_manage_ready: Vec<bool> = []
     provider_manage_index: u64 = 0
     provider_edit_kind: ui.TextField = ui.TextField {}
     provider_edit_base_url: ui.TextField = ui.TextField {}
@@ -579,6 +580,7 @@ enum Msg {
     SaveManagedProvider
     ToggleAddProvider
     ToggleManagedProviderEnabled
+    RefreshProviderSettings
     RemoveManagedProvider
     Send
     CancelRun
@@ -901,7 +903,8 @@ priv const ICON_LIST_TREE: u64 = 81u64
 priv const ICON_INFO: u64 = 82u64
 priv const ICON_BLOCKS: u64 = 83u64
 priv const ICON_CALENDAR_CLOCK: u64 = 84u64
-priv const ICON_COUNT: u64 = 85u64
+priv const ICON_PACKAGE: u64 = 85u64
+priv const ICON_COUNT: u64 = 86u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -2013,7 +2016,12 @@ fn zcode_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: 
 }
 
 fn zcode_icon_label_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, move msg: Msg) {
+    zcode_icon_label_button_with_radius(mut v, key, s, icon, label, variant, size, 0.0, move msg)
+}
+
+fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, radius_override: f32, move msg: Msg) {
     let spec = zcode_button_spec(ztheme(s.theme), variant, size)
+    if radius_override > 0.0 { spec.radius = radius_override }
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         pad: ui.Insets.xy(spec.pad_x, 0.0)
@@ -2044,8 +2052,9 @@ fn zcode_icon_only_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: 
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
+    let icon_size = if size == "icon-xs" { 10.0 } else if size == "icon-sm" { 12.0 } else if size == "icon" || size == "icon-md" || size == "icon-lg" { 16.0 } else { 14.0 }
     v.row(key, ui.Box { w: .Fixed(spec.width), h: .Fixed(spec.height), align: .Center, justify: .Center, style: st }) { mut v =>
-        app_icon(mut v, "${key}-icon", s, icon, 12.0)
+        app_icon(mut v, "${key}-icon", s, icon, icon_size)
     }
     v.on_click(move msg)
 }
@@ -7998,33 +8007,19 @@ fn settings_new_provider_choice(mut v: ui.View<Msg>, active: bool, s: DesktopSta
     v.on_click(.PickNewProvider)
 }
 
-fn managed_provider_row(mut v: ui.View<Msg>, index: u64, label: str, active: bool, s: DesktopState) {
-    let t = chrome_theme(s.theme)
-    let key = "managed-provider-$index"
-    let id = v.scope_id().child(key)
-    let st = v.style(ui.Style {
-        radius: 8.0
-        pad: ui.Insets.xy(8.0, 4.0)
-        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
-        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
-        pressed_bg: .Some(hero_pressed_fill(s.theme))
-        transition: .Curve(motion.SNAP.enter)
-        focus_for: id
-    })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, gap: 8.0, style: st }) { mut v =>
-        if active {
-            app_icon(mut v, "managed-provider-check-$index", s, ICON_CHECK, 14.0)
-        } else {
-            v.spacer("managed-provider-check-space-$index", .Fixed(13.0), .Fixed(1.0))
-        }
-        v.text("managed-provider-label-$index", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(12.0, if active { FONT_MEDIUM } else { FONT_REGULAR }) }))
-    }
-    v.on_click(.PickManagedProvider { index })
-}
-
 fn settings_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool) -> ui.StyleId {
-    let t = chrome_theme(theme)
-    v.style(ui.Style { color: .Some(if empty { t.muted } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR), bg: .Some(hero_default_fill(theme).with_alpha(if theme is .Dark { 0.42 } else { 0.58 })), radius: 10.0, border_w: 0.0, border: .Some(ui.Color.clear()), pad: ui.Insets.xy(10.0, 8.0) })
+    let z = ztheme(theme)
+    v.style(ui.Style {
+        color: .Some(if empty { z.foreground_subtlest } else { z.foreground })
+        font: ui.Font.sized(14.0, FONT_REGULAR)
+        bg: .Some(z.input)
+        radius: 8.0
+        border_w: 1.0
+        border: .Some(z.input_border)
+        hover_border: .Some(z.input_border_hover)
+        pad: ui.Insets.xy(12.0, 6.0)
+        transition: .Curve(motion.SNAP.enter)
+    })
 }
 
 fn catalog_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.CatalogModelInfo, selected: bool, theme: ui.tokens.Theme) {
@@ -9362,6 +9357,113 @@ fn mcp_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn provider_settings_nav_item(mut v: ui.View<Msg>, index: u64, s: DesktopState) {
+    let spec = zcode_provider_settings_spec()
+    let z = ztheme(s.theme)
+    let active = !s.adding_provider && s.provider_manage_index == index
+    let enabled = index < s.provider_manage_enabled.len() && s.provider_manage_enabled[index]
+    let ready = index < s.provider_manage_ready.len() && s.provider_manage_ready[index]
+    let status_color = if !enabled { z.foreground_subtlest } else if ready { z.success } else { z.warning }
+    let key = "provider-nav-$index"
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(spec.nav_item_padding_x, spec.nav_item_padding_y)
+        radius: spec.nav_item_radius
+        bg: .Some(if active { z.card_selected } else { ui.Color.clear() })
+        border_w: spec.nav_item_border_width
+        border: .Some(if active { z.border_hover } else { ui.Color.clear() })
+        hover_border: .Some(z.border_hover.scale_alpha(0.6))
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(spec.nav_item_height), align: .Center, gap: spec.nav_item_gap, style: st }) { mut v =>
+        app_icon(mut v, "provider-nav-icon-$index", s, ICON_PACKAGE, 16.0)
+        v.text("provider-nav-label-$index", s.provider_manage_ids[index], v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(spec.nav_item_font, FONT_MEDIUM), text_trim: .Cap }))
+        v.spacer("provider-nav-fill-$index", .Fill, .Fill)
+        v.rect("provider-nav-status-$index", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(status_color), pad: ui.Insets.zero() }) })
+    }
+    v.on_click(.PickManagedProvider { index })
+}
+
+fn provider_settings_detail(mut v: ui.View<Msg>, s: DesktopState) {
+    let spec = zcode_provider_settings_spec()
+    let z = ztheme(s.theme)
+    let small_st = v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR) })
+    if s.provider_manage_ids.len() == 0u64 && !s.adding_provider {
+            v.col("provider-detail-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, style: v.style(ui.Style { transition: .Snap }) }) { mut v =>
+                v.text("provider-detail-empty-title", "No providers configured", v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_lg, FONT_SEMIBOLD) }))
+                v.text("provider-detail-empty-note", "Use Add provider to create a custom OpenAI-compatible provider.", small_st)
+            }
+        } else {
+            v.col("provider-detail-form", ui.Box { w: .Fill, gap: 12.0, style: v.style(ui.Style { transition: .Snap }) }) { mut v =>
+                v.row("provider-detail-header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: spec.header_gap }) { mut v =>
+                    v.row("provider-detail-title-row", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        app_icon(mut v, "provider-detail-icon", s, ICON_PACKAGE, 20.0)
+                        v.text("provider-detail-title", if s.adding_provider { "New provider" } else { selected_managed_provider_id(s) }, v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_lg, FONT_SEMIBOLD), text_trim: .Cap }))
+                    }
+                    if !s.adding_provider && s.provider_manage_ids.len() > 0u64 {
+                        zcode_switch(mut v, "provider-enabled-switch", s.provider_edit_enabled, s.theme, .ToggleManagedProviderEnabled)
+                    }
+                }
+                v.text("provider-edit-kind-label", "Provider kind", small_st)
+                v.text_field("provider-edit-kind", "openai, anthropic, gemini, or openai-compatible", s.provider_edit_kind, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_kind.value.is_empty()) }, |move c| provider_edit_kind_changed(move c))
+                v.text("provider-edit-base-url-label", "API base URL", small_st)
+                v.text_field("provider-edit-base-url", "https://api.openai.com/v1", s.provider_edit_base_url, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_base_url.value.is_empty()) }, |move c| provider_edit_base_url_changed(move c))
+                v.text("provider-edit-api-key-env-label", "API key environment variable", small_st)
+                v.text_field("provider-edit-api-key-env", "OPENAI_API_KEY", s.provider_edit_api_key_env, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key_env.value.is_empty()) }, |move c| provider_edit_api_key_env_changed(move c))
+                v.text("provider-edit-api-key-label", "API key (blank keeps current; env var overrides stored key)", small_st)
+                v.text_field("provider-edit-api-key", "Paste a provider API key", s.provider_edit_api_key, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key.value.is_empty()) }, |move c| provider_edit_api_key_changed(move c))
+                v.row("provider-manager-actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    solid_button(mut v, "save-managed-provider", if s.adding_provider { "Create provider" } else { "Save" }, if s.adding_provider { 128.0 } else { 74.0 }, s.theme, .SaveManagedProvider)
+                    if s.adding_provider {
+                        secondary_button(mut v, "add-managed-provider", "Cancel", true, s.theme, .ToggleAddProvider)
+                    } else {
+                        danger_button(mut v, "remove-managed-provider", if s.confirm_remove_provider { "Confirm delete" } else { "Delete" }, s.confirm_remove_provider, s.theme, .RemoveManagedProvider)
+                    }
+                }
+                if !s.provider_status.is_empty() {
+                    v.text("provider-manager-status", s.provider_status, small_st)
+                }
+            }
+        }
+}
+
+fn provider_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let spec = zcode_provider_settings_spec()
+    let z = ztheme(s.theme)
+    v.col("provider-settings-root", ui.Box { w: .Fill, gap: spec.section_gap }) { mut v =>
+        v.row("provider-settings-header", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween, gap: spec.header_gap }) { mut v =>
+            v.text("provider-settings-description", "Manage custom model providers. Once configured, they can be selected during chat.", v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+            v.row("provider-settings-actions", ui.Box { w: .Hug, align: .Center, gap: spec.actions_gap }) { mut v =>
+                zcode_icon_only_button(mut v, "provider-settings-refresh", s, ICON_REFRESH, "outline", "icon-md", .RefreshProviderSettings)
+                zcode_icon_label_button_with_radius(mut v, "provider-settings-add", s, ICON_PLUS, "Add provider", "default", "default", 8.0, .ToggleAddProvider)
+            }
+        }
+        v.row("provider-settings-card", ui.Box { w: .Fill, h: .Fixed(spec.split_min_height), gap: 0.0, style: v.style(ui.Style {
+            radius: spec.card_radius
+            bg: .Some(z.card)
+            border_w: spec.card_border_width
+            border: .Some(z.border)
+            clip_children: true
+        }) }) { mut v =>
+            v.col("provider-settings-nav", ui.Box { w: .Fixed(spec.nav_width - 1.0), h: .Fill, gap: spec.nav_group_gap, pad: ui.Insets.xy(spec.nav_padding_x, spec.nav_padding_y) }) { mut v =>
+                if s.provider_manage_ids.len() > 0u64 {
+                    v.row("provider-settings-custom-title", ui.Box { w: .Fill, h: .Fixed(spec.nav_group_title_height), align: .Center, pad: ui.Insets.xy(spec.nav_group_title_padding_x, spec.nav_group_title_padding_y) }) { mut v =>
+                        v.text("provider-settings-custom-title-text", "Custom providers", v.style(ui.Style { color: .Some(z.foreground_subtlest), font: ui.Font.sized(spec.nav_group_title_font, FONT_SEMIBOLD), text_trim: .Cap }))
+                    }
+                    for pi in 0..s.provider_manage_ids.len() {
+                        provider_settings_nav_item(mut v, pi, s)
+                    }
+                }
+            }
+            v.rect("provider-settings-nav-border", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(z.border), pad: ui.Insets.zero() }) })
+            v.col("provider-settings-detail-column", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: spec.detail_padding, top: spec.detail_padding, right: spec.detail_padding, bottom: spec.detail_bottom_padding } }) { mut v =>
+                provider_settings_detail(mut v, s)
+            }
+        }
+    }
+}
+
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
@@ -9506,38 +9608,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     }
                     if s.settings_section == "providers" {
-                    section_label(mut v, "settings-provider-manager-label", "Providers", s.theme)
-                    v.col("settings-provider-manager-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
-                        v.text("provider-manager-note", "Edit providers; blank keys use standard environment variables when available", small_st)
-                        if s.provider_manage_ids.len() == 0u64 {
-                            v.text("provider-manager-empty", "No providers configured", small_st)
-                        } else {
-                            let provider_rows_h = 2.0 + (30.0 * s.provider_manage_labels.len().to_f32())
-                            let provider_list_h = if provider_rows_h > 118.0 { 118.0 } else { provider_rows_h }
-                            v.scroll("provider-manager-list", ui.Box { w: .Fill, h: .Fixed(provider_list_h), gap: 2.0 }) { mut v =>
-                                for pi in 0..s.provider_manage_labels.len() {
-                                    managed_provider_row(mut v, pi, s.provider_manage_labels[pi], !s.adding_provider && s.provider_manage_index == pi, s)
-                                }
-                            }
-                            v.text("provider-edit-kind-label", "Provider kind", small_st)
-                            v.text_field("provider-edit-kind", "openai, anthropic, gemini, or openai-compatible", s.provider_edit_kind, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_kind.value.is_empty()) }, |move c| provider_edit_kind_changed(move c))
-                            v.text("provider-edit-base-url-label", "API base URL", small_st)
-                            v.text_field("provider-edit-base-url", "https://api.openai.com/v1", s.provider_edit_base_url, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_base_url.value.is_empty()) }, |move c| provider_edit_base_url_changed(move c))
-                            v.text("provider-edit-api-key-env-label", "API key environment variable", small_st)
-                            v.text_field("provider-edit-api-key-env", "OPENAI_API_KEY", s.provider_edit_api_key_env, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key_env.value.is_empty()) }, |move c| provider_edit_api_key_env_changed(move c))
-                            v.text("provider-edit-api-key-label", "API key (blank keeps current; env var overrides stored key)", small_st)
-                            v.text_field("provider-edit-api-key", "Paste a provider API key", s.provider_edit_api_key, .{ style: settings_input_style(mut v, s.theme, s.provider_edit_api_key.value.is_empty()) }, |move c| provider_edit_api_key_changed(move c))
-                            v.row("provider-manager-actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                                solid_button(mut v, "save-managed-provider", "Save", 74.0, s.theme, .SaveManagedProvider)
-                                secondary_button(mut v, "add-managed-provider", if s.adding_provider { "Cancel add" } else { "Add provider" }, s.adding_provider, s.theme, .ToggleAddProvider)
-                                secondary_button(mut v, "toggle-managed-provider", if s.provider_edit_enabled { "Disable" } else { "Enable" }, false, s.theme, .ToggleManagedProviderEnabled)
-                                danger_button(mut v, "remove-managed-provider", if s.confirm_remove_provider { "Confirm" } else { "Remove" }, s.confirm_remove_provider, s.theme, .RemoveManagedProvider)
-                            }
-                        }
-                        if !s.provider_status.is_empty() {
-                            v.text("provider-manager-status", s.provider_status, small_st)
-                        }
-                    }
+                    section_label(mut v, "settings-provider-manager-label", "Model settings", s.theme)
+                    provider_settings_content(mut v, s)
                     }
                     if s.settings_section == "permissions" {
                     section_label(mut v, "settings-permission-label", "Permissions", s.theme)
@@ -15096,21 +15168,20 @@ fn sync_provider_choices(mut s: DesktopState, config: core.AstraConfig) {
     }
 }
 
-fn sync_provider_manager(mut s: DesktopState, config: core.AstraConfig) {
-    let selected_id = if s.provider_manage_index < s.provider_manage_ids.len() { s.provider_manage_ids[s.provider_manage_index].clone() } else { "".clone() }
+fn sync_provider_manager(mut s: DesktopState, config: core.AstraConfig) needs { std.sys.Env } {
+    let selected_id = if s.provider_manage_index < s.provider_manage_ids.len() { s.provider_manage_ids[s.provider_manage_index].clone() } else { "" }
     s.provider_manage_ids.clear()
-    s.provider_manage_labels.clear()
+    s.provider_manage_enabled.clear()
+    s.provider_manage_ready.clear()
     for p in config.providers {
         s.provider_manage_ids.push(p.id.clone())
-        let suffix = if p.enabled { "".clone() } else { " · disabled".clone() }
-        let key_source = if !p.api_key_env.is_empty() {
-            " · env ${p.api_key_env}"
-        } else if !p.api_key.is_empty() {
-            " · stored key"
-        } else {
-            " · no key"
+        s.provider_manage_enabled.push(p.enabled)
+        let key_result: std.Result<str, core.ProviderError> = try {
+            .Ok(core.resolve_api_key(p)?)
+        } catch {
+            err => .Err(err),
         }
-        s.provider_manage_labels.push("${p.id} · ${p.kind}${key_source}${suffix}".clone())
+        s.provider_manage_ready.push(p.enabled && key_result is .Ok)
     }
     if s.provider_manage_ids.len() == 0u64 {
         s.provider_manage_index = 0u64
@@ -15226,7 +15297,7 @@ fn save_and_replace_router(config_root: str, perm: PermissionUi, move updated: c
     true
 }
 
-fn populate_provider_settings(mut s: DesktopState, config: core.AstraConfig) {
+fn populate_provider_settings(mut s: DesktopState, config: core.AstraConfig) needs { std.sys.Env } {
     s.settings_model.set(s.model_id.clone())
     s.settings_api_key.set("")
     s.settings_base_url.set("")
@@ -16696,7 +16767,7 @@ fn on(
             let kind = s.provider_edit_kind.value.trim()
             let base_url = s.provider_edit_base_url.value.trim()
             let api_key_env_input = s.provider_edit_api_key_env.value.trim()
-            if provider_id.is_empty() {
+            if provider_id.is_empty() && !s.adding_provider {
                 s.provider_status = "Select a provider first".clone()
             } else if !valid_provider_kind(kind) {
                 s.provider_status = "Provider kind must be openai, anthropic, gemini, or openai-compatible".clone()
@@ -16768,6 +16839,13 @@ fn on(
                     }
                 }
             }
+        }
+        .RefreshProviderSettings => {
+            let current_config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            sync_provider_manager(mut s, current_config)
+            populate_managed_provider_settings(mut s, current_config)
+            sync_provider_choices(mut s, current_config)
+            s.provider_status = "Refreshed local provider configuration".clone()
         }
         .ToggleAddProvider => {
             s.adding_provider = !s.adding_provider
@@ -18978,6 +19056,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_INFO => "info",
         ICON_BLOCKS => "blocks",
         ICON_CALENDAR_CLOCK => "calendar_clock",
+        ICON_PACKAGE => "package",
         _ => "plus",
     }
 }
@@ -19725,7 +19804,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 85u64
+    assert ICON_COUNT == 86u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -20917,4 +20996,19 @@ test "agent markdown helper writes executable frontmatter" {
     assert markdown.contains("model: mock-model")
     assert markdown.contains("effort: high")
     assert markdown.contains("Inspect auth and secrets.")
+}
+
+test "zcode provider settings spec preserves source extracted geometry" {
+    let spec = zcode_provider_settings_spec()
+    assert spec.section_gap == 16.0
+    assert spec.card_radius == 12.0
+    assert spec.split_min_height == 576.0
+    assert spec.nav_width == 224.0
+    assert spec.detail_padding == 24.0
+    assert spec.detail_bottom_padding == 96.0
+    assert spec.nav_group_title_height == 28.0
+    assert spec.nav_item_height == 32.0
+    assert spec.nav_item_gap == 8.0
+    assert spec.nav_item_radius == 8.0
+    assert spec.nav_item_font == 14.0
 }

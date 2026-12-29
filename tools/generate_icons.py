@@ -66,6 +66,7 @@ LUCIDE_ICONS = {
     'list_tree': 'list-tree.svg',
     'blocks': 'blocks.svg',
     'calendar_clock': 'calendar-clock.svg',
+    'package': 'package.svg',
 }
 
 VARIANTS = {

@@ -12,6 +12,7 @@ import { writeGeneratedDraftEmptyState } from './draftEmptyStateBloodgen.mjs';
 import { writeGeneratedWorkspaceShell } from './shellBloodgen.mjs';
 import { writeGeneratedProjectSidebar } from './projectSidebarBloodgen.mjs';
 import { writeGeneratedComposer } from './composerBloodgen.mjs';
+import { writeGeneratedProviderSettings } from './providerSettingsBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -153,6 +154,25 @@ function extractProjectSidebar() {
   console.log(`sidebar: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
+function extractProviderSettings() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_provider_settings_generated.blood')));
+  const generated = writeGeneratedProviderSettings(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/provider-settings-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`provider-settings: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
 const command = process.argv[2] ?? 'all';
 if (command === 'all') {
   extractTokens();
@@ -162,14 +182,16 @@ if (command === 'all') {
   extractShell();
   extractProjectSidebar();
   extractComposer();
+  extractProviderSettings();
 } else {
   if (command === 'tokens') extractTokens();
   if (command === 'component') extractComponent();
   if (command === 'shell') extractShell();
   if (command === 'sidebar') extractProjectSidebar();
   if (command === 'composer') extractComposer();
+  if (command === 'provider-settings') extractProviderSettings();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

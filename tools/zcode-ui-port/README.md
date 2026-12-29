@@ -11,12 +11,22 @@ npm install
 npm test
 npm run extract:tokens
 npm run extract:component -- --file /home/ubuntu/repos/zcode/packages/ui/src/components/ui/button.tsx
+node src/cli.mjs shell --zcode /home/ubuntu/repos/zcode
+node src/cli.mjs sidebar --zcode /home/ubuntu/repos/zcode
+node src/cli.mjs composer --zcode /home/ubuntu/repos/zcode
+node src/cli.mjs provider-settings --zcode /home/ubuntu/repos/zcode
+node src/cli.mjs all --zcode /home/ubuntu/repos/zcode
 ```
 
 Outputs:
 
 - `desktop/zcode_tokens_generated.blood` — generated semantic themes.
 - `desktop/zcode_button_generated.blood` — generated ZCode button variant/size spec.
+- `desktop/zcode_switch_generated.blood` — generated switch geometry/motion spec.
+- `desktop/zcode_workspace_shell_generated.blood` — generated workspace shell constants.
+- `desktop/zcode_project_sidebar_generated.blood` — generated project-sidebar geometry spec.
+- `desktop/zcode_composer_generated.blood` — generated composer geometry/typography spec.
+- `desktop/zcode_provider_settings_generated.blood` — generated provider-settings split-panel and navigation spec.
 - `tools/zcode-ui-port/intermediate/*.ir.json` — serializable UI intermediate representation.
 - `tools/zcode-ui-port/reports/*.json` — conversion and unsupported-feature reports.
 
@@ -24,4 +34,4 @@ Generated files carry `@generated` headers and must not be edited by hand. Hand-
 
 ## Boundary
 
-The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation is the first working stage of the porting pipeline, not a claim of complete React conversion.
+The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation covers tokens, several primitives, shell/sidebar/composer geometry, and provider-settings shell geometry. It is a working repeatable stage of the porting pipeline, not a claim of complete React conversion. Adapter-boundary reports must stay explicit whenever behavior or assets cannot yet be ported.

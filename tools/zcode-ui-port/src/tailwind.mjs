@@ -104,6 +104,19 @@ function parseOne(cls) {
     handled = true;
   }
   if (!handled) handled = parseSpacingClass(base, out);
+  if (!handled && base.startsWith('space-y-')) {
+    const value = pxValue(base.slice(8));
+    if (value != null) { out.childGapY = value; handled = true; }
+  }
+  if (!handled && base.startsWith('space-x-')) {
+    const value = pxValue(base.slice(8));
+    if (value != null) { out.childGapX = value; handled = true; }
+  }
+  if (!handled && base.startsWith('grid-cols-[') && base.endsWith(']')) {
+    const template = base.slice('grid-cols-['.length, -1).replaceAll('_', ' ');
+    const firstFixed = template.match(/^([0-9.]+)px\s/);
+    if (firstFixed) { out.gridFirstColumn = parseFloat(firstFixed[1]); handled = true; }
+  }
   if (!handled) handled = parseColorClass(base, out);
   const size = base.match(/^(w|h|size|min-w|min-h|max-w|max-h)-(.+)$/);
   if (!handled && size) {

@@ -1,0 +1,52 @@
+ZCode provider-settings migration validation
+Date: 2026-12-29
+
+Scope
+- Migrated the ZCode model-provider settings shell into the real Blood desktop settings page.
+- The implementation uses the automated AST/CSS extraction pipeline, not a hand-estimated layout.
+- It remains connected to Astracode's real provider/model configuration, credential resolution, router replacement, and persistence. No mock provider rows or static form state are used.
+
+Generated/extracted ZCode facts
+- Section gap: 16px
+- Header action gap: 8px
+- Card radius: 12px; border: 1px
+- Split panel height: 576px (from min-h-[36rem])
+- Provider navigation column: 224px
+- Detail padding: 24px; bottom reserve: 96px
+- Navigation padding: 8px x/y
+- Group title row: 28px; item rows: 32px; radius: 8px
+- Input metrics use the generated ZCode Input lg tokens: 32px height, 8px radius, 12px x padding, 6px y padding, 14px font
+- The missing-logo fallback uses the same Lucide package shape as ZCode ProviderLogo.tsx. Lucide ISC license text is in licenses/LUCIDE-ISC-LICENSE.txt.
+
+Real Linux GUI interactions validated in the final binary
+1. Opened Settings -> Providers with no providers. providers-empty.png shows the empty state.
+2. Clicked Add provider. provider-add-form.png shows the clean creation form without the prior empty-state exit-ghost overlap.
+3. Clicked inside the API base URL input; the form stayed open, proving detail hit routing after the nested-scroll adaptation.
+4. Clicked Create provider. /tmp/providerscreate-home/config.json gained:
+   custom-provider-1, kind openai, default OpenAI base URL, OPENAI_API_KEY env mapping, enabled true.
+   provider-created-dark.png shows the created provider row, package fallback icon, warning status dot, populated form, and real status text.
+5. Clicked the enabled switch. The same config changed enabled true -> false. provider-toggle-dark.png shows the disabled switch, gray status dot, and "Provider disabled" status.
+6. Launched separate dark/light populated homes. providers-dark.png shows a ready green mock provider and warning orange alt-provider; providers-light.png shows a disabled gray mock provider and warning orange alt-provider.
+
+Important implementation correction validated here
+- The first integration put the detail pane in a nested v.scroll inside the outer settings v.scroll. In the real X11 build, clicks inside the visually correct input/Create button closed the form instead of reaching those controls.
+- Replacing that inner scroll with a static detail column made input focus and Create work on the first correctly targeted click in the final binary.
+- This is recorded as an explicit adapter boundary in tools/zcode-ui-port/reports/provider-settings-report.json. It is not silently treated as complete ZCode ScrollArea parity.
+
+Validation-environment correction
+- capture-linux-window.sh now discovers the live Astracode window geometry with xdotool instead of assuming a fixed 496,446 origin. The earlier fixed origin explained several misleading click/screenshot mismatches during validation.
+
+Checks run
+- node src/cli.mjs provider-settings --zcode /home/ubuntu/repos/zcode: passed; generated desktop/zcode_provider_settings_generated.blood and report deterministically.
+- npm test in tools/zcode-ui-port: passed.
+- BLOOD_CC="$HOME/wgpu-cc" blood test desktop: 135/135 passed.
+- BLOOD_CC="$HOME/wgpu-cc" blood check desktop: passed.
+- BLOOD_CC="$HOME/wgpu-cc" blood build desktop -o /tmp/astracode-providers-final: passed.
+
+Explicit remaining boundaries
+- No dnd-kit provider drag reordering.
+- No ZCode vendor preset/coding-plan provider groups; Astracode BYOK custom providers are shown instead.
+- No vendor brand logo assets yet; only the ZCode Lucide package fallback is used pending third-party asset license audit.
+- The detail pane is a bounded static column rather than a full nested ScrollArea with CSS min-height/intrinsic expansion.
+- Detail editing is not yet ZCode's complete InlineEditableProviderCard/model table/auto-save/rename/API-key-visibility/connectivity-probe surface.
+- Astracode still has a separate legacy Model settings page in addition to this ZCode-style Model settings/provider page; information-architecture unification remains future work.

@@ -13,6 +13,7 @@ import { generateBloodWorkspaceShell } from '../src/shellBloodgen.mjs';
 import { generateBloodTokens } from '../src/bloodgen.mjs';
 import { generateBloodProjectSidebar } from '../src/projectSidebarBloodgen.mjs';
 import { writeGeneratedComposer } from '../src/composerBloodgen.mjs';
+import { writeGeneratedProviderSettings } from '../src/providerSettingsBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -96,6 +97,10 @@ test('Blood token generation includes opaque desktop window surfaces', () => {
   const generated = generateBloodTokens(themes, { repository: 'test', commit: 'fixture' });
   assert.match(generated.source, /background_win_alt: ui\.Color\.srgb\(43u8, 43u8, 43u8, 1\.0\)/);
   assert.match(generated.source, /background_alt: ui\.Color\.srgb\(43u8, 43u8, 43u8, 0\.6\)/);
+  assert.match(generated.source, /pub input_border_focused: ui\.Color/);
+  assert.match(generated.source, /pub input_focused: ui\.Color/);
+  assert.match(generated.source, /pub card_selected: ui\.Color/);
+  assert.match(generated.source, /pub brand: ui\.Color/);
 });
 
 test('button Blood generation preserves cva dimensions and hover tokens', () => {
@@ -233,4 +238,26 @@ test('composer generation extracts conditional layout and squircle geometry', ()
   assert.equal(generated.spec.modeMenuWidth, 256);
   assert.equal(generated.spec.modeItemMinHeight, 52);
   assert.ok(fs.readFileSync(out, 'utf8').includes('shell_squircle_radius: f32 = 32.0'));
+});
+
+test('provider settings generation extracts split panel and navigation geometry', () => {
+  const root = path.join(here, 'fixtures/provider-settings');
+  const out = path.join(os.tmpdir(), 'zcode-provider-settings-test-generated.blood');
+  const generated = writeGeneratedProviderSettings(root, out, { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 5);
+  assert.equal(generated.spec.sectionGap, 16);
+  assert.equal(generated.spec.cardRadius, 12);
+  assert.equal(generated.spec.splitMinHeight, 576);
+  assert.equal(generated.spec.navWidth, 224);
+  assert.equal(generated.spec.detailPadding, 24);
+  assert.equal(generated.spec.detailBottomPadding, 96);
+  assert.equal(generated.spec.navPaddingX, 8);
+  assert.equal(generated.spec.navGroupTitleHeight, 28);
+  assert.equal(generated.spec.navGroupTitleFont, 12);
+  assert.equal(generated.spec.navItemHeight, 32);
+  assert.equal(generated.spec.navItemGap, 8);
+  assert.equal(generated.spec.navItemRadius, 8);
+  assert.equal(generated.spec.navItemFont, 14);
+  assert.match(generated.blood, /nav_width: f32 = 224\.0/);
 });
