@@ -6622,6 +6622,11 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     v.spacer("composer-bottom-inset", .Fixed(1.0), .Fixed(6.0))
 }
 
+fn composer_menu_active(s: DesktopState) -> bool {
+    if s.prompt_open || s.permission_open || s.model_open || s.effort_open || s.worktree_open || s.mention_open { return true }
+    slash_menu_matches(s.composer_text.clone(), s.slash_menu_dismissed).len() > 0u64
+}
+
 fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     let stage_h = composer_shell_height(width, composer_visible_line_count(s)) + (if s.messages.len() == 0u64 { 40.0 } else { 0.0 })
     v.col("composer-stage", ui.Box { w: .Fixed(width), h: .Fixed(stage_h), gap: 4.0, justify: .End }) { mut v =>
@@ -10132,6 +10137,13 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     let terminal_h = v.spring("terminal-height", if s.terminal_visible { s.terminal_height } else { 0.0 }, motion.SETTLE)
 
     v.stack("root-stack", ui.Box.fill()) { mut v =>
+    if composer_menu_active(s) {
+        v.rect("composer-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseMenus),
+            _ => .Pass,
+        })
+    }
     v.row("root", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
         if sidebar_w > 1.0 {
             v.col("session-sidebar", ui.Box { w: .Fixed(sidebar_w), h: .Fill, pad: ui.Insets.xy(8.0, 8.0), gap: 2.0, style: panel_bg }) { mut v =>
@@ -16651,6 +16663,14 @@ test "running shimmer sweep softens then rests" {
     let swept = running_shimmer_softness(0.5, 13u64)
     assert swept > 0.0
     assert running_shimmer_softness(0.5, 25u64) == 0.0
+}
+
+test "composer menu backdrop follows open composer menus" {
+    assert !composer_menu_active(DesktopState {})
+    assert composer_menu_active(DesktopState { prompt_open: true })
+    assert composer_menu_active(DesktopState { permission_open: true })
+    let slash = DesktopState { composer_text: "/" }
+    assert composer_menu_active(slash)
 }
 
 test "zcode composer shell uses exact single line metrics" {
