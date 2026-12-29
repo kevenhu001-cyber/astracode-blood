@@ -99,6 +99,8 @@ struct DesktopState {
     run_command: str = ""
     worktree_open: bool = false
     branch_menu_open: bool = false
+    branch_menu_kind: str = ""
+    branch_switch_search: ui.TextField = ui.TextField {}
     draft_worktree_enabled: bool = false
     worktree_start_ref: str = ""
     worktree_local_branches: Vec<str> = []
@@ -466,6 +468,9 @@ enum Msg {
     ToggleWorktreeMenu
     ToggleBranchMenu
     ToggleDraftWorktree
+    BranchSwitchSearch { change: ui.FieldChange }
+    ClearBranchSwitchSearch
+    SwitchWorkspaceBranch { branch: str }
     PickWorktreeStartRef { ref: str }
     PickWorktree { index: u64 }
     CreateWorktree
@@ -1002,6 +1007,30 @@ fn workspace_git_stdout_lines(workspace: str, args: Vec<str>) -> Vec<str> needs 
     let result = run_workspace_git(workspace, args)
     if result.0 != 0i64 { return [] }
     git_output_lines(result.1)
+}
+
+fn switch_workspace_branch(workspace: str, branch: str) -> (bool, str) needs { std.sys.Process } {
+    let args: Vec<str> = ["checkout", "-q", branch.clone()]
+    let result = run_workspace_git(workspace, args)
+    if result.0 == 0i64 { return (true, "") }
+    let detail = if result.2.trim().is_empty() { result.1.trim().clone() } else { result.2.trim().clone() }
+    (false, if detail.is_empty() { "git checkout failed".clone() } else { detail })
+}
+
+fn dirty_diff_path_union_count(unstaged_diff: str, staged_diff: str, untracked: Vec<str>) -> u64 {
+    let paths: Vec<str> = []
+    for chunk in split_diff_file_chunks(unstaged_diff) {
+        let path = diff_file_path(chunk)
+        if !string_vec_contains(paths.clone(), path) { paths.push(path.clone()) }
+    }
+    for chunk in split_diff_file_chunks(staged_diff) {
+        let path = diff_file_path(chunk)
+        if !string_vec_contains(paths.clone(), path) { paths.push(path.clone()) }
+    }
+    for path in untracked {
+        if !string_vec_contains(paths.clone(), path) { paths.push(path.clone()) }
+    }
+    paths.len()
 }
 
 fn activate_created_worktree_for_draft(mut s: DesktopState, target: str, branch: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
@@ -6871,10 +6900,10 @@ fn composer_card(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
                 if !s.workspace_branch.is_empty() {
                     v.row("composer-branch-control", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: control_st }) { mut v =>
                         app_icon(mut v, "composer-branch-icon", s, ICON_BRANCH, 16.0)
-                        v.text("composer-branch", ui.tokens.fit(if s.worktree_start_ref.is_empty() { s.workspace_branch.clone() } else { s.worktree_start_ref.clone() }, 14u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
-                        if s.draft_worktree_enabled { app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 14.0) }
+                        v.text("composer-branch", ui.tokens.fit(if s.draft_worktree_enabled && !s.worktree_start_ref.is_empty() { s.worktree_start_ref.clone() } else { s.workspace_branch.clone() }, 14u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                        app_icon(mut v, "composer-branch-chevron", s, ICON_CHEVRON_DOWN, 14.0)
                     }
-                    if s.draft_worktree_enabled { v.on_click(.ToggleBranchMenu) }
+                    v.on_click(.ToggleBranchMenu)
                 }
                 v.spacer("composer-context-header-fill", .Fill, .Fill)
                 v.row("composer-worktree-toggle", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { radius: 999.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(zai_surface_hover(s.theme)), pressed_bg: .Some(zai_surface_hover(s.theme)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
@@ -7011,7 +7040,7 @@ fn composer_with_menus(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
         } else if s.worktree_open {
             worktree_menu_above_composer(mut v, s, width)
         } else if s.branch_menu_open {
-            worktree_branch_menu_above_composer(mut v, s, width)
+            if s.branch_menu_kind == "switch" { branch_switch_menu_above_composer(mut v, s, width) } else { worktree_branch_menu_above_composer(mut v, s, width) }
         } else if s.context_open {
             context_menu_above_composer(mut v, s, width)
         } else if s.mention_open {
@@ -8065,6 +8094,77 @@ fn worktree_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32
     }
 }
 
+fn branch_switch_row(mut v: ui.View<Msg>, index: u64, branch: str, current: str, dirty_count: u64, s: DesktopState) {
+    let t = chrome_theme(s.theme)
+    let key = "branch-switch-row-$index"
+    let item_id = v.scope_id().child(key)
+    let is_current = branch == current
+    let row_h = if is_current && dirty_count > 0u64 { 52.0 } else { 36.0 }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(row_h), align: .Start, gap: 12.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(if is_current { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if is_current { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: item_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_BRANCH, 16.0)
+        v.col("${key}-text", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("${key}-name", branch, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM), text_trim: .Cap }))
+            if is_current && dirty_count > 0u64 {
+                v.text("${key}-dirty", "Uncommitted changes: $dirty_count files", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+            }
+        }
+    }
+    v.on_click(.SwitchWorkspaceBranch { branch: branch.clone() })
+}
+
+fn branch_switch_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    if !s.branch_menu_open || s.branch_menu_kind != "switch" { return }
+    let t = chrome_theme(s.theme)
+    let visible_count = count_matching_models(s.worktree_local_branches.clone(), s.branch_switch_search.value)
+    let dirty_count = dirty_diff_path_union_count(s.latest_diff.clone(), s.staged_diff.clone(), s.workspace_untracked_files.clone())
+    v.row("branch-switch-menu-center", ui.Box { w: .Fill }) { mut v =>
+        v.spacer("branch-switch-menu-left", .Fill, .Fill)
+        v.row("branch-switch-menu-anchor", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+            let raw_h = 90.0 + (38.0 * visible_count.to_f32())
+            let menu_h = if raw_h > 368.0 { 368.0 } else { raw_h }
+            v.scroll("branch-switch-menu", ui.Box { w: .Fixed(320.0), h: .Fixed(menu_h), gap: 2.0, style: v.style(ui.Style {
+                pad: ui.Insets.all(4.0)
+                radius: 8.0
+                frost: 0.88
+                bg: .Some(glass_menu_fill(s.theme))
+                glass: .Surface
+                glass_rim: .Some(subtle_glass_rim())
+                border_w: 0.5
+                border: .Some(glass_control_border(s.theme))
+                shadow_blur: 18.0
+                shadow_dy: 10.0
+                shadow_alpha: if s.theme is .Dark { 0.20 } else { 0.10 }
+                fade_enter: true
+                enter_dy: -5.0
+                fade_exit: true
+            }) }) { mut v =>
+                v.row("branch-switch-search-shell", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    app_icon(mut v, "branch-switch-search-icon", s, ICON_SEARCH, 14.0)
+                    let search_style = v.style(ui.Style { pad: ui.Insets.xy(0.0, 1.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), border: .Some(ui.Color.clear()), hover_border: .Some(ui.Color.clear()), pressed_border: .Some(ui.Color.clear()), color: .Some(if s.branch_switch_search.value.is_empty() { t.subtle } else { t.text }), font: ui.Font.sized(14.0, FONT_REGULAR) })
+                    v.text_field("branch-switch-search-input", "Search branches", s.branch_switch_search, .{ style: search_style }, |move c| Msg.BranchSwitchSearch { change: move c })
+                    if !s.branch_switch_search.value.is_empty() {
+                        v.row("branch-switch-search-clear", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 10.0, hover_bg: .Some(hero_hover_fill(s.theme)) }) }) { mut v =>
+                            app_icon(mut v, "branch-switch-search-clear-icon", s, ICON_CLOSE, 10.0)
+                        }
+                        v.on_click(.ClearBranchSwitchSearch)
+                    }
+                }
+                v.text("branch-switch-heading", "Branches", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_MEDIUM), pad: ui.Insets.xy(12.0, 8.0), text_trim: .Cap }))
+                if visible_count == 0u64 {
+                    v.text("branch-switch-empty", "No matching branches", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(14.0, FONT_REGULAR), pad: ui.Insets.xy(16.0, 10.0), text_trim: .Cap }))
+                }
+                for i in 0..s.worktree_local_branches.len() {
+                    let branch = s.worktree_local_branches[i].clone()
+                    if !model_matches_search(branch.clone(), s.branch_switch_search.value) { continue }
+                    branch_switch_row(mut v, i, branch.clone(), s.workspace_branch.clone(), dirty_count, s)
+                }
+            }
+            v.spacer("branch-switch-menu-rest", .Fill, .Fill)
+        }
+        v.spacer("branch-switch-menu-right", .Fill, .Fill)
+    }
+}
+
 fn worktree_start_ref_item(mut v: ui.View<Msg>, key: str, label: str, ref: str, selected: bool, mono: bool, s: DesktopState) {
     let t = chrome_theme(s.theme)
     let item_id = v.scope_id().child(key)
@@ -8077,7 +8177,7 @@ fn worktree_start_ref_item(mut v: ui.View<Msg>, key: str, label: str, ref: str, 
 }
 
 fn worktree_branch_menu_above_composer(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
-    if !s.branch_menu_open { return }
+    if !s.branch_menu_open || s.branch_menu_kind == "switch" { return }
     let t = chrome_theme(s.theme)
     v.row("branch-menu-center", ui.Box { w: .Fill }) { mut v =>
         v.spacer("branch-menu-left", .Fill, .Fill)
@@ -14123,17 +14223,35 @@ fn on(
             if !s.draft_worktree_enabled { s.branch_menu_open = false }
         }
         .ToggleBranchMenu => {
-            if !s.draft_worktree_enabled {
-                s.branch_menu_open = false
-            } else {
-                s.branch_menu_open = !s.branch_menu_open
-                if s.branch_menu_open {
-                    refresh_worktree_start_refs(mut s)
-                    s.prompt_open = false
-                    s.model_open = false
-                    s.effort_open = false
-                    s.permission_open = false
-                    s.worktree_open = false
+            s.branch_menu_open = !s.branch_menu_open
+            s.branch_menu_kind = if s.draft_worktree_enabled { "start_ref".clone() } else { "switch".clone() }
+            if s.branch_menu_open {
+                refresh_worktree_start_refs(mut s)
+                if !s.draft_worktree_enabled { s.branch_switch_search.set("") }
+                s.prompt_open = false
+                s.model_open = false
+                s.effort_open = false
+                s.permission_open = false
+                s.worktree_open = false
+            }
+        }
+        .BranchSwitchSearch { change } => { let _ = s.branch_switch_search.apply_change(change) }
+        .ClearBranchSwitchSearch => { s.branch_switch_search.set("") }
+        .SwitchWorkspaceBranch { branch } => {
+            s.branch_menu_open = false
+            if s.running {
+                s.messages.push("Finish or cancel the current run before switching branches.".clone())
+            } else if branch != s.workspace_branch {
+                let result = switch_workspace_branch(s.workspace, branch.clone())
+                if result.0 {
+                    s.workspace_branch = branch.clone()
+                    s.workspace_upstream = workspace_git_upstream(s.workspace)
+                    refresh_workspace_files(mut s)
+                    refresh_workspace_review(mut s)
+                    refresh_workspace_worktrees(mut s)
+                    push_desktop_toast(mut s, mut cmds, "Switched to branch $branch", "success", "top")
+                } else {
+                    push_desktop_toast(mut s, mut cmds, "Could not switch branch: ${result.1}", "error", "top")
                 }
             }
         }
@@ -17796,4 +17914,12 @@ test "worktree branch ref output filters arrows and blank lines" {
 test "image checkerboard emits alternating quads" {
     let tris = image_checkerboard_tris(160.0, 100.0, ui.tokens.Theme.Dark)
     assert tris.len() == 1000u64
+}
+
+test "branch dirty count unions staged and unstaged paths" {
+    let unstaged = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n+x\ndiff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n+y\n"
+    let staged = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n+z\ndiff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n+w\n"
+    assert dirty_diff_path_union_count(unstaged, staged, []) == 3u64
+    assert dirty_diff_path_union_count("", "", ["new.txt"]) == 1u64
+    assert dirty_diff_path_union_count("", "", []) == 0u64
 }
