@@ -222,7 +222,7 @@ fn scan_skills_root(mut out: Vec<SkillDef>, root: str, scope: str, config_root: 
     let entries = std.sys.Fs.list(root) catch { _ => return }
     for e in entries {
         let child = std.path.join(root, e.name)
-        if e.kind == std.sys.FileKind.Dir {
+        if e.kind == std.sys.FileKind.Dir || e.kind == std.sys.FileKind.Symlink {
             scan_skill_file(mut out, std.path.join(child, "SKILL.md"), e.name, scope, config_root)
         } else if e.kind == std.sys.FileKind.File && e.name.ends_with(".md") {
             scan_skill_file(mut out, child, strip_markdown_extension(e.name), scope, config_root)
@@ -355,6 +355,104 @@ Use plugin review steps.")?
     }
 }
 
+
+fn remove_skill_tree(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat(path)?
+    if st.kind is std.sys.FileKind.Dir {
+        for entry in std.sys.Fs.list(path)? {
+            let child = std.path.join(path, entry.name)
+            if entry.kind is std.sys.FileKind.Dir {
+                remove_skill_tree(child)?
+            } else {
+                std.sys.Fs.remove(child)?
+            }
+        }
+        std.sys.Fs.remove(path)?
+    } else {
+        std.sys.Fs.remove(path)?
+    }
+}
+
+fn skill_delete_target_in_root(path: str, root: str) -> Option<str> {
+    let flavor = flavor_for_path(path)
+    let normalized_path = slash_path(std.path.normalize_in(flavor, path))
+    let normalized_root = slash_path(std.path.normalize_in(flavor, root))
+    let file_name = std.path.file_name_in(flavor, normalized_path) catch { _ => return .None }
+    let parent = std.path.parent_in(flavor, normalized_path) catch { _ => return .None }
+    if file_name.ends_with(".md") && parent == normalized_root {
+        return .Some(normalized_path)
+    }
+    if file_name == "SKILL.md" {
+        let grandparent = std.path.parent_in(flavor, parent) catch { _ => return .None }
+        if grandparent == normalized_root {
+            return .Some(parent)
+        }
+    }
+    .None
+}
+
+/// Deletes a discovered local skill after constraining the destructive target to
+/// the same direct skill roots used by discovery. Plugin skills are owned by
+/// their plugin package and are rejected. Symlink entries inside a skill folder
+/// are removed as links rather than followed.
+pub fn delete_skill_at(workspace: str, config_root: str, path: str) -> bool needs { std.sys.Fs } fails { ToolError } {
+    let selected: Vec<SkillDef> = []
+    for skill in discover_skills(workspace, config_root) {
+        if skill.path == path { selected.push(skill.clone()) }
+    }
+    if selected.len() == 0u64 {
+        fail tool_error("skill not found for delete: $path", "delete_skill", true)
+    }
+    let skill = selected[0].clone()
+    if skill.scope.starts_with("plugin:") {
+        fail tool_error("plugin skills cannot be deleted individually", "delete_skill", true)
+    }
+    let roots: Vec<str> = []
+    let chain = workspace_chain(workspace)
+    let mut_i = chain.len()
+    while mut_i > 0u64 {
+        mut_i -= 1u64
+        let dir = chain[mut_i]
+        roots.push(std.path.join(dir, ".astra/skills"))
+        roots.push(std.path.join(dir, ".agents/skills"))
+        roots.push(std.path.join(dir, ".claude/skills"))
+        roots.push(std.path.join(dir, ".cursor/skills"))
+    }
+    roots.push(std.path.join(config_root, "skills"))
+    let target = ""
+    for root in roots {
+        if skill_delete_target_in_root(path, root) is .Some(candidate) {
+            target = candidate
+        }
+    }
+    if target.is_empty() {
+        fail tool_error("skill is outside the controlled skill roots: $path", "delete_skill", true)
+    }
+    let flavor = flavor_for_path(target)
+    let target_parent = std.path.parent_in(flavor, target) catch { _ => fail tool_error("skill delete target has no parent: $path", "delete_skill", true) }
+    let canonical_parent_result: std.Result<str, std.sys.IoError> = try { .Ok(std.path.resolve(target_parent)?) } catch { err => .Err(err) }
+    if canonical_parent_result is .Err(_) {
+        fail tool_error("could not resolve skill delete parent: $path", "delete_skill", true)
+    }
+    let .Ok(canonical_parent) = canonical_parent_result else {
+        fail tool_error("could not resolve skill delete parent: $path", "delete_skill", true)
+    }
+    let canonical_allowed = false
+    for root in roots {
+        if skill_delete_target_in_root(path, root) is .Some(candidate) {
+            if candidate == target {
+                let canonical_root = std.path.resolve(root) catch { _ => root.clone() }
+                if slash_path(canonical_parent) == slash_path(canonical_root) { canonical_allowed = true }
+            }
+        }
+    }
+    if !canonical_allowed {
+        fail tool_error("skill delete parent escapes the controlled skill roots: $path", "delete_skill", true)
+    }
+    remove_skill_tree(target) catch { e => fail tool_error("could not delete skill: $e", "delete_skill") }
+    true
+}
+
 pub fn find_skill(workspace: str, config_root: str, name: str) -> Option<SkillDef> needs { std.sys.Fs } {
     for skill in discover_skills(workspace, config_root) {
         if skill.name == name { return .Some(skill.clone()) }
@@ -428,5 +526,42 @@ test "skill enabled overrides persist filter prompt context and block loading" {
         assert compose_system_prompt("/repo", root, "").contains("hidden review skill")
         assert load_skill("/repo", root, "reviewer")?.contains("Review carefully.")
         assert !std.sys.Fs.read_text(config_path_at(root))?.contains(path)
+    }
+}
+
+test "local skills delete real controlled files and plugin skills are rejected" {
+    provide { std.sys.MemFs } {
+        let root = "/homeastra"
+        std.sys.Fs.make_dir_all("/repo/.astra/skills/reviewer")?
+        std.sys.write_text("/repo/.astra/skills/reviewer/SKILL.md", "---\nname: reviewer\n---\nReview")?
+        std.sys.write_text("/repo/.astra/skills/reviewer/reference.txt", "reference")?
+        assert delete_skill_at("/repo", root, "/repo/.astra/skills/reviewer/SKILL.md")?
+        assert !std.sys.Fs.exists("/repo/.astra/skills/reviewer/SKILL.md")?
+        assert !std.sys.Fs.exists("/repo/.astra/skills/reviewer/reference.txt")?
+        assert !std.sys.Fs.exists("/repo/.astra/skills/reviewer")?
+        std.sys.Fs.make_dir_all("$root/skills")?
+        std.sys.write_text("$root/skills/quick.md", "---\nname: quick\n---\nQuick")?
+        assert delete_skill_at("/repo", root, "$root/skills/quick.md")?
+        assert !std.sys.Fs.exists("$root/skills/quick.md")?
+        std.sys.Fs.make_dir_all("/outside/secret")?
+        std.sys.write_text("/outside/secret/SKILL.md", "---\nname: linked\n---\nLinked")?
+        std.sys.write_text("/outside/secret/secret.txt", "secret")?
+        std.sys.Fs.symlink("/outside/secret", "/repo/.astra/skills/linked")?
+        let linked_found = false
+        for discovered in discover_skills("/repo", root) {
+            if discovered.path == "/repo/.astra/skills/linked/SKILL.md" { linked_found = true }
+        }
+        assert linked_found
+        assert delete_skill_at("/repo", root, "/repo/.astra/skills/linked/SKILL.md")?
+        assert std.sys.Fs.exists("/outside/secret/secret.txt")?
+        assert std.sys.Fs.exists("/outside/secret/SKILL.md")?
+        assert !std.sys.Fs.exists("/repo/.astra/skills/linked")?
+        std.sys.Fs.make_dir_all("$root/plugins/review/skills/reviewer")?
+        std.sys.write_text("$root/plugins/review/plugin.json", "{\"name\":\"review\",\"skills\":[\"skills\"]}")?
+        std.sys.write_text("$root/plugins/review/skills/reviewer/SKILL.md", "---\nname: reviewer\n---\nReview")?
+        trust_plugin("$root/plugins/review", root)?
+        let plugin_result: std.Result<bool, ToolError> = try { .Ok(delete_skill_at("/repo", root, "$root/plugins/review/skills/reviewer/SKILL.md")?) } catch { err => .Err(err) }
+        assert plugin_result is .Err(_)
+        assert std.sys.Fs.exists("$root/plugins/review/skills/reviewer/SKILL.md")?
     }
 }
