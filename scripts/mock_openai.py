@@ -91,6 +91,12 @@ class H(BaseHTTPRequestHandler):
             search_args=json.dumps({'query':'blood language','max_results':1},separators=(',',':'))
             read_args=json.dumps({'path':'hello.txt','max_chars':200},separators=(',',':'))
             events=reasoning_events+[{"id":"webfetch1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"webtool1","type":"function","function":{"name":"web_fetch","arguments":fetch_args}},{"index":1,"id":"websearch1","type":"function","function":{"name":"web_search","arguments":search_args}},{"index":2,"id":"webread1","type":"function","function":{"name":"read_file","arguments":read_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":18,"completion_tokens":8}}]
+        elif not saw_tool and 'exercise skill tool' in latest_user_text:
+            skill_args=json.dumps({'name':'validation-skill'},separators=(',',':'))
+            events=reasoning_events+[{"id":"skill1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"skilltool1","type":"function","function":{"name":"use_skill","arguments":skill_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":6}}]
+        elif not saw_tool and 'exercise long skill tool' in latest_user_text:
+            skill_args=json.dumps({'name':'long-skill'},separators=(',',':'))
+            events=reasoning_events+[{"id":"longskill1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"longskilltool1","type":"function","function":{"name":"use_skill","arguments":skill_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":6}}]
         elif not saw_tool and 'exercise many reads' in latest_user_text:
             read_args=json.dumps({'path':'hello.txt','max_chars':200},separators=(',',':'))
             calls=[{"index":i,"id":f"manyread{i}","type":"function","function":{"name":"read_file","arguments":read_args}} for i in range(20)]

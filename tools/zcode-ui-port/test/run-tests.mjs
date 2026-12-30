@@ -30,6 +30,7 @@ import { generateBloodReasoning } from '../src/reasoningBloodgen.mjs';
 import { generateBloodReadTool } from '../src/readToolBloodgen.mjs';
 import { generateBloodInlineDiff } from '../src/inlineDiffBloodgen.mjs';
 import { generateBloodWebTools } from '../src/webToolsBloodgen.mjs';
+import { generateBloodSkillTool } from '../src/skillToolBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -595,6 +596,37 @@ test('web tools generation extracts non-toggle summary and explore grouping cont
   assert.equal(generated.boundaries.length, 2);
   assert.match(generated.blood, /web_fetch_explore_group: f32 = 1\.0/);
   assert.match(generated.blood, /if running \{ "Fetching" \} else \{ "Fetch" \}/);
+});
+
+
+test('skill tool generation extracts summary and detail geometry', () => {
+  const generated = generateBloodSkillTool(path.join(here, 'fixtures/tool-summary'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.canToggle, 1);
+  assert.equal(generated.spec.hideSecondaryWhenOpen, 1);
+  assert.equal(generated.spec.contentTopPadding, 8);
+  assert.equal(generated.spec.panelGapY, 12);
+  assert.equal(generated.spec.panelMarginBottom, 8);
+  assert.equal(generated.spec.panelRadius, 12);
+  assert.equal(generated.spec.panelBorderWidth, 1);
+  assert.equal(generated.spec.panelPaddingX, 16);
+  assert.equal(generated.spec.panelPaddingY, 12);
+  assert.equal(generated.spec.headerGapY, 4);
+  assert.equal(generated.spec.skillRowGap, 8);
+  assert.equal(generated.spec.chipRadius, 6);
+  assert.equal(generated.spec.chipPaddingX, 8);
+  assert.equal(generated.spec.chipPaddingY, 4);
+  assert.equal(generated.spec.argsGap, 8);
+  assert.equal(generated.spec.fontSize, 14);
+  assert.equal(generated.spec.lineHeight, 21);
+  assert.equal(generated.spec.outputMaxHeight, 100);
+  assert.equal(generated.spec.outputPreWrap, 1);
+  assert.equal(generated.spec.outputBreakWords, 1);
+  assert.equal(generated.spec.outputScrollable, 1);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 3);
+  assert.match(generated.blood, /output_max_height: f32 = 100\.0/);
+  assert.match(generated.blood, /if running \{ "Running skill" \} else \{ "Skill" \}/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

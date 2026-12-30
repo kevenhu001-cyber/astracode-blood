@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Rasterize the OpenAI Apps SDK UI SVG icons used by Astracode.
+"""Rasterize the OpenAI Apps SDK UI and Lucide SVG icons used by Astracode.
 
 The generated `.rgba` files are raw RGBA8 at 48x48 so the Blood app can upload
-runtime assets without depending on an image decoder. Source SVGs remain in the
-upstream `openai/apps-sdk-ui` repository (MIT licensed).
+runtime assets without depending on an image decoder. Apps SDK UI sources are
+MIT licensed; Lucide sources use the license recorded in `LUCIDE-LICENSE.txt`.
 """
 import io
 import re
@@ -67,6 +67,7 @@ LUCIDE_ICONS = {
     'blocks': 'blocks.svg',
     'calendar_clock': 'calendar-clock.svg',
     'package': 'package.svg',
+    'wand_sparkles': 'wand-sparkles.svg',
 }
 
 VARIANTS = {
