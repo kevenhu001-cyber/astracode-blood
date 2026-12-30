@@ -1,32 +1,107 @@
-ZCode inline diff validation (2026-12-28)
+ZCode inline diff migration validation
+======================================
 
-Source facts copied from ZCode:
-- `EditInlineDiffContent` uses a rounded-xl bordered `bg-card` lightweight diff surface with `max-h-60` (240px) and internal scrolling.
-- `LightweightDiffPreview` uses 12px mono text with relaxed leading, sequential preview line numbers, a 48px left gutter (`w-12`), 8px gutter horizontal padding, a 1px right separator, 12px code horizontal padding, and strips unified-diff `+`, `-`, and context-space protocol markers before rendering.
-- Added/removed rows use the exact diff accent at 14% alpha over the row, a 3px inset accent bar, gutter colors mixed at 18% over the preview background, and colored line numbers. Context gutters use the application background.
-- Hunk headers and file metadata are omitted from the lightweight inline preview; lines after `@@` are retained in order.
+Scope
+-----
+- AST/Tailwind conversion of ZCode `EditInlineDiffContent.tsx`, `lightweight-diff-preview.tsx` and `codePreviewSettings.ts` into `desktop/zcode_inline_diff_generated.blood`.
+- Real Blood desktop integration for edit-tool inline diff details: row/gutter/change-bar geometry, browser-semantic sRGB color compositing, CSS border-box accounting, exact 240px nested scroll cap, panel clipping and persistent spring-size collapse animation.
+- Validation used the real desktop process, mock model server, real file edit tool output and Linux X11 screenshots. No static mock was substituted for the Blood implementation.
 
-Astracode implementation:
-- Inline edit details now use the copied lightweight-preview structure instead of rendering raw unified diff markers.
-- Line numbers are sequential preview indexes, gutter geometry totals 48px, rows are 20px (the nearest integer to 12px mono with relaxed 19.5px leading), and protocol markers are hidden.
-- Added/removed row and gutter colors are computed from ZCode's exact `#46bf72/#ff5c5c` dark and `#1e8a3e/#e03131` light accents over the matching dark `#2b2b2b` or light white card background.
-- The preview is capped at 240px and uses a real nested scroll viewport for longer diffs.
-- Syntax coloring is enabled only for paths recognized by the existing lightweight syntax tokenizer; plain-text extensions remain unhighlighted, matching the plain-text fallback boundary.
+Reference and generated artifacts
+---------------------------------
+- ZCode upstream pinned in converter: https://github.com/zai-org/zcode @ 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+- Generated spec SHA256: 256037e6be0426d5f47984458a6fe3b34f819771e3a718d0925282e6617d3ee7
+- Conversion report SHA256: adade49ea728b9fd7c8032fdb7ef2eca631e9d1308abd4aa24ae6fdf36111e53
+- Final validation binary SHA256: 5498457f0a1a7abdaf2c5d8c11fff5f160448d5643f5d3c937a28e359ebacb7b
+- Generated conversion was rerun twice and hashes were identical (deterministic).
 
-Real Linux validation:
-- Opened the validation-only `long diff edit` transcript containing a real unified diff payload.
-- Expanded the Edit row: file metadata and hunk headers disappeared, `+`/`-` markers were not shown as content, the 48px gutter/line numbers/separator appeared, additions/deletions used the copied row/gutter/bar colors, and twelve complete rows fit in the initial 240px viewport.
-- Scrolled inside the diff viewport with real wheel events: rows moved from lines 1-12 to lines 6-17 while the surrounding conversation remained fixed, proving the nested scroll surface works.
-- `blood check desktop`: pass.
-- New unit coverage verifies protocol-marker stripping and multi-hunk header removal.
-- `blood test desktop`: 93/93 passed.
+Extracted ZCode contract
+------------------------
+- content top padding 8px; panel margin bottom 8px; max height 240px; radius 12px; border 1px
+- font 12px monospace; line-height 19.5px; line numbers enabled; wrap disabled
+- gutter border-box width 48px; gutter horizontal padding 8px; gutter separator 1px; code horizontal inset 12px
+- inset change bar 3px; row alpha 14%; gutter alpha 18%
 
-Files:
-- inline-diff-top.png: initial 240px viewport with line numbers, stripped markers, gutter, bars, and row fills.
-- inline-diff-scrolled.png: bottom of the same nested diff viewport after real wheel scrolling.
+Commands run
+------------
+- `node tools/zcode-ui-port/test/run-tests.mjs` — passed, including `inline diff generation extracts panel row gutter and alpha geometry`
+- `node tools/zcode-ui-port/src/cli.mjs inline-diff --zcode /home/ubuntu/repos/zcode` — generation deterministic
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop` — passed
+- `BLOOD_CC="$HOME/wgpu-cc" blood check` — passed
+- `BLOOD_CC="$HOME/wgpu-cc" blood build` in `desktop/` — passed
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop` — passed (`picked=155 executed=155 passed=155 failed=0`)
+- `tools/zcode-ui-port/validation/validate_inline_diff.py blood-expanded browser-json browser-png measurements.json` — passed 17/17
+- `tools/zcode-ui-port/validation/capture_inline_diff_long.sh` plus `measure_inline_diff_long.py` — passed 3/3
+- `tools/zcode-ui-port/validation/validate-tool-execute-linux.sh` — passed as regression: collapsed 21/21, expanded 14/14, recollapsed 2/2
+- `blood lint` — still exits 1 because of broad pre-existing lint warnings in CLI/TUI/desktop markdown code. No inline-diff-specific lint diagnostic was introduced.
 
-Honest boundaries:
-- This is the lightweight inline diff copied from ZCode, not the richer `@pierre/diffs` viewer with true old/new line-number pairs or intra-line change highlighting.
-- Blood's public scroll container is vertical-only, so long lines are clipped rather than horizontally scrollable. ZCode defaults `wrapLongLines` off and horizontally scrolls.
-- Syntax highlighting is Astracode's lightweight tokenizer, not Shiki/TextMate parity.
-- Row height is 20px because Blood/Linux does not honor fractional custom line pitch; ZCode's computed leading is approximately 19.5px.
+Static real-window measurement, dark theme, scale 1.0
+-----------------------------------------------------
+Chromium CSS-contract probe: `browser-inline-diff.json` / `browser-inline-diff.png`.
+This probe evaluates the exact extracted ZCode CSS/token declarations in Chromium; it is not yet a full running ZCode application capture.
+Blood capture: `blood-expanded.png`.
+Comparison output: `inline-diff-measurements.json` — 17/17 checks passed.
+
+Key results:
+- panel border-box height: browser CSS contract 60.5px, Blood raster 61px (pass within 0.5px raster tolerance)
+- row line box: browser 19.5px, generated/Blood 19.5px
+- gutter border-box width: browser 48px, Blood 48px
+- code inset from row start: browser 48px, Blood 48px
+- separator x offset: browser/Blood 48px
+- change bar occupies the first 3px as an inset overlay; it does not consume layout width or shift the gutter
+- deletion bar exact rgb(255,92,92); deletion gutter exact rgb(64,35,35)
+- addition bar exact rgb(70,191,114); addition gutter exact rgb(31,52,39)
+- context gutter exact rgb(22,22,22); context row exact rgb(43,43,43)
+- transparent separator now composites over each row's gutter background instead of using a flat card-border color
+- row alpha compositing matches browser within 1 RGB step; this residual is raster rounding, not a layout error
+- the 448px panel-width check is a deterministic Astracode layout regression value, not independent evidence of ZCode application shell width
+
+Long diff and nested scrolling
+------------------------------
+Files: `blood-long-top.png`, `blood-long-scrolled.png`, `inline-diff-long-measurements.json` — 3/3 checks passed.
+- long panel outer height measured exactly 240px at rest
+- after real vertical wheel input the outer height remained exactly 240px
+- visible rows moved from lines 1-12 to lines 7-18/19 while the surrounding conversation stayed fixed, proving the nested viewport scrolls
+- scroll sizing uses CSS border-box semantics: the outer scroll panel is 240px and the 1px border/padding is inside that box
+
+Motion measurement
+------------------
+Captured through real X11 clicks in `capture_inline_diff_interaction.sh`; measurements are in `inline-diff-motion.json`.
+- opening at +120ms was not visibly rasterized in this final run; by +180ms the panel had reached the full 61px raster height
+- expanded: 61px raster height
+- closing at +120ms: visible height 28px
+- closing at +180ms and recollapsed: detail no longer visible
+
+The closing samples prove a real animated transition with an intermediate frame. Opening can complete before the X11 capture cadence catches an intermediate because Blood spring motion has a fast initial response. This is not claimed to be the exact CSS `ease-in-out` timing curve.
+
+Files
+-----
+- `browser-inline-diff.png` / `browser-inline-diff.json` — Chromium CSS-contract probe of the extracted ZCode declarations
+- `blood-collapsed.png` — initial collapsed state
+- `blood-opening-120.png`, `blood-opening-180.png`, `blood-opening-240.png` — expansion capture attempts/frames
+- `blood-expanded.png` — final expanded state used for 17/17 static measurement
+- `blood-closing-120.png`, `blood-closing-180.png`, `blood-recollapsed.png` — collapse frames
+- `blood-long-top.png`, `blood-long-scrolled.png` — long diff nested-scroll evidence
+- `inline-diff-measurements.json` — full numeric/pixel comparison
+- `inline-diff-motion.json` — visible detail-height samples
+- `inline-diff-long-measurements.json` — long panel/scroll measurement
+
+Known adapter boundaries (also recorded in the conversion report)
+-----------------------------------------------------------------
+- ZCode first renders lightweight rows then asynchronously overlays Shiki tokens. Blood uses the existing real native syntax highlighting path when available; exact token replacement timing/theme is not claimed.
+- Syntax-highlighted rows now use the generated 12px/19.5px mono font contract, but exact Shiki colors are not ported.
+- Sticky gutter behavior during horizontal scrolling is not yet implemented in Blood.
+- Omitted-line marker rows are rendered uniformly rather than with ZCode's distinct padded notice row.
+- User-configurable wrap mode is not yet exposed; the extracted default nowrap contract is implemented.
+- The collapse animation uses Blood native spring motion rather than a bit-identical CSS cubic-bezier curve.
+- Light-theme numeric measurement is not yet covered in this pass.
+- Automated capture from the full running ZCode application is still pending; this component pass uses source extraction plus a Chromium CSS-contract probe.
+
+Earlier scroll baseline retained from 2026-12-28
+------------------------------------------------
+The previously committed long-diff evidence (`inline-diff-top.png` and `inline-diff-scrolled.png`) showed the nested vertical viewport scrolling from lines 1-12 to lines 6-17 while the surrounding conversation remained fixed. That validation also established protocol-marker stripping, hunk-header omission, sequential preview line numbers, row/gutter/bar colors and the 240px scroll cap.
+
+The following statements from that older baseline are now superseded by the current generated migration and must not be read as current limitations:
+- row height was then approximated as 20px; the current adapter uses the extracted fractional 19.5px line box and measures it successfully;
+- geometry was then hand-copied rather than generated by the AST/Tailwind converter;
+- separator compositing, inset change-bar layout width, syntax-row typography and CSS border-box accounting have since been corrected and numerically validated.

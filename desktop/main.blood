@@ -4257,50 +4257,74 @@ fn plain_diff_line_content(line: str) -> str {
 
 fn tool_diff_rows(mut v: ui.View<Msg>, key: str, lines: [str], path: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
-    let added = if theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
-    let removed = if theme is .Dark { ui.Color.from_rgb(0xff5c5cu32, 1.0) } else { ui.Color.from_rgb(0xe03131u32, 1.0) }
+    let z = ztheme(theme)
+    let spec = zcode_inline_diff_spec()
+    let number_font = ui.Font.aligned(spec.font_size, ui.FACE_MONO, .Right)
+    number_font.line_height = spec.line_height
+    number_font.trim_line_height = false
+    let code_font = ui.Font.sized(spec.font_size, ui.FACE_MONO)
+    code_font.line_height = spec.line_height
+    code_font.trim_line_height = false
     for i in 0..lines.len() {
         let raw = lines[i]
         let is_add = raw.starts_with("+") && !raw.starts_with("+++")
         let is_del = raw.starts_with("-") && !raw.starts_with("---")
         let content = plain_diff_line_content(raw)
-        let line_bg = if is_add { diff_addition_fill(theme) } else if is_del { diff_deletion_fill(theme) } else { ui.Color.clear() }
-        let gutter_bg = if is_add { diff_addition_gutter_fill(theme) } else if is_del { diff_deletion_gutter_fill(theme) } else { hero_surface_tertiary(theme) }
-        let bar = if is_add { added } else if is_del { removed } else { ui.Color.clear() }
-        let number_color = if is_add { added } else if is_del { removed } else { t.subtle }
-        v.row("${key}-line-$i", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.zero() }) }) { mut v =>
-            v.rect("${key}-bar-$i", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(bar), pad: ui.Insets.zero() }) })
-            v.row("${key}-gutter-$i", ui.Box { w: .Fixed(44.0), h: .Fill, align: .End, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(gutter_bg), border_w: 0.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
-                v.text("${key}-number-$i", "${i + 1u64}", v.style(ui.Style { color: .Some(number_color), font: ui.Font.aligned(12.0, ui.FACE_MONO, .Right) }))
+        let change_color = if is_add { z.diff_added } else { z.diff_removed }
+        let line_bg = if is_add { ui.Color.over_srgb(z.card, z.diff_added, spec.added_row_alpha) } else if is_del { ui.Color.over_srgb(z.card, z.diff_removed, spec.removed_row_alpha) } else { ui.Color.clear() }
+        let gutter_bg = if is_add { ui.Color.mix_srgb(z.background, z.diff_added, spec.added_gutter_alpha) } else if is_del { ui.Color.mix_srgb(z.background, z.diff_removed, spec.removed_gutter_alpha) } else { z.background }
+        let bar = if is_add || is_del { change_color } else { ui.Color.clear() }
+        let number_color = if is_add || is_del { change_color } else { z.foreground_subtlest }
+        v.row("${key}-line-$i", ui.Box { w: .Fill, h: .Fixed(spec.line_height), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.zero() }) }) { mut v =>
+            v.col("${key}-bar-anchor-$i", ui.Box { w: .Fixed(0.0), h: .Fixed(spec.line_height), pad: ui.Insets.zero(), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.rect("${key}-bar-$i", ui.Box { w: .Fixed(spec.change_bar_width), h: .Fill, style: v.style(ui.Style { bg: .Some(bar), pad: ui.Insets.zero() }) })
             }
-            v.rect("${key}-gutter-separator-$i", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(hero_separator(theme)), pad: ui.Insets.zero() }) })
-            v.spacer("${key}-content-pad-$i", .Fixed(12.0), .Fixed(1.0))
+            v.row("${key}-gutter-$i", ui.Box { w: .Fixed(spec.gutter_width - spec.gutter_border_width), h: .Fill, align: .End, pad: ui.Insets.xy(spec.gutter_padding_x, 0.0), style: v.style(ui.Style { bg: .Some(gutter_bg), border_w: 0.0, pad: ui.Insets.xy(spec.gutter_padding_x, 0.0) }) }) { mut v =>
+                v.text("${key}-number-$i", "${i + 1u64}", v.style(ui.Style { color: .Some(number_color), font: number_font }))
+            }
+            v.rect("${key}-gutter-separator-$i", ui.Box { w: .Fixed(spec.gutter_border_width), h: .Fill, style: v.style(ui.Style { bg: .Some(zcode_border_over(theme, gutter_bg, false)), pad: ui.Insets.zero() }) })
+            v.spacer("${key}-content-pad-$i", .Fixed(spec.code_padding_x), .Fixed(1.0))
             if file_preview_syntax_enabled(path) {
-                syntax_highlighted_text(mut v, "${key}-code-$i", if content.is_empty() { " " } else { content }, t.text, theme, false, 0u64, 0u64, ui.Color.clear(), true)
+                syntax_highlighted_text_font(mut v, "${key}-code-$i", if content.is_empty() { " " } else { content }, t.text, theme, false, 0u64, 0u64, ui.Color.clear(), true, code_font)
             } else {
-                v.text("${key}-code-$i", if content.is_empty() { " " } else { content }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+                v.text("${key}-code-$i", if content.is_empty() { " " } else { content }, v.style(ui.Style { color: .Some(t.text), font: code_font }))
             }
         }
     }
 }
 
+fn tool_diff_panel_height(line_count: u64) -> f32 {
+    let spec = zcode_inline_diff_spec()
+    let border_h = spec.panel_border_width * 2.0
+    let content_h = line_count.to_f32() * spec.line_height
+    let natural_outer_h = content_h + border_h
+    if natural_outer_h > spec.panel_max_height { spec.panel_max_height } else { natural_outer_h }
+}
+
 fn tool_diff_detail(mut v: ui.View<Msg>, key: str, diff: str, path: str, theme: ui.tokens.Theme) {
     let lines = plain_diff_preview_lines(diff)
-    let line_h = 20.0
-    let content_h = lines.len().to_f32() * line_h
-    let preview_h = if content_h > 240.0 { 240.0 } else { content_h }
-    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 8.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-        let panel_style = v.style(ui.Style { bg: .Some(composer_surface_fill(theme)), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(theme)), clip_children: true })
-        if content_h > 240.0 {
-            v.scroll("${key}-preview-scroll", ui.Box { w: .Fill, h: .Fixed(preview_h), style: panel_style }) { mut v =>
+    let spec = zcode_inline_diff_spec()
+    let border_h = spec.panel_border_width * 2.0
+    let content_h = lines.len().to_f32() * spec.line_height
+    let panel_h = tool_diff_panel_height(lines.len())
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: spec.content_top_padding, right: 0.0, bottom: spec.panel_margin_bottom }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        let z = ztheme(theme)
+        let panel_style = v.style(ui.Style { bg: .Some(z.card), radius: spec.panel_radius, border_w: spec.panel_border_width, border: .Some(zcode_border_over(theme, z.card, false)), clip_children: true })
+        if content_h + border_h > spec.panel_max_height {
+            v.scroll("${key}-preview-scroll", ui.Box { w: .Fill, h: .Fixed(panel_h), pad: ui.Insets.xy(spec.panel_border_width, spec.panel_border_width), style: panel_style }) { mut v =>
                 tool_diff_rows(mut v, "${key}-rows", lines, path, theme)
             }
         } else {
-            v.col("${key}-preview", ui.Box { w: .Fill, h: .Hug, style: panel_style }) { mut v =>
+            v.col("${key}-preview", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(spec.panel_border_width, spec.panel_border_width), style: panel_style }) { mut v =>
                 tool_diff_rows(mut v, "${key}-rows", lines, path, theme)
             }
         }
     }
+}
+
+fn tool_diff_detail_outer_height(diff: str) -> f32 {
+    let spec = zcode_inline_diff_spec()
+    spec.content_top_padding + tool_diff_panel_height(plain_diff_preview_lines(diff).len()) + spec.panel_margin_bottom
 }
 
 fn tool_generic_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme) {
@@ -4777,10 +4801,25 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 }
             }
             v.spring_size()
+        } else if !diff_text.is_empty() && can_expand {
+            let natural_detail_h = tool_diff_detail_outer_height(diff_text)
+            let collapse_duration = zcode_tool_summary_spec().collapse_duration_ms / 1000.0
+            let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
+            let target_detail_opacity = if expanded { 1.0 } else { 0.0001 }
+            v.col("${key}-detail-collapse", ui.Box { w: .Fill, h: .Fixed(target_detail_h), pad: ui.Insets.zero(), style: v.style(ui.Style {
+                clip_children: true
+                bg: .Some(ui.Color.clear())
+                opacity: target_detail_opacity
+                transition: .Curve(motion.Spring { duration: collapse_duration, bounce: 0.0 })
+                animate: true
+            }) }) { mut v =>
+                if expanded || detail_closing {
+                    tool_diff_detail(mut v, "${key}-detail", diff_text, primary, theme)
+                }
+            }
+            v.spring_size()
         } else if expanded {
-            if !diff_text.is_empty() {
-                tool_diff_detail(mut v, "${key}-detail", diff_text, primary, theme)
-            } else if tool_is_edit_family(info.name) && !failed {
+            if tool_is_edit_family(info.name) && !failed {
                 tool_noop_detail(mut v, "${key}-detail", theme)
             } else {
                 tool_generic_detail(mut v, "${key}-detail", info, theme)
@@ -4814,7 +4853,7 @@ fn tool_detail_estimated_height(info: ToolMessageInfo) -> f32 {
     let output_json = json_object_tail(info.output)
     let diff_text = core.json_field_or_empty(output_json, "diff")
     if !diff_text.is_empty() {
-        return plain_diff_preview_lines(diff_text).len().to_f32() * 20.0 + 16.0
+        return tool_diff_detail_outer_height(diff_text)
     }
     let line_count = split_exact_lines(info.output).len().to_f32()
     44.0 + (line_count * 16.0)
@@ -13530,22 +13569,25 @@ fn syntax_color(kind: u8, base: ui.Color, theme: ui.tokens.Theme) -> ui.Color {
     }
 }
 
-fn syntax_highlighted_parts(mut v: ui.View<Msg>, key: str, parts: Vec<(str, u8)>, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color) {
+fn syntax_highlighted_parts_font(mut v: ui.View<Msg>, key: str, parts: Vec<(str, u8)>, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color, mono_font: ui.Font) {
     let fill = if highlighted { highlight_fill } else { ui.Color.clear() }
-    let mono_font = ui.Font.sized(12.0, ui.FACE_MONO)
     let natural_w = 0.0
     for part in parts {
         natural_w += v.measure_text(part.0, mono_font)
     }
     v.row(key, ui.Box { w: .Hug, h: .Fill, min_w: natural_w, align: .Center, gap: 0.0, style: v.style(ui.Style { bg: .Some(fill), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
         if parts.len() == 0u64 {
-            v.text("part-empty", " ", v.style(ui.Style { color: .Some(base), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+            v.text("part-empty", " ", v.style(ui.Style { color: .Some(base), font: mono_font, text_trim: .Cap }))
         }
         for j in 0..parts.len() {
             let (part, kind) = parts[j]
-            v.text("part$j", part, v.style(ui.Style { color: .Some(syntax_color(kind, base, theme)), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+            v.text("part$j", part, v.style(ui.Style { color: .Some(syntax_color(kind, base, theme)), font: mono_font, text_trim: .Cap }))
         }
     }
+}
+
+fn syntax_highlighted_parts(mut v: ui.View<Msg>, key: str, parts: Vec<(str, u8)>, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color) {
+    syntax_highlighted_parts_font(mut v, key, parts, base, theme, highlighted, highlight_fill, ui.Font.sized(12.0, ui.FACE_MONO))
 }
 
 fn plain_syntax_parts(line: str) -> Vec<(str, u8)> {
@@ -13559,22 +13601,30 @@ fn syntax_highlighted_segment(mut v: ui.View<Msg>, key: str, line: str, base: ui
     syntax_highlighted_parts(mut v, key, parts, base, theme, highlighted, highlight_fill)
 }
 
-fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlight_changed: bool, change_prefix: u64, change_suffix: u64, change_fill: ui.Color, syntax_enabled: bool) {
+priv fn syntax_highlighted_text_font(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlight_changed: bool, change_prefix: u64, change_suffix: u64, change_fill: ui.Color, syntax_enabled: bool, mono_font: ui.Font) {
     let valid_highlight = highlight_changed && change_prefix <= line.len && change_suffix <= line.len && change_prefix + change_suffix < line.len
     v.row(key, ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
         if !valid_highlight {
-            syntax_highlighted_segment(mut v, "all", line, base, theme, false, ui.Color.clear(), syntax_enabled)
+            let parts = if syntax_enabled { syntax_tokens(line) } else { plain_syntax_parts(line) }
+            syntax_highlighted_parts_font(mut v, "all", parts, base, theme, false, ui.Color.clear(), mono_font)
         } else {
             let mid_end = line.len - change_suffix
             if change_prefix > 0u64 {
-                syntax_highlighted_segment(mut v, "prefix", line[0u64..change_prefix].clone(), base, theme, false, ui.Color.clear(), syntax_enabled)
+                let parts = if syntax_enabled { syntax_tokens(line[0u64..change_prefix].clone()) } else { plain_syntax_parts(line[0u64..change_prefix].clone()) }
+                syntax_highlighted_parts_font(mut v, "prefix", parts, base, theme, false, ui.Color.clear(), mono_font)
             }
-            syntax_highlighted_segment(mut v, "changed", line[change_prefix..mid_end].clone(), base, theme, true, change_fill, syntax_enabled)
+            let changed_parts = if syntax_enabled { syntax_tokens(line[change_prefix..mid_end].clone()) } else { plain_syntax_parts(line[change_prefix..mid_end].clone()) }
+            syntax_highlighted_parts_font(mut v, "changed", changed_parts, base, theme, true, change_fill, mono_font)
             if change_suffix > 0u64 {
-                syntax_highlighted_segment(mut v, "suffix", line[mid_end..line.len].clone(), base, theme, false, ui.Color.clear(), syntax_enabled)
+                let parts = if syntax_enabled { syntax_tokens(line[mid_end..line.len].clone()) } else { plain_syntax_parts(line[mid_end..line.len].clone()) }
+                syntax_highlighted_parts_font(mut v, "suffix", parts, base, theme, false, ui.Color.clear(), mono_font)
             }
         }
     }
+}
+
+fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlight_changed: bool, change_prefix: u64, change_suffix: u64, change_fill: ui.Color, syntax_enabled: bool) {
+    syntax_highlighted_text_font(mut v, key, line, base, theme, highlight_changed, change_prefix, change_suffix, change_fill, syntax_enabled, ui.Font.sized(12.0, ui.FACE_MONO))
 }
 
 fn ascii_text(text: str) -> bool {
@@ -22679,6 +22729,35 @@ test "zcode read tool spec carries exact chip and expansion contract" {
     assert spec.can_toggle == 0.0
     assert spec.prioritize_primary_text == 1.0
     assert spec.detail_enabled == 0.0
+}
+
+test "zcode inline diff spec carries exact row and panel contract" {
+    let spec = zcode_inline_diff_spec()
+    assert spec.content_top_padding == 8.0
+    assert spec.panel_margin_bottom == 8.0
+    assert spec.panel_max_height == 240.0
+    assert spec.panel_radius == 12.0
+    assert spec.font_size == 12.0
+    assert spec.line_height == 19.5
+    assert spec.gutter_width == 48.0
+    assert spec.code_padding_x == 12.0
+    assert spec.change_bar_width == 3.0
+    assert spec.added_row_alpha == 0.14
+    assert spec.added_gutter_alpha == 0.18
+}
+
+test "inline diff detail height uses generated line box and margins" {
+    let diff = "@@\n context\n+added\n-removed"
+    let expected = 8.0 + 3.0 * 19.5 + 2.0 + 8.0
+    assert tool_diff_detail_outer_height(diff) == expected
+}
+
+test "inline diff detail height caps at generated border-box maximum" {
+    let diff = "@@"
+    for i in 0..20u64 {
+        diff.push("\n+added")
+    }
+    assert tool_diff_detail_outer_height(diff) == 8.0 + 240.0 + 8.0
 }
 
 test "tool detail unmount delay uses the owning generated spec" {

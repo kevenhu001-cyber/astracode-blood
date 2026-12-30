@@ -28,6 +28,7 @@ import { generateBloodToolExecute } from '../src/toolExecuteBloodgen.mjs';
 import { generateBloodToolSummary } from '../src/toolSummaryBloodgen.mjs';
 import { generateBloodReasoning } from '../src/reasoningBloodgen.mjs';
 import { generateBloodReadTool } from '../src/readToolBloodgen.mjs';
+import { generateBloodInlineDiff } from '../src/inlineDiffBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -546,6 +547,33 @@ test('read tool generation extracts file chip geometry and non-expandable contra
   assert.equal(generated.boundaries.length, 4);
   assert.match(generated.blood, /chip_line_height: f32 = 21\.0/);
   assert.match(generated.blood, /detail_enabled: f32 = 0\.0/);
+});
+
+test('inline diff generation extracts panel row gutter and alpha geometry', () => {
+  const generated = generateBloodInlineDiff(path.join(here, 'fixtures/tool-summary'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.contentTopPadding, 8);
+  assert.equal(generated.spec.contentChildGap, 12);
+  assert.equal(generated.spec.panelMarginBottom, 8);
+  assert.equal(generated.spec.panelMaxHeight, 240);
+  assert.equal(generated.spec.panelRadius, 12);
+  assert.equal(generated.spec.panelBorderWidth, 1);
+  assert.equal(generated.spec.fontSize, 12);
+  assert.equal(generated.spec.lineHeight, 19.5);
+  assert.equal(generated.spec.gutterWidth, 48);
+  assert.equal(generated.spec.gutterPaddingX, 8);
+  assert.equal(generated.spec.gutterBorderWidth, 1);
+  assert.equal(generated.spec.codePaddingX, 12);
+  assert.equal(generated.spec.changeBarWidth, 3);
+  assert.equal(generated.spec.addedRowAlpha, 0.14);
+  assert.equal(generated.spec.addedGutterAlpha, 0.18);
+  assert.equal(generated.spec.removedRowAlpha, 0.14);
+  assert.equal(generated.spec.removedGutterAlpha, 0.18);
+  assert.equal(generated.spec.showLineNumbers, 1);
+  assert.equal(generated.spec.wrapLongLines, 0);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 4);
+  assert.match(generated.blood, /line_height: f32 = 19\.5/);
+  assert.match(generated.blood, /gutter_width: f32 = 48\.0/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {
