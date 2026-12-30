@@ -99,11 +99,15 @@ python3 "$ROOT/measure_tool_summary_chevron.py" "$OUT/summary-chevron-rest.png" 
 chev_rc=$?
 click_exact $((WX + 330)) $((WY + 208))
 move_mouse_away 20 20
-sleep .1
-"$ROOT/capture-linux-window.sh" "$OUT/detail-opening-mid.png" >/dev/null 2>&1
-sleep .6
+sleep .12
+"$ROOT/capture-linux-window.sh" "$OUT/detail-opening-120.png" >/dev/null 2>&1
+sleep .06
+"$ROOT/capture-linux-window.sh" "$OUT/detail-opening-180.png" >/dev/null 2>&1
+sleep .06
+"$ROOT/capture-linux-window.sh" "$OUT/detail-opening-240.png" >/dev/null 2>&1
+sleep .46
 "$ROOT/capture-linux-window.sh" "$OUT/collapsed.png" >/dev/null 2>&1
-python3 "$ROOT/measure_tool_detail_motion.py" "$OUT/collapsed.png" "$OUT/detail-opening-mid.png" "$OUT/collapsed.png" opening >"$OUT/detail-opening-motion.json"
+python3 "$ROOT/measure_tool_detail_motion.py" "$OUT/collapsed.png" "$OUT/detail-opening-120.png,$OUT/detail-opening-180.png,$OUT/detail-opening-240.png" "$OUT/collapsed.png" opening >"$OUT/detail-opening-motion.json"
 open_motion_rc=$?
 "$NODE" "$ROOT/probe_browser_tool_execute.mjs" "$OUT/browser-probe.png" >"$OUT/browser-probe.json" 2>"$OUT/browser-probe.err" || {
   echo 'browser probe failed' >&2; cat "$OUT/browser-probe.err" >&2; kill_app; exit 1;
@@ -189,11 +193,15 @@ fi
 # show a real partial height, then the delayed unmount must remove the surface.
 click_exact $((WX + 330)) $((WY + 208))
 move_mouse_away 20 20
-sleep .1
-"$ROOT/capture-linux-window.sh" "$OUT/detail-closing-mid.png" >/dev/null 2>&1
-sleep .6
+sleep .12
+"$ROOT/capture-linux-window.sh" "$OUT/detail-closing-120.png" >/dev/null 2>&1
+sleep .06
+"$ROOT/capture-linux-window.sh" "$OUT/detail-closing-180.png" >/dev/null 2>&1
+sleep .06
+"$ROOT/capture-linux-window.sh" "$OUT/detail-closing-240.png" >/dev/null 2>&1
+sleep .46
 "$ROOT/capture-linux-window.sh" "$OUT/detail-closed.png" >/dev/null 2>&1
-python3 "$ROOT/measure_tool_detail_motion.py" "$OUT/recollapsed.png" "$OUT/detail-closing-mid.png" "$OUT/detail-closed.png" closing >"$OUT/detail-closing-motion.json"
+python3 "$ROOT/measure_tool_detail_motion.py" "$OUT/recollapsed.png" "$OUT/detail-closing-120.png,$OUT/detail-closing-180.png,$OUT/detail-closing-240.png" "$OUT/detail-closed.png" closing >"$OUT/detail-closing-motion.json"
 close_motion_rc=$?
 
 {

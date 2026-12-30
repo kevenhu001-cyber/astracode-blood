@@ -67,6 +67,13 @@ class H(BaseHTTPRequestHandler):
         elif not saw_tool and 'read missing file' in latest_user_text:
             args='{"path":"missing-hook-target.txt"}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'measure reasoning collapse' in latest_user_text:
+            reasoning_text='First reasoning line for collapse measurement.\nSecond reasoning line uses the generated twenty-one pixel line box.\nThird reasoning line completes the deterministic fixture.'
+            reasoning_parts=[reasoning_text[:70],reasoning_text[70:]]
+            events=[
+              {"id":"rr1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":reasoning_parts[0]},"finish_reason":None}]},
+              {"id":"rr2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":reasoning_parts[1]},"finish_reason":None}]},
+            ]+final_events('reasoning measurement done')
         elif not saw_tool and 'exercise long shell' in latest_user_text:
             shell_command='echo alpha\necho beta\necho gamma\necho delta\necho epsilon\necho zeta'
             shell_args=json.dumps({'command':shell_command},separators=(',',':'))

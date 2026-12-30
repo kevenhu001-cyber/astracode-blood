@@ -26,6 +26,7 @@ import { generateBloodTooltip } from '../src/tooltipBloodgen.mjs';
 import { generateBloodControlHint } from '../src/controlHintBloodgen.mjs';
 import { generateBloodToolExecute } from '../src/toolExecuteBloodgen.mjs';
 import { generateBloodToolSummary } from '../src/toolSummaryBloodgen.mjs';
+import { generateBloodReasoning } from '../src/reasoningBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -509,6 +510,25 @@ test('tool summary generation extracts row chevron and nested group geometry', (
   assert.equal(generated.boundaries.length, 4);
   assert.match(generated.blood, /summary_line_height: f32 = 21\.0/);
   assert.match(generated.blood, /group_scroll_max_height: f32 = 456\.0/);
+});
+
+test('reasoning generation extracts content indent typography and collapse geometry', () => {
+  const generated = generateBloodReasoning(path.join(here, 'fixtures/tool-summary'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.contentTopPadding, 12);
+  assert.equal(generated.spec.contentMaxHeight, 240);
+  assert.equal(generated.spec.contentChildGap, 8);
+  assert.equal(generated.spec.contentMarginLeft, 8);
+  assert.equal(generated.spec.contentBorderWidth, 1);
+  assert.equal(generated.spec.contentPaddingLeft, 14);
+  assert.equal(generated.spec.contentTextInset, 23);
+  assert.equal(generated.spec.contentFontSize, 14);
+  assert.equal(generated.spec.contentLineHeight, 21);
+  assert.equal(generated.spec.collapseDurationMs, 300);
+  assert.equal(generated.spec.collapseUnmountDelayMs, 300);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 4);
+  assert.match(generated.blood, /content_line_height: f32 = 21\.0/);
+  assert.match(generated.blood, /content_text_inset: f32 = 23\.0/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

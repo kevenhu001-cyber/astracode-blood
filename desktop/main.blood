@@ -2413,6 +2413,10 @@ fn begin_tool_detail_closing(mut s: DesktopState, id: str) -> u64 {
     generation
 }
 
+fn tool_detail_collapse_unmount_delay_ms(id: str) -> f32 {
+    if id.starts_with("reasoning:") { zcode_reasoning_spec().collapse_unmount_delay_ms } else { zcode_tool_summary_spec().collapse_unmount_delay_ms }
+}
+
 fn user_message_expanded(s: DesktopState, id: str) -> bool {
     let found = false
     for existing in s.expanded_user_messages {
@@ -4790,7 +4794,7 @@ fn tool_group_child_rows(mut v: ui.View<Msg>, key: str, messages: [str], start: 
     let spec = zcode_tool_summary_spec()
     v.row("${key}-child-shell", ui.Box { w: .Fill, h: .Hug, align: .Start }) { mut v =>
         v.spacer("${key}-guide-indent", .Fixed(spec.group_margin_left), .Fixed(1.0))
-        v.rect("${key}-guide", ui.Box { w: .Fixed(spec.group_border_width), h: .Fixed(content_h), style: v.style(ui.Style { bg: .Some(if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) } else { ui.Color.srgb(13u8, 13u8, 13u8, 0.10) }), pad: ui.Insets.zero() }) })
+        v.rect("${key}-guide", ui.Box { w: .Fixed(spec.group_border_width), h: .Fixed(content_h), style: v.style(ui.Style { bg: .Some(zcode_border_over(theme, ztheme(theme).background, false)), pad: ui.Insets.zero() }) })
         v.spacer("${key}-guide-gap", .Fixed(spec.group_padding_left - spec.group_border_width), .Fixed(1.0))
         v.col("${key}-children", ui.Box { w: .Fill, h: .Hug, gap: spec.group_gap, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
             for offset in 0..count {
@@ -4863,6 +4867,11 @@ fn reasoning_is_live(s: DesktopState, text: str) -> bool {
     s.running && s.messages.len() > 0u64 && s.messages[s.messages.len() - 1u64] == "Thinking: $text"
 }
 
+fn zcode_reasoning_text_color(theme: ui.tokens.Theme) -> ui.Color {
+    let z = ztheme(theme)
+    ui.Color.over_srgb(z.background, z.foreground_subtlest, if theme is .Dark { 0.3 } else { 0.4 })
+}
+
 fn reasoning_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme, s: DesktopState, content_width: f32) {
     let t = chrome_theme(theme)
     let expand_id = "reasoning:$key"
@@ -4892,26 +4901,43 @@ fn reasoning_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.The
             tool_summary_chevron(mut v, "${key}-chevron", s, expanded, row_hovered)
         }
         v.on_click(.ToggleToolMessage { id: expand_id.clone() })
-        if expanded {
-            v.spacer("${key}-content-top", .Fixed(1.0), .Fixed(12.0))
-            let font = ui.Font.sized(14.0, FONT_REGULAR)
-            let text_width = if content_width > 23.0 { content_width - 23.0 } else { content_width }
-            let visual_lines = estimated_visual_lines(mut v, text, text_width, font)
-            let content_h = (visual_lines.to_f32() * 17.0) + 2.0
-            let viewport_h = if content_h > 240.0 { 240.0 } else { content_h }
-            v.row("${key}-content-shell", ui.Box { w: .Fill, h: .Hug, align: .Start, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-                v.spacer("${key}-guide-indent", .Fixed(8.0), .Fixed(1.0))
-                v.rect("${key}-guide", ui.Box { w: .Fixed(1.0), h: .Fixed(viewport_h), style: v.style(ui.Style { bg: .Some(if theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 0.10) } else { ui.Color.srgb(13u8, 13u8, 13u8, 0.10) }), pad: ui.Insets.zero() }) })
-                v.spacer("${key}-guide-gap", .Fixed(14.0), .Fixed(1.0))
-                if content_h > 240.0 {
-                    v.scroll("${key}-content-scroll", ui.Box { w: .Fill, h: .Fixed(240.0), pad: ui.Insets.zero() }) { mut v =>
-                        v.text("${key}-content", text, v.style(ui.Style { color: .Some(t.subtle), font }))
+        let spec = zcode_reasoning_spec()
+        let font = ui.Font.sized(spec.content_font_size, FONT_REGULAR)
+        font.line_height = spec.content_line_height
+        font.trim_line_height = false
+        let text_width = if content_width > spec.content_text_inset { content_width - spec.content_text_inset } else { content_width }
+        let visual_lines = measured_visual_text_lines(mut v, text, text_width, font).len()
+        let content_h = visual_lines.to_f32() * spec.content_line_height
+        let viewport_h = if content_h > spec.content_max_height { spec.content_max_height } else { content_h }
+        let natural_detail_h = spec.content_top_padding + viewport_h
+        let detail_closing = tool_message_closing(s, expand_id)
+        let collapse_duration = spec.collapse_duration_ms / 1000.0
+        let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
+        let target_detail_opacity = if expanded { 1.0 } else { 0.0001 }
+        v.col("${key}-content-collapse", ui.Box { w: .Fill, h: .Fixed(target_detail_h), pad: ui.Insets.zero(), style: v.style(ui.Style {
+            clip_children: true
+            bg: .Some(ui.Color.clear())
+            opacity: target_detail_opacity
+            transition: .Curve(motion.Spring { duration: collapse_duration, bounce: 0.0 })
+            animate: true
+        }) }) { mut v =>
+            if expanded || detail_closing {
+                v.spacer("${key}-content-top", .Fixed(1.0), .Fixed(spec.content_top_padding))
+                v.row("${key}-content-shell", ui.Box { w: .Fill, h: .Hug, align: .Start, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.spacer("${key}-guide-indent", .Fixed(spec.content_margin_left), .Fixed(1.0))
+                    v.rect("${key}-guide", ui.Box { w: .Fixed(spec.content_border_width), h: .Fixed(viewport_h), style: v.style(ui.Style { bg: .Some(zcode_border_over(theme, ztheme(theme).background, false)), pad: ui.Insets.zero() }) })
+                    v.spacer("${key}-guide-gap", .Fixed(spec.content_padding_left), .Fixed(1.0))
+                    if content_h > spec.content_max_height {
+                        v.scroll("${key}-content-scroll", ui.Box { w: .Fill, h: .Fixed(spec.content_max_height), pad: ui.Insets.zero() }) { mut v =>
+                            v.text("${key}-content", text, v.style(ui.Style { color: .Some(zcode_reasoning_text_color(theme)), font }))
+                        }
+                    } else {
+                        v.text("${key}-content", text, v.style(ui.Style { color: .Some(zcode_reasoning_text_color(theme)), font }))
                     }
-                } else {
-                    v.text("${key}-content", text, v.style(ui.Style { color: .Some(t.subtle), font }))
                 }
             }
         }
+        v.spring_size()
     }
 }
 
@@ -19997,7 +20023,7 @@ fn on(
             toggle_tool_message(mut s, id)
             if was_expanded {
                 let generation = begin_tool_detail_closing(mut s, id)
-                cmds.after(std.time.millis(zcode_tool_summary_spec().collapse_unmount_delay_ms.to_i64()), .FinishToolDetailCollapse { id, generation })
+                cmds.after(std.time.millis(tool_detail_collapse_unmount_delay_ms(id).to_i64()), .FinishToolDetailCollapse { id, generation })
             } else {
                 remove_tool_detail_closing(mut s, id)
             }
@@ -22596,6 +22622,26 @@ test "tool detail collapse generations ignore stale close timers" {
     assert tool_message_closing(s, "tool-1")
     remove_string_vec_value(mut s.closing_tool_messages, "tool-1@@collapse:${second}")
     assert !tool_message_closing(s, "tool-1")
+}
+
+test "tool detail unmount delay uses the owning generated spec" {
+    assert tool_detail_collapse_unmount_delay_ms("reasoning:m1") == zcode_reasoning_spec().collapse_unmount_delay_ms
+    assert tool_detail_collapse_unmount_delay_ms("tool-1") == zcode_tool_summary_spec().collapse_unmount_delay_ms
+}
+
+test "zcode reasoning spec carries exact content and collapse geometry" {
+    let spec = zcode_reasoning_spec()
+    assert spec.content_top_padding == 12.0
+    assert spec.content_max_height == 240.0
+    assert spec.content_child_gap == 8.0
+    assert spec.content_margin_left == 8.0
+    assert spec.content_border_width == 1.0
+    assert spec.content_padding_left == 14.0
+    assert spec.content_text_inset == 23.0
+    assert spec.content_font_size == 14.0
+    assert spec.content_line_height == 21.0
+    assert spec.collapse_duration_ms == 300.0
+    assert spec.collapse_unmount_delay_ms == 300.0
 }
 
 test "zcode tool summary spec carries exact row and group geometry" {

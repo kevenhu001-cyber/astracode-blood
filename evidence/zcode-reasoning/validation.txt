@@ -1,0 +1,97 @@
+# ZCode reasoning content/collapse migration validation
+
+Date: 2026-12-30
+ZCode upstream commit: 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+Desktop validation binary: /tmp/astracode-reasoning
+Desktop validation binary SHA256: f0b626c14ecc90e76eeb5821e3bce5600a641ba030e94f1e8c94acbd8161e4ad
+Generated Blood spec SHA256: 18e673bb84c26c050e924232541fb674f9c132a486185204ab0f302fe599a5d7
+
+## Automated source conversion
+
+- Added `tools/zcode-ui-port/src/reasoningBloodgen.mjs`.
+- The generator parses the real ZCode `packages/ui/src/components/ai-elements/reasoning.tsx` with the TypeScript AST API. It extracts the `pt-3`, `max-h-60 space-y-2`, `ml-2 border-border border-l pl-3.5`, text wrapping classes, collapsible duration, and `REASONING_CONTENT_COLLAPSE_UNMOUNT_DELAY_MS`; it does not use bare string replacement for TSX structure.
+- Generated spec: content top padding 12px, max scroll height 240px, child gap 8px, guide margin-left 8px, guide border 1px, content padding-left 14px, total text inset 23px, font size 14px, line height 21px, collapse duration 300ms, collapse unmount delay 300ms.
+- `desktop/zcode_reasoning_generated.blood` is generated and deterministic. Re-running the generator produced an identical file hash.
+- The real desktop adapter now uses this generated spec for reasoning line height, indentation, scroll cap, collapse duration, and unmount delay. The unmount timer is selected by detail owner (`reasoning:` IDs use the reasoning spec).
+- The deterministic mock fixture emits exactly three explicit reasoning lines and a normal final assistant response through the real streaming/provider path; no mock UI is rendered.
+
+## Browser CSS-contract reference measurement
+
+`probe_browser_reasoning.mjs` renders the extracted CSS contract in the real browser and `compare_reasoning_reference.py` compares it with the generated extracted spec. Final comparison: 9/9 checks passed.
+
+Exact reference facts measured:
+
+- Natural summary row height: 21px.
+- Content top gap: 12px.
+- Guide x inset: 8px.
+- Text x inset: 23px.
+- Three-line text height: 63px.
+- Line count: 3.
+- Line height: 21px.
+- Scroll max height: 240px.
+- Subtlest text token: rgba(212, 212, 212, 0.3).
+
+This is a CSS-contract probe, not a full ZCode application transcript. It is used to validate extracted layout semantics; the source values themselves are extracted from real ZCode source.
+
+## Real Blood Linux X11 measurement
+
+Validation harness: `tools/zcode-ui-port/validation/validate-reasoning-linux.sh`
+Window scale: 1.0
+Fixture window: 1280x800 logical pixels
+
+Opening measurement: 8/8 checks passed.
+Closing measurement: 8/8 checks passed.
+
+Exact final-state Blood raster measurements:
+
+- Guide height: 63px exactly (3 x 21px).
+- Guide color: rgb(45,45,45) exactly, matching browser encoded-sRGB compositing of the dark border token over the conversation background.
+- Reasoning text core color: rgb(79,79,79) exactly, matching browser encoded-sRGB compositing of neutral-300 at 30 percent over rgb(22,22,22).
+- First text ink x: 312px exactly in this fixture. The layout text origin is x=311 (conversation x=288 + text inset 23); the first glyph has a 1px side bearing, matching the browser reference relationship.
+- Guide x: 296px exactly (conversation x=288 + margin 8).
+- Guide top: 195px exactly in this fixture (summary row bottom plus 12px content spacing).
+
+Motion frame sequence measurements:
+
+- Opening guide heights at the captured sequence: 0px, 62px, 63px; final height 63px. The 62px frame is a real partial frame immediately before completion.
+- Closing guide heights at the captured sequence: 26px, 0px, 0px; final height 0px. The 26px frame proves non-instant collapse.
+- The opening capture cadence is coarse relative to Blood's fast critically damped spring. The sequence proves interpolation but is not a complete frame-by-frame timing curve.
+
+Evidence files:
+
+- `browser-reference.png` / `browser-reference.json`
+- `browser-reference-comparison.json`
+- `reasoning-opening-mid.png`
+- `reasoning-open.png`
+- `reasoning-closing-mid.png`
+- `reasoning-closed.png`
+- `reasoning-opening-motion.json`
+- `reasoning-closing-motion.json`
+- `measurement-summary.txt`
+
+## Regression and quality gates
+
+- Converter test suite: passed, including the new reasoning fixture/test (`tools/zcode-ui-port/test/fixtures/tool-summary/packages/ui/src/components/ai-elements/reasoning.tsx`).
+- Desktop tests: 151/151 passed.
+- Workspace `blood check`: passed.
+- Desktop binary build: passed.
+- Execute-tool regression after sharing/improving the motion harness: passed (21/21 collapsed, 2/2 summary spacing, 3/3 chevron, 3/3 opening motion, 14/14 expanded, 2/2 recollapse, 3/3 closing motion).
+- `blood lint`: still exits 1 because of pre-existing warnings across the repository, especially TUI `needless_clone`/`silent_catch` warnings and pre-existing generated-spec `unmarked_copy` advice. The new reasoning generated spec is marked `@derive(Copy)`; no new reasoning implementation warning was introduced.
+
+## Fixed visual conversion defects found by measurement
+
+- The first implementation estimated reasoning height with a 17px pitch plus 2px. Measurement/generation corrected this to exact 21px browser line boxes.
+- The first implementation treated CSS padding as if the border consumed part of it. The adapter now uses margin 8 + border 1 + full padding 14 = text inset 23.
+- Raw alpha colors were too bright under Blood's linear compositor. The guide and reasoning text now use browser-semantic encoded-sRGB composite colors.
+- The nested tool-group guide was also changed to the same browser-composited border color because it uses the same ZCode `border-border` token.
+
+## Explicit remaining boundaries
+
+- Blood uses a critically damped spring for the extracted 300ms duration. It is real native layout motion, but it is not the exact CSS `ease-in-out` cubic-bezier curve. No complete frame-by-frame curve equivalence is claimed.
+- The opening sequence captured a near-complete partial frame (62/63px) rather than an early partial frame in the final run; closing captured 26/63px. The harness proves non-instant motion but not exact CSS timing.
+- Long reasoning bottom-following scroll, frozen scroll semantics, and exact top/bottom scroll masks are not implemented.
+- Reasoning auto-collapse at turn boundaries (`autoCollapseKey`/user-interaction semantics) is not implemented.
+- `QueuedSummaryContent` rolling text is not implemented for reasoning summaries.
+- Linux rotation runs are unavailable, so the chevron uses the equivalent expanded end-state vector rather than true rotational interpolation.
+- Exact keyboard focus-ring behavior is not implemented.
+- Light-theme reasoning measurements are not yet covered by this fixture.

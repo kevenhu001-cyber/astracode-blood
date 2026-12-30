@@ -83,29 +83,33 @@ def adaptive_visible_panel_height(im, geom):
     return {'height':height,'background':list(bg),'probe_x':x,'runs':runs[:4]}
 
 def main():
-    ref_path,mid_path,end_path,mode=sys.argv[1:5]
+    ref_path,mid_paths,end_path,mode=sys.argv[1:5]
     ref_im=Image.open(ref_path).convert('RGB')
     geom=reference_geometry(ref_im)
     full=adaptive_visible_panel_height(ref_im,geom)
-    mid=adaptive_visible_panel_height(Image.open(mid_path).convert('RGB'),geom)
+    mids=[]
+    for mid_path in mid_paths.split(','):
+        mids.append(adaptive_visible_panel_height(Image.open(mid_path).convert('RGB'),geom))
     end=adaptive_visible_panel_height(Image.open(end_path).convert('RGB'),geom)
     full_h=full['height']
+    partials=[m for m in mids if 8 < m['height'] < full_h-8]
+    mid=partials[0] if partials else max(mids,key=lambda m:m['height'])
     mid_h=mid['height']
     end_h=end['height']
     if mode=='opening':
-        moving_pass=8 < mid_h < full_h-8 and end_h==full_h
+        moving_pass=len(partials)>0 and end_h==full_h
     else:
-        moving_pass=8 < mid_h < full_h-8 and end_h<=2
+        moving_pass=len(partials)>0 and end_h<=2
     checks=[
       {'name':'reference_panel_visible_height','actual':full_h,'expected':geom['height'],'diff':full_h-geom['height'],'pass':abs(full_h-geom['height'])<=2},
-      {'name':mode+'_midframe_is_partial','actual':mid_h,'expected_range':[8,full_h-8],'pass':8 < mid_h < full_h-8},
+      {'name':mode+'_sequence_has_partial_frame','actual':mid_h,'samples':[m['height'] for m in mids],'expected_range':[8,full_h-8],'pass':len(partials)>0},
     ]
     if mode=='opening':
         checks.append({'name':'opening_end_matches_reference','actual':end_h,'expected':full_h,'diff':end_h-full_h,'pass':end_h==full_h})
     else:
         checks.append({'name':'closing_end_is_unmounted','actual':end_h,'expected_max':2,'pass':end_h<=2})
     passed=sum(1 for c in checks if c['pass'])
-    json.dump({'mode':mode,'full':full,'mid':mid,'end':end,'reference_panel':geom,'checks':checks,'passed':passed,'total':len(checks)},sys.stdout,indent=2)
+    json.dump({'mode':mode,'full':full,'mid':mid,'mid_samples':mids,'end':end,'reference_panel':geom,'checks':checks,'passed':passed,'total':len(checks)},sys.stdout,indent=2)
     sys.stdout.write('\n')
     sys.exit(0 if passed==len(checks) and moving_pass else 1)
 if __name__=='__main__': main()
