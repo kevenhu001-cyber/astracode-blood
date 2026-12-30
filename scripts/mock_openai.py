@@ -77,6 +77,12 @@ class H(BaseHTTPRequestHandler):
               {"id":"rr1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":reasoning_parts[0]},"finish_reason":None}]},
               {"id":"rr2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":reasoning_parts[1]},"finish_reason":None}]},
             ]+final_events('reasoning measurement done')
+        elif not saw_tool and 'measure skill permission' in latest_user_text:
+            args=json.dumps({'name':'validation-skill'},separators=(',',':'))
+            events=reasoning_events+[{"id":"skillperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"skillpermcall1","type":"function","function":{"name":"use_skill","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'measure fallback permission' in latest_user_text:
+            args=json.dumps({'text':'fallback permission proof','tags':['validation']},separators=(',',':'))
+            events=reasoning_events+[{"id":"fallbackperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"fallbackpermcall1","type":"function","function":{"name":"memory_write","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool and 'measure shell permission' in latest_user_text:
             args=json.dumps({'command':'printf alpha > shell-proof.txt'},separators=(',',':'))
             events=reasoning_events+[{"id":"shellperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"shellpermcall1","type":"function","function":{"name":"shell","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]

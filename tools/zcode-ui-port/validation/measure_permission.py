@@ -11,6 +11,8 @@ SELECTED = (64, 64, 64)
 PANEL = (32, 32, 32)
 PANEL_BORDER = (54, 54, 54)
 DIFF_GREEN = (70, 191, 114)
+FALLBACK_PANEL = (47, 47, 47)
+FALLBACK_PANEL_BORDER = (67, 67, 67)
 
 
 def close(a, b, tol):
@@ -26,7 +28,7 @@ def grayish(c):
 
 
 def inside_card_pixel(c):
-    return c in (CARD, SELECTED, PANEL, PANEL_BORDER, BORDER) or (grayish(c) and 34 <= c[0] <= 64)
+    return c in (CARD, SELECTED, PANEL, PANEL_BORDER, FALLBACK_PANEL, FALLBACK_PANEL_BORDER, BORDER) or (grayish(c) and 34 <= c[0] <= 64)
 
 
 def first_selected_row(im, cx):
@@ -130,24 +132,27 @@ def measure_blood(path, browser):
                 'cyRel': sum(p[1] for p in green) / len(green) - top,
             }
 
-    # Execute preview detail panel raster. The border is white-10% over rgb(32,32,32): exact rgb(54,54,54).
+    # Force-open preview detail raster. Execute/skill use bg-panel; fallback uses bg-surface/40.
     detail = None
-    if browser.get('mode') == 'execute':
+    mode = browser.get('mode')
+    if mode in ('execute', 'skill', 'fallback'):
+        panel = FALLBACK_PANEL if mode == 'fallback' else PANEL
+        panel_border = FALLBACK_PANEL_BORDER if mode == 'fallback' else PANEL_BORDER
         py = None
         for y in range(int(top) + 40, r0 - 5):
-            if im.getpixel((cx, y)) == PANEL_BORDER and im.getpixel((cx, y + 1)) == PANEL:
+            if im.getpixel((cx, y)) == panel_border and im.getpixel((cx, y + 1)) == panel:
                 py = y
                 break
         if py is not None:
             pend = None
             for y in range(py + 2, r0):
-                if im.getpixel((cx, y)) == PANEL_BORDER and im.getpixel((cx, y - 1)) == PANEL:
+                if im.getpixel((cx, y)) == panel_border and im.getpixel((cx, y - 1)) == panel:
                     pend = y
                     break
             pmid = (py + (pend or py + 45)) // 2
-            pxs = [x for x in range(int(left), int(right)) if im.getpixel((x, pmid)) == PANEL_BORDER]
+            pxs = [x for x in range(int(left), int(right)) if im.getpixel((x, pmid)) == panel_border]
             if pend is not None and len(pxs) >= 2:
-                detail = {'top': float(py), 'height': float(pend - py + 1), 'width': float(max(pxs) - min(pxs) + 1), 'relTop': float(py) - top}
+                detail = {'top': float(py), 'height': float(pend - py + 1), 'width': float(max(pxs) - min(pxs) + 1), 'relTop': float(py) - top, 'fill': list(im.getpixel((cx, py + 2))), 'border': list(im.getpixel((cx, py)))}
 
     return {
         'outer': {'x': left, 'right': right, 'width': outer_width, 'top': top, 'height': bottom - top},
@@ -186,8 +191,8 @@ def main():
         checks.append({'name': name, 'actual': actual, 'expected': expected, 'tolerance': tol, 'pass': ok})
 
     mode = browser.get('mode', 'edit')
-    expected_height = 255.5 if mode == 'edit' else 317.5
-    expected_row_rel = 79.5 if mode == 'edit' else 141.5
+    expected_height = {'edit': 255.5, 'execute': 317.5, 'skill': 359.5, 'fallback': 342.5}[mode]
+    expected_row_rel = {'edit': 79.5, 'execute': 141.5, 'skill': 183.5, 'fallback': 166.5}[mode]
     bouter = browser['outer']['rect']
     brow = browser['rows'][0]['rect']
     check('browser outer width dom', bouter['width'], 968.0)
@@ -202,12 +207,15 @@ def main():
     check('browser row gap dom', browser['derived']['rowGap'], 4.0)
     check('browser options-footer gap dom', browser['derived']['optionsFooterGap'], 12.0)
     check('browser row top relative dom', brow['top'] - bouter['top'], expected_row_rel)
-    if mode == 'execute':
-        bd = browser['executeDetail']['rect']
-        check('browser execute detail width dom', bd['width'], 942.0)
-        check('browser execute detail height dom', bd['height'], 46.0)
-        check('browser execute detail relative top dom', bd['top'] - bouter['top'], 75.5)
-        check('browser execute detail top in preview dom', browser['derived']['executeDetailTopInPreview'], 29.0)
+    if mode in ('execute', 'skill', 'fallback'):
+        detail_key = {'execute': 'executeDetail', 'skill': 'skillDetail', 'fallback': 'fallbackDetail'}[mode]
+        expected_detail_height = {'execute': 46.0, 'skill': 88.0, 'fallback': 79.0}[mode]
+        bd = browser[detail_key]['rect']
+        check(f'browser {mode} detail width dom', bd['width'], 942.0)
+        check(f'browser {mode} detail height dom', bd['height'], expected_detail_height)
+        check(f'browser {mode} detail relative top dom', bd['top'] - bouter['top'], 75.5)
+        derived_key = {'execute': 'executeDetailTopInPreview', 'skill': 'skillDetailTopInPreview', 'fallback': 'fallbackDetailTopInPreview'}[mode]
+        check(f'browser {mode} detail top in preview dom', browser['derived'][derived_key], 29.0)
 
     check('blood outer width raster', blood['outer']['width'], bouter['width'], 1.0)
     check('blood outer height raster', blood['outer']['height'], bouter['height'], 0.6)
@@ -232,14 +240,19 @@ def main():
             check('blood edit diff y relative raster', blood['diff']['cyRel'], bdiff['cyRel'], 1.0)
         else:
             checks.append({'name': 'blood edit diff green present', 'actual': False, 'expected': True, 'tolerance': 0, 'pass': False})
-    if mode == 'execute':
+    if mode in ('execute', 'skill', 'fallback'):
+        detail_key = {'execute': 'executeDetail', 'skill': 'skillDetail', 'fallback': 'fallbackDetail'}[mode]
         if blood['detail']:
-            bd = browser['executeDetail']['rect']
-            check('blood execute detail width raster', blood['detail']['width'], bd['width'])
-            check('blood execute detail height raster', blood['detail']['height'], bd['height'])
-            check('blood execute detail relative top raster', blood['detail']['relTop'], bd['top'] - bouter['top'], 0.6)
+            bd = browser[detail_key]['rect']
+            check(f'blood {mode} detail width raster', blood['detail']['width'], bd['width'])
+            check(f'blood {mode} detail height raster', blood['detail']['height'], bd['height'])
+            check(f'blood {mode} detail relative top raster', blood['detail']['relTop'], bd['top'] - bouter['top'], 0.6)
+            expected_fill = [47, 47, 47] if mode == 'fallback' else [32, 32, 32]
+            expected_border = [67, 67, 67] if mode == 'fallback' else [54, 54, 54]
+            check(f'blood {mode} detail fill exact', blood['detail']['fill'] == expected_fill, True)
+            check(f'blood {mode} detail border exact', blood['detail']['border'] == expected_border, True)
         else:
-            checks.append({'name': 'blood execute detail present', 'actual': False, 'expected': True, 'tolerance': 0, 'pass': False})
+            checks.append({'name': f'blood {mode} detail present', 'actual': False, 'expected': True, 'tolerance': 0, 'pass': False})
 
     passed = sum(1 for c in checks if c['pass'])
     out = {'passed': passed, 'total': len(checks), 'checks': checks, 'blood': blood}

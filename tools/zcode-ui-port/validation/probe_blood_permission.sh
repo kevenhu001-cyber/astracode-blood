@@ -1,17 +1,19 @@
 #!/bin/sh
-# Capture a real pending write_file permission chain in the Linux desktop for ZCode permission measurement.
+# Capture a real pending tool permission chain in the Linux desktop for ZCode permission measurement.
 set -u
 ROOT=/home/ubuntu/repos/astracode-blood
 BIN=${1:-/tmp/astracode-permission}
 OUT=${2:-/tmp/permission-probe}
 FIX=${3:-/tmp/permission-fixture}
 PROMPT=${4:-permission measurement fixture}
-SUCCESS_TEXT=${5:-hello from integration}
+SUCCESS_TEXT=${5-hello from integration}
 SUCCESS_FILE=${6:-hello.txt}
+SUCCESS_RECURSIVE_DIR=${7-}
 REPO=$FIX/repo
 HOME_DIR=$FIX/home
-rm -rf "$FIX"; mkdir -p "$OUT" "$REPO" "$HOME_DIR"
-printf 'hello permission\n' > "$REPO/$SUCCESS_FILE"
+rm -rf "$FIX"; mkdir -p "$OUT" "$REPO" "$HOME_DIR" "$REPO/.astra/skills/validation-skill"
+printf 'hello permission\n' > "$REPO/hello.txt"
+printf 'Validation skill instructions.\nUse deterministic skill output.\n' > "$REPO/.astra/skills/validation-skill/SKILL.md"
 cat > "$HOME_DIR/config.json" <<EOC
 {"providers":[{"id":"mock","kind":"openai","base_url":"http://127.0.0.1:18231/v1","api_key_env":"","api_key":"mock-key","enabled":true}],"models":[{"id":"mock-model","provider_id":"mock","model":"mock-model","display_name":"Mock Model","context_window":128000,"input_cost_per_million":1.25,"output_cost_per_million":2.5,"reasoning":true,"enabled":true}],"default_model":"mock-model","theme":"dark","permission_mode":"default","permission_allow":[],"permission_deny":[],"reasoning_effort":"xhigh","terminal_inherit_profile":true,"side_pane_width":520.0,"sidebar_width":264.0,"sidebar_view":"projects","file_nav_width":240.0,"mcp_servers":[],"workspaces":["$REPO"]}
 EOC
@@ -49,10 +51,19 @@ $ROOT/tools/zcode-ui-port/validation/capture-linux-window.sh "$OUT/selected3.png
 # Keyboard arrow navigation wraps from option 3 back to option 1.
 DISPLAY=:0 xdotool key Down; sleep .65
 $ROOT/tools/zcode-ui-port/validation/capture-linux-window.sh "$OUT/keywrap.png" >/dev/null 2>&1
-# Enter submits the selected Allow option and the real write_file tool must run.
+# Enter submits the selected Allow option and the real tool must run.
 DISPLAY=:0 xdotool key Return; sleep 3.0
 $ROOT/tools/zcode-ui-port/validation/capture-linux-window.sh "$OUT/after-enter.png" >/dev/null 2>&1
-if grep -q "$SUCCESS_TEXT" "$REPO/$SUCCESS_FILE" 2>/dev/null; then
+TARGET="$REPO/$SUCCESS_FILE"
+case "$SUCCESS_FILE" in /*) TARGET="$SUCCESS_FILE" ;; esac
+if [ -n "$SUCCESS_RECURSIVE_DIR" ] && grep -R -q "$SUCCESS_TEXT" "$SUCCESS_RECURSIVE_DIR" 2>/dev/null; then
+  echo "real permission approval produced $SUCCESS_TEXT" | tee "$OUT/real-write.txt"
+elif [ -n "$SUCCESS_RECURSIVE_DIR" ]; then
+  echo "real permission approval did not produce $SUCCESS_TEXT" | tee "$OUT/real-write.txt"
+  exit 1
+elif [ -z "$SUCCESS_TEXT" ]; then
+  echo "real permission approval submitted; post-approval screenshot is the execution evidence" | tee "$OUT/real-write.txt"
+elif grep -q "$SUCCESS_TEXT" "$TARGET" 2>/dev/null; then
   echo "real permission approval produced $SUCCESS_TEXT" | tee "$OUT/real-write.txt"
 else
   echo "real permission approval did not produce $SUCCESS_TEXT" | tee "$OUT/real-write.txt"

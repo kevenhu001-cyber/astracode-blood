@@ -6891,11 +6891,41 @@ fn permission_execute_detail_height(mut v: ui.View<Msg>, req: core.PermissionReq
     tool_shell_detail_outer_height(mut v, permission_tool_info(req), s, "permission-preview-execute", content_width)
 }
 
+fn permission_fallback_detail_height() -> f32 {
+    let spec = zcode_fallback_tool_spec()
+    spec.content_top_padding + (spec.panel_border_width * 2.0) + (spec.panel_padding * 2.0) + spec.header_min_height + spec.section_gap_y + spec.line_height
+}
+
+fn permission_fallback_detail(mut v: ui.View<Msg>, key: str, theme: ui.tokens.Theme) {
+    let spec = zcode_fallback_tool_spec()
+    let z = ztheme(theme)
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    let panel_bg = ui.Color.over_srgb(z.popover, ink, if theme is .Dark { spec.surface_alpha_dark } else { spec.surface_alpha_light })
+    let border = if theme is .Dark { ui.Color.from_rgb(0x434343u32, 1.0) } else { ui.Color.from_rgb(0xe3e3e3u32, 1.0) }
+    let subtle = zcode_subtle_over(theme, panel_bg)
+    let subtlest = zcode_subtlest_over(theme, panel_bg)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: spec.content_top_padding, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.xy(spec.panel_padding + spec.panel_border_width, spec.panel_padding + spec.panel_border_width), style: v.style(ui.Style { bg: .Some(panel_bg), radius: spec.panel_radius, border_w: spec.panel_border_width, border: .Some(border), clip_children: true }) }) { mut v =>
+            v.col("${key}-result", ui.Box { w: .Fill, h: .Hug, gap: spec.section_gap_y, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.row("${key}-result-header", ui.Box { w: .Fill, h: .Fixed(spec.header_min_height), align: .Center, gap: spec.header_gap_x, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.text("${key}-result-label", zcode_fallback_result_label(), v.style(ui.Style { color: .Some(subtle), font: tool_fallback_header_font() }))
+                }
+                v.text("${key}-result-empty", zcode_fallback_no_result_label(), v.style(ui.Style { color: .Some(subtlest), font: tool_fallback_sans_font() }))
+            }
+        }
+    }
+}
+
 fn permission_preview_height(mut v: ui.View<Msg>, req: core.PermissionRequest, s: DesktopState, content_width: f32) -> f32 {
     let spec = zcode_permission_spec()
     let row_h = spec.label_line_height
-    if permission_preview_kind(req) == "execute" && spec.execute_force_open != 0.0 {
+    let kind = permission_preview_kind(req)
+    if kind == "execute" && spec.execute_force_open != 0.0 {
         row_h + permission_execute_detail_height(mut v, req, s, content_width)
+    } else if kind == "skill" && spec.skill_force_open != 0.0 {
+        row_h + tool_skill_detail_outer_height(mut v, permission_tool_info(req), s)
+    } else if kind == "fallback" && spec.fallback_force_open != 0.0 {
+        row_h + permission_fallback_detail_height()
     } else {
         row_h
     }
@@ -6967,6 +6997,10 @@ fn permission_preview_block(mut v: ui.View<Msg>, req: core.PermissionRequest, th
         }
         if kind == "execute" && spec.execute_force_open != 0.0 {
             tool_shell_detail(mut v, "permission-preview-execute-detail", info, theme, s, "permission-preview-execute", content_width)
+        } else if kind == "skill" && spec.skill_force_open != 0.0 {
+            tool_skill_detail(mut v, "permission-preview-skill-detail", info, theme, s)
+        } else if kind == "fallback" && spec.fallback_force_open != 0.0 {
+            permission_fallback_detail(mut v, "permission-preview-fallback-detail", theme)
         }
     }
 }
@@ -25365,7 +25399,14 @@ test "zcode permission dialog generated geometry and real request scope" {
     assert permission_request_scope(shell_req) == "command"
     assert permission_request_reason(shell_req) == ""
     assert permission_preview_kind(shell_req) == "execute"
+    let skill_req = core.PermissionRequest { call: core.ToolCall { id: "p3", name: "use_skill", arguments_json: "{\"name\":\"review\"}" } }
+    assert permission_preview_kind(skill_req) == "skill"
+    let fallback_req = core.PermissionRequest { call: core.ToolCall { id: "p4", name: "custom_tool", arguments_json: "{\"value\":1}" } }
+    assert permission_preview_kind(fallback_req) == "fallback"
+    assert permission_fallback_detail_height() == 87.0
     assert spec.execute_force_open == 1.0
+    assert spec.skill_force_open == 1.0
+    assert spec.fallback_force_open == 1.0
     assert spec.edit_force_open == 0.0
 }
 
