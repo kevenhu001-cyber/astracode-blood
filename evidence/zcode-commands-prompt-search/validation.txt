@@ -1,0 +1,32 @@
+# ZCode Commands prompt-body search validation
+
+Scope: implement the upstream `normalizedQueryMatches` command-search semantics for markdown prompt bodies. ZCode searches name, description, prompt and plugin name, but not argument-hint. This is a behavioral migration item; it does not intentionally change visual layout.
+
+Implementation evidence:
+- `core/skills.blood` now extracts the real markdown body as `SkillDef.prompt` for command files only. Non-command skill bodies remain on disk until `use_skill` reads them.
+- `desktop/main.blood` now includes `command.prompt` in the Commands search haystack.
+- `commands-report.json` no longer carries the prompt-body search boundary because that upstream behavior is implemented rather than masked.
+
+Real Linux/X11 behavior evidence (`blood-probe-result.json`):
+- user prompt-only token search: PASS — the matching installed user command remains visible and nonmatching plugin groups are hidden.
+- plugin prompt-only token search (`badgeVisible`): PASS — the filtered row is pixel-identical to the `/site-badge` row in the unfiltered plugin command list.
+- existing plugin read-only row behavior: PASS.
+- existing plugin-name search behavior: PASS.
+- native scrolling when the plugin command list is taller than the viewport: PASS.
+
+Screenshots:
+- `blood-user-prompt-search.png` — user command isolated by a token present only in its markdown body.
+- `blood-plugin-prompt-search.png` — `/site-badge` isolated by `badgeVisible`, which appears only in the plugin command markdown body.
+- `blood-groups-restored.png` and `blood-groups-scrolled.png` — regression evidence for grouped command rendering and scrolling.
+
+Regression gates:
+- core: 132/132 passed.
+- desktop: 177/177 passed.
+- `blood check desktop`: passed.
+- desktop build: passed.
+- zcode-ui-port converter tests: passed.
+
+Known boundaries unchanged and still explicit in `commands-report.json`:
+- marketplace avatar/listing metadata is absent, so plugin commands use the upstream Terminal fallback.
+- per-plugin enabled projection is not yet implemented.
+- external-agent command import is not yet implemented.

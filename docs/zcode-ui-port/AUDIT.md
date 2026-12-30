@@ -118,7 +118,7 @@ ZCode styles.css/TSX
 
 Workspace File Search 当前状态：核心 `.astracodeignore` 模板、同步、恢复默认、0600 原子写入、真实扫描过滤、设置页编辑/保存和 Linux reveal 已实机验证；ZCode 参考与 Blood 实机视觉测量 15/15 通过。上游 ZCode 当前把该设置入口列在 `HIDDEN_SETTINGS_SECTIONS` 中；Astracode 有意暴露该本地设置入口，差异已记录在生成报告而不是隐瞒。
 
-Commands 插件命令分组当前状态：`pluginManagedResourceGroups.ts`、`CommandsSection.tsx` 与共享 canonical plugin display-name 源码均由 TypeScript AST 分析；本地/插件命令分离、插件名搜索字段、插件分组排序、分组 section 渲染和 AWS/MCP/ZCode 缩写规则进入 `commands-report.json`，缩写表直接生成到 `zcode_commands_generated.blood`。核心插件扫描现在保留真实插件名和 scope，桌面端按上游无 marketplace listing 的 Terminal fallback 渲染只读插件行。真实 ZCode desktop DOM/截图与 Blood X11 实机截图测量 32/32 通过（27 项完全相等，最大差 1 物理像素）；只读点击、插件名搜索和超高分组原生滚动均有实机证据。marketplace avatar/listing 元数据、逐插件 enabled 投影和 prompt 正文搜索仍未实现，已在同一报告显式记录。
+Commands 插件命令分组当前状态：`pluginManagedResourceGroups.ts`、`CommandsSection.tsx` 与共享 canonical plugin display-name 源码均由 TypeScript AST 分析；本地/插件命令分离、插件名搜索字段、插件分组排序、分组 section 渲染和 AWS/MCP/ZCode 缩写规则进入 `commands-report.json`，缩写表直接生成到 `zcode_commands_generated.blood`。核心插件扫描现在保留真实插件名和 scope，桌面端按上游无 marketplace listing 的 Terminal fallback 渲染只读插件行。真实 ZCode desktop DOM/截图与 Blood X11 实机截图测量 32/32 通过（27 项完全相等，最大差 1 物理像素）；只读点击、插件名搜索、用户/插件 prompt 正文搜索和超高分组原生滚动均有实机证据。命令正文现在作为真实命令元数据参与搜索，但普通 skill 正文仍按需读取，不进入索引。marketplace avatar/listing 元数据和逐插件 enabled 投影仍未实现，已在同一报告显式记录。
 
 ## 当前诚实边界
 

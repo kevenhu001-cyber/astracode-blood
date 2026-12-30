@@ -7,6 +7,7 @@ pub struct SkillDef {
     pub scope: str = "",
     pub when_to_use: str = "",
     pub argument_hint: str = "",
+    pub prompt: str = "",
     pub allowed_tools: Vec<str> = [],
     pub user_invocable: bool = true,
     pub disable_model_invocation: bool = false,
@@ -123,6 +124,7 @@ pub fn parse_skill_markdown(text: str, fallback_name: str) -> SkillDef {
     let description = ""
     let when_to_use = ""
     let argument_hint = ""
+    let prompt = ""
     let allowed_tools: Vec<str> = []
     let user_invocable = true
     let disable_model_invocation = false
@@ -161,6 +163,11 @@ pub fn parse_skill_markdown(text: str, fallback_name: str) -> SkillDef {
             }
         }
     }
+    for i in body_start..lines.len() {
+        if i > body_start { prompt.push("\n") }
+        prompt.push(lines[i])
+    }
+    prompt = prompt.trim()
     if description.is_empty() {
         for i in body_start..lines.len() {
             let line = lines[i].trim()
@@ -170,14 +177,14 @@ pub fn parse_skill_markdown(text: str, fallback_name: str) -> SkillDef {
             }
         }
     }
-    SkillDef { name, description, when_to_use, argument_hint, allowed_tools, user_invocable, disable_model_invocation, model, effort, command_enabled: true }
+    SkillDef { name, description, when_to_use, argument_hint, prompt, allowed_tools, user_invocable, disable_model_invocation, model, effort, command_enabled: true }
 }
 
 fn scan_skill_file(mut out: Vec<SkillDef>, path: str, fallback_name: str, scope: str, config_root: str) needs { std.sys.Fs } {
     if read_text_optional(path) is .Some(text) {
         let skill = parse_skill_markdown(text, fallback_name)
         if !skill_name_exists(out, skill.name) {
-            out.push(SkillDef { name: skill.name.clone(), description: skill.description.clone(), path: path.clone(), scope: scope.clone(), when_to_use: skill.when_to_use.clone(), argument_hint: skill.argument_hint.clone(), allowed_tools: skill.allowed_tools.clone(), user_invocable: skill.user_invocable, disable_model_invocation: skill.disable_model_invocation, model: skill.model.clone(), effort: skill.effort.clone(), command_enabled: if path_is_command_file(path) { command_enabled_for_path(path, config_root) } else { true } })
+            out.push(SkillDef { name: skill.name.clone(), description: skill.description.clone(), path: path.clone(), scope: scope.clone(), when_to_use: skill.when_to_use.clone(), argument_hint: skill.argument_hint.clone(), prompt: if path_is_command_file(path) { skill.prompt.clone() } else { "".clone() }, allowed_tools: skill.allowed_tools.clone(), user_invocable: skill.user_invocable, disable_model_invocation: skill.disable_model_invocation, model: skill.model.clone(), effort: skill.effort.clone(), command_enabled: if path_is_command_file(path) { command_enabled_for_path(path, config_root) } else { true } })
         }
     }
 }
@@ -196,7 +203,9 @@ fn scan_skills_root(mut out: Vec<SkillDef>, root: str, scope: str, config_root: 
 
 /// Discovers project and user skills. Deeper project scopes win over ancestor
 /// scopes, and every project scope wins over user-scope skills with the same
-/// name. Skill content stays on disk until `use_skill` reads it.
+/// name. Non-command skill content stays on disk until `use_skill` reads it;
+/// command files also expose their prompt metadata because command search and
+/// invocation semantics operate on the command body.
 pub fn discover_skills(workspace: str, config_root: str) -> Vec<SkillDef> needs { std.sys.Fs } {
     let out: Vec<SkillDef> = []
     let chain = workspace_chain(workspace)
@@ -264,6 +273,7 @@ pub fn skills_json(workspace: str, config_root: str) -> str needs { std.sys.Fs }
         jput_str(mut o, "path", skill.path)
         jput_str(mut o, "when_to_use", skill.when_to_use)
         jput_str(mut o, "argument_hint", skill.argument_hint)
+        jput_str(mut o, "prompt", skill.prompt)
         jput_bool(mut o, "user_invocable", skill.user_invocable)
         jput_bool(mut o, "disable_model_invocation", skill.disable_model_invocation)
         jput_bool(mut o, "command_enabled", skill.command_enabled)
@@ -287,6 +297,7 @@ test "skills are discovered with project precedence and loaded by name" {
         let skills = discover_skills(ws, home)
         assert skills.len() == 1u64
         assert skills[0].description == "project commit skill"
+        assert skills[0].prompt.is_empty()
         assert load_skill(ws, home, "commit")?.contains("Use project commit steps.")
     }
 }
@@ -338,6 +349,7 @@ Body", "fallback")
     assert skill.disable_model_invocation
     assert skill.model == "mock"
     assert skill.effort == "high"
+    assert skill.prompt == "Body"
 }
 test "command enabled overrides are persistent removable and applied to discovery" {
     provide { std.sys.MemFs } {
@@ -350,6 +362,7 @@ description: review
 ---
 Review carefully.")?
         assert discover_skills("/repo", root)[0].command_enabled
+        assert discover_skills("/repo", root)[0].prompt == "Review carefully."
         assert set_command_enabled_override(root, path, false)
         assert !command_enabled_for_path(path, root)
         assert !discover_skills("/repo", root)[0].command_enabled

@@ -313,13 +313,6 @@ function adapterBoundaries(commandsPath, cardPath, formPath, scopePath, importPa
       futureSolution: 'implement Astracode plugin enablement state in core first, then regenerate the scope projection so plugin commands are filtered exactly like upstream',
     },
     {
-      source: sourceLocation(groupingPath, 'normalizedQueryMatches'),
-      reason: 'ZCode command search includes the markdown prompt body but not argument-hint text',
-      currentHandling: 'the Astracode adapter searches real command name, description and plugin name metadata; because SkillDef currently stores only markdown metadata and path, prompt-body search is not fabricated',
-      impact: 'plugin-name search and metadata search match upstream behavior, while a query that appears only inside the prompt body will not match until prompt indexing exists',
-      futureSolution: 'index command markdown bodies in core discovery or a bounded search cache and regenerate the query predicate with prompt text included',
-    },
-    {
       source: sourceLocation(importPath, 'CommandsImportDialog'),
       reason: 'ZCode imports commands from external agents through a settings-sync dialog with per-file skip/conflict statuses',
       currentHandling: 'the initial Astracode adapter does not fabricate external-agent import; it focuses on real native create/edit/delete/list/search/scope behavior',
