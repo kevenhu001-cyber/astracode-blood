@@ -1,0 +1,98 @@
+# ZCode permission dialog migration validation
+
+Scope: automated extraction of ZCode `packages/ui/src/PermissionDialog.tsx` through the TypeScript AST/Tailwind pipeline, generated Blood spec/labels, integration with the real Astracode core permission broker, and real Linux X11 interaction validation. No static mock screenshot is used as the implementation.
+
+## Automated conversion
+
+- Generator: `tools/zcode-ui-port/src/permissionBloodgen.mjs`
+- Generated Blood spec: `desktop/zcode_permission_generated.blood`
+- Conversion report: `tools/zcode-ui-port/reports/permission-report.json`
+- Unsupported extraction diagnostics: 0
+- Converter tests: 39/39 passed
+- Full deterministic regeneration command completed: `node src/cli.mjs all --zcode /home/ubuntu/repos/zcode`
+- Generated permission spec sha256: `24b9883a987fb0f79c76ad11a262d8b86042a119ab5df6a1b2a96c232a0aeadd`
+- Permission report sha256: `f33a79375d94f9d26ca42eb2e183db8ec06988931c35db5c42900e361b81bc73`
+- Generated button spec sha256 after real Tailwind cascade correction: `e5382717e969cf4d4fc2f9c0f994c0e7f8e914773c37b126311eb009bbb0471e`
+
+## Browser reference contract
+
+`browser-reference/browser-permission.json` and `.png` were captured from the real running ZCode web UI by injecting permission markup using the real compiled Tailwind classes. Key browser facts:
+
+- outer dialog: 968 x 254.5 px, radius 16 px, border 1 px, fill rgb(43,43,43)
+- inner content inset: 12 px inside the 1 px border
+- title/reason content width: 942 px
+- option rows: 942 x 37 px, radius 12 px, padding 12 x 8 px, row pitch 41 px (37 + 4 gap)
+- selected row fill: browser white 10% composite, represented in Blood as exact dark fill rgb(64,64,64)
+- unselected hover fill: browser white 5% composite, represented in Blood as exact dark fill rgb(53,53,53)
+- footer: 942 x 32 px
+- Confirm: 32 px high, radius 6 px (the measured generated Tailwind cascade means base `rounded-md` wins over size `rounded-lg`)
+
+## Real Linux X11 validation
+
+Probe script: `tools/zcode-ui-port/validation/probe_blood_permission.sh`
+Measurement script: `tools/zcode-ui-port/validation/measure_permission.py`
+Interaction validator: `tools/zcode-ui-port/validation/validate_permission_interactions.py`
+Final binary sha256: `17586406db4ef602adafafc1804c8d8ef106f97e993534805b7a89c30f877f56`
+
+Results:
+
+- static browser-vs-Blood measurement: 20/20 checks passed
+- interaction raster validation: 7/7 checks passed
+- real approval chain: pressing Enter on the selected Allow row answered the real core permission request; the mocked model's `write_file` call executed and `linux-real/real-write.txt` contains `real permission approval wrote hello.txt`
+- real interactions covered: initial selected row, hover row 2, click-select row 2, click-select row 3, ArrowDown wrap from row 3 to row 1 with roving focus, Enter approval, dismissal after approval
+
+Artifacts:
+
+- `linux-real/permission.png`: initial permission dialog
+- `linux-real/hover2.png`: real hover on row 2
+- `linux-real/selected2.png`: click-selected row 2
+- `linux-real/selected3.png`: click-selected row 3
+- `linux-real/keywrap.png`: ArrowDown wrap back to row 1
+- `linux-real/after-enter.png`: dialog dismissed after real approval
+- `linux-real/measurement.json`: 20/20 measurement result
+- `linux-real/interactions.json`: 7/7 interaction result
+- `linux-real/confirm/`: direct Confirm click, 2/2 passed
+- `linux-real/numeric/`: numeric key `1` direct submit, 2/2 passed
+- `linux-real/click-selected/`: click already-selected row direct submit, 2/2 passed
+- `linux-real/enter/`: Enter submit with initial roving focus, 2/2 passed
+
+## Quality gates
+
+- desktop tests: 277/277 passed
+- workspace `blood check`: passed
+- desktop `blood build`: passed
+- converter tests: 39/39 passed
+- `blood lint`: still exits 1 because of pre-existing repository warnings; permission-related lint diagnostics: 0
+- previous pushed commit `8dc273c` CI: success
+
+Execute-tool regression after this change:
+
+- collapsed measurement: 21/21 passed
+- summary spacing: 2/2 passed
+- chevron visibility: 3/3 passed
+- expanded measurement: 14/14 passed
+- recollapse measurement: 2/2 passed
+- opening/closing motion frame validation did not pass in two repeated runs because the harness captured no partial frame (`opening` samples 0,230,230; `closing` samples 230,0,0). This is recorded honestly as an unresolved animation sampling/runtime issue, not hidden. The static geometry and interaction measurements still pass.
+
+## Implemented semantics
+
+- three standard options in upstream priority order: Allow once, Always allow, Deny
+- click unselected row: select only
+- click selected row: submit
+- numeric keys 1/2/3: direct submit
+- ArrowUp/ArrowLeft/ArrowDown/ArrowRight/Tab/Shift+Tab: move selection with wrap
+- Enter on row or Confirm button: submit current selection
+- selection focus roves to the selected row after keyboard movement, matching the upstream listbox model
+- scope-sensitive Always allow descriptions for command/file/generic permission requests
+- real Astracode decisions: Allow, AllowForSession, Deny
+- permission selection resets when a new permission batch arrives and after an answer
+
+## Explicit adapter boundaries, not hidden
+
+These are also recorded in `tools/zcode-ui-port/reports/permission-report.json`:
+
+1. ZCode renders the full tool-specific `PermissionBlock` preview inside the dialog. Astracode currently renders a real concise command/file reason derived from the pending core permission request, but not the complete tool preview block. No fake diff/output preview is fabricated. Follow-up task: implement PermissionBlock conversion and measurement.
+2. ZCode full-access `modeSwitch` rows require typed `permissionUpdates` in the core protocol; Astracode core does not expose that payload yet, so no nonexistent row is fabricated.
+3. Workflow refinement/freeText permission options are not represented in the Astracode core broker yet; ExitPlanMode keeps its existing real plan-specific UI.
+4. Exact browser `focus-visible` modality remains a shared pkg/ui boundary. This implementation provides real keyboard operation and approximates upstream focus-selected fill; it does not claim pixel-identical global focus rings.
+5. Linux character input can arrive through pkg/ui as either key-scalar or text-commit input. The implementation accepts both for numeric shortcuts; this is a platform input adaptation, while the visible behavior matches the upstream numeric-key contract.

@@ -68,7 +68,37 @@ function specConstructor(style, report, context) {
         }`;
 }
 
-function applySizeLines(sizes, report) {
+// Tailwind v4 utility order observed in ZCode's generated stylesheet. Equal-specificity
+// radius utilities are cascade-order dependent rather than cva-argument-order dependent.
+const RADIUS_CASCADE_POSITION = {
+  DEFAULT: 1316,
+  '2xl': 1317,
+  '3xl': 1319,
+  full: 1333,
+  lg: 1334,
+  md: 1335,
+  none: 1336,
+  sm: 1337,
+  xl: 1338,
+  xs: 1339,
+};
+
+function radiusUtility(classes) {
+  for (const item of classes.split(/\s+/)) {
+    const match = item.match(/^rounded(?:-(none|xs|sm|md|lg|xl|2xl|3xl|full))?$/);
+    if (match) return match[1] ?? 'DEFAULT';
+  }
+  return null;
+}
+
+function radiusWins(baseClasses, overrideClasses) {
+  const base = radiusUtility(baseClasses);
+  const override = radiusUtility(overrideClasses);
+  if (!base || !override) return true;
+  return (RADIUS_CASCADE_POSITION[override] ?? 0) > (RADIUS_CASCADE_POSITION[base] ?? 0);
+}
+
+function applySizeLines(sizes, report, baseClasses) {
   const lines = [];
   for (const [name, entry] of Object.entries(sizes)) {
     if (name === 'default') continue;
@@ -79,7 +109,7 @@ function applySizeLines(sizes, report) {
     if (st.gap != null) assignments.push(`spec.gap = ${st.gap.toFixed(1)}`);
     if (st.padding?.x != null) assignments.push(`spec.pad_x = ${st.padding.x.toFixed(1)}`);
     if (st.padding?.all != null) assignments.push(`spec.pad_x = ${st.padding.all.toFixed(1)}`);
-    if (st.borderRadius != null) assignments.push(`spec.radius = ${st.borderRadius.toFixed(1)}`);
+    if (st.borderRadius != null && radiusWins(baseClasses, entry.raw ?? '')) assignments.push(`spec.radius = ${st.borderRadius.toFixed(1)}`);
     if (st.fontSizeToken) assignments.push(`spec.font_size = ${fontSizeExpr(st)}`);
     if (!assignments.length) report.push({ context: `size.${name}`, reason: 'size variant had no convertible dimensional classes' });
     lines.push(`    if size == "${name}" {\n        ${assignments.join('\n        ')}\n    }`);
@@ -130,7 +160,7 @@ pub struct ZCodeButtonSpec {
 
 pub fn zcode_button_spec(z: ZCodeTheme, variant: str, size: str) -> ZCodeButtonSpec {
     let spec = ${chain}
-${applySizeLines(sizes, report)}
+${applySizeLines(sizes, report, def.base)}
     spec
 }
 `;

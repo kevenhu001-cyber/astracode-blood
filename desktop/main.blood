@@ -264,6 +264,8 @@ struct DesktopState {
     config_root: str = ""
     history: Vec<core.ChatMessage> = []
     pending_permissions: Vec<core.PermissionRequest> = []
+    permission_selected: u64 = 0
+    permission_needs_focus: bool = false
     permission_mode: str = "default"
     plan_return_mode: str = "default"
     session_cache: Vec<core.Session> = []
@@ -811,6 +813,11 @@ enum Msg {
     PermissionAllowOnce
     PermissionAllowAlways
     PermissionReject
+    PermissionOptionClick { index: u64 }
+    PermissionMoveSelection { forward: bool }
+    PermissionNumeric { index: u64 }
+    PermissionConfirmSelection
+    PermissionFocusSelection
 }
 
 struct AgentRequest {
@@ -6778,14 +6785,160 @@ fn permission_card_target_height(s: DesktopState) -> f32 {
     if core.is_exit_plan_mode_tool_name(s.pending_permissions[0].call.name) {
         246.0 + ((plan_feedback_visible_line_count(s) - 1u64).to_f32() * 22.0)
     } else {
-        136.0
+        264.0
+    }
+}
+
+fn permission_font(size: f32, line_height: f32, face: u8) -> ui.Font {
+    let font = ui.Font.sized(size, face)
+    font.line_height = line_height
+    font.trim_line_height = false
+    font
+}
+
+fn permission_selected_fill(theme: ui.tokens.Theme) -> ui.Color {
+    // Browser alpha compositing floors the final encoded channels.
+    if theme is .Dark { ui.Color.from_rgb(0x404040u32, 1.0) } else { ui.Color.from_rgb(0xf2f2f2u32, 1.0) }
+}
+
+fn permission_hover_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x353535u32, 1.0) } else { ui.Color.from_rgb(0xf2f2f2u32, 1.0) }
+}
+
+fn permission_confirm_hover_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0xd4d4d4u32, 1.0) } else { ui.Color.from_rgb(0x333333u32, 1.0) }
+}
+
+fn permission_request_scope(req: core.PermissionRequest) -> str {
+    if tool_is_shell_family(req.call.name) { return "command" }
+    if tool_is_edit_family(req.call.name) { return "file" }
+    "generic"
+}
+
+fn permission_request_reason(req: core.PermissionRequest) -> str {
+    let command = core.json_field_or_empty(req.call.arguments_json, "command").trim()
+    if tool_is_shell_family(req.call.name) && !command.is_empty() { return "Run shell command: $command".clone() }
+    let path = core.json_field_or_empty(req.call.arguments_json, "path").trim()
+    if tool_is_edit_family(req.call.name) && !path.is_empty() { return "Modify file: $path".clone() }
+    if !command.is_empty() { return "Run: $command".clone() }
+    if !path.is_empty() { return "Access file: $path".clone() }
+    "Allow ${req.call.name}?".clone()
+}
+
+fn permission_always_description(req: core.PermissionRequest) -> str {
+    let scope = permission_request_scope(req)
+    if scope == "command" { zcode_permission_allow_always_command_description_label() }
+    else if scope == "file" { zcode_permission_allow_always_file_description_label() }
+    else { zcode_permission_allow_always_generic_description_label() }
+}
+
+fn permission_row_focus_id(s: DesktopState, index: u64) -> ui.Id {
+    let base = ui.key("root-stack").child("root").child("workspace-area").child("workspace-upper").child("main-inset").child("main").child("conversation-motion-root")
+    if s.messages.len() == 0u64 {
+        base = base.child("draft-empty-visual-stack").child("draft-centered-layout").child("draft-postcontent").child("empty-permission-shell")
+    } else {
+        base = base.child("permission-center").child("permission-shell")
+    }
+    let key = if index == 0u64 { "permission-option-allow" } else if index == 1u64 { "permission-option-always" } else { "permission-option-deny" }
+    base.child("permission").child("permission-options").child(key)
+}
+
+fn permission_option_row(mut v: ui.View<Msg>, key: str, index: u64, label: str, description: str, selected: bool, theme: ui.tokens.Theme) {
+    let spec = zcode_permission_spec()
+    let z = ztheme(theme)
+    let row_st = v.style(ui.Style {
+        radius: spec.row_radius
+        bg: .Some(if selected { permission_selected_fill(theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if selected { permission_selected_fill(theme) } else { permission_hover_fill(theme) })
+        pressed_bg: .Some(permission_selected_fill(theme))
+        transition: .Curve(motion.SNAP.enter)
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: row_st }) { mut v =>
+        v.row("${key}-index-slot", ui.Box { w: .Fixed(spec.index_width), h: .Fixed(spec.index_line_height), align: .Center }) { mut v =>
+            v.text("${key}-index", "${index}.", v.style(ui.Style { color: .Some(if selected { z.foreground } else { zcode_subtlest_over(theme, z.popover) }), font: permission_font(spec.index_font_size, spec.index_line_height, FONT_MEDIUM) }))
+        }
+        v.row("${key}-label-line", ui.Box { w: .Hug, h: .Fixed(spec.label_line_height), align: .Center, gap: spec.label_description_gap }) { mut v =>
+            v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: permission_font(spec.label_font_size, spec.label_line_height, FONT_MEDIUM) }))
+            v.text("${key}-description", description, v.style(ui.Style { color: .Some(zcode_subtle_over(theme, z.popover)), font: permission_font(spec.description_font_size, spec.description_line_height, FONT_REGULAR) }))
+        }
+    }
+    v.on_click(.PermissionOptionClick { index: index - 1u64 })
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.PermissionConfirmSelection),
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => .Send(Msg.PermissionMoveSelection { forward: false }),
+        ui.InputEvent { kind: .Key { key: .Left, .. }, .. } => .Send(Msg.PermissionMoveSelection { forward: false }),
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => .Send(Msg.PermissionMoveSelection { forward: true }),
+        ui.InputEvent { kind: .Key { key: .Right, .. }, .. } => .Send(Msg.PermissionMoveSelection { forward: true }),
+        ui.InputEvent { kind: .Key { key: .Tab, .. }, mods, .. } => .Send(Msg.PermissionMoveSelection { forward: !mods.shift }),
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, .. } => if ch == '1' { .Send(Msg.PermissionNumeric { index: 0u64 }) } else if ch == '2' { .Send(Msg.PermissionNumeric { index: 1u64 }) } else if ch == '3' { .Send(Msg.PermissionNumeric { index: 2u64 }) } else { .Pass },
+        ui.InputEvent { kind: .Text { text }, .. } => if text == "1" { .Send(Msg.PermissionNumeric { index: 0u64 }) } else if text == "2" { .Send(Msg.PermissionNumeric { index: 1u64 }) } else if text == "3" { .Send(Msg.PermissionNumeric { index: 2u64 }) } else { .Pass },
+        _ => .Pass,
+    })
+}
+
+fn permission_standard_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_permission_spec()
+    let z = ztheme(theme)
+    let outer_st = v.style(ui.Style {
+        pad: ui.Insets.all(spec.inner_padding + spec.outer_border_width)
+        radius: spec.outer_radius
+        bg: .Some(z.popover)
+        border_w: spec.outer_border_width
+        border: .Some(zcode_border_over(theme, z.popover, false))
+        shadow_blur: 2.0
+        shadow_dy: 1.0
+        shadow_alpha: 0.05
+        color: .Some(z.foreground)
+        fade_enter: true
+        enter_dy: 8.0
+        fade_exit: true
+    })
+    v.col("permission", ui.Box { w: .Fill, h: .Hug, gap: spec.inner_gap, style: outer_st }) { mut v =>
+        v.col("permission-content", ui.Box { w: .Fill, h: .Hug, gap: spec.content_gap }) { mut v =>
+            v.row("permission-heading", ui.Box { w: .Fill, h: .Fixed(spec.title_line_height), align: .Center, gap: spec.header_gap }) { mut v =>
+                v.text("permission-title", zcode_permission_title_label(), v.style(ui.Style { color: .Some(zcode_subtle_over(theme, z.popover)), font: permission_font(spec.title_font_size, spec.title_line_height, FONT_MEDIUM) }))
+            }
+            v.row("permission-reason-row", ui.Box { w: .Fill, h: .Fixed(spec.reason_line_height), align: .Center }) { mut v =>
+                v.text("permission-reason", permission_request_reason(req), v.style(ui.Style { color: .Some(z.foreground), font: permission_font(spec.reason_font_size, spec.reason_line_height, FONT_REGULAR) }))
+            }
+        }
+        v.col("permission-options", ui.Box { w: .Fill, h: .Hug, gap: spec.options_gap }) { mut v =>
+            permission_option_row(mut v, "permission-option-allow", 1u64, zcode_permission_allow_label(), zcode_permission_allow_description_label(), s.permission_selected == 0u64, theme)
+            permission_option_row(mut v, "permission-option-always", 2u64, zcode_permission_allow_always_label(), permission_always_description(req), s.permission_selected == 1u64, theme)
+            permission_option_row(mut v, "permission-option-deny", 3u64, zcode_permission_deny_label(), zcode_permission_deny_description_label(), s.permission_selected == 2u64, theme)
+        }
+        v.row("permission-footer", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, justify: .SpaceBetween, gap: spec.footer_gap, pad: ui.Insets.xy(spec.footer_padding_x, 0.0) }) { mut v =>
+            v.row("permission-keyboard-hint", ui.Box { w: .Hug, h: .Fixed(spec.hint_line_height), align: .Center, gap: spec.hint_gap }) { mut v =>
+                app_icon(mut v, "permission-keyboard-info", s, ICON_INFO, spec.info_icon_size)
+                v.text("permission-keyboard-hint-text", zcode_permission_keyboard_hint_label(), v.style(ui.Style { color: .Some(zcode_subtle_over(theme, z.popover)), font: permission_font(spec.hint_font_size, spec.hint_line_height, FONT_REGULAR) }))
+            }
+            let button_spec = zcode_button_spec(z, "default", "lg")
+            let confirm_id = v.scope_id().child("permission-confirm")
+            let confirm_st = v.style(ui.Style {
+                font: ui.Font.aligned(button_spec.font_size, FONT_REGULAR, .Center)
+                pad: ui.Insets.xy(button_spec.pad_x, 0.0)
+                radius: button_spec.radius
+                bg: .Some(z.brand)
+                hover_bg: .Some(permission_confirm_hover_fill(theme))
+                color: .Some(z.primary_foreground)
+                border_w: 1.0
+                border: .Some(ui.Color.clear())
+                transition: .Curve(motion.SNAP.enter)
+                focus_for: confirm_id
+            })
+            v.button_box("permission-confirm", zcode_permission_confirm_label(), .Hug, .Fixed { pt: button_spec.height }, confirm_st, .PermissionConfirmSelection)
+        }
     }
 }
 
 fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
+    let is_exit_plan = core.is_exit_plan_mode_tool_name(req.call.name)
+    if !is_exit_plan {
+        permission_standard_card(mut v, req, theme, s)
+        return
+    }
     let t = chrome_theme(theme)
     let confirm = if theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
-    let is_exit_plan = core.is_exit_plan_mode_tool_name(req.call.name)
     let st = v.style(ui.Style {
         pad: ui.Insets.all(14.0)
         radius: 16.0
@@ -6805,11 +6958,11 @@ fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.t
             v.col("permission-icon", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(confirm.with_alpha(0.14)), radius: 10.0 }) }) { mut v =>
                 app_icon(mut v, "permission-glyph-icon", s, ICON_ERROR, 14.0)
             }
-            v.text("permission-title", if is_exit_plan { "Review this implementation plan.".clone() } else { "Allow ${req.call.name}?".clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+            v.text("permission-title", if is_exit_plan { "Review this implementation plan." } else { "Allow ${req.call.name}?".clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
         }
         let target = core.json_field_or_empty(req.call.arguments_json, "path")
         let command = core.json_field_or_empty(req.call.arguments_json, "command")
-        let detail = if is_exit_plan { "Approve to exit Plan mode and start implementation. Reject ends this turn; type feedback below to revise.".clone() } else if !target.is_empty() { target.clone() } else if !command.is_empty() { command.clone() } else { "" }
+        let detail = if is_exit_plan { "Approve to exit Plan mode and start implementation. Reject ends this turn; type feedback below to revise." } else if !target.is_empty() { target.clone() } else if !command.is_empty() { command.clone() } else { "" }
         if !detail.is_empty() {
             v.row("permission-target", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 5.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 8.0, border_w: 0.0, border: .Some(ui.Color.clear()) }) }) { mut v =>
                 app_icon(mut v, "permission-target-icon-image", s, if is_exit_plan { ICON_CHECK } else { ICON_FILE_CODE }, 14.0)
@@ -16366,7 +16519,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 if perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                     v.row("permission-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("permission-left", .Fill, .Fill)
-                        v.col("permission-shell", ui.Box { w: .Fixed(active_dock_composer_width(active_composer_w)), h: .Fixed(perm_h), pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+                        v.col("permission-shell", ui.Box { w: .Fixed(active_dock_composer_width(active_composer_w)), h: .Fixed(perm_h), pad: ui.Insets.zero() }) { mut v =>
                             permission_card(mut v, s.pending_permissions[0u64], s.theme, s)
                         }
                         v.spacer("permission-right", .Fill, .Fill)
@@ -18134,7 +18287,12 @@ fn drain_permission_requests(mut s: DesktopState, perm: PermissionUi) -> u64 {
         let next = perm.requests.try_recv()
         if next is .Err(_) { break }
         let .Ok(req) = next else { break }
+        let was_empty = s.pending_permissions.len() == 0u64
         s.pending_permissions.push(req)
+        if was_empty {
+            s.permission_selected = 0u64
+            s.permission_needs_focus = true
+        }
         drained += 1u64
     }
     drained
@@ -18184,6 +18342,8 @@ fn answer_permission(mut s: DesktopState, perm: PermissionUi, move decision: cor
     if s.pending_permissions.len() == 0u64 { return }
     let _req = s.pending_permissions.remove(0u64) catch { std.NotFound {} => return }
     let _ = perm.response_sink.try_send(move decision)
+    s.permission_selected = 0u64
+    s.permission_needs_focus = s.pending_permissions.len() > 0u64
 }
 
 fn default_api_key_env_for_kind(kind: str) -> str {
@@ -19369,6 +19529,10 @@ fn on(
             drain_agent_updates(mut s, ui_ch, terminal_req_sink)
             drain_catalog_updates(mut s, catalog_ch, perm)
             drain_permission_requests(mut s, perm)
+            if s.permission_needs_focus {
+                s.permission_needs_focus = false
+                if s.pending_permissions.len() > 0u64 { cmds.after(std.time.millis(30i64), .PermissionFocusSelection) }
+            }
             if !s.running && !s.pending_plan_feedback.trim().is_empty() {
                 let feedback = s.pending_plan_feedback.trim().clone()
                 s.pending_plan_feedback = ""
@@ -19390,6 +19554,43 @@ fn on(
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 || (tasks_pane_live && any_background_running) { cmds.after(std.time.millis(80i64), .Tick) }
         }
         .Stream { .. } | .Reasoning { .. } | .Line { .. } | .ToolStarted { .. } | .ToolFinished { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } | .PlanModeEntered { .. } | .PlanModeExited { .. } => apply_agent_update(mut s, move agent_msg),
+        .PermissionOptionClick { index } => {
+            if index < 3u64 {
+                if s.permission_selected == index {
+                    if index == 0u64 { cmds.send(.PermissionAllowOnce) }
+                    else if index == 1u64 { cmds.send(.PermissionAllowAlways) }
+                    else { cmds.send(.PermissionReject) }
+                } else {
+                    s.permission_selected = index
+                }
+            }
+        }
+        .PermissionMoveSelection { forward } => {
+            if s.pending_permissions.len() > 0u64 {
+                if forward {
+                    s.permission_selected = if s.permission_selected + 1u64 >= 3u64 { 0u64 } else { s.permission_selected + 1u64 }
+                } else {
+                    s.permission_selected = if s.permission_selected == 0u64 { 2u64 } else { s.permission_selected - 1u64 }
+                }
+                cmds.after(std.time.millis(30i64), .PermissionFocusSelection)
+            }
+        }
+        .PermissionNumeric { index } => {
+            if index < 3u64 {
+                s.permission_selected = index
+                if index == 0u64 { cmds.send(.PermissionAllowOnce) }
+                else if index == 1u64 { cmds.send(.PermissionAllowAlways) }
+                else { cmds.send(.PermissionReject) }
+            }
+        }
+        .PermissionConfirmSelection => {
+            if s.permission_selected == 0u64 { cmds.send(.PermissionAllowOnce) }
+            else if s.permission_selected == 1u64 { cmds.send(.PermissionAllowAlways) }
+            else { cmds.send(.PermissionReject) }
+        }
+        .PermissionFocusSelection => {
+            if s.pending_permissions.len() > 0u64 { cmds.focus(permission_row_focus_id(s, s.permission_selected)) }
+        }
         .PermissionAllowOnce => {
             answer_permission(mut s, perm, core.PermissionDecision.Allow)
             cmds.after(std.time.millis(80i64), .Tick)
@@ -25001,4 +25202,36 @@ test "tooltip popover uses the generated 150ms motion budget" {
     assert popover_scale(s, "tooltip") == 0.95
     s.popover_motion_ticks = 0u64
     assert popover_scale(s, "tooltip") == 1.0
+}
+
+test "zcode permission dialog generated geometry and real request scope" {
+    let spec = zcode_permission_spec()
+    assert spec.outer_radius == 16.0
+    assert spec.outer_border_width == 1.0
+    assert spec.inner_padding == 12.0
+    assert spec.content_gap == 16.0
+    assert spec.options_gap == 4.0
+    assert spec.row_radius == 12.0
+    assert spec.row_padding_x == 12.0
+    assert spec.row_padding_y == 8.0
+    assert spec.index_width == 20.0
+    assert spec.click_selected_to_submit == 1.0
+    assert spec.numeric_shortcut_submit == 1.0
+    assert zcode_permission_title_label() == "Permission required"
+    assert zcode_permission_confirm_label() == "Confirm"
+    let edit_req = core.PermissionRequest { call: core.ToolCall { id: "p1", name: "write_file", arguments_json: "{\"path\":\"hello.txt\"}" } }
+    assert permission_request_scope(edit_req) == "file"
+    assert permission_request_reason(edit_req) == "Modify file: hello.txt"
+    assert permission_always_description(edit_req) == zcode_permission_allow_always_file_description_label()
+    let shell_req = core.PermissionRequest { call: core.ToolCall { id: "p2", name: "shell", arguments_json: "{\"command\":\"echo hi\"}" } }
+    assert permission_request_scope(shell_req) == "command"
+    assert permission_request_reason(shell_req) == "Run shell command: echo hi"
+    assert permission_card_target_height(DesktopState { pending_permissions: [edit_req] }) == 264.0
+}
+
+test "zcode generated button cascade keeps large confirm radius at six px" {
+    let spec = zcode_button_spec(ztheme(.Dark), "default", "lg")
+    assert spec.height == 32.0
+    assert spec.pad_x == 10.0
+    assert spec.radius == 6.0
 }

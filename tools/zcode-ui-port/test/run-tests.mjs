@@ -38,6 +38,7 @@ import { generateBloodTaskOutputTool } from '../src/taskOutputBloodgen.mjs';
 import { generateBloodTaskStopTool } from '../src/taskStopBloodgen.mjs';
 import { generateBloodSwitchModeTool } from '../src/switchModeBloodgen.mjs';
 import { generateBloodEditTool } from '../src/editToolBloodgen.mjs';
+import { generateBloodPermission } from '../src/permissionBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -155,6 +156,29 @@ test('button Blood generation preserves cva dimensions and hover tokens', () => 
   assert.equal(generated.report.length, 0);
 });
 
+
+test('permission dialog generation extracts zcode frame options and labels', () => {
+  const generated = generateBloodPermission(path.join(here, 'fixtures/tool-permission'), { repository: 'test', commit: 'fixture' });
+  assert.equal(generated.spec.outerRadius, 16);
+  assert.equal(generated.spec.innerPadding, 12);
+  assert.equal(generated.spec.contentGap, 16);
+  assert.equal(generated.spec.optionsGap, 4);
+  assert.equal(generated.spec.rowRadius, 12);
+  assert.equal(generated.spec.rowPaddingX, 12);
+  assert.equal(generated.spec.rowPaddingY, 8);
+  assert.equal(generated.spec.indexWidth, 20);
+  assert.equal(generated.spec.titleLineHeight, 17.5);
+  assert.equal(generated.spec.labelDescriptionGap, 12);
+  assert.equal(generated.spec.infoIconSize, 16);
+  assert.equal(generated.spec.reasonLineHeight, 20);
+  assert.equal(generated.spec.clickSelectedToSubmit, 1);
+  assert.equal(generated.spec.numericShortcutSubmit, 1);
+  assert.equal(generated.labels.title, 'Permission required');
+  assert.equal(generated.labels.allowAlways, 'Always allow');
+  assert.equal(generated.labels.keyboardHint, 'Use Tab / arrow keys to choose, then press Enter to confirm');
+  assert.equal(generated.report.length, 0);
+  assert.ok(generated.boundaries.length >= 3);
+});
 
 test('tailwind mapper preserves data-state dimensions arbitrary sizes and transforms', () => {
   const mapped = mapTailwindClasses('data-[size=default]:h-[18px] data-[size=default]:w-[32px] data-checked:bg-primary group-data-[size=default]/switch:data-checked:translate-x-[calc(100%-2px)]');
