@@ -1,0 +1,136 @@
+ZCode MCP tool migration validation
+===================================
+
+Scope
+-----
+This evidence covers the ZCode MCP tool card migrated through the repeatable
+source-conversion pipeline, not a hand-authored approximation. The converter
+reads ZCode's real `packages/ui/src/ToolCallBlocks/renderers/mcp.tsx` with the
+TypeScript AST, extracts Tailwind geometry and locale strings, verifies MCP
+semantic source patterns, and generates `desktop/zcode_mcp_tool_generated.blood`.
+The desktop adapter connects that generated contract to the real Astracode MCP
+core path. Validation used the real mock OpenAI streaming branch plus a real
+local Streamable HTTP MCP server (`scripts/mock_mcp_http.py`); no UI fixture
+poses as a completed MCP call.
+
+Final validation binary
+-----------------------
+SHA256: 82fd2502825eae35426b02888af4cff20f6a15945a21d494ac2c2b135b3d4f62
+
+Compact MCP result and call details
+-----------------------------------
+Commands:
+  probe_browser_mcp_detail.mjs browser.png > browser.json
+  probe_browser_mcp_details_expanded.mjs browser-details.png > browser-details.json
+  probe_browser_mcp_summary.mjs browser-summary.png > browser-summary.json
+  capture_mcp_tool_interaction.sh /tmp/mcptool-validation /tmp/astracode-mcptool
+  validate_mcp_tool.py /tmp/mcptool-validation <repo>
+
+Result: 32/32 checks passed.
+
+Measured facts:
+- Browser compact outer geometry exact 968x83.
+- Browser compact result exact y=4, 968x39.
+- Browser call-details trigger geometry exact x=-8, y=55, 144x24;
+  optical chevron/text positions exact x=1/y=60 and x=19.
+- Browser summary row exact height 21, icon/chevron width 16, and three exact
+  8px gaps.
+- Blood compact result width exact 968 and height exact 39.
+- Blood fill exact rgb(43,43,43) and composited border exact rgb(64,64,64).
+- Blood summary first-ink positions match browser raster exactly:
+  plug x=291, MCP x=313, server label x=352, primary label x=458.
+- Expanded browser parameters surface exact y=111, 968x90; section y=87,
+  height 114, label height 18.
+- Blood parameters surface width exact 968, height exact 90, vertical offset
+  exact 111, fill/border exact.
+- Parameters label optical position matches within 1px.
+- Real pointer clicks expand call details, collapse the MCP detail, and leave
+  no residual surface after recollapse.
+- Opening motion measured through the following content position:
+  collapsed y=278, expanded y=369, 120/180/240ms sequence 333/367/369.
+- Closing motion measured 347/278/278; both directions contain strictly
+  intermediate monotonic positions rather than instant state replacement.
+
+Long MCP result, scrolling, copy, and motion
+--------------------------------------------
+Commands:
+  probe_browser_mcp_long.mjs browser-long.png > browser-long.json
+  capture_mcp_tool_interaction.sh /tmp/mcplong-validation /tmp/astracode-mcptool "exercise long mcp tool"
+  validate_mcp_long.py /tmp/mcplong-validation
+
+Result: 16/16 checks passed.
+
+Measured facts:
+- Browser long result surface exact y=4, 968x288.
+- Browser header exact y=5, height 37; title x=13/y=13.
+- Browser code content exact x=9/y=50.
+- Blood long surface width exact 968 and height exact 288 cap.
+- Blood fill exact rgb(43,43,43), border exact rgb(64,64,64).
+- Blood first mono ink offset exact 50px relative to the surface.
+- Blood mono line pitch exact 20px for consecutive rows.
+- Three real xdotool wheel-down events shifted nested content upward by 72px
+  with a perfect raster translation score of 1.0.
+- The copy button wrote the full real result to the X11 clipboard:
+  30 lines from `long echo 01` through `long echo 30` with 29 newline separators.
+- Opening positions 120/180/240ms were 445/616/618 versus collapsed 278 and
+  expanded 618; closing positions were 413/279/278. Both are real monotonic
+  intermediate motion.
+- Real pointer recollapse leaves no long result surface.
+
+Conversion and implementation facts
+-----------------------------------
+- Plug icon is generated from Lucide source metadata through the existing icon
+  pipeline, with normal alpha compositing rather than additive rendering.
+- `MCP`/`Validation mcp`/`Echo` summary segmentation implements ZCode's real
+  server label, repeated-prefix removal, kindDetail, and stopped secondary
+  status semantics.
+- Running MCP rows now render lifecycle status text rather than a fake empty
+  result surface; pending/stopped remain summary-only like ZCode.
+- Completed compact result extraction understands the real MCP JSON-RPC content
+  envelope and extracts text items rather than displaying protocol noise.
+- The long result surface scrolls the whole ZCode surface, including the Result
+  header, matching the real `max-h-72 overflow-auto` ownership instead of
+  keeping a non-ZCode fixed header.
+- Detail expansion/collapse uses the same persistent measured Blood spring
+  surface as previous migrated tool cards, with generation-tagged delayed
+  unmounting.
+
+Quality gates
+-------------
+- zcode-ui-port converter tests: pass, including MCP AST/Tailwind extraction.
+- desktop tests: 160/160 passed.
+- workspace `blood check`: pass.
+- desktop `blood build`: pass.
+- compact MCP validation: 32/32 passed.
+- long MCP validation: 16/16 passed.
+- execute-tool regression on final binary: static collapse/expand/recollapse and summary checks passed in repeated runs (21/21 collapsed, 14/14 expanded, 2/2 recollapsed, summary spacing/chevron pass). Its nominal 120/180/240ms motion sampler remained flaky: opening passed in three of four runs and closing in one of four because the X11 capture command often consumes the intended inter-frame interval. This pre-existing sampling limitation is recorded honestly; MCP-specific motion validation above uses content translation and passed.
+- `blood lint` remains non-zero because of pre-existing workspace warnings,
+  mostly outside this MCP adapter; this is not represented as clean lint.
+
+Honest remaining adapter boundaries
+-----------------------------------
+Recorded in `tools/zcode-ui-port/reports/mcp-tool-report.json` and not hidden:
+1. MCP discovery descriptions are not synthesized because Astracode session
+   records do not yet persist real `tools/list` description metadata.
+2. Long results do not yet use exact Shiki token colors or the wrap/nowrap
+   toggle; text, geometry, scroll, copy, and default wrapping are real.
+3. Legacy dynamic `mcp__server__tool` transcript names/display envelopes are
+   not yet projected losslessly by the core session schema.
+4. MCP progress notifications are not shown because the core does not yet emit
+   real granular MCP progress metadata.
+5. The visual call-details chevron/text positions match exactly, but the native
+   hitbox does not yet include ZCode's negative 8px left margin extension.
+6. Browser scrollbar width/layout behavior inside the capped long surface is
+   approximated by the native Blood scroll primitive; measured content geometry,
+   cap, pitch, scrolling, and copy behavior match.
+
+Evidence files
+--------------
+- compact browser/Blood JSON+PNG: browser*.png/json, collapsed/expanded/
+  details-expanded/recollapsed PNG, opening/closing sequences
+- long browser/Blood JSON+PNG: long-browser-long.*, long-expanded.png,
+  long-after-copy.png, long-scrolled.png, long-opening/closing sequences
+- machine-readable results: mcp-tool-validation.json and
+  long-mcp-long-validation.json
+- text output: validation-compact.txt and validation-long.txt
+- final binary hash: final-binary.sha256

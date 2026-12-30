@@ -91,6 +91,12 @@ class H(BaseHTTPRequestHandler):
             search_args=json.dumps({'query':'blood language','max_results':1},separators=(',',':'))
             read_args=json.dumps({'path':'hello.txt','max_chars':200},separators=(',',':'))
             events=reasoning_events+[{"id":"webfetch1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"webtool1","type":"function","function":{"name":"web_fetch","arguments":fetch_args}},{"index":1,"id":"websearch1","type":"function","function":{"name":"web_search","arguments":search_args}},{"index":2,"id":"webread1","type":"function","function":{"name":"read_file","arguments":read_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":18,"completion_tokens":8}}]
+        elif not saw_tool and 'exercise long mcp tool' in latest_user_text:
+            mcp_args=json.dumps({'server':'validation-mcp','name':'long_echo','arguments':{'count':30}},separators=(',',':'))
+            events=reasoning_events+[{"id":"longmcp1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"longmcptool1","type":"function","function":{"name":"mcp_call_tool","arguments":mcp_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":14,"completion_tokens":7}}]
+        elif not saw_tool and 'exercise mcp tool' in latest_user_text:
+            mcp_args=json.dumps({'server':'validation-mcp','name':'echo','arguments':{'text':'hello mcp'}},separators=(',',':'))
+            events=reasoning_events+[{"id":"mcp1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"mcptool1","type":"function","function":{"name":"mcp_call_tool","arguments":mcp_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":6}}]
         elif not saw_tool and 'exercise fallback grid' in latest_user_text:
             fallback_grid_args=json.dumps({'text':'hello','count':2,'flag':True,'none':None},separators=(',',':'))
             events=reasoning_events+[{"id":"fallbackgrid1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"fallbackgridtool1","type":"function","function":{"name":"background_list","arguments":fallback_grid_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]

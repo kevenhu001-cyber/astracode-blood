@@ -32,6 +32,7 @@ import { generateBloodInlineDiff } from '../src/inlineDiffBloodgen.mjs';
 import { generateBloodWebTools } from '../src/webToolsBloodgen.mjs';
 import { generateBloodSkillTool } from '../src/skillToolBloodgen.mjs';
 import { generateBloodFallbackTool } from '../src/fallbackToolBloodgen.mjs';
+import { generateBloodMcpTool } from '../src/mcpToolBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -668,6 +669,31 @@ test('fallback tool generation extracts section and parameter geometry', () => {
   assert.match(generated.blood, /pub fn zcode_fallback_tool_call_label\(\) -> str \{ "Tool call" \}/);
   assert.match(generated.blood, /pub fn zcode_fallback_status_completed_label\(\) -> str \{ "Completed" \}/);
   assert.match(generated.blood, /pub fn zcode_fallback_no_parameters_label\(\) -> str \{ "No parameters" \}/);
+});
+
+test('MCP tool generation extracts summary and detail geometry', () => {
+  const generated = generateBloodMcpTool(path.join(here, 'fixtures/tool-mcp'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.compactResultMaxLength, 160);
+  assert.equal(generated.spec.outerMarginBottom, 8);
+  assert.equal(generated.spec.outerGapY, 12);
+  assert.equal(generated.spec.outerPaddingY, 4);
+  assert.equal(generated.spec.resultRadius, 12);
+  assert.equal(generated.spec.resultBorderWidth, 1);
+  assert.equal(generated.spec.resultPaddingX, 12);
+  assert.equal(generated.spec.resultPaddingY, 8);
+  assert.equal(generated.spec.resultMaxHeight, 288);
+  assert.equal(generated.spec.detailsPaddingTop, 8);
+  assert.equal(generated.spec.callDetailsChevronSize, 14);
+  assert.equal(generated.spec.callDetailsMarginLeft, -8);
+  assert.equal(generated.spec.detailLabelFontSize, 12);
+  assert.equal(generated.spec.lineHeight, 21);
+  assert.equal(generated.spec.lifecycleSummaryOnly, 1);
+  assert.equal(generated.spec.repeatedPrefixRemoval, 1);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 6);
+  assert.match(generated.blood, /compact_result_max_length: f32 = 160\.0/);
+  assert.match(generated.blood, /pub fn zcode_mcp_call_details_label\(\) -> str \{ "View call details" \}/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

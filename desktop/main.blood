@@ -154,6 +154,7 @@ struct DesktopState {
     expanded_user_messages: Vec<str> = []
     copied_user_message_id: str = ""
     copied_tool_detail_key: str = ""
+    expanded_mcp_call_details: Vec<str> = []
     running: bool = false
     show_settings: bool = false
     settings_section: str = "providers"
@@ -780,6 +781,7 @@ enum Msg {
     ImagePreviewDownload
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
+    ToggleMcpCallDetails { id: str }
     ToggleToolCommand { id: str }
     FinishToolDetailCollapse { id: str, generation: u64 }
     ToggleUserMessageExpanded { id: str }
@@ -958,7 +960,8 @@ priv const ICON_CALENDAR_CLOCK: u64 = 84u64
 priv const ICON_PACKAGE: u64 = 85u64
 priv const ICON_WAND_SPARKLES: u64 = 86u64
 priv const ICON_WRENCH: u64 = 87u64
-priv const ICON_COUNT: u64 = 88u64
+priv const ICON_PLUG: u64 = 88u64
+priv const ICON_COUNT: u64 = 89u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -2381,6 +2384,22 @@ fn remove_string_vec_value(mut values: Vec<str>, needle: str) {
     }
 }
 
+fn toggle_string_vec_value(mut values: Vec<str>, needle: str) {
+    let found = false
+    let found_ix = 0u64
+    for i in 0..values.len() {
+        if values[i] == needle {
+            found = true
+            found_ix = i
+        }
+    }
+    if found {
+        let _ = values.remove(found_ix) catch { std.NotFound {} => "" }
+    } else {
+        values.push(needle.clone())
+    }
+}
+
 fn tool_detail_closing_prefix(id: str) -> str {
     "${id}@@collapse:"
 }
@@ -2474,7 +2493,7 @@ fn tool_is_skill_family(name: str) -> bool {
 }
 
 fn tool_is_fallback_family(name: str) -> bool {
-    !(tool_is_shell_family(name) || tool_is_edit_family(name) || tool_is_read_family(name) || tool_is_agent_family(name) || tool_is_web_fetch_family(name) || tool_is_web_search_family(name) || tool_is_skill_family(name))
+    !(tool_is_shell_family(name) || tool_is_edit_family(name) || tool_is_read_family(name) || tool_is_agent_family(name) || tool_is_web_fetch_family(name) || tool_is_web_search_family(name) || tool_is_skill_family(name) || tool_is_mcp_family(name))
 }
 
 fn tool_is_explore_family(name: str) -> bool {
@@ -2623,6 +2642,136 @@ fn fallback_status_label(status: str) -> str {
     }
 }
 
+fn ascii_lower_text(text: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65u8 && b <= 90u8 { out.push_byte(b + 32u8) } else { out.push_byte(b) }
+    }
+    out.into_str_lossy()
+}
+
+fn mcp_format_identifier(value: str) -> str {
+    let trimmed = value.trim()
+    if trimmed.is_empty() { return value.clone() }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(trimmed.len())
+    let wrote = false
+    let pending_space = false
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        let separator = b == 45u8 || b == 95u8 || b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+        if separator {
+            if wrote { pending_space = true }
+        } else {
+            if pending_space { out.push_byte(32u8) }
+            pending_space = false
+            if !wrote && b >= 97u8 && b <= 122u8 { out.push_byte(b - 32u8) } else { out.push_byte(b) }
+            wrote = true
+        }
+    }
+    out.into_str_lossy()
+}
+
+fn mcp_server_label(server: str) -> str {
+    let parts = server.split(":")
+    let display = if parts.len() > 1u64 && ascii_lower_text(parts[0u64].trim()) == "plugin" { parts[parts.len() - 1u64].trim() } else { server.trim() }
+    mcp_format_identifier(display)
+}
+
+fn mcp_tool_label(tool_name: str, server_label: str) -> str {
+    let formatted = mcp_format_identifier(tool_name)
+    if server_label.is_empty() { return formatted }
+    let prefix = "$server_label "
+    let lower_formatted = ascii_lower_text(formatted)
+    if lower_formatted.starts_with(ascii_lower_text(prefix)) && formatted.len() > prefix.len() {
+        return mcp_format_identifier(formatted[prefix.len()..formatted.len()].clone())
+    }
+    formatted
+}
+
+fn tool_is_mcp_family(name: str) -> bool {
+    name == "mcp_call_tool" || name.starts_with("mcp__")
+}
+
+fn mcp_server_name(info: ToolMessageInfo) -> str {
+    core.json_field_or_empty(info.arguments_json, "server").trim().clone()
+}
+
+fn mcp_tool_name(info: ToolMessageInfo) -> str {
+    core.json_field_or_empty(info.arguments_json, "name").trim().clone()
+}
+
+fn mcp_summary_server_label(info: ToolMessageInfo) -> str {
+    let server = mcp_server_name(info)
+    if server.is_empty() { "" } else { mcp_server_label(server) }
+}
+
+fn mcp_summary_tool_label(info: ToolMessageInfo) -> str {
+    let tool = mcp_tool_name(info)
+    if tool.is_empty() { "MCP" } else { mcp_tool_label(tool, mcp_summary_server_label(info)) }
+}
+
+fn mcp_content_text_items(value: view std.json.Value) -> str {
+    let out = ""
+    if value.get_view("content") is .Some(content) && content is std.json.Value.List { .. } {
+        for i in 0..content.len() {
+            if content.at_view(i) is .Some(item) {
+                let text = core.jget(item, "text") ?? ""
+                if !text.is_empty() {
+                    if !out.is_empty() { out.push("
+") }
+                    out.push(text)
+                }
+            }
+        }
+    }
+    out
+}
+
+fn tool_mcp_result_text(info: ToolMessageInfo) -> str {
+    let raw = info.output.trim()
+    if raw.is_empty() { return "" }
+    let parsed = std.json.Value.parse(raw) catch {
+        std.json.Bad { .. } => return raw.clone(),
+    }
+    if parsed is std.json.Value.Str { .. } {
+        if parsed.as_str() is .Some(text) { return text.clone() }
+    }
+    let content_text = mcp_content_text_items(parsed)
+    if !content_text.is_empty() { return content_text }
+    std.json.format_pretty(raw) catch {
+        std.json.Bad { .. } => raw.clone(),
+    }
+}
+
+fn mcp_looks_like_json(text: str) -> bool {
+    let trimmed = text.trim()
+    if !(trimmed.starts_with("{") || trimmed.starts_with("[")) { return false }
+    let parsed = std.json.Value.parse(trimmed) catch {
+        std.json.Bad { .. } => return false,
+    }
+    true
+}
+
+fn mcp_is_compact_result(text: str) -> bool {
+    let spec = zcode_mcp_tool_spec()
+    let trimmed = text.trim()
+    !trimmed.is_empty() && trimmed.len().to_f32() <= spec.compact_result_max_length && !trimmed.contains("
+") && !mcp_looks_like_json(trimmed)
+}
+
+fn mcp_arguments_payload(info: ToolMessageInfo) -> str {
+    core.json_field_value_encoded_or_empty(info.arguments_json, "arguments")
+}
+
+fn mcp_pretty_arguments(info: ToolMessageInfo) -> str {
+    let encoded = mcp_arguments_payload(info)
+    if encoded.is_empty() { return "" }
+    std.json.format_pretty(encoded) catch {
+        std.json.Bad { .. } => encoded.clone(),
+    }
+}
+
 fn tool_kind_label(name: str, running: bool) -> str {
     if tool_is_agent_family(name) {
         "SubAgent"
@@ -2640,6 +2789,8 @@ fn tool_kind_label(name: str, running: bool) -> str {
         if running { "Writing" } else { "Wrote" }
     } else if tool_is_edit_family(name) {
         if running { "Editing" } else { "Edited" }
+    } else if tool_is_mcp_family(name) {
+        "MCP"
     } else if tool_is_fallback_family(name) {
         fallback_capitalized_kind_label(name)
     } else {
@@ -2661,6 +2812,7 @@ fn tool_message_icon(name: str) -> u64 {
     else if tool_is_edit_family(name) { ICON_PENCIL }
     else if tool_is_web_fetch_family(name) { ICON_GLOBE }
     else if tool_is_skill_family(name) { ICON_WAND_SPARKLES }
+    else if tool_is_mcp_family(name) { ICON_PLUG }
     else if tool_is_read_family(name) || tool_is_web_search_family(name) { ICON_SEARCH }
     else { ICON_WRENCH }
 }
@@ -2685,6 +2837,8 @@ fn tool_primary_text(info: ToolMessageInfo) -> str {
         if query.is_empty() { "Find" } else { "Find $query" }
     } else if tool_is_skill_family(info.name) {
         core.json_field_or_empty(args, "name")
+    } else if tool_is_mcp_family(info.name) {
+        mcp_summary_tool_label(info)
     } else if tool_is_agent_family(info.name) {
         core.json_field_or_empty(args, "prompt")
     } else {
@@ -2693,6 +2847,7 @@ fn tool_primary_text(info: ToolMessageInfo) -> str {
 }
 
 fn tool_message_can_expand(info: ToolMessageInfo) -> bool {
+    if tool_is_mcp_family(info.name) && (info.status == "pending" || info.status == "stopped" || info.status == "cancelled") { return false }
     if info.name == "read_file" { return zcode_read_tool_spec().can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
     if tool_is_read_family(info.name) || tool_is_agent_family(info.name) { return false }
     if tool_is_web_fetch_family(info.name) { return zcode_web_tools_spec().web_fetch_can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
@@ -4840,6 +4995,193 @@ fn tool_fallback_section_header(mut v: ui.View<Msg>, key: str, label: str, copy_
     }
 }
 
+
+fn tool_mcp_mono_font() -> ui.Font {
+    let spec = zcode_mcp_tool_spec()
+    let font = ui.Font.sized(spec.body_font_size, ui.FACE_MONO)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    font
+}
+
+fn tool_mcp_code_font() -> ui.Font {
+    let spec = zcode_mcp_tool_spec()
+    let font = ui.Font.sized(spec.body_font_size, ui.FACE_MONO)
+    // ZCode CodeViewer inherits the @pierre/diffs twenty-pixel row metric.
+    font.line_height = 20.0
+    font.trim_line_height = false
+    font
+}
+
+fn tool_mcp_sans_font() -> ui.Font {
+    let spec = zcode_mcp_tool_spec()
+    let font = ui.Font.sized(spec.body_font_size, FONT_REGULAR)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    font
+}
+
+fn tool_mcp_label_font() -> ui.Font {
+    let spec = zcode_mcp_tool_spec()
+    let font = ui.Font.sized(spec.detail_label_font_size, FONT_MEDIUM)
+    font.line_height = spec.detail_label_font_size * 1.5
+    font.trim_line_height = false
+    font
+}
+
+fn tool_mcp_panel_width(s: DesktopState) -> f32 {
+    let sidebar_w = if s.sidebar_width > 0.0 { s.sidebar_width } else { zcode_workspace_shell_spec().sidebar_default_width }
+    s.viewport_w - sidebar_w - 48.0
+}
+
+fn tool_mcp_compact_content_width(s: DesktopState) -> f32 {
+    let spec = zcode_mcp_tool_spec()
+    ui.nonneg_f32(tool_mcp_panel_width(s) - ((spec.result_padding_x + spec.result_border_width) * 2.0))
+}
+
+fn tool_mcp_compact_lines(mut v: ui.View<Msg>, text: str, s: DesktopState) -> Vec<str> {
+    if text.is_empty() { return [] }
+    measured_visual_text_lines(mut v, text, tool_mcp_compact_content_width(s), tool_mcp_sans_font())
+}
+
+fn tool_mcp_compact_surface_height(line_count: u64) -> f32 {
+    let spec = zcode_mcp_tool_spec()
+    (line_count.to_f32() * spec.line_height) + ((spec.result_padding_y + spec.result_border_width) * 2.0)
+}
+
+fn tool_mcp_code_content_width(s: DesktopState) -> f32 {
+    let spec = zcode_mcp_tool_spec()
+    ui.nonneg_f32(tool_mcp_panel_width(s) - (spec.result_border_width * 2.0) - 16.0)
+}
+
+fn tool_mcp_code_body_height(line_count: u64) -> f32 {
+    // File gap 8 + rows + file gap 8 + CodeBlock bottom padding 12.
+    28.0 + (line_count.to_f32() * 20.0)
+}
+
+fn tool_mcp_parameters_surface_height(line_count: u64) -> f32 {
+    let spec = zcode_mcp_tool_spec()
+    let natural = tool_mcp_code_body_height(line_count) + (spec.result_border_width * 2.0)
+    if natural > spec.parameters_max_height { spec.parameters_max_height } else { natural }
+}
+
+fn tool_mcp_long_surface_height(line_count: u64) -> f32 {
+    let spec = zcode_mcp_tool_spec()
+    let natural = 37.0 + tool_mcp_code_body_height(line_count) + (spec.result_border_width * 2.0)
+    if natural > spec.result_max_height { spec.result_max_height } else { natural }
+}
+
+fn tool_mcp_result_is_pending_like(info: ToolMessageInfo) -> bool {
+    info.status == "pending" || info.status == "stopped" || info.status == "cancelled"
+}
+
+fn tool_mcp_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState) -> f32 {
+    let spec = zcode_mcp_tool_spec()
+    let result_text = tool_mcp_result_text(info)
+    let display_text = if result_text.is_empty() && info.status == "pending" { zcode_fallback_status_pending_label() } else { result_text }
+    let has_result_surface = info.status == "failed" || !result_text.is_empty() || info.status == "pending"
+    let compact = mcp_is_compact_result(display_text) || (result_text.is_empty() && info.status == "pending")
+    let lines = if compact { tool_mcp_compact_lines(mut v, if display_text.is_empty() { " " } else { display_text }, s) } else { measured_visual_text_lines(mut v, if display_text.is_empty() { " " } else { display_text }, tool_mcp_code_content_width(s), tool_mcp_code_font()) }
+    let result_h = if !has_result_surface { spec.line_height } else if compact { tool_mcp_compact_surface_height(lines.len()) } else { tool_mcp_long_surface_height(lines.len()) }
+    let has_details = !mcp_pretty_arguments(info).is_empty()
+    let details_trigger_h = if has_details { spec.outer_gap_y + 24.0 } else { 0.0 }
+    let details_expanded = string_vec_contains(s.expanded_mcp_call_details.clone(), info.id)
+    let expanded_h = if has_details && details_expanded {
+        let args_lines = measured_visual_text_lines(mut v, mcp_pretty_arguments(info), tool_mcp_code_content_width(s), tool_mcp_code_font())
+        spec.details_padding_top + (spec.detail_label_font_size * 1.5) + spec.details_section_gap_y + tool_mcp_parameters_surface_height(args_lines.len())
+    } else { 0.0 }
+    (spec.outer_padding_y * 2.0) + result_h + details_trigger_h + expanded_h + spec.outer_margin_bottom
+}
+
+fn tool_mcp_text_lines_view(mut v: ui.View<Msg>, key: str, lines: Vec<str>, font: ui.Font, color: ui.Color) {
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        for i in 0..lines.len() {
+            v.text("${key}-line-$i", if lines[i].is_empty() { " " } else { lines[i] }, v.style(ui.Style { color: .Some(color), font }))
+        }
+    }
+}
+
+fn tool_mcp_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_mcp_tool_spec()
+    let z = ztheme(theme)
+    let t = chrome_theme(theme)
+    let result_text = tool_mcp_result_text(info)
+    let failed = info.status == "failed"
+    let visible_error = if failed { tool_failure_visible_text(info) } else { "" }
+    let display_text = if failed { visible_error } else if result_text.is_empty() && info.status == "pending" { zcode_fallback_status_pending_label() } else { result_text }
+    let compact = !failed && mcp_is_compact_result(display_text)
+    let lines = if compact || display_text.is_empty() { tool_mcp_compact_lines(mut v, if display_text.is_empty() { " " } else { display_text }, s) } else { measured_visual_text_lines(mut v, display_text, tool_mcp_code_content_width(s), tool_mcp_code_font()) }
+    let surface_bg = z.card
+    let surface_border = zcode_border_over(theme, surface_bg, false)
+    let subtle = zcode_subtle_over(theme, surface_bg)
+    let subtlest = zcode_subtlest_over(theme, surface_bg)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: spec.outer_gap_y, pad: ui.Insets { left: 0.0, top: spec.outer_padding_y, right: 0.0, bottom: spec.outer_padding_y + spec.outer_margin_bottom }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        if failed {
+            v.col("${key}-error-section", ui.Box { w: .Fill, h: .Hug, gap: spec.error_section_gap_y, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.text("${key}-error-label", zcode_mcp_result_label(), v.style(ui.Style { color: .Some(z.destructive), font: tool_mcp_sans_font() }))
+                let error_bg = ui.Color.over_srgb(z.background, z.destructive, 0.10)
+                v.col("${key}-error-surface", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(spec.result_padding_x, spec.result_padding_y), style: v.style(ui.Style { bg: .Some(error_bg), radius: spec.error_surface_radius, clip_children: true }) }) { mut v =>
+                    tool_mcp_text_lines_view(mut v, "${key}-error-lines", lines, tool_mcp_sans_font(), z.destructive)
+                }
+            }
+        } else if result_text.is_empty() && info.status != "pending" {
+            v.text("${key}-lifecycle-status", fallback_status_label(info.status), v.style(ui.Style { color: .Some(zcode_subtle_over(theme, z.background)), font: tool_mcp_sans_font() }))
+        } else if compact || display_text.is_empty() {
+            let surface_h = tool_mcp_compact_surface_height(lines.len())
+            v.col("${key}-result-surface", ui.Box { w: .Fill, h: .Fixed(surface_h), pad: ui.Insets.xy(spec.result_padding_x + spec.result_border_width, spec.result_padding_y + spec.result_border_width), style: v.style(ui.Style { bg: .Some(surface_bg), radius: spec.result_radius, border_w: spec.result_border_width, border: .Some(surface_border), clip_children: true }) }) { mut v =>
+                tool_mcp_text_lines_view(mut v, "${key}-result-lines", lines, tool_mcp_sans_font(), subtle)
+            }
+        } else {
+            let surface_h = tool_mcp_long_surface_height(lines.len())
+            v.col("${key}-result-surface", ui.Box { w: .Fill, h: .Fixed(surface_h), pad: ui.Insets.all(spec.result_border_width), style: v.style(ui.Style { bg: .Some(surface_bg), radius: spec.result_radius, border_w: spec.result_border_width, border: .Some(surface_border), clip_children: true }) }) { mut v =>
+                v.scroll("${key}-result-scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.col("${key}-result-scroll-content", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.row("${key}-result-header", ui.Box { w: .Fill, h: .Fixed(37.0), align: .Center, pad: ui.Insets { left: 12.0, top: 8.0, right: 8.0, bottom: 8.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            v.row("${key}-result-title-box", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                                v.text("${key}-result-title", zcode_mcp_result_label(), v.style(ui.Style { color: .Some(subtle), font: tool_mcp_sans_font() }))
+                            }
+                            let copy_key = "${info.id}-mcp-result"
+                            let copied = s.copied_tool_detail_key == copy_key
+                            v.row("${key}-result-copy", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(tool_fallback_hover_fill(theme, surface_bg)), radius: 8.0 }) }) { mut v =>
+                                app_icon(mut v, "${key}-result-copy-icon", s, if copied { ICON_CHECK } else { ICON_COPY }, 14.0)
+                            }
+                            v.on_click(.CopyToolDetailValue { key: copy_key.clone(), text: result_text.clone() })
+                        }
+                        v.col("${key}-result-codepad", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 20.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            tool_mcp_text_lines_view(mut v, "${key}-result-lines", lines, tool_mcp_code_font(), subtle)
+                        }
+                    }
+                }
+            }
+        }
+        let args_pretty = mcp_pretty_arguments(info)
+        if !args_pretty.is_empty() {
+            let details_expanded = string_vec_contains(s.expanded_mcp_call_details.clone(), info.id)
+            v.col("${key}-details-root", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.row("${key}-details-trigger", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 1.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), radius: 6.0 }) }) { mut v =>
+                    app_icon(mut v, "${key}-details-chevron", s, if details_expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_RIGHT }, spec.call_details_chevron_size)
+                    v.text("${key}-details-label", zcode_mcp_call_details_label(), v.style(ui.Style { color: .Some(if details_expanded { t.text } else { subtlest }), font: tool_mcp_sans_font() }))
+                }
+                v.on_click(.ToggleMcpCallDetails { id: info.id.clone() })
+                if details_expanded {
+                    let args_lines = measured_visual_text_lines(mut v, args_pretty, tool_mcp_code_content_width(s), tool_mcp_code_font())
+                    v.col("${key}-details-content", ui.Box { w: .Fill, h: .Hug, gap: spec.details_gap_y, pad: ui.Insets { left: 0.0, top: spec.details_padding_top, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.col("${key}-parameters-section", ui.Box { w: .Fill, h: .Hug, gap: spec.details_section_gap_y, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            v.text("${key}-parameters-label", zcode_mcp_parameters_label(), v.style(ui.Style { color: .Some(subtlest), font: tool_mcp_label_font() }))
+                            let args_h = tool_mcp_parameters_surface_height(args_lines.len())
+                            v.col("${key}-parameters-surface", ui.Box { w: .Fill, h: .Fixed(args_h), pad: ui.Insets.all(spec.result_border_width), style: v.style(ui.Style { bg: .Some(surface_bg), radius: spec.result_radius, border_w: spec.result_border_width, border: .Some(surface_border), clip_children: true }) }) { mut v =>
+                                v.scroll("${key}-parameters-scroll", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 20.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                                    tool_mcp_text_lines_view(mut v, "${key}-parameters-lines", args_lines, tool_mcp_code_font(), subtle)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn tool_fallback_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState) {
     let spec = zcode_fallback_tool_spec()
     let panel_bg = tool_fallback_surface_fill(theme)
@@ -5290,6 +5632,12 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 } else {
                     v.text("${key}-kind", kind_label, v.style(ui.Style { color: .Some(if row_hovered && !failed { t.text } else { label_color }), font: tool_summary_text_font() }))
                 }
+                if tool_is_mcp_family(info.name) {
+                    let server_label = mcp_summary_server_label(info)
+                    if !server_label.is_empty() {
+                        v.text("${key}-kind-detail", server_label, v.style(ui.Style { color: .Some(zcode_subtle_over(theme, ztheme(theme).background)), font: tool_summary_text_font() }))
+                    }
+                }
             }
             if is_agent {
                 let agent_name = tool_agent_display_name(info)
@@ -5318,6 +5666,9 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                     } else {
                         v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else if tool_is_shell_family(info.name) { t.subtle } else if tool_is_skill_family(info.name) { zcode_subtle_over(theme, ztheme(theme).background) } else { t.muted }), font: if tool_is_skill_family(info.name) { tool_skill_mono_font() } else { tool_summary_text_font() } }))
                     }
+                }
+                if tool_is_mcp_family(info.name) && (info.status == "stopped" || info.status == "cancelled") {
+                    v.text("${key}-secondary-status", zcode_fallback_status_stopped_label(), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { t.muted }), font: tool_summary_text_font() }))
                 }
                 if tool_is_fallback_family(info.name) && !failed && zcode_fallback_tool_spec().summary_uses_status_secondary != 0.0 {
                     v.text("${key}-secondary-status", fallback_status_label(info.status), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { t.muted }), font: tool_summary_text_font() }))
@@ -5381,6 +5732,23 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             }) }) { mut v =>
                 if expanded || detail_closing {
                     tool_diff_detail(mut v, "${key}-detail", diff_text, primary, theme)
+                }
+            }
+            v.spring_size()
+        } else if tool_is_mcp_family(info.name) && can_expand {
+            let natural_detail_h = tool_mcp_detail_outer_height(mut v, info, s)
+            let collapse_duration = zcode_tool_summary_spec().collapse_duration_ms / 1000.0
+            let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
+            let target_detail_opacity = if expanded { 1.0 } else { 0.0001 }
+            v.col("${key}-detail-collapse", ui.Box { w: .Fill, h: .Fixed(target_detail_h), pad: ui.Insets.zero(), style: v.style(ui.Style {
+                clip_children: true
+                bg: .Some(ui.Color.clear())
+                opacity: target_detail_opacity
+                transition: .Curve(motion.Spring { duration: collapse_duration, bounce: 0.0 })
+                animate: true
+            }) }) { mut v =>
+                if expanded || detail_closing {
+                    tool_mcp_detail(mut v, "${key}-detail", info, theme, s)
                 }
             }
             v.spring_size()
@@ -20738,6 +21106,9 @@ fn on(
         .ToggleToolCommand { id } => {
             toggle_tool_message(mut s, id)
         }
+        .ToggleMcpCallDetails { id } => {
+            toggle_string_vec_value(mut s.expanded_mcp_call_details, id)
+        }
         .ToggleToolMessage { id } => {
             let was_expanded = tool_message_expanded(s, id)
             toggle_tool_message(mut s, id)
@@ -21235,6 +21606,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_PACKAGE => "package",
         ICON_WAND_SPARKLES => "wand_sparkles",
         ICON_WRENCH => "wrench",
+        ICON_PLUG => "plug",
         _ => "plus",
     }
 }
@@ -21984,7 +22356,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 88u64
+    assert ICON_COUNT == 89u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -23558,6 +23930,53 @@ test "zcode tool execute spec carries exact command output geometry" {
     assert spec.toggle_font_size == 12.0
     assert spec.toggle_icon_size == 12.0
     assert spec.toggle_expanded_rotation == 180.0
+}
+
+test "zcode mcp spec carries exact result and detail geometry" {
+    let spec = zcode_mcp_tool_spec()
+    assert spec.icon_size == 16.0
+    assert spec.compact_result_max_length == 160.0
+    assert spec.outer_margin_bottom == 8.0
+    assert spec.outer_gap_y == 12.0
+    assert spec.outer_padding_y == 4.0
+    assert spec.result_radius == 12.0
+    assert spec.result_border_width == 1.0
+    assert spec.result_padding_x == 12.0
+    assert spec.result_padding_y == 8.0
+    assert spec.result_max_height == 288.0
+    assert spec.details_padding_top == 8.0
+    assert spec.detail_label_font_size == 12.0
+    assert spec.line_height == 21.0
+    assert spec.lifecycle_summary_only == 1.0
+    assert spec.repeated_prefix_removal == 1.0
+    assert spec.stopped_summary_status == 1.0
+}
+
+test "mcp labels and output projection follow zcode semantics" {
+    assert mcp_format_identifier("filesystem-read_file") == "Filesystem read file"
+    assert mcp_server_label("plugin:repo:validation-mcp") == "Validation mcp"
+    assert mcp_tool_label("filesystem_read_file", "Filesystem") == "Read file"
+    let info = ToolMessageInfo {
+        valid: true,
+        id: "mcp1",
+        name: "mcp_call_tool",
+        status: "completed",
+        arguments_json: "{\"server\":\"validation-mcp\",\"name\":\"echo\",\"arguments\":{\"text\":\"hello mcp\"}}",
+        output: "{\"content\":[{\"type\":\"text\",\"text\":\"echo:hello mcp\"}],\"isError\":false}",
+    }
+    assert tool_is_mcp_family(info.name)
+    assert tool_kind_label(info.name, false) == "MCP"
+    assert tool_message_icon(info.name) == ICON_PLUG
+    assert mcp_summary_server_label(info) == "Validation mcp"
+    assert mcp_summary_tool_label(info) == "Echo"
+    assert tool_primary_text(info) == "Echo"
+    assert tool_mcp_result_text(info) == "echo:hello mcp"
+    assert mcp_is_compact_result(tool_mcp_result_text(info))
+    assert mcp_pretty_arguments(info).contains("\"text\": \"hello mcp\"")
+    assert tool_message_can_expand(info)
+    let stopped = info.clone()
+    stopped.status = "stopped"
+    assert !tool_message_can_expand(stopped)
 }
 
 test "tooltip popover uses the generated 150ms motion budget" {
