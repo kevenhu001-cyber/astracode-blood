@@ -29,6 +29,7 @@ node src/cli.mjs tool-summary --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs reasoning --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs read-tool --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs inline-diff --zcode /home/ubuntu/repos/zcode
+node src/cli.mjs web-tools --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs all --zcode /home/ubuntu/repos/zcode
 ```
 
@@ -50,6 +51,7 @@ Outputs:
 - `desktop/zcode_reasoning_generated.blood` — generated reasoning content indentation, typography, scroll and collapse-motion spec.
 - `desktop/zcode_read_tool_generated.blood` — generated read-tool file-chip typography, icon, hover, tooltip-trigger and non-expandable layout contract.
 - `desktop/zcode_inline_diff_generated.blood` — generated inline-diff panel, row, gutter, code inset, border-box and color-mix geometry contract.
+- `desktop/zcode_web_tools_generated.blood` — generated web/search tool summary label, non-expandable, primary-text and explore-grouping contract.
 - `tools/zcode-ui-port/intermediate/*.ir.json` — serializable UI intermediate representation.
 - `tools/zcode-ui-port/reports/*.json` — conversion and unsupported-feature reports.
 
@@ -64,4 +66,4 @@ Generated files carry `@generated` headers and must not be edited by hand. Hand-
 
 ## Boundary
 
-The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation covers tokens, several primitives, shell/sidebar/composer geometry, provider-settings shell geometry, provider-model table/dialog geometry, provider detail geometry, user-message bubble/collapse geometry, user-row copy actions, tooltip/control-hint primitives, execute-tool geometry, tool-summary row/group/collapsible-motion geometry, reasoning content/collapsible-motion geometry, read-tool file-chip geometry, inline-diff panel/row/gutter geometry, and memory-settings viewer geometry. It is a working repeatable stage of the porting pipeline, not a claim of complete React conversion. Adapter-boundary reports must stay explicit whenever behavior or assets cannot yet be ported.
+The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation covers tokens, several primitives, shell/sidebar/composer geometry, provider-settings shell geometry, provider-model table/dialog geometry, provider detail geometry, user-message bubble/collapse geometry, user-row copy actions, tooltip/control-hint primitives, execute-tool geometry, tool-summary row/group/collapsible-motion geometry, reasoning content/collapsible-motion geometry, read-tool file-chip geometry, inline-diff panel/row/gutter geometry, web/search summary semantics/grouping, and memory-settings viewer geometry. It is a working repeatable stage of the porting pipeline, not a claim of complete React conversion. Adapter-boundary reports must stay explicit whenever behavior or assets cannot yet be ported.

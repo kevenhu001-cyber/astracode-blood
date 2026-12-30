@@ -1,0 +1,70 @@
+ZCode web/search tool-row migration validation
+==============================================
+
+Scope
+-----
+- Converts the ZCode `web-fetch.tsx` and `search.tsx` summary-row contract through the AST-based UI-port pipeline.
+- Uses the real ZCode `conversationAssistantWorkItems.ts` grouping rule so `web_fetch`, `web_search`, file reads, directory lists and search calls share the `explore` consecutive-tool group.
+- Uses the real Astracode `web_fetch` and `web_search` tools. The validation fixture fetches `http://127.0.0.1:18235/hello.txt` from a local Python HTTP server and searches through the deterministic local Tavily-compatible mock at `127.0.0.1:18236/search`; no real API key or external search service is used.
+
+Generated source contract
+-------------------------
+- `desktop/zcode_web_tools_generated.blood` is generated, not hand-edited.
+- Extracted values: 16px icons, `canToggle=false`, `content=null`, explore grouping enabled, URL/query primary-text projection enabled.
+- Extracted labels: `Fetching`/`Fetch`, `Searching`/`Searched` from ZCode's en-US locale source.
+- Unsupported conversion entries: 0.
+- Adapter boundaries are recorded in `tools/zcode-ui-port/reports/web-tools-report.json`.
+
+Real Linux measurement
+----------------------
+Validation binary SHA256: 526c5c2a09688e920722546e2638635c479e0bad6195364b90c5d0abec5aff07
+
+Final result: 18/18 checks passed.
+
+Regression gates for this migration:
+- converter tests: pass
+- desktop tests: 264/264 passed
+- workspace `blood check`: pass
+- desktop `blood build`: pass
+- generated-file refresh through `node src/cli.mjs all`: pass
+- `git diff --check`: pass
+- existing execute-tool Linux validation regression: pass
+
+Browser CSS contract measurements:
+- group guide offset: 8px
+- child offset from guide: 16px
+- header-label to child-label indent: 24px
+- child pitch: 29px and 29px
+- three-row guide height: 79px
+
+Blood real-window measurements:
+- exact rgb(45,45,45) guide at x=296, length 79px
+- optical guide offset: 8px
+- header-label to child-label optical indent: 24px
+- child label optical alignment: [-1, 0]px, within the documented 0±1px glyph side-bearing rasterization tolerance
+- web/search/read row order widths: [238, 205, 115]px, confirming the long URL row, search row and shorter read row in order
+- web globe and leading search/read icon raster shapes differ as expected
+- clicking the web-fetch row leaves the guide and all three rows unchanged and does not open a detail panel, verifying the extracted `canToggle=false`/`content=null` contract
+
+Artifacts
+---------
+- `collapsed.png`: collapsed `Explore 3 items` row in the real Blood Linux window
+- `expanded.png`: expanded group showing `Fetch` with the local URL, `Searched Find blood language`, and `Read hello.txt`
+- `after-web-click.png`: after clicking the web-fetch row; no detail opens and the group remains expanded
+- `browser.png` / `browser.json`: browser CSS-contract probe
+- `web-tools-validation.json`: complete machine-readable measurements
+
+Repeat commands
+---------------
+1. Build the desktop binary with `BLOOD_CC="$HOME/wgpu-cc" /home/ubuntu/.blood/bin/blood build` in `desktop/`.
+2. Copy it to `/tmp/astracode-webtool` with the usual icon/font fixture copies.
+3. Run `node tools/zcode-ui-port/validation/probe_browser_web_rows.mjs OUT/browser.png > OUT/browser.json`.
+4. Run `tools/zcode-ui-port/validation/capture_web_tool_interaction.sh /tmp/astracode-webtool OUT`.
+5. Run `python3 tools/zcode-ui-port/validation/validate_web_tools.py OUT /home/ubuntu/repos/astracode-blood`.
+
+Honest boundaries
+-----------------
+- This validates the summary-row/group contract. ZCode intentionally uses `content=null` for these rows, so there is no hidden detail UI to migrate.
+- ZCode's search renderer accepts additional legacy payload shapes (`parsed_cmd`, cwd, glob/grep and alternate query keys). Astracode only projects its real native `query`/`path`/`url` arguments; imported legacy transcripts are not synthesized.
+- Failure-status rich tooltip/copy behavior is still the shared incomplete tooltip boundary, not a web-tool-specific implementation.
+- The -1px child-label difference is optical glyph side-bearing rasterization, not evidence of a layout shift; logical alignment is covered by the identical generated 16/24px contract and browser measurements.

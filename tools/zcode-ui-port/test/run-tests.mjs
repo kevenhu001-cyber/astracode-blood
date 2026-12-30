@@ -29,6 +29,7 @@ import { generateBloodToolSummary } from '../src/toolSummaryBloodgen.mjs';
 import { generateBloodReasoning } from '../src/reasoningBloodgen.mjs';
 import { generateBloodReadTool } from '../src/readToolBloodgen.mjs';
 import { generateBloodInlineDiff } from '../src/inlineDiffBloodgen.mjs';
+import { generateBloodWebTools } from '../src/webToolsBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -575,6 +576,25 @@ test('inline diff generation extracts panel row gutter and alpha geometry', () =
   assert.equal(generated.boundaries.length, 4);
   assert.match(generated.blood, /line_height: f32 = 19\.5/);
   assert.match(generated.blood, /gutter_width: f32 = 48\.0/);
+});
+
+
+test('web tools generation extracts non-toggle summary and explore grouping contract', () => {
+  const generated = generateBloodWebTools(path.join(here, 'fixtures/tool-summary'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.webFetchIconSize, 16);
+  assert.equal(generated.spec.webFetchCanToggle, 0);
+  assert.equal(generated.spec.webFetchDetailEnabled, 0);
+  assert.equal(generated.spec.webFetchExploreGroup, 1);
+  assert.equal(generated.spec.webFetchPrimaryUsesUrl, 1);
+  assert.equal(generated.spec.searchIconSize, 16);
+  assert.equal(generated.spec.searchCanToggle, 0);
+  assert.equal(generated.spec.searchDetailEnabled, 0);
+  assert.equal(generated.spec.searchExploreGroup, 1);
+  assert.equal(generated.spec.searchPrimaryUsesQuery, 1);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 2);
+  assert.match(generated.blood, /web_fetch_explore_group: f32 = 1\.0/);
+  assert.match(generated.blood, /if running \{ "Fetching" \} else \{ "Fetch" \}/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

@@ -86,6 +86,11 @@ class H(BaseHTTPRequestHandler):
             shell_args=json.dumps({'command':'sleep 1; printf "tool-shell-ok\\n"'},separators=(',',':'))
             write_args=json.dumps({'path':'tool-demo.txt','content':'tool demo content\n'},separators=(',',':'))
             events=reasoning_events+[{"id":"multi1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"readtool1","type":"function","function":{"name":"read_file","arguments":read_args}},{"index":1,"id":"shelltool1","type":"function","function":{"name":"shell","arguments":shell_args}},{"index":2,"id":"writetool1","type":"function","function":{"name":"write_file","arguments":write_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":16,"completion_tokens":8}}]
+        elif not saw_tool and 'exercise web fetch' in latest_user_text:
+            fetch_args=json.dumps({'url':'http://127.0.0.1:18235/hello.txt','max_chars':200},separators=(',',':'))
+            search_args=json.dumps({'query':'blood language','max_results':1},separators=(',',':'))
+            read_args=json.dumps({'path':'hello.txt','max_chars':200},separators=(',',':'))
+            events=reasoning_events+[{"id":"webfetch1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"webtool1","type":"function","function":{"name":"web_fetch","arguments":fetch_args}},{"index":1,"id":"websearch1","type":"function","function":{"name":"web_search","arguments":search_args}},{"index":2,"id":"webread1","type":"function","function":{"name":"read_file","arguments":read_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":18,"completion_tokens":8}}]
         elif not saw_tool and 'exercise many reads' in latest_user_text:
             read_args=json.dumps({'path':'hello.txt','max_chars':200},separators=(',',':'))
             calls=[{"index":i,"id":f"manyread{i}","type":"function","function":{"name":"read_file","arguments":read_args}} for i in range(20)]

@@ -2457,11 +2457,25 @@ fn tool_is_agent_family(name: str) -> bool {
     name == "spawn_agent" || name == "Agent" || name == "Task"
 }
 
+fn tool_is_web_fetch_family(name: str) -> bool {
+    name == "web_fetch"
+}
+
+fn tool_is_web_search_family(name: str) -> bool {
+    name == "web_search"
+}
+
+fn tool_is_explore_family(name: str) -> bool {
+    tool_is_read_family(name)
+        || (tool_is_web_fetch_family(name) && zcode_web_tools_spec().web_fetch_explore_group != 0.0)
+        || (tool_is_web_search_family(name) && zcode_web_tools_spec().search_explore_group != 0.0)
+}
+
 
 fn tool_group_category(info: ToolMessageInfo) -> str {
     if tool_is_agent_family(info.name) { return "" }
     if core.is_enter_plan_mode_tool_name(info.name) || core.is_exit_plan_mode_tool_name(info.name) { return "" }
-    if tool_is_read_family(info.name) { "explore" }
+    if tool_is_explore_family(info.name) { "explore" }
     else if tool_is_shell_family(info.name) { "run" }
     else if tool_is_edit_family(info.name) { "change" }
     else { "" }
@@ -2572,8 +2586,10 @@ fn tool_kind_label(name: str, running: bool) -> str {
         "SubAgent"
     } else if name == "read_file" {
         if running { "Reading" } else { "Read" }
-    } else if name == "list_dir" || name == "search_files" {
-        if running { "Searching" } else { "Searched" }
+    } else if name == "list_dir" || name == "search_files" || tool_is_web_search_family(name) {
+        zcode_search_kind_label(running)
+    } else if tool_is_web_fetch_family(name) {
+        zcode_web_fetch_kind_label(running)
     } else if tool_is_shell_family(name) {
         if running { "Running" } else { "Ran" }
     } else if name == "write_file" {
@@ -2597,7 +2613,8 @@ fn tool_message_icon(name: str) -> u64 {
     if tool_is_agent_family(name) { ICON_BRAIN }
     else if tool_is_shell_family(name) { ICON_TERMINAL }
     else if tool_is_edit_family(name) { ICON_PENCIL }
-    else if tool_is_read_family(name) { ICON_SEARCH }
+    else if tool_is_web_fetch_family(name) { ICON_GLOBE }
+    else if tool_is_read_family(name) || tool_is_web_search_family(name) { ICON_SEARCH }
     else { ICON_CHECK }
 }
 
@@ -2614,6 +2631,11 @@ fn tool_primary_text(info: ToolMessageInfo) -> str {
     } else if tool_is_shell_family(info.name) {
         let command = core.json_field_or_empty(args, "command")
         if command.is_empty() { core.json_field_or_empty(args, "args") } else { command }
+    } else if tool_is_web_fetch_family(info.name) {
+        core.json_field_or_empty(args, "url")
+    } else if tool_is_web_search_family(info.name) {
+        let query = core.json_field_or_empty(args, "query").trim()
+        if query.is_empty() { "Find" } else { "Find $query" }
     } else if tool_is_agent_family(info.name) {
         core.json_field_or_empty(args, "prompt")
     } else {
@@ -2624,6 +2646,8 @@ fn tool_primary_text(info: ToolMessageInfo) -> str {
 fn tool_message_can_expand(info: ToolMessageInfo) -> bool {
     if info.name == "read_file" { return zcode_read_tool_spec().can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
     if tool_is_read_family(info.name) || tool_is_agent_family(info.name) { return false }
+    if tool_is_web_fetch_family(info.name) { return zcode_web_tools_spec().web_fetch_can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
+    if tool_is_web_search_family(info.name) { return zcode_web_tools_spec().search_can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
     !info.output.is_empty() || !info.arguments_json.is_empty()
 }
 
@@ -22100,6 +22124,21 @@ test "search summaries follow zcode phrasing" {
     assert tool_primary_text(search) == "Find alpha"
     assert tool_primary_text(empty_search) == "Find"
     assert tool_primary_text(list) == "List in src"
+}
+
+test "web tool summaries use generated zcode labels and stay non expandable" {
+    let fetch = ToolMessageInfo { valid: true, name: "web_fetch", status: "completed", arguments_json: "{\"url\":\"http://127.0.0.1:18235/hello.txt\"}", output: "body" }
+    let search = ToolMessageInfo { valid: true, name: "web_search", status: "completed", arguments_json: "{\"query\":\"blood language\"}", output: "results" }
+    assert tool_kind_label("web_fetch", true) == "Fetching"
+    assert tool_kind_label("web_fetch", false) == "Fetch"
+    assert tool_kind_label("web_search", true) == "Searching"
+    assert tool_kind_label("web_search", false) == "Searched"
+    assert tool_primary_text(fetch) == "http://127.0.0.1:18235/hello.txt"
+    assert tool_primary_text(search) == "Find blood language"
+    assert !tool_message_can_expand(fetch)
+    assert !tool_message_can_expand(search)
+    assert tool_group_category(fetch) == "explore"
+    assert tool_group_category(search) == "explore"
 }
 
 test "group stats shimmer only when tail run has no active child" {
