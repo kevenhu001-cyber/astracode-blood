@@ -14,6 +14,7 @@ pub struct SkillDef {
     pub model: str = "",
     pub effort: str = "",
     pub command_enabled: bool = true,
+    pub enabled: bool = true,
     pub plugin_name: str = "",
     pub plugin_scope: str = "",
 }
@@ -180,11 +181,39 @@ pub fn parse_skill_markdown(text: str, fallback_name: str) -> SkillDef {
     SkillDef { name, description, when_to_use, argument_hint, prompt, allowed_tools, user_invocable, disable_model_invocation, model, effort, command_enabled: true }
 }
 
+fn normalize_skill_config_path(path: str) -> str {
+    std.text.replace(path, "\\", "/")
+}
+
+pub fn skill_enabled_for_path(path: str, config_root: str) -> bool needs { std.sys.Fs } {
+    let config = load_config_at(config_root) catch { _ => default_config() }
+    let normalized = normalize_skill_config_path(path)
+    for disabled in config.disabled_skill_paths {
+        if normalize_skill_config_path(disabled) == normalized { return false }
+    }
+    true
+}
+
+/// Persists a user skill enablement override. Enabled is the default state, so
+/// enabling removes the override; disabling stores the normalized SKILL.md path.
+pub fn set_skill_enabled(config_root: str, path: str, enabled: bool) -> bool needs { std.sys.Fs } fails { StoreError } {
+    let config = load_config_at(config_root)?
+    let normalized = normalize_skill_config_path(path)
+    let kept: Vec<str> = []
+    for existing in config.disabled_skill_paths {
+        if normalize_skill_config_path(existing) != normalized { kept.push(existing.clone()) }
+    }
+    if !enabled { kept.push(normalized) }
+    config.disabled_skill_paths = kept
+    save_config_at(config_root, config)?
+    true
+}
+
 fn scan_skill_file(mut out: Vec<SkillDef>, path: str, fallback_name: str, scope: str, config_root: str) needs { std.sys.Fs } {
     if read_text_optional(path) is .Some(text) {
         let skill = parse_skill_markdown(text, fallback_name)
         if !skill_name_exists(out, skill.name) {
-            out.push(SkillDef { name: skill.name.clone(), description: skill.description.clone(), path: path.clone(), scope: scope.clone(), when_to_use: skill.when_to_use.clone(), argument_hint: skill.argument_hint.clone(), prompt: if path_is_command_file(path) { skill.prompt.clone() } else { "".clone() }, allowed_tools: skill.allowed_tools.clone(), user_invocable: skill.user_invocable, disable_model_invocation: skill.disable_model_invocation, model: skill.model.clone(), effort: skill.effort.clone(), command_enabled: if path_is_command_file(path) { command_enabled_for_path(path, config_root) } else { true } })
+            out.push(SkillDef { name: skill.name.clone(), description: skill.description.clone(), path: path.clone(), scope: scope.clone(), when_to_use: skill.when_to_use.clone(), argument_hint: skill.argument_hint.clone(), prompt: if path_is_command_file(path) { skill.prompt.clone() } else { "".clone() }, allowed_tools: skill.allowed_tools.clone(), user_invocable: skill.user_invocable, disable_model_invocation: skill.disable_model_invocation, model: skill.model.clone(), effort: skill.effort.clone(), command_enabled: if path_is_command_file(path) { command_enabled_for_path(path, config_root) } else { true }, enabled: if path_is_command_file(path) { true } else { skill_enabled_for_path(path, config_root) } })
         }
     }
 }
@@ -250,6 +279,9 @@ pub fn load_skill(workspace: str, config_root: str, name: str) -> str needs { st
             if path_is_command_file(skill.path) && !skill.command_enabled {
                 fail tool_error("command '$name' is disabled", "use_skill", true)
             }
+            if !path_is_command_file(skill.path) && !skill.enabled {
+                fail tool_error("skill '$name' is disabled", "use_skill", true)
+            }
             if skill.disable_model_invocation {
                 fail tool_error("skill '$name' is user-invocable only; invoke it as /$name", "use_skill", true)
             }
@@ -277,6 +309,7 @@ pub fn skills_json(workspace: str, config_root: str) -> str needs { std.sys.Fs }
         jput_bool(mut o, "user_invocable", skill.user_invocable)
         jput_bool(mut o, "disable_model_invocation", skill.disable_model_invocation)
         jput_bool(mut o, "command_enabled", skill.command_enabled)
+        jput_bool(mut o, "enabled", skill.enabled)
         jput_str(mut o, "model", skill.model)
         jput_str(mut o, "effort", skill.effort)
         jput_str(mut o, "plugin_name", skill.plugin_name)
@@ -371,5 +404,29 @@ Review carefully.")?
         assert set_command_enabled_override(root, path, true)
         assert command_enabled_for_path(path, root)
         assert discover_skills("/repo", root)[0].command_enabled
+    }
+}
+
+test "skill enabled overrides persist filter prompt context and block loading" {
+    provide { std.sys.MemFs } {
+        let root = "/homeastra"
+        let path = "$root/skills/reviewer/SKILL.md"
+        std.sys.Fs.make_dir_all("$root/skills/reviewer")?
+        std.sys.write_text(path, "---\nname: reviewer\ndescription: hidden review skill\n---\nReview carefully.")?
+        assert discover_skills("/repo", root)[0].enabled
+        assert compose_system_prompt("/repo", root, "").contains("hidden review skill")
+        assert set_skill_enabled(root, path, false)?
+        assert !skill_enabled_for_path(path, root)
+        assert !discover_skills("/repo", root)[0].enabled
+        assert !compose_system_prompt("/repo", root, "").contains("hidden review skill")
+        let disabled_result: std.Result<str, ToolError> = try { .Ok(load_skill("/repo", root, "reviewer")?) } catch { err => .Err(err) }
+        assert disabled_result is .Err(_)
+        assert std.sys.Fs.read_text(config_path_at(root))?.contains(path)
+        assert set_skill_enabled(root, path, true)?
+        assert skill_enabled_for_path(path, root)
+        assert discover_skills("/repo", root)[0].enabled
+        assert compose_system_prompt("/repo", root, "").contains("hidden review skill")
+        assert load_skill("/repo", root, "reviewer")?.contains("Review carefully.")
+        assert !std.sys.Fs.read_text(config_path_at(root))?.contains(path)
     }
 }
