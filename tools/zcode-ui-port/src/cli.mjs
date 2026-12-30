@@ -26,6 +26,7 @@ import { writeGeneratedControlHint } from './controlHintBloodgen.mjs';
 import { writeGeneratedToolExecute } from './toolExecuteBloodgen.mjs';
 import { writeGeneratedToolSummary } from './toolSummaryBloodgen.mjs';
 import { writeGeneratedReasoning } from './reasoningBloodgen.mjs';
+import { writeGeneratedReadTool } from './readToolBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -417,6 +418,25 @@ function extractReasoning() {
   console.log(`reasoning: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
+function extractReadTool() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_read_tool_generated.blood')));
+  const generated = writeGeneratedReadTool(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/read-tool-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`read-tool: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
 function extractSettingsFrame() {
   const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
   const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_settings_frame_generated.blood')));
@@ -458,6 +478,7 @@ if (command === 'all') {
   extractToolExecute();
   extractToolSummary();
   extractReasoning();
+  extractReadTool();
   extractSettingsFrame();
 } else {
   if (command === 'tokens') extractTokens();
@@ -478,9 +499,10 @@ if (command === 'all') {
   if (command === 'tool-execute') extractToolExecute();
   if (command === 'tool-summary') extractToolSummary();
   if (command === 'reasoning') extractReasoning();
+  if (command === 'read-tool') extractReadTool();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

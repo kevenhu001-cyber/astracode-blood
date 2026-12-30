@@ -27,6 +27,7 @@ import { generateBloodControlHint } from '../src/controlHintBloodgen.mjs';
 import { generateBloodToolExecute } from '../src/toolExecuteBloodgen.mjs';
 import { generateBloodToolSummary } from '../src/toolSummaryBloodgen.mjs';
 import { generateBloodReasoning } from '../src/reasoningBloodgen.mjs';
+import { generateBloodReadTool } from '../src/readToolBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -529,6 +530,22 @@ test('reasoning generation extracts content indent typography and collapse geome
   assert.equal(generated.boundaries.length, 4);
   assert.match(generated.blood, /content_line_height: f32 = 21\.0/);
   assert.match(generated.blood, /content_text_inset: f32 = 23\.0/);
+});
+
+test('read tool generation extracts file chip geometry and non-expandable contract', () => {
+  const generated = generateBloodReadTool(path.join(here, 'fixtures/tool-summary'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.chipGap, 6);
+  assert.equal(generated.spec.chipIconSize, 16);
+  assert.equal(generated.spec.chipFontSize, 14);
+  assert.equal(generated.spec.chipLineHeight, 21);
+  assert.equal(generated.spec.chipHoverUnderline, 1);
+  assert.equal(generated.spec.canToggle, 0);
+  assert.equal(generated.spec.prioritizePrimaryText, 1);
+  assert.equal(generated.spec.detailEnabled, 0);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 4);
+  assert.match(generated.blood, /chip_line_height: f32 = 21\.0/);
+  assert.match(generated.blood, /detail_enabled: f32 = 0\.0/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

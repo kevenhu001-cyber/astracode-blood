@@ -1,0 +1,44 @@
+ZCode read-tool migration validation
+
+Scope
+- ZCode source: packages/ui/src/ToolCallBlocks/renderers/read.tsx plus renderers.tsx ControlHintTooltip behavior, pinned by the converter checkout.
+- Astracode binary: /tmp/astracode-readtool
+  sha256 4e33ee61948d03b68dccb0a28e906e9eaa89d25ddd0b013f5099fdcaffb48af2
+- Generated Blood spec: desktop/zcode_read_tool_generated.blood
+  sha256 d5ef6e847d8112c617a2afb7eae8ca96d3ed29b1d7fd72e1e64dedc7ab24c80b
+- Conversion report: tools/zcode-ui-port/reports/read-tool-report.json
+  sha256 4c6d770f1ff740c0bb697d2047a507870d566ae3bdbd8112a67d036a4d7865e6
+
+Commands
+- node tools/zcode-ui-port/test/run-tests.mjs
+- node tools/zcode-ui-port/src/cli.mjs read-tool
+- cd desktop && BLOOD_CC=$HOME/wgpu-cc blood test
+- cd desktop && BLOOD_CC=$HOME/wgpu-cc blood build
+- sh tools/zcode-ui-port/validation/probe_blood_read_tool.sh /tmp/astracode-readtool /tmp/readtool-final-probe 'measure read chip' /tmp/readtool-final-fixture
+- sh tools/zcode-ui-port/validation/capture_read_tool_interaction.sh /tmp/readtool-final-probe
+- python3 tools/zcode-ui-port/validation/validate_read_tool.py evidence/zcode-read-tool/blood-hover.png evidence/zcode-read-tool/blood-click-preview.png evidence/zcode-read-tool/browser-probe.json evidence/zcode-read-tool/measurements.json
+- BIN=/tmp/astracode-readtool OUT=/tmp/reasoning-readfinal sh tools/zcode-ui-port/validation/validate-reasoning-linux.sh
+- BIN=/tmp/astracode-readtool OUT=/tmp/execute-readfinal-rerun sh tools/zcode-ui-port/validation/validate-tool-execute-linux.sh
+
+Results
+- Converter tests: pass, including read-tool extraction test.
+- Generated read spec/report deterministic across immediate regeneration: pass.
+- Desktop test suite: 260/260 passed.
+- Desktop build: passed.
+- Real Linux X11 read-chip measurement: 13/13 passed; see measurements.json.
+- Exact measured checks include 21px line box, 6px icon/text gap, 8px kind/chip gap, 52px raster underline versus browser 52.7265625px, 28px compact tooltip, 2px side offset, centered within 0.5px, exact rgb(43,43,43) tooltip fill, and rapid click opening the real workspace file preview.
+- Trigger semantics validated: after hover settles on the file-type icon, no filename tooltip is shown while the chip underline remains visible (blood-icon-hover-settled.png).
+- Rapid pointer click opens the actual hello.txt preview in the right side pane; it does not open Plugin Marketplace.
+- Reasoning regression with this binary: passed.
+- Execute regression with this binary: passed on rerun; motion frame capture remains timing-sensitive as described below.
+
+Important method boundaries
+- The browser probe is a CSS-contract probe derived from ZCode classes/computed layout, not a captured full ZCode application transcript. It is used to measure row/chip geometry without Electron/runtime ambiguity.
+- Blood screenshot measurement uses scale 1.0 and physical X11 pixels. Fractional browser widths are compared with a documented raster tolerance.
+- The read tooltip is implemented declaratively around the filename text because pkg/ui input handlers can swallow rapid clicks after handled Move events. The visible result now measures correctly and rapid click behavior is validated.
+- Exact filename-only trigger semantics are implemented for clickable files by making the filename text itself the semantic hit target; the icon still belongs to the row-level click target.
+- Long-path truncation, viewport collision, exact transform-origin zoom, exit motion, and full text wrapping/max-width behavior are not yet 1:1 and are tracked in the conversion report.
+- ZCode fileDisplay artwork is not copied wholesale; Astracode uses its existing native file-icon mapping pending asset-license review.
+- Clicking the chip opens Astracode's real workspace file preview. It is not yet a pixel-perfect ZCode code viewer.
+- Tool detail expansion remains disabled for read_file exactly as ZCode's canToggle=false/content=null contract requires.
+- Execute/reasoning motion-frame validation captures can miss intermediate frames because each X11 screenshot itself takes time. This is a measurement-harness cadence limitation; when intermediate frames are captured, geometry and end states pass. It should not be interpreted as exact frame-by-frame CSS timing equivalence.

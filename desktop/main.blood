@@ -2622,6 +2622,7 @@ fn tool_primary_text(info: ToolMessageInfo) -> str {
 }
 
 fn tool_message_can_expand(info: ToolMessageInfo) -> bool {
+    if info.name == "read_file" { return zcode_read_tool_spec().can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
     if tool_is_read_family(info.name) || tool_is_agent_family(info.name) { return false }
     !info.output.is_empty() || !info.arguments_json.is_empty()
 }
@@ -3973,15 +3974,59 @@ fn path_leaf_display(path: str) -> str {
     }
 }
 
+fn tool_file_chip_hover_tooltip(mut v: ui.View<Msg>, key: str, path: str, display: str, chip_font: ui.Font, theme: ui.tokens.Theme) {
+    let spec = zcode_control_hint_spec()
+    let base_spec = zcode_tooltip_spec()
+    let read_spec = zcode_read_tool_spec()
+    let font = ui.Font.sized(spec.font_size, FONT_MEDIUM)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    let text_w = v.measure_text(path, font)
+    let bubble_w = text_w + (spec.padding_x + base_spec.border_width) * 2.0
+    let display_w = v.measure_text(display, chip_font)
+    let filename_x = read_spec.chip_icon_size + read_spec.chip_gap
+    let raw_shift = filename_x + (display_w * 0.5) - (bubble_w * 0.5)
+    let shift = if raw_shift > 0.0 { raw_shift } else { 0.0 }
+    let bubble_pad = spec.padding_x + base_spec.border_width
+    let bubble_pad_y = spec.padding_y + base_spec.border_width
+    let anchor_h = read_spec.chip_line_height + (spec.border_box_height + spec.side_offset) * 2.0
+    v.col("${key}-hovertip-anchor", ui.Box { w: .Fixed(0.0), h: .Fixed(anchor_h), align: .Start, justify: .Start, pad: ui.Insets { left: shift, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("${key}-hovertip", ui.Box { w: .Fixed(bubble_w), h: .Fixed(spec.border_box_height), align: .Center, justify: .Center, pad: ui.Insets { left: bubble_pad, top: bubble_pad_y, right: bubble_pad, bottom: bubble_pad_y }, style: v.style(ui.Style { radius: base_spec.radius, bg: .Some(zai_tooltip_fill(theme)), border_w: base_spec.border_width, border: .Some(zcode_border_over(theme, zai_tooltip_fill(theme), false)), fade_enter: true, enter_dy: base_spec.slide_distance, transition: .Curve(motion.SNAP.enter), clip_children: true, overlay: true, blocks_input: false }) }) { mut v =>
+            v.text("${key}-hovertip-label", path, v.style(ui.Style { color: .Some(zai_tooltip_text(theme)), font, text_trim: .Cap }))
+        }
+    }
+}
+
 fn tool_file_chip(mut v: ui.View<Msg>, key: str, path: str, clickable: bool, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
-    v.row(key, ui.Box { h: .Fixed(20.0), align: .Center, gap: 6.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) }) { mut v =>
-        app_icon(mut v, "${key}-icon", s, command_center_file_icon(path), 16.0)
-        v.text("${key}-path", ui.tokens.fit(path_leaf_display(path), 36u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+    let spec = zcode_read_tool_spec()
+    let font = tool_summary_text_font()
+    let display = ui.tokens.fit(path_leaf_display(path), 36u64, ui.tokens.Cut.Right)
+    let chip_id = v.scope_id().child(key)
+    let filename_id = chip_id.child("${key}-content").child("${key}-path")
+    let chip_hovered = v.hover_within(chip_id)
+    let filename_hovered = v.hover_within(filename_id)
+    let show_underline = clickable && spec.chip_hover_underline != 0.0 && chip_hovered
+    v.row(key, ui.Box { h: .Fixed(spec.chip_line_height), align: .Center, gap: 0.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        if filename_hovered {
+            tool_file_chip_hover_tooltip(mut v, key, path, display, font, theme)
+        }
+        if show_underline {
+            let text_w = v.measure_text(display, font)
+            v.col("${key}-underline-anchor", ui.Box { w: .Fixed(0.0), h: .Fixed(spec.chip_line_height), align: .Start, justify: .Start, pad: ui.Insets { left: spec.chip_icon_size + spec.chip_gap, top: 16.5, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.rect("${key}-underline", ui.Box { w: .Fixed(text_w), h: .Fixed(1.0), pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(t.text) }) })
+            }
+        }
+        v.row("${key}-content", ui.Box { h: .Fixed(spec.chip_line_height), align: .Center, gap: spec.chip_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            app_icon(mut v, "${key}-icon", s, command_center_file_icon(path), spec.chip_icon_size)
+            v.text("${key}-path", display, v.style(ui.Style { color: .Some(t.text), font }))
+            if clickable {
+                v.on_click(.OpenWorkspaceFile { path: path.clone(), wide: false })
+            }
+        }
     }
     if clickable {
         v.on_click(.OpenWorkspaceFile { path: path.clone(), wide: false })
-        attach_zai_tooltip(mut v, path)
     }
 }
 
@@ -22622,6 +22667,18 @@ test "tool detail collapse generations ignore stale close timers" {
     assert tool_message_closing(s, "tool-1")
     remove_string_vec_value(mut s.closing_tool_messages, "tool-1@@collapse:${second}")
     assert !tool_message_closing(s, "tool-1")
+}
+
+test "zcode read tool spec carries exact chip and expansion contract" {
+    let spec = zcode_read_tool_spec()
+    assert spec.chip_gap == 6.0
+    assert spec.chip_icon_size == 16.0
+    assert spec.chip_font_size == 14.0
+    assert spec.chip_line_height == 21.0
+    assert spec.chip_hover_underline == 1.0
+    assert spec.can_toggle == 0.0
+    assert spec.prioritize_primary_text == 1.0
+    assert spec.detail_enabled == 0.0
 }
 
 test "tool detail unmount delay uses the owning generated spec" {

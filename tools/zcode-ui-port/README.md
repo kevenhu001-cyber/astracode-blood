@@ -46,6 +46,7 @@ Outputs:
 - `desktop/zcode_user_message_generated.blood` — generated user-message bubble radius, padding, typography and responsive-width spec.
 - `desktop/zcode_user_input_body_generated.blood` — generated user-message collapse threshold, fade, motion timing and expand-toggle geometry spec.
 - `desktop/zcode_reasoning_generated.blood` — generated reasoning content indentation, typography, scroll and collapse-motion spec.
+- `desktop/zcode_read_tool_generated.blood` — generated read-tool file-chip typography, icon, hover, tooltip-trigger and non-expandable layout contract.
 - `tools/zcode-ui-port/intermediate/*.ir.json` — serializable UI intermediate representation.
 - `tools/zcode-ui-port/reports/*.json` — conversion and unsupported-feature reports.
 
