@@ -118,8 +118,8 @@ function adapterBoundaries(commandsPath, cardPath, formPath, scopePath, importPa
     {
       source: sourceLocation(scopePath, 'DeviceScopeMenu'),
       reason: 'ZCode scope selection is a device-aware dropdown with remote devices, project submenus, monitor/folder/server icons and exact floating-menu collision behavior',
-      currentHandling: 'the first Astracode adapter exposes the two real local scopes (User and current workspace) with the extracted trigger geometry; activating the trigger cycles between those real scopes instead of opening the full device menu',
-      impact: 'local scope switching is real, but the upstream dropdown interaction, remote devices and large-project submenu hierarchy are not present',
+      currentHandling: 'the Astracode adapter opens a native dropdown with extracted menu geometry, real local User selection, and a Projects submenu containing the real current workspace; it does not fabricate remote devices or additional unconnected projects',
+      impact: 'local scope switching and the small-device menu interaction are real, but remote devices, multi-project search/keyboard typeahead and exact Radix floating aim/collision behavior are not present',
       futureSolution: 'extend Astracode scope/device state first, then regenerate the full device menu rather than displaying fake remote entries',
     },
     {
@@ -189,6 +189,7 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
   const formTextareaPath = path.join(rootDir, 'packages/ui/src/settings/SettingsFormTextarea.tsx');
   const formActionsPath = path.join(rootDir, 'packages/ui/src/settings/SettingsFormActions.tsx');
   const inputPath = path.join(rootDir, 'packages/ui/src/components/ui/input.tsx');
+  const dropdownPath = path.join(rootDir, 'packages/ui/src/components/ui/dropdown-menu.tsx');
   const pluginsSectionPath = path.join(rootDir, 'packages/ui/src/settings/PluginsSection.tsx');
   const localePath = path.join(rootDir, 'packages/ui/src/i18n/locales/en-US.ts');
   const importPath = path.join(rootDir, 'packages/ui/src/settings/ExternalAgentImportDialog.tsx');
@@ -206,6 +207,7 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
   const formTextareaParsed = parseTsxFile(formTextareaPath);
   const formActionsParsed = parseTsxFile(formActionsPath);
   const inputParsed = parseTsxFile(inputPath);
+  const dropdownParsed = parseTsxFile(dropdownPath);
   const pluginsSectionParsed = parseTsxFile(pluginsSectionPath);
 
   const commandsComponent = commandsParsed.components.find((item) => item.name === 'CommandsSection');
@@ -270,6 +272,23 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
   const scopeTriggerNode = findNode(scopeRoot, (node, cls) => node.tag === 'Button' && cls.includes('rounded-full pl-2.5 pr-1.5'));
   const scopeTriggerMapped = mapped(scopeTriggerNode, 'rounded-full pl-2.5 pr-1.5', report, scopePath);
 
+  const scopeMenuContentNode = findNode(scopeRoot, (node, cls) => node.tag === 'DropdownMenuContent' && cls.includes('w-64'));
+  const scopeMenuContentMapped = mapped(scopeMenuContentNode, 'w-64', report, scopePath);
+  const scopeSubContentNode = findNode(scopeRoot, (node, cls) => node.tag === 'DropdownMenuSubContent' && cls.includes('w-64'));
+  const scopeSubContentMapped = mapped(scopeSubContentNode, 'w-64', report, scopePath);
+  const scopeProjectListRoot = componentRoot(scopeParsed, 'ScopeProjectList');
+  const scopeProjectListNode = findNode(scopeProjectListRoot, (_node, cls) => cls.includes('max-h-72') && cls.includes('overflow-y-auto'));
+  const scopeProjectListMapped = mapped(scopeProjectListNode, 'max-h-72', report, scopePath);
+  const dropdownContentRoot = componentRoot(dropdownParsed, 'DropdownMenuContent');
+  const dropdownContentNode = findNode(dropdownContentRoot, (node) => node.tag === 'DropdownMenuPrimitive.Content');
+  const dropdownContentMapped = mapped(dropdownContentNode, 'min-w-32', report, dropdownPath);
+  const dropdownRadioRoot = componentRoot(dropdownParsed, 'DropdownMenuRadioItem');
+  const dropdownRadioMapped = mapped(dropdownRadioRoot, 'min-h-7', report, dropdownPath);
+  const dropdownLabelRoot = componentRoot(dropdownParsed, 'DropdownMenuLabel');
+  const dropdownLabelMapped = mapped(dropdownLabelRoot, 'px-2 py-1.5', report, dropdownPath);
+  const dropdownSubTriggerRoot = componentRoot(dropdownParsed, 'DropdownMenuSubTrigger');
+  const dropdownSubTriggerMapped = mapped(dropdownSubTriggerRoot, 'min-h-7', report, dropdownPath);
+
   const formMapped = mapped(formRoot, 'space-y-3 rounded-xl border border-border p-4', report, formPath);
   const formTopRowNode = findNode(formRoot, (_node, cls) => cls.includes('flex flex-wrap items-start justify-between gap-3'));
   const formTopRowMapped = mapped(formTopRowNode, 'gap-3', report, formPath);
@@ -324,6 +343,9 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
     localDevice: readLocaleString(localePath, 'settings.scope.localDevice', report),
     userScope: readLocaleString(localePath, 'settings.plugin.scope.user', report),
     workspaceScope: readLocaleString(localePath, 'settings.scope.workspace', report),
+    projects: readLocaleString(localePath, 'settings.scope.projects', report),
+    searchProjects: readLocaleString(localePath, 'settings.scope.searchProjects', report),
+    noMatchingProjects: readLocaleString(localePath, 'settings.scope.noMatchingProjects', report),
     clearSearch: readLocaleString(localePath, 'settings.search.clear', report),
   };
 
@@ -369,6 +391,24 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
     searchPadLeft: requiredNumber(searchInputMapped.style.padding?.left, 'searchPadLeft', report, searchPath),
     scopeTriggerPadLeft: requiredNumber(scopeTriggerMapped.style.padding?.left, 'scopeTriggerPadLeft', report, scopePath),
     scopeTriggerPadRight: requiredNumber(scopeTriggerMapped.style.padding?.right, 'scopeTriggerPadRight', report, scopePath),
+    scopeMenuWidth: requiredNumber(scopeMenuContentMapped.style.width, 'scopeMenuWidth', report, scopePath),
+    scopeMenuMinWidth: requiredNumber(dropdownContentMapped.style.minWidth, 'scopeMenuMinWidth', report, dropdownPath),
+    scopeMenuPad: requiredNumber(dropdownContentMapped.style.padding?.all, 'scopeMenuPad', report, dropdownPath),
+    scopeMenuGap: requiredNumber(dropdownContentMapped.style.gap, 'scopeMenuGap', report, dropdownPath),
+    scopeMenuRadius: requiredNumber(dropdownContentMapped.style.borderRadius, 'scopeMenuRadius', report, dropdownPath),
+    scopeMenuBorderWidth: requiredNumber(dropdownContentMapped.style.borderWidth, 'scopeMenuBorderWidth', report, dropdownPath),
+    scopeMenuItemMinHeight: requiredNumber(dropdownRadioMapped.style.minHeight, 'scopeMenuItemMinHeight', report, dropdownPath),
+    scopeMenuItemGap: requiredNumber(dropdownRadioMapped.style.gap, 'scopeMenuItemGap', report, dropdownPath),
+    scopeMenuItemRadius: requiredNumber(dropdownRadioMapped.style.borderRadius, 'scopeMenuItemRadius', report, dropdownPath),
+    scopeMenuItemPadLeft: requiredNumber(dropdownRadioMapped.style.padding?.left, 'scopeMenuItemPadLeft', report, dropdownPath),
+    scopeMenuItemPadRight: requiredNumber(dropdownRadioMapped.style.padding?.right, 'scopeMenuItemPadRight', report, dropdownPath),
+    scopeMenuItemPadY: requiredNumber(dropdownRadioMapped.style.padding?.y, 'scopeMenuItemPadY', report, dropdownPath),
+    scopeMenuLabelPadX: requiredNumber(dropdownLabelMapped.style.padding?.x, 'scopeMenuLabelPadX', report, dropdownPath),
+    scopeMenuLabelPadY: requiredNumber(dropdownLabelMapped.style.padding?.y, 'scopeMenuLabelPadY', report, dropdownPath),
+    scopeMenuSubTriggerPadY: requiredNumber(dropdownSubTriggerMapped.style.padding?.y, 'scopeMenuSubTriggerPadY', report, dropdownPath),
+    scopeSubmenuWidth: requiredNumber(scopeSubContentMapped.style.width, 'scopeSubmenuWidth', report, scopePath),
+    scopeProjectListMaxHeight: requiredNumber(scopeProjectListMapped.style.maxHeight, 'scopeProjectListMaxHeight', report, scopePath),
+    scopeProjectSearchThreshold: requiredNumber(scopeParsed.constDeclarations?.PROJECT_SEARCH_THRESHOLD, 'scopeProjectSearchThreshold', report, scopePath),
     formRadius: requiredNumber(formMapped.style.borderRadius, 'formRadius', report, formPath),
     formBorderWidth: requiredNumber(formMapped.style.borderWidth, 'formBorderWidth', report, formPath),
     formPad: requiredNumber(formMapped.style.padding?.all, 'formPad', report, formPath),

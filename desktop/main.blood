@@ -391,6 +391,13 @@ struct DesktopState {
     command_status: str = ""
     command_search: ui.TextField = ui.TextField {}
     command_scope_filter: str = "user"
+    command_scope_menu_open: bool = false
+    command_scope_menu_form: bool = false
+    command_scope_projects_open: bool = false
+    command_scope_menu_x: f32 = 0.0
+    command_scope_menu_y: f32 = 0.0
+    command_scope_menu_w: f32 = 0.0
+    command_scope_menu_h: f32 = 0.0
     command_form_open: bool = false
     command_show_validation: bool = false
     hook_defs: Vec<core.HookCommand> = []
@@ -579,8 +586,10 @@ enum Msg {
     PasteCommandPrompt { line: u64 }
     CommandSearch { change: ui.FieldChange }
     CommandSearchClear
-    CycleCommandScope
-    CycleCommandListScope
+    ToggleCommandScopeMenu { form: bool, x: f32, y: f32, w: f32, h: f32 }
+    CloseCommandScopeMenu
+    OpenCommandScopeProjects
+    SelectCommandScope { scope: str, form: bool }
     NewCommand
     CancelCommandForm
     RefreshCommands
@@ -1041,7 +1050,9 @@ priv const ICON_LUCIDE_FOLDER: u64 = 105u64
 priv const ICON_LUCIDE_USER_ROUND: u64 = 106u64
 priv const ICON_LUCIDE_X: u64 = 107u64
 priv const ICON_LUCIDE_CHEVRON_RIGHT: u64 = 108u64
-priv const ICON_COUNT: u64 = 109u64
+priv const ICON_LUCIDE_CHECK: u64 = 109u64
+priv const ICON_LUCIDE_FOLDERS: u64 = 110u64
+priv const ICON_COUNT: u64 = 111u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -2197,6 +2208,10 @@ fn zcode_border_over(theme: ui.tokens.Theme, bg: ui.Color, hover: bool) -> ui.Co
 
 fn zcode_border_over_input(theme: ui.tokens.Theme, hover: bool) -> ui.Color {
     zcode_border_over(theme, ztheme(theme).input, hover)
+}
+
+fn zcode_input_half_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    ui.Color.over_srgb(bg, ztheme(theme).input, 0.5)
 }
 
 fn zcode_button_with_spec(mut v: ui.View<Msg>, key: str, label: str, width: f32, spec: ZCodeButtonSpec, move msg: Msg) {
@@ -12856,29 +12871,158 @@ fn command_scope_label(scope: str, workspace: str) -> str {
     if scope == "user" { zcode_commands_user_scope_label() } else { path_basename(workspace) }
 }
 
-fn command_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, s: DesktopState, move msg: Msg) {
+fn command_scope_radio_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
     let z = ztheme(s.theme)
     let spec = zcode_commands_spec()
-    let id = v.scope_id().child(key)
-    let st = v.style(ui.Style {
-        radius: 999.0
-        bg: .Some(ui.Color.clear())
-        hover_bg: .Some(z.hover_on_background)
-        border_w: 1.0
-        border: .Some(zcode_border_over(s.theme, z.background, false))
-        hover_border: .Some(zcode_border_over(s.theme, z.background, true))
-        pad: ui.Insets { left: spec.scope_trigger_pad_left + 1.0, right: spec.scope_trigger_pad_right + 1.0 }
-        transition: .Curve(motion.SNAP.enter)
-        focus_for: id
-    })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
-        app_icon(mut v, "${key}-scope-icon", s, if scope == "user" { ICON_LUCIDE_MONITOR } else { ICON_LUCIDE_FOLDER }, 16.0)
-        v.text("${key}-device", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
-        v.text("${key}-separator", "·", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
-        v.text("${key}-scope", command_scope_label(scope, s.workspace), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
-        app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 16.0)
+    let item_id = v.scope_id().child(key)
+    let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
+    if item_h < spec.scope_menu_item_min_height { item_h = spec.scope_menu_item_min_height }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.scope_menu_item_gap, pad: ui.Insets { left: spec.scope_menu_item_pad_left, right: spec.scope_menu_item_pad_left, top: spec.scope_menu_item_pad_y, bottom: spec.scope_menu_item_pad_y }, style: v.style(ui.Style { radius: spec.scope_menu_item_radius, bg: .Some(ui.Color.clear()), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter), focus_for: item_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fixed(1.0))
+        if selected {
+            let check_image = themed_icon_id(s, ICON_LUCIDE_CHECK)
+            if !check_image.is_none() {
+                v.image_styled("${key}-check", ui.Size { w: 16.0, h: 16.0 }, check_image, v.style(ui.Style { opacity: 0.6 }))
+            } else {
+                v.text("${key}-check", "✓", v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtle)), font: ui.Font.aligned(14.0, FONT_MEDIUM, .Center) }))
+            }
+        } else {
+            v.spacer("${key}-check-space", .Fixed(16.0), .Fixed(16.0))
+        }
     }
     v.on_click(move msg)
+}
+
+fn command_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, open: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let item_id = v.scope_id().child(key)
+    let item_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
+    if item_h < spec.scope_menu_item_min_height { item_h = spec.scope_menu_item_min_height }
+    let workspace_label = path_basename(workspace)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.scope_menu_item_gap, pad: ui.Insets { left: spec.scope_menu_item_pad_left, right: spec.scope_menu_item_pad_left, top: spec.scope_menu_sub_trigger_pad_y, bottom: spec.scope_menu_sub_trigger_pad_y }, style: v.style(ui.Style { radius: spec.scope_menu_item_radius, bg: .Some(if open { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter), focus_for: item_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_LUCIDE_FOLDERS, 16.0)
+        v.text("${key}-label", zcode_commands_projects_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fixed(1.0))
+        if selected_scope == "workspace" {
+            v.text("${key}-selected", workspace_label, v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+            let check_image = themed_icon_id(s, ICON_LUCIDE_CHECK)
+            if !check_image.is_none() {
+                v.image("${key}-selected-check", ui.Size { w: 16.0, h: 16.0 }, check_image)
+            }
+        } else {
+            v.text("${key}-count", "1", v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+        }
+        app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_RIGHT, 16.0)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Move, .. } => .Send(Msg.OpenCommandScopeProjects),
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(Msg.OpenCommandScopeProjects),
+        _ => .Pass,
+    })
+}
+
+fn command_scope_submenu(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, form: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
+    let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + item_h
+    v.col("${key}-submenu", ui.Box { w: .Fixed(spec.scope_submenu_width), h: .Fixed(menu_h), gap: spec.scope_menu_gap, pad: ui.Insets.all(spec.scope_menu_pad), style: v.style(ui.Style { radius: spec.scope_menu_radius, bg: .Some(z.menu), border_w: spec.scope_menu_border_width, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "command-scope"), fade_enter: true, enter_dy: -4.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+        command_scope_radio_item(mut v, "${key}-workspace-option", ICON_LUCIDE_FOLDER, path_basename(workspace), selected_scope == "workspace", s, .SelectCommandScope { scope: "workspace".clone(), form })
+    }
+}
+
+fn command_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool, open: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let wrap_key = "${key}-wrap"
+    v.row(wrap_key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        let id = v.scope_id().child(key)
+        let st = v.style(ui.Style {
+            radius: 999.0
+            bg: .Some(if open { zcode_input_half_over(s.theme, z.background) } else { ui.Color.clear() })
+            hover_bg: .Some(zcode_input_half_over(s.theme, z.background))
+            border_w: 1.0
+            border: .Some(zcode_border_over(s.theme, z.background, false))
+            hover_border: .Some(zcode_border_over(s.theme, z.background, true))
+            pad: ui.Insets { left: spec.scope_trigger_pad_left + 1.0, right: spec.scope_trigger_pad_right + 1.0 }
+            transition: .Curve(motion.SNAP.enter)
+            focus_for: id
+        })
+        v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+            app_icon(mut v, "${key}-scope-icon", s, if scope == "user" { ICON_LUCIDE_MONITOR } else { ICON_LUCIDE_FOLDER }, 16.0)
+            v.text("${key}-device", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+            v.text("${key}-separator", "·", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+            v.text("${key}-scope", command_scope_label(scope, s.workspace), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+            app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 16.0)
+        }
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleCommandScopeMenu { form, x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+            _ => .Pass,
+        })
+    }
+}
+
+fn command_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.command_scope_menu_open { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let form = s.command_scope_menu_form
+    let selected_scope = if form { s.command_edit_scope.clone() } else { s.command_scope_filter.clone() }
+    let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
+    let sub_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
+    let label_h = spec.scope_menu_label_pad_y * 2.0 + z.text_ui_base * 1.5
+    let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + label_h + spec.scope_menu_gap + item_h + spec.scope_menu_gap + sub_h
+    let menu_w = spec.scope_menu_width
+    let raw_x = if form { s.command_scope_menu_x + s.command_scope_menu_w - menu_w } else { s.command_scope_menu_x }
+    let raw_y = s.command_scope_menu_y + s.command_scope_menu_h + 2.0
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_y = raw_y
+    if menu_y > max_y { menu_y = s.command_scope_menu_y - menu_h - 2.0 }
+    if menu_y < 8.0 { menu_y = 8.0 }
+    v.stack("command-scope-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("command-scope-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseCommandScopeMenu),
+            _ => .Pass,
+        })
+        v.col("command-scope-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("command-scope-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("command-scope-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("command-scope-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("command-scope-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: spec.scope_menu_gap, pad: ui.Insets.all(spec.scope_menu_pad), style: v.style(ui.Style { radius: spec.scope_menu_radius, bg: .Some(z.menu), border_w: spec.scope_menu_border_width, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "command-scope"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    v.row("command-scope-device-label", ui.Box { w: .Fill, h: .Fixed(label_h), align: .Center, pad: ui.Insets.xy(spec.scope_menu_label_pad_x, spec.scope_menu_label_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.text("command-scope-device-label-text", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                    }
+                    command_scope_radio_item(mut v, "command-scope-user-option", ICON_LUCIDE_USER_ROUND, zcode_commands_user_scope_label(), selected_scope == "user", s, .SelectCommandScope { scope: "user".clone(), form })
+                    command_scope_projects_item(mut v, "command-scope-projects", selected_scope, s.workspace, s.command_scope_projects_open, s)
+                }
+            }
+        }
+        if s.command_scope_projects_open {
+            let submenu_top = spec.scope_menu_pad + label_h + spec.scope_menu_gap + item_h + spec.scope_menu_gap - spec.scope_menu_pad
+            let submenu_w = spec.scope_submenu_width
+            let submenu_item_h = item_h
+            let submenu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + submenu_item_h
+            let submenu_raw_x = menu_x + menu_w - 2.0
+            let submenu_left_x = menu_x - submenu_w + 2.0
+            let submenu_x = if submenu_raw_x + submenu_w > viewport_w - 8.0 && submenu_left_x >= 8.0 { submenu_left_x } else { submenu_raw_x }
+            let submenu_raw_y = menu_y + submenu_top
+            let submenu_max_y = viewport_h - submenu_h - 8.0
+            let submenu_y = if submenu_raw_y > submenu_max_y { if submenu_max_y < 8.0 { 8.0 } else { submenu_max_y } } else { submenu_raw_y }
+            v.col("command-scope-submenu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+                v.spacer("command-scope-submenu-top", .Fixed(1.0), .Fixed(submenu_y))
+                v.row("command-scope-submenu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    v.spacer("command-scope-submenu-left", .Fixed(submenu_x), .Fixed(1.0))
+                    command_scope_submenu(mut v, "command-scope", selected_scope, s.workspace, form, s)
+                }
+            }
+        }
+    }
 }
 
 fn command_search_input(mut v: ui.View<Msg>, s: DesktopState) {
@@ -12998,7 +13142,7 @@ fn command_form_content(mut v: ui.View<Msg>, s: DesktopState) {
                 }
                 v.row("commands-form-scope-row", ui.Box { align: .Center, justify: .End, gap: 8.0 }) { mut v =>
                     v.text("commands-form-scope-label", zcode_commands_scope_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
-                    command_scope_trigger(mut v, "commands-form-scope", s.command_edit_scope, s, .CycleCommandScope)
+                    command_scope_trigger(mut v, "commands-form-scope", s.command_edit_scope, true, s.command_scope_menu_open && s.command_scope_menu_form, s)
                 }
             }
             if s.command_show_validation && !editing && !command_name_valid(s.command_edit_name.value) {
@@ -13065,7 +13209,7 @@ fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     v.col("commands-settings-root", ui.Box { w: .Fixed(content_w), gap: spec.root_gap, pad: ui.Insets { top: 1.0 } }) { mut v =>
         v.row("commands-controls", ui.Box { w: .Fixed(content_w), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
             v.row("commands-scope-cluster", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-                command_scope_trigger(mut v, "commands-list-scope", s.command_scope_filter, s, .CycleCommandListScope)
+                command_scope_trigger(mut v, "commands-list-scope", s.command_scope_filter, false, s.command_scope_menu_open && !s.command_scope_menu_form, s)
                 v.rect("commands-scope-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.panel, false)), pad: ui.Insets.zero() }) })
                 v.row("commands-count", ui.Box { h: .Fixed(spec.header_height), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                     v.text("commands-count-label", zcode_commands_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
@@ -17960,6 +18104,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     branch_create_dialog(mut v, s)
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
+    command_scope_menu_overlay(mut v, s, viewport_w, viewport_h)
     provider_model_dialog(mut v, s)
     settings_search_overlay(mut v, s)
     toast_overlay(mut v, s)
@@ -22520,11 +22665,32 @@ fn on(
         }
         .CommandSearch { change } => { let _ = s.command_search.apply_change(change) }
         .CommandSearchClear => { s.command_search.set("") }
-        .CycleCommandScope => {
-            s.command_edit_scope = if s.command_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() }
+        .ToggleCommandScopeMenu { form, x, y, w, h } => {
+            if s.command_scope_menu_open && s.command_scope_menu_form == form {
+                s.command_scope_menu_open = false
+                s.command_scope_projects_open = false
+            } else {
+                s.command_scope_menu_open = true
+                s.command_scope_menu_form = form
+                s.command_scope_menu_x = x
+                s.command_scope_menu_y = y
+                s.command_scope_menu_w = w
+                s.command_scope_menu_h = h
+                s.command_scope_projects_open = false
+                start_popover_motion(mut s, mut cmds, "command-scope")
+            }
         }
-        .CycleCommandListScope => {
-            s.command_scope_filter = if s.command_scope_filter == "workspace" { "user".clone() } else { "workspace".clone() }
+        .CloseCommandScopeMenu => {
+            s.command_scope_menu_open = false
+            s.command_scope_projects_open = false
+        }
+        .OpenCommandScopeProjects => {
+            if !s.command_scope_projects_open { s.command_scope_projects_open = true }
+        }
+        .SelectCommandScope { scope, form } => {
+            if form { s.command_edit_scope = scope.clone() } else { s.command_scope_filter = scope.clone() }
+            s.command_scope_menu_open = false
+            s.command_scope_projects_open = false
         }
         .NewCommand => {
             s.command_edit_name.set("")
@@ -24248,6 +24414,8 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_USER_ROUND => "lucide_circle_user_round",
         ICON_LUCIDE_X => "lucide_x",
         ICON_LUCIDE_CHEVRON_RIGHT => "lucide_chevron_right",
+        ICON_LUCIDE_CHECK => "lucide_check",
+        ICON_LUCIDE_FOLDERS => "lucide_folders",
         _ => "plus",
     }
 }
@@ -24997,7 +25165,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 109u64
+    assert ICON_COUNT == 111u64
     assert icon_stem(ICON_USER) == "user"
     assert icon_stem(ICON_SAVE) == "save"
     assert icon_stem(ICON_ROTATE_CCW) == "rotate_ccw"
@@ -25010,6 +25178,8 @@ test "command center rows include real commands and match case insensitively" {
     assert icon_stem(ICON_LUCIDE_SEARCH) == "lucide_search"
     assert icon_stem(ICON_LUCIDE_CHEVRON_DOWN) == "lucide_chevron_down"
     assert icon_stem(ICON_LUCIDE_CHEVRON_RIGHT) == "lucide_chevron_right"
+    assert icon_stem(ICON_LUCIDE_CHECK) == "lucide_check"
+    assert icon_stem(ICON_LUCIDE_FOLDERS) == "lucide_folders"
     assert icon_stem(ICON_LUCIDE_MONITOR) == "lucide_monitor"
     assert icon_stem(ICON_LUCIDE_FOLDER) == "lucide_folder"
     assert icon_stem(ICON_LUCIDE_USER_ROUND) == "lucide_circle_user_round"

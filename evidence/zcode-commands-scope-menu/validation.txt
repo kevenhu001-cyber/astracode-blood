@@ -1,0 +1,41 @@
+ZCode Commands scope dropdown validation
+
+Upstream source pin: ZCode 82a618d43999f50b22115cfba5d602ec2c6b9e8b.
+Blood desktop binary measured: sha256 a19d60432f2b6f43074a2073663a4a66804a0c9a40bbfd8440fe773b24d50e7b.
+Reference harness: real ZCode desktop dev app on Linux/X11, with react-scan overlays disabled before measurement.
+Blood harness: real Astracode desktop binary on Linux/X11 at scale 1.0, driven by xdotool; captures are real raster windows, not mockups.
+
+Implemented scope
+- Automated extraction now reads the real ZCode PluginScopeMenu.tsx and dropdown-menu.tsx AST/Tailwind sources. It emits the menu width/padding/gap/radius/border, item heights/padding, label geometry, submenu width/max-list constants, project-search threshold, and project/search/no-match labels into desktop/zcode_commands_generated.blood.
+- The Blood desktop now opens a real native scope dropdown rather than cycling scope state. List mode aligns start; command form mode aligns end.
+- The menu contains the real local User scope and a Projects submenu containing the real current workspace folder. Hovering Projects opens the submenu. Selecting User or workspace writes the corresponding scope state and closes the menu.
+- Workspace scope switching is real: the Commands list filters to the real .astra/commands markdown files, and the command form saves created markdown into the selected real scope. No remote devices or fake projects are displayed.
+- Exact Lucide check/folders SVG source paths are generated into native Blood icon assets.
+
+Real ZCode vs Blood measurement
+- List-trigger dropdown: pass 15/15 (compare-list.json).
+- Form-trigger dropdown: pass 15/15 (compare-form.json).
+- Shared User-only geometry is aligned: menu top/left/right/border/fill, 256px width, label row, User row, label/icon/check ink positions, and the expanded trigger input/50 surface (dominant fill exact rgb(33,33,33)). Geometry edges are exact; glyph-bearing raster ink is allowed at most 2px as documented in the comparator.
+- Menu fill is exact rgb(43,43,43); border is rgb(64,64,64) within one channel where fractional rasterization rounds differently over different form/list backgrounds.
+- The real reference harness had no connected workspace tab, so upstream correctly rendered a User-only 78px menu. Astracode had one real workspace and correctly rendered one additional extracted Projects row: measured height delta is exactly 31px (29px row + 2px gap). This data-state difference is explicit, not hidden.
+- The Blood Projects submenu raster has the source-extracted 256x43 geometry for one real workspace (left/right/top/bottom border all exact rgb(64,64,64) in the probe).
+
+Real X11 behavior probe
+- pass 6/6 (probe-result.json): initial real user command exists; menu opens at the source-aligned position; outside click closes it; real mousemove hover opens the Projects submenu; submenu has 256x43 geometry; form menu opens right-aligned.
+- Selection evidence: blood-scope-workspace-selected.png shows the trigger change to the folder/workspace label and the list change to the real workspace command. This is raster evidence; the precise scope-write behavior is further covered by the functional probe below.
+- Existing Commands functional probe after the dropdown interaction change: pass 7/7 (functional-result.json), including switch override persistence, search, edit persistence, delete persistence, and creation of a real multiline workspace command after selecting workspace scope in the form dropdown.
+
+Repository validation at the time of measurement
+- blood check workspace: pass.
+- blood test desktop/: 177/177 pass.
+- blood test core/: 132/132 pass.
+- zcode-ui-port npm test: 42/42 test cases pass.
+- desktop build: pass.
+- git diff --check: pass.
+- blood lint is not claimed clean because this repository still has broad pre-existing warnings/advice.
+
+Remaining boundaries (explicit, not hidden)
+- The ZCode reference harness did not expose a connected workspace Projects submenu, so direct browser-vs-Blood submenu DOM comparison could not be performed. Submenu dimensions and structure come from the extracted upstream source and are validated in the Blood raster; the shared menu/User rows are directly compared against real ZCode.
+- Remote devices, multi-project search/typeahead, duplicate-project parent disambiguation, full Radix floating collision/aim behavior, keyboard focus/typeahead, and exact CSS cubic-bezier menu animation are not implemented. Blood uses its native popover scale/fade/spring motion approximation.
+- Only real connected local scopes are shown. Astracode does not fabricate remote devices or additional unconnected projects.
+- Command enabled override storage remains an Astracode-local JSON adaptation, as documented in the Commands settings evidence/report.

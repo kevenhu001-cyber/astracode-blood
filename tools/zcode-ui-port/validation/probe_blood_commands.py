@@ -10,6 +10,8 @@ import stat
 import subprocess
 import time
 
+from PIL import Image
+
 ROOT = Path('/home/ubuntu/repos/astracode-blood')
 CAPTURE = ROOT / 'tools/zcode-ui-port/validation/capture-linux-window.sh'
 
@@ -20,6 +22,11 @@ def run(cmd, **kwargs):
 
 def xdo(*args):
     subprocess.run(['xdotool', *map(str, args)], check=True, env={**os.environ, 'DISPLAY': ':0'}, stdout=subprocess.DEVNULL)
+
+
+def move(x, y):
+    xdo('mousemove', int(round(x)), int(round(y)))
+    time.sleep(0.22)
 
 
 def click(x, y):
@@ -63,6 +70,7 @@ def main():
     parser.add_argument('--binary', default=str(ROOT / 'desktop/desktop'))
     parser.add_argument('--out', default='/tmp/commands-blood-probe')
     parser.add_argument('--functional', action='store_true')
+    parser.add_argument('--scope-menu', action='store_true')
     args = parser.parse_args()
 
     out = Path(args.out)
@@ -123,6 +131,29 @@ def main():
         capture(out / 'list.png')
         check('initial user command file exists', user_command.exists())
 
+        if args.scope_menu:
+            click(wx + 452, wy + 139)
+            time.sleep(0.55)
+            capture(out / 'scope-menu.png')
+            menu_img = Image.open(out / 'scope-menu.png').convert('RGB')
+            check('scope menu opens with menu fill at source-aligned center', menu_img.getpixel((500, 200)) == (43, 43, 43), str(menu_img.getpixel((500, 200))))
+            click(wx + 800, wy + 400)
+            time.sleep(0.35)
+            capture(out / 'scope-menu-closed.png')
+            closed_img = Image.open(out / 'scope-menu-closed.png').convert('RGB')
+            check('outside click closes scope menu', closed_img.getpixel((500, 200)) != (43, 43, 43), str(closed_img.getpixel((500, 200))))
+            click(wx + 452, wy + 139)
+            time.sleep(0.35)
+            move(wx + 500, wy + 245)
+            time.sleep(0.35)
+            capture(out / 'scope-menu-projects.png')
+            submenu_img = Image.open(out / 'scope-menu-projects.png').convert('RGB')
+            check('hover opens real Projects submenu', submenu_img.getpixel((700, 240)) == (43, 43, 43) and submenu_img.getpixel((850, 240)) == (43, 43, 43), f"{submenu_img.getpixel((700, 240))}/{submenu_img.getpixel((850, 240))}")
+            check('projects submenu has source-extracted 256x43 geometry', submenu_img.getpixel((605, 240)) == (64, 64, 64) and submenu_img.getpixel((860, 240)) == (64, 64, 64) and submenu_img.getpixel((730, 225)) == (64, 64, 64) and submenu_img.getpixel((730, 267)) == (64, 64, 64), f"left={submenu_img.getpixel((605, 240))} right={submenu_img.getpixel((860, 240))} top={submenu_img.getpixel((730, 225))} bottom={submenu_img.getpixel((730, 267))}")
+            click(wx + 610, wy + 246)
+            time.sleep(0.45)
+            capture(out / 'scope-menu-workspace-selected.png')
+
         if args.functional:
             # Real switch persistence off/on.
             click(wx + 1151, wy + 258)
@@ -167,7 +198,7 @@ def main():
             check('delete removes command markdown', not user_command.exists())
             capture(out / 'empty.png')
 
-            # Create through the real multiline form, cycle scope to workspace, save, inspect bytes.
+            # Create through the real multiline form, choose workspace scope from the dropdown, save, inspect bytes.
             click(wx + 1150, wy + 195)
             time.sleep(0.8)
             capture(out / 'form-empty.png')
@@ -178,7 +209,11 @@ def main():
             click(wx + 700, wy + 345)
             xdo('type', '--delay', '5', '[path]')
             click(wx + 1075, wy + 180)
-            time.sleep(0.2)
+            time.sleep(0.3)
+            click(wx + 1000, wy + 290)
+            time.sleep(0.25)
+            click(wx + 780, wy + 292)
+            time.sleep(0.3)
             click(wx + 700, wy + 420)
             xdo('type', '--delay', '5', 'First line')
             xdo('key', 'Return')
@@ -197,6 +232,12 @@ def main():
             click(wx + 1150, wy + 195)
             time.sleep(0.8)
             capture(out / 'form.png')
+            if args.scope_menu:
+                click(wx + 1075, wy + 180)
+                time.sleep(0.55)
+                capture(out / 'form-scope-menu.png')
+                form_menu_img = Image.open(out / 'form-scope-menu.png').convert('RGB')
+                check('form scope menu opens right-aligned with menu fill', form_menu_img.getpixel((1038, 240)) == (43, 43, 43), str(form_menu_img.getpixel((1038, 240))))
 
         result.update({'repo': str(repo), 'home': str(home), 'functional': args.functional})
         (out / 'result.json').write_text(json.dumps(result, indent=2) + '\n')

@@ -84,6 +84,26 @@ return (() => {
 ;})()"""
 
 
+SCOPE_MENU_PROBE = "(() => {\n" + RECT_HELPERS + r"""
+return (() => {
+  const content = document.querySelector('[data-slot="dropdown-menu-content"]');
+  if (!content) return { open: false };
+  const userItems = Array.from(document.querySelectorAll('[data-plugin-scope-key="user"]'));
+  const userItem = userItems.find((el) => (el.innerText || '').trim() === 'User');
+  return {
+    open: true,
+    viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
+    trigger: rect(document.querySelector('[data-plugin-scope-trigger]')),
+    menu: rect(content),
+    label: rect(content.querySelector('[data-scope-device-heading="true"]')),
+    userItem: rect(userItem),
+    projectsTrigger: rect(content.querySelector('[data-scope-projects-trigger="true"]')),
+    submenu: rect(document.querySelector('[data-slot="dropdown-menu-sub-content"]')),
+  };
+})()
+;})()"""
+
+
 async def measure_async(args):
     with urllib.request.urlopen(args.cdp.rstrip('/') + '/json/list') as response:
         targets = json.load(response)
@@ -144,7 +164,7 @@ async def measure_async(args):
         if not await wait_for("""!!document.querySelector('input[placeholder="Search commands..."]')""", 5.0):
             raise SystemExit('commands reference search unavailable')
         await asyncio.sleep(args.wait_seconds)
-        if args.mode == 'form':
+        if args.mode in ('form', 'form-scope-menu'):
             clicked = await eval_value("""(() => {
               const button = Array.from(document.querySelectorAll('button')).filter((b) => (b.innerText || '').trim() === 'New').at(-1);
               if (!button) return false;
@@ -156,11 +176,30 @@ async def measure_async(args):
             if not await wait_for("""!!document.querySelector('form.rounded-xl.border textarea')""", 5.0):
                 raise SystemExit('commands reference form unavailable')
             await asyncio.sleep(0.4)
-        data = await eval_value(FORM_PROBE if args.mode == 'form' else LIST_PROBE)
+        if args.mode in ('scope-menu', 'form-scope-menu'):
+            pos = await eval_value("""(() => {
+              const el = document.querySelector('[data-plugin-scope-trigger]');
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+            })()""")
+            if pos is None:
+                raise SystemExit('commands reference scope trigger unavailable')
+            for event_type in ['mouseMoved', 'mousePressed', 'mouseReleased']:
+                params = {'type': event_type, 'x': pos['x'], 'y': pos['y'], 'button': 'left', 'clickCount': 1}
+                if event_type == 'mouseMoved':
+                    params.pop('clickCount')
+                await call('Input.dispatchMouseEvent', params)
+                await asyncio.sleep(0.08)
+            if not await wait_for("""!!document.querySelector('[data-slot="dropdown-menu-content"]')""", 4.0):
+                raise SystemExit('commands reference scope menu unavailable')
+            await asyncio.sleep(0.4)
+        probe = FORM_PROBE if args.mode == 'form' else SCOPE_MENU_PROBE if args.mode in ('scope-menu', 'form-scope-menu') else LIST_PROBE
+        data = await eval_value(probe)
         if data is None:
             raise SystemExit('measurement probe returned no object')
         try:
-            await evaluate("(() => { try { reactScan({ enabled: false, showToolbar: false, animationSpeed: 'off' }); } catch (_) {} return true; })()")
+            await eval_value("(() => { try { reactScan({ enabled: false, showToolbar: false, animationSpeed: 'off' }); } catch (_) {} return true; })()")
             await asyncio.sleep(0.15)
         except Exception:
             pass
@@ -183,7 +222,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('out_json')
     parser.add_argument('screenshot')
-    parser.add_argument('--mode', choices=['list', 'form'], default='list')
+    parser.add_argument('--mode', choices=['list', 'form', 'scope-menu', 'form-scope-menu'], default='list')
     parser.add_argument('--cdp', default='http://localhost:9229')
     parser.add_argument('--url-substring', default='localhost:5174')
     parser.add_argument('--width', type=int, default=1280)

@@ -86,6 +86,8 @@ LUCIDE_ICONS = {
     'lucide_search': 'search.svg',
     'lucide_chevron_down': 'chevron-down.svg',
     'lucide_chevron_right': 'chevron-right.svg',
+    'lucide_check': 'check.svg',
+    'lucide_folders': 'folders.svg',
     'lucide_monitor': 'monitor.svg',
     'lucide_folder': 'folder.svg',
     'lucide_circle_user_round': 'circle-user-round.svg',
