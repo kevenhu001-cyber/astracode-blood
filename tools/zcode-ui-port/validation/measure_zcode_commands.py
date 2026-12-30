@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Measure the real ZCode Commands settings reference through desktop CDP.
+
+The live ZCode desktop app is only a measurement oracle. AstraCode's final UI
+remains native Blood and does not embed Chromium/Electron/WebView.
+"""
+import argparse
+import asyncio
+import base64
+import json
+from pathlib import Path
+import urllib.request
+
+import websockets
+
+RECT_HELPERS = r"""
+const rect = (el) => {
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  return {
+    x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom,
+    tag: el.tagName, cls: typeof el.className === 'string' ? el.className : '',
+    text: (el.innerText || el.value || el.placeholder || '').trim().slice(0, 180),
+    fontSize: cs.fontSize, lineHeight: cs.lineHeight, fontWeight: cs.fontWeight,
+    color: cs.color, backgroundColor: cs.backgroundColor, borderColor: cs.borderColor,
+    padding: cs.padding, gap: cs.gap, display: cs.display, borderRadius: cs.borderRadius,
+    marginTop: cs.marginTop, marginBottom: cs.marginBottom,
+  };
+};
+const exact = (txt, tag = '') => Array.from(document.querySelectorAll(tag || 'body *')).find((el) => (el.innerText || '').trim() === txt);
+"""
+
+LIST_PROBE = "(() => {\n" + RECT_HELPERS + r"""
+return (() => {
+  const buttons = Array.from(document.querySelectorAll('button'));
+  const scope = buttons.find((b) => (b.innerText || '').includes('This computer'));
+  const search = document.querySelector('input[placeholder="Search commands..."]');
+  const cards = Array.from(document.querySelectorAll('div')).filter((el) => typeof el.className === 'string' && el.className.includes('grid-cols-[auto_minmax(0,1fr)_auto]'));
+  const card = cards.find((el) => (el.innerText || '').includes('zvisual-review')) || cards[0];
+  const h3s = Array.from(document.querySelectorAll('h3'));
+  const installed = h3s.find((h) => (h.innerText || '').includes('Installed'));
+  return {
+    viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
+    heading: rect(exact('Commands', 'h2') || exact('Commands', 'h1')),
+    scope: rect(scope), search: rect(search), installed: rect(installed),
+    refresh: rect(buttons.find((b) => b.querySelector('svg.lucide-refresh-ccw'))),
+    newButton: rect(buttons.find((b) => (b.innerText || '').trim() === 'New')),
+    more: rect(buttons.find((b) => b.querySelector('svg.lucide-ellipsis'))),
+    card: rect(card), cardChildren: card ? Array.from(card.children).map(rect) : [],
+    switch: rect(card?.querySelector('button[role="switch"]')),
+    icon: rect(card?.querySelector('svg')),
+    title: rect(Array.from(card?.querySelectorAll('span') ?? []).find((el) => (el.innerText || '').includes('zvisual-review'))),
+    desc: rect(card?.querySelector('p')),
+    content: rect(document.querySelector('.max-w-4xl')),
+    navItem: rect(document.querySelector('[data-settings-section-nav="commands"]')),
+    allCards: cards.map(rect),
+  };
+})()
+;})()"""
+
+FORM_PROBE = "(() => {\n" + RECT_HELPERS + r"""
+return (() => {
+  const form = document.querySelector('form.rounded-xl.border');
+  const inputs = Array.from(form?.querySelectorAll('input') ?? []);
+  const textarea = form?.querySelector('textarea');
+  const buttons = Array.from(form?.querySelectorAll('button') ?? []);
+  const scope = buttons.find((b) => (b.innerText || '').includes('This computer'));
+  const save = buttons.find((b) => (b.innerText || '').trim() === 'Save');
+  const cancel = buttons.find((b) => (b.innerText || '').trim() === 'Cancel');
+  return {
+    viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
+    heading: rect(exact('New command', 'h3') || exact('Edit command', 'h3')),
+    headingBlock: rect(form?.previousElementSibling),
+    form: rect(form),
+    topRow: rect(form?.firstElementChild),
+    nameInput: rect(inputs[0]), descInput: rect(inputs[1]), hintInput: rect(inputs[2]), textarea: rect(textarea),
+    scope: rect(scope), save: rect(save), cancel: rect(cancel),
+    labels: Array.from(form?.querySelectorAll('label') ?? []).map(rect),
+    actions: rect(form?.lastElementChild),
+    content: rect(document.querySelector('.max-w-4xl')),
+  };
+})()
+;})()"""
+
+
+async def measure_async(args):
+    with urllib.request.urlopen(args.cdp.rstrip('/') + '/json/list') as response:
+        targets = json.load(response)
+    page = next((item for item in targets if item.get('type') == 'page' and args.url_substring in item.get('url', '')), None)
+    if page is None:
+        raise SystemExit(f'no CDP page containing {args.url_substring!r}')
+    async with websockets.connect(page['webSocketDebuggerUrl'], max_size=64 * 1024 * 1024) as ws:
+        counter = 0
+        async def call(method, params=None):
+            nonlocal counter
+            counter += 1
+            ident = counter
+            await ws.send(json.dumps({'id': ident, 'method': method, 'params': params or {}}))
+            while True:
+                message = json.loads(await ws.recv())
+                if message.get('id') == ident:
+                    if 'error' in message:
+                        raise RuntimeError(message['error'])
+                    return message.get('result', {})
+        async def eval_value(expression):
+            result = await call('Runtime.evaluate', {'expression': expression, 'returnByValue': True, 'awaitPromise': True})
+            return result.get('result', {}).get('value')
+        async def wait_for(expression, timeout=8.0):
+            deadline = asyncio.get_running_loop().time() + timeout
+            while asyncio.get_running_loop().time() < deadline:
+                if await eval_value(expression):
+                    return True
+                await asyncio.sleep(0.2)
+            return False
+        async def click_exact_button(label):
+            return await eval_value("""(() => {
+              const button = Array.from(document.querySelectorAll('button')).find((b) => (b.innerText || '').trim() === %s);
+              if (!button) return false;
+              button.click();
+              return true;
+            })()""" % json.dumps(label))
+
+        await call('Page.enable')
+        await call('Runtime.enable')
+        await call('Page.reload', {'ignoreCache': False})
+        await asyncio.sleep(2.0)
+        await call('Emulation.setDeviceMetricsOverride', {'width': args.width, 'height': args.height, 'deviceScaleFactor': 1, 'mobile': False})
+        await call('Page.bringToFront')
+        await asyncio.sleep(0.7)
+        if await wait_for("""!!Array.from(document.querySelectorAll('button')).find((b) => (b.innerText || '').trim() === 'Use API key')""", 10.0):
+            await click_exact_button('Use API key')
+        await wait_for("""!!Array.from(document.querySelectorAll('button')).find((b) => (b.innerText || '').trim() === 'Skip for now')""", 8.0)
+        await click_exact_button('Skip for now')
+        await wait_for("""!!document.querySelector('[data-testid="task-settings-button"]') || !!document.querySelector('[data-testid="settings-page"]')""", 8.0)
+        # A restored command palette can remain mounted/open after login. Escape is harmless otherwise.
+        await call('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': 'Escape', 'code': 'Escape', 'windowsVirtualKeyCode': 27})
+        await call('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': 'Escape', 'code': 'Escape', 'windowsVirtualKeyCode': 27})
+        await asyncio.sleep(0.25)
+        await eval_value("""if (!document.querySelector('[data-testid="settings-page"]')) document.querySelector('[data-testid="task-settings-button"]')?.click(); true""")
+        if not await wait_for("""!!document.querySelector('[data-settings-section-nav="commands"]')""", 6.0):
+            raise SystemExit('commands reference nav unavailable')
+        await eval_value("""document.querySelector('[data-settings-section-nav="commands"]')?.click(); true""")
+        if not await wait_for("""!!document.querySelector('input[placeholder="Search commands..."]')""", 5.0):
+            raise SystemExit('commands reference search unavailable')
+        await asyncio.sleep(args.wait_seconds)
+        if args.mode == 'form':
+            clicked = await eval_value("""(() => {
+              const button = Array.from(document.querySelectorAll('button')).filter((b) => (b.innerText || '').trim() === 'New').at(-1);
+              if (!button) return false;
+              button.click();
+              return true;
+            })()""")
+            if not clicked:
+                raise SystemExit('commands reference New button unavailable')
+            if not await wait_for("""!!document.querySelector('form.rounded-xl.border textarea')""", 5.0):
+                raise SystemExit('commands reference form unavailable')
+            await asyncio.sleep(0.4)
+        data = await eval_value(FORM_PROBE if args.mode == 'form' else LIST_PROBE)
+        if data is None:
+            raise SystemExit('measurement probe returned no object')
+        try:
+            await evaluate("(() => { try { reactScan({ enabled: false, showToolbar: false, animationSpeed: 'off' }); } catch (_) {} return true; })()")
+            await asyncio.sleep(0.15)
+        except Exception:
+            pass
+        try:
+            await call('Overlay.hideHighlight')
+            await call('Overlay.disable')
+        except Exception:
+            pass
+        shot = await call('Page.captureScreenshot', {'format': 'png', 'fromSurface': True})
+        shot_path = Path(args.screenshot)
+        shot_path.parent.mkdir(parents=True, exist_ok=True)
+        shot_path.write_bytes(base64.b64decode(shot['data']))
+    out = Path(args.out_json)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, indent=2) + '\n')
+    print(str(out))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('out_json')
+    parser.add_argument('screenshot')
+    parser.add_argument('--mode', choices=['list', 'form'], default='list')
+    parser.add_argument('--cdp', default='http://localhost:9229')
+    parser.add_argument('--url-substring', default='localhost:5174')
+    parser.add_argument('--width', type=int, default=1280)
+    parser.add_argument('--height', type=int, default=800)
+    parser.add_argument('--wait-seconds', type=float, default=0.8)
+    asyncio.run(measure_async(parser.parse_args()))
+
+
+if __name__ == '__main__':
+    main()

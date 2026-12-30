@@ -41,6 +41,7 @@ import { generateBloodTaskStopTool } from '../src/taskStopBloodgen.mjs';
 import { generateBloodSwitchModeTool } from '../src/switchModeBloodgen.mjs';
 import { generateBloodEditTool } from '../src/editToolBloodgen.mjs';
 import { generateBloodPermission } from '../src/permissionBloodgen.mjs';
+import { generateBloodCommands } from '../src/commandsBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -189,6 +190,27 @@ test('permission dialog generation extracts zcode frame options and labels', () 
   assert.equal(generated.labels.keyboardHint, 'Use Tab / arrow keys to choose, then press Enter to confirm');
   assert.equal(generated.report.length, 0);
   assert.ok(generated.boundaries.length >= 3);
+});
+
+test('commands settings generation extracts list form search scope and locale copy', () => {
+  const generated = generateBloodCommands(path.join(here, 'fixtures/commands-settings'), { repository: 'test', commit: 'fixture' });
+  assert.equal(generated.spec.rootGap, 24);
+  assert.equal(generated.spec.sectionGap, 16);
+  assert.equal(generated.spec.rowPadX, 16);
+  assert.equal(generated.spec.rowPadY, 12);
+  assert.equal(generated.spec.rowIconBox, 36);
+  assert.equal(generated.spec.searchWidth, 256);
+  assert.equal(generated.spec.searchHeight, 36);
+  assert.equal(generated.spec.formRadius, 12);
+  assert.equal(generated.spec.formPad, 16);
+  assert.equal(generated.spec.inputHeight, 32);
+  assert.equal(generated.spec.promptMinHeight, 112);
+  assert.equal(generated.labels.addNew, 'New command');
+  assert.equal(generated.labels.localDevice, 'This computer');
+  assert.match(generated.blood, /pub struct ZCodeCommandsSpec/);
+  assert.match(generated.blood, /prompt_min_height: f32 = 112\.0/);
+  assert.equal(generated.report.filter((item) => item.reason.includes('required node/class missing')).length, 0);
+  assert.ok(generated.boundaries.length >= 5);
 });
 
 test('tailwind mapper preserves data-state dimensions arbitrary sizes and transforms', () => {

@@ -241,6 +241,7 @@ function jsxFromReturnedExpression(expr, source, file, unsupported) {
   if (!expr) return null;
   if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isTypeAssertionExpression(expr)) return jsxFromReturnedExpression(expr.expression, source, file, unsupported);
   if (ts.isJsxElement(expr) || ts.isJsxSelfClosingElement(expr) || ts.isJsxFragment(expr)) return jsxNode(expr, source, file, unsupported);
+  if (ts.isConditionalExpression(expr) || ts.isBinaryExpression(expr) || ts.isCallExpression(expr)) return expressionChild(expr, source, file, unsupported);
   return null;
 }
 

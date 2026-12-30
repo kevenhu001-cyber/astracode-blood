@@ -122,6 +122,9 @@ function parseOne(cls) {
     const firstFixed = template.match(/^([0-9.]+)px\s/);
     if (firstFixed) { out.gridFirstColumn = parseFloat(firstFixed[1]); handled = true; }
   }
+  if (!handled && /^(text-center|text-left|text-right|text-justify|text-start|text-end)$/.test(base)) { out.textAlign = base.slice(5); handled = true; }
+  if (!handled && base === 'border-dashed') { out.borderStyle = 'dashed'; handled = true; }
+  if (!handled && base === 'border-solid') { out.borderStyle = 'solid'; handled = true; }
   if (!handled) handled = parseColorClass(base, out);
   const size = base.match(/^(w|h|size|min-w|min-h|max-w|max-h)-(.+)$/);
   if (!handled && size) {

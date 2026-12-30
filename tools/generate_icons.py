@@ -79,6 +79,17 @@ LUCIDE_ICONS = {
     'rotate_ccw': 'rotate-ccw.svg',
     'undo_2': 'undo-2.svg',
     'file_search': 'file-search.svg',
+    'lucide_plus': 'plus.svg',
+    'lucide_refresh_ccw': 'refresh-ccw.svg',
+    'lucide_trash_2': 'trash-2.svg',
+    'lucide_terminal': 'terminal.svg',
+    'lucide_search': 'search.svg',
+    'lucide_chevron_down': 'chevron-down.svg',
+    'lucide_chevron_right': 'chevron-right.svg',
+    'lucide_monitor': 'monitor.svg',
+    'lucide_folder': 'folder.svg',
+    'lucide_circle_user_round': 'circle-user-round.svg',
+    'lucide_x': 'x.svg',
 }
 
 VARIANTS = {

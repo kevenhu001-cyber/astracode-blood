@@ -382,11 +382,17 @@ struct DesktopState {
     command_edit_name: ui.TextField = ui.TextField {}
     command_edit_description: ui.TextField = ui.TextField {}
     command_edit_argument_hint: ui.TextField = ui.TextField {}
-    command_edit_prompt: ui.TextField = ui.TextField {}
-    command_edit_scope: str = "workspace"
+    command_edit_prompt_text: str = ""
+    command_edit_prompt_lines: Vec<ui.TextField> = []
+    command_edit_prompt_active_line: u64 = 0
+    command_edit_scope: str = "user"
     command_editing_path: str = ""
     command_confirm_delete_path: str = ""
     command_status: str = ""
+    command_search: ui.TextField = ui.TextField {}
+    command_scope_filter: str = "user"
+    command_form_open: bool = false
+    command_show_validation: bool = false
     hook_defs: Vec<core.HookCommand> = []
     hook_workspace_trusted: bool = false
     hook_status: str = ""
@@ -565,12 +571,24 @@ enum Msg {
     CommandEditName { change: ui.FieldChange }
     CommandEditDescription { change: ui.FieldChange }
     CommandEditArgumentHint { change: ui.FieldChange }
-    CommandEditPrompt { change: ui.FieldChange }
+    CommandPromptLine { line: u64, change: ui.FieldChange }
+    InsertCommandPromptNewline { line: u64, target: ui.Id }
+    FocusCommandPromptLine { line: u64, target: ui.Id }
+    MergeCommandPromptLine { line: u64, forward: bool, target: ui.Id }
+    MoveCommandPromptLine { line: u64, forward: bool, target: ui.Id }
+    PasteCommandPrompt { line: u64 }
+    CommandSearch { change: ui.FieldChange }
+    CommandSearchClear
     CycleCommandScope
+    CycleCommandListScope
+    NewCommand
+    CancelCommandForm
+    RefreshCommands
     SaveCommand
     EditCommand { path: str }
     DeleteCommand { path: str }
     OpenCommandFile { path: str }
+    ToggleCommandEnabled { path: str }
     ToggleWorkspaceHookTrust
     CopyHookCommand { command: str }
     OpenHookSource { source: str }
@@ -1012,7 +1030,18 @@ priv const ICON_SAVE: u64 = 94u64
 priv const ICON_ROTATE_CCW: u64 = 95u64
 priv const ICON_UNDO_2: u64 = 96u64
 priv const ICON_FILE_SEARCH: u64 = 97u64
-priv const ICON_COUNT: u64 = 98u64
+priv const ICON_LUCIDE_PLUS: u64 = 98u64
+priv const ICON_LUCIDE_REFRESH_CCW: u64 = 99u64
+priv const ICON_LUCIDE_TRASH_2: u64 = 100u64
+priv const ICON_LUCIDE_TERMINAL: u64 = 101u64
+priv const ICON_LUCIDE_SEARCH: u64 = 102u64
+priv const ICON_LUCIDE_CHEVRON_DOWN: u64 = 103u64
+priv const ICON_LUCIDE_MONITOR: u64 = 104u64
+priv const ICON_LUCIDE_FOLDER: u64 = 105u64
+priv const ICON_LUCIDE_USER_ROUND: u64 = 106u64
+priv const ICON_LUCIDE_X: u64 = 107u64
+priv const ICON_LUCIDE_CHEVRON_RIGHT: u64 = 108u64
+priv const ICON_COUNT: u64 = 109u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1183,8 +1212,12 @@ fn command_edit_argument_hint_changed(move change: ui.FieldChange) -> Msg {
     .CommandEditArgumentHint { change: move change }
 }
 
-fn command_edit_prompt_changed(move change: ui.FieldChange) -> Msg {
-    .CommandEditPrompt { change: move change }
+fn command_prompt_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
+    .CommandPromptLine { line, change: move change }
+}
+
+fn command_search_changed(move change: ui.FieldChange) -> Msg {
+    .CommandSearch { change: move change }
 }
 
 fn hook_edit_name_changed(move change: ui.FieldChange) -> Msg {
@@ -2226,7 +2259,7 @@ fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: Desktop
     if radius_override > 0.0 { spec.radius = radius_override }
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(spec.pad_x + spec.border_w, 0.0)
+        pad: ui.Insets { left: spec.pad_x - 2.0 + spec.border_w, right: spec.pad_x + spec.border_w }
         radius: spec.radius
         bg: .Some(spec.bg)
         hover_bg: .Some(spec.hover_bg)
@@ -2237,7 +2270,8 @@ fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: Desktop
         focus_for: id
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
-        if variant == "default" { app_icon_inverted(mut v, "${key}-icon", s, icon, 16.0) } else { app_icon(mut v, "${key}-icon", s, icon, 16.0) }
+        let button_icon_size = if size == "default" { 14.0 } else { 16.0 }
+        if variant == "default" { app_icon_inverted(mut v, "${key}-icon", s, icon, button_icon_size) } else { app_icon(mut v, "${key}-icon", s, icon, button_icon_size) }
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(spec.fg), font: ui.Font.sized(spec.font_size, FONT_REGULAR), text_trim: .Cap }))
     }
     v.on_click(move msg)
@@ -3781,6 +3815,114 @@ fn paste_text_into_workspace_ignore(mut s: DesktopState, paste: str, line: u64) 
     if target_line < s.workspace_ignore_lines.len() {
         s.workspace_ignore_lines[target_line].select(target_caret, target_caret)
     }
+}
+
+fn ensure_command_prompt_lines(mut s: DesktopState) {
+    if s.command_edit_prompt_lines.len() == 0u64 {
+        let field = ui.TextField {}
+        s.command_edit_prompt_lines.push(field)
+    }
+}
+
+fn rebuild_command_prompt_lines(mut s: DesktopState) {
+    s.command_edit_prompt_lines.clear()
+    for line in split_exact_lines(s.command_edit_prompt_text) {
+        let field = ui.TextField {}
+        field.set(line)
+        s.command_edit_prompt_lines.push(field)
+    }
+    ensure_command_prompt_lines(mut s)
+    if s.command_edit_prompt_active_line >= s.command_edit_prompt_lines.len() { s.command_edit_prompt_active_line = s.command_edit_prompt_lines.len() - 1u64 }
+}
+
+fn set_command_prompt_text(mut s: DesktopState, text: str) {
+    s.command_edit_prompt_text = text.clone()
+    rebuild_command_prompt_lines(mut s)
+}
+
+fn recompute_command_prompt_from_lines(mut s: DesktopState) {
+    ensure_command_prompt_lines(mut s)
+    s.command_edit_prompt_text = join_composer_lines(s.command_edit_prompt_lines)
+}
+
+fn paste_text_into_command_prompt(mut s: DesktopState, paste: str, line: u64) {
+    let normalized = std.text.replace(paste, "\r\n", "\n")
+    normalized = std.text.replace(normalized, "\r", "\n")
+    if normalized.is_empty() { return }
+    ensure_command_prompt_lines(mut s)
+    let line_index = if line < s.command_edit_prompt_lines.len() { line } else { 0u64 }
+    if !normalized.contains("\n") {
+        let _ = s.command_edit_prompt_lines[line_index].paste(normalized)
+        s.command_edit_prompt_active_line = line_index
+        recompute_command_prompt_from_lines(mut s)
+        return
+    }
+
+    let source_lines: Vec<str> = []
+    for f in s.command_edit_prompt_lines { source_lines.push(f.value.clone()) }
+    let current = s.command_edit_prompt_lines[line_index].clone()
+    let start = current.selection.start()
+    let end = current.selection.end()
+    let before = current.value[0u64..start].clone()
+    let after = current.value[end..current.value.len()].clone()
+    let paste_lines = split_exact_lines(normalized)
+    let replacement: Vec<str> = []
+    replacement.push("$before${paste_lines[0u64]}")
+    if paste_lines.len() > 2u64 {
+        for mid in 1..(paste_lines.len() - 1u64) {
+            replacement.push(paste_lines[mid].clone())
+        }
+    }
+    let last_index = paste_lines.len() - 1u64
+    replacement.push("${paste_lines[last_index]}$after")
+    let parts: Vec<str> = []
+    for i in 0..source_lines.len() {
+        if i == line_index {
+            for part in replacement { parts.push(part.clone()) }
+        } else {
+            parts.push(source_lines[i].clone())
+        }
+    }
+    let target_line = line_index + last_index
+    let target_caret = paste_lines[last_index].len()
+    s.command_edit_prompt_active_line = target_line
+    set_command_prompt_text(mut s, join_text_lines(parts))
+    if target_line < s.command_edit_prompt_lines.len() {
+        s.command_edit_prompt_lines[target_line].select(target_caret, target_caret)
+    }
+}
+
+priv fn command_prompt_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, line: u64, line_count: u64, at_start: bool, at_end: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id) {
+    let key = "line-$line"
+    let spec = zcode_commands_spec()
+    let z = ztheme(theme)
+    let line_height = 22.75
+    let font = ui.Font.sized(spec.textarea_font, FONT_REGULAR)
+    font.line_height = line_height
+    font.trim_line_height = false
+    let st = v.style(ui.Style {
+        color: .Some(if f.value.is_empty() && !placeholder.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+        font
+        pad: ui.Insets.zero()
+        radius: 0.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
+        focus_for: focus_owner
+    })
+    v.text_field(key, placeholder, f, .{ h: .Fixed { pt: line_height }, style: st }, |move c| command_prompt_line_changed(line, move c))
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteCommandPrompt { line }) } else if ch == 's' && mods.cmd { .Send(Msg.SaveCommand) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if line + 1u64 < line_count { .Send(Msg.MoveCommandPromptLine { line, forward: true, target: down_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if line > 0u64 { .Send(Msg.MoveCommandPromptLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergeCommandPromptLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergeCommandPromptLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.InsertCommandPromptNewline { line, target: newline_target }),
+        _ => .Pass,
+    })
 }
 
 fn workspace_ignore_input_fill(theme: ui.tokens.Theme) -> ui.Color {
@@ -12643,66 +12785,329 @@ fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn commands_css_font(size: f32, face: u8) -> ui.Font {
+    let font = ui.Font.sized(size, face)
+    font.line_height = size * 1.5
+    font.trim_line_height = false
+    font
+}
+
+fn command_matches_query(command: core.SkillDef, query: str) -> bool {
+    if query.is_empty() { return true }
+    let haystack = ascii_lower("${command.name} ${command.description} ${command.argument_hint}")
+    haystack.contains(query)
+}
+
+fn command_matches_scope(command: core.SkillDef, scope: str) -> bool {
+    if scope == "user" { return command.scope == "user" }
+    if scope == "workspace" { return command.scope == "project" || command.scope.starts_with("plugin:") }
+    true
+}
+
+fn command_name_valid(name: str) -> bool {
+    let trimmed = name.trim()
+    if trimmed.len() < 1u64 || trimmed.len() > 50u64 { return false }
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        let alpha = (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8)
+        let digit = b >= 48u8 && b <= 57u8
+        if !alpha && !digit && b != 45u8 && b != 95u8 { return false }
+    }
+    true
+}
+
+fn command_name_length_validation_label() -> str {
+    let label = std.text.replace(zcode_commands_name_length_validation_label(), "{min}", "1")
+    std.text.replace(label, "{max}", "50")
+}
+
+fn command_prompt_valid(prompt: str) -> bool {
+    !prompt.trim().is_empty()
+}
+
+fn command_can_save(s: DesktopState) -> bool {
+    command_prompt_valid(s.command_edit_prompt_text) && (!s.command_editing_path.is_empty() || command_name_valid(s.command_edit_name.value))
+}
+
+fn command_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool, disabled: bool) -> ui.StyleId {
+    let z = ztheme(theme)
+    let spec = zcode_commands_spec()
+    v.style(ui.Style {
+        color: .Some(if empty { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+        font: commands_css_font(z.text_ui_base, FONT_REGULAR)
+        bg: .Some(z.input)
+        radius: spec.input_radius
+        border_w: 1.0
+        border: .Some(zcode_border_over_input(theme, false))
+        hover_border: .Some(zcode_border_over_input(theme, true))
+        pad: ui.Insets.xy(spec.input_pad_x, spec.input_pad_y)
+        opacity: if disabled { 0.5 } else { 1.0 }
+        transition: .Curve(motion.SNAP.enter)
+    })
+}
+
+fn command_form_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    v.text(key, label, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(spec.form_label_font, FONT_MEDIUM), text_trim: .Cap }))
+}
+
+fn command_scope_label(scope: str, workspace: str) -> str {
+    if scope == "user" { zcode_commands_user_scope_label() } else { path_basename(workspace) }
+}
+
+fn command_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, s: DesktopState, move msg: Msg) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: 999.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(z.hover_on_background)
+        border_w: 1.0
+        border: .Some(zcode_border_over(s.theme, z.background, false))
+        hover_border: .Some(zcode_border_over(s.theme, z.background, true))
+        pad: ui.Insets { left: spec.scope_trigger_pad_left + 1.0, right: spec.scope_trigger_pad_right + 1.0 }
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-scope-icon", s, if scope == "user" { ICON_LUCIDE_MONITOR } else { ICON_LUCIDE_FOLDER }, 16.0)
+        v.text("${key}-device", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-separator", "·", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-scope", command_scope_label(scope, s.workspace), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 16.0)
+    }
+    v.on_click(move msg)
+}
+
+fn command_search_input(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    v.row("commands-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        app_icon(mut v, "commands-search-icon", s, ICON_LUCIDE_SEARCH, 16.0)
+        let search_style = v.style(ui.Style {
+            pad: ui.Insets.xy(0.0, 1.0)
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            border: .Some(ui.Color.clear())
+            hover_border: .Some(ui.Color.clear())
+            pressed_border: .Some(ui.Color.clear())
+            color: .Some(if s.command_search.value.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+            font: commands_css_font(z.text_ui_base, FONT_REGULAR)
+        })
+        v.text_field("commands-search-input", zcode_commands_search_placeholder_label(), s.command_search, .{ h: .Fixed { pt: spec.search_height - 4.0 }, style: search_style }, |move c| command_search_changed(move c))
+        if !s.command_search.value.is_empty() {
+            zcode_icon_only_button_sized(mut v, "commands-search-clear", s, ICON_LUCIDE_X, "ghost", "icon-sm", 14.0, .CommandSearchClear)
+        }
+    }
+}
+
+fn command_row(mut v: ui.View<Msg>, key: str, command: core.SkillDef, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let editable = !command.scope.starts_with("plugin:")
+    v.row(key, ui.Box { w: .Fill, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_pad_x, spec.row_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if editable { z.hover_on_background } else { ui.Color.clear() }), transition: .Curve(motion.SNAP.enter), pad: ui.Insets.zero() }) }) { mut v =>
+        v.row("${key}-icon-box", ui.Box { w: .Fixed(spec.row_icon_box), h: .Fixed(spec.row_icon_box), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.row_icon_radius, bg: .Some(z.background), pad: ui.Insets.zero() }) }) { mut v =>
+            app_icon(mut v, "${key}-icon", s, ICON_LUCIDE_TERMINAL, spec.row_icon_size)
+        }
+        v.col("${key}-copy", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+            v.row("${key}-title-line", ui.Box { w: .Fill, align: .Center, gap: spec.row_title_gap }) { mut v =>
+                v.text("${key}-name", "/${command.name}", v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.row_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                if !command.argument_hint.is_empty() {
+                    v.text("${key}-hint", command.argument_hint.clone(), v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtlest)), font: commands_css_font(spec.row_hint_font, FONT_REGULAR), text_trim: .Cap }))
+                }
+            }
+            v.row("${key}-description-wrap", ui.Box { w: .Fill, pad: ui.Insets { top: spec.row_desc_margin_top } }) { mut v =>
+                v.text("${key}-description", if command.description.is_empty() { zcode_commands_no_description_label() } else { command.description.clone() }, v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtle)), font: commands_css_font(spec.row_desc_font, FONT_REGULAR), text_trim: .Cap }))
+            }
+        }
+        if editable {
+            v.row("${key}-actions", ui.Box { w: .Hug, align: .Center, gap: spec.row_action_gap }) { mut v =>
+                zcode_switch(mut v, "${key}-enabled", command.command_enabled, s.theme, .ToggleCommandEnabled { path: command.path.clone() })
+            }
+        }
+    }
+    if editable {
+        v.on_click(.EditCommand { path: command.path.clone() })
+    }
+}
+
+fn command_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str, show_create: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x, spec.empty_pad_y), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.panel, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-copy", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
+            v.text("${key}-title", title, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+            if !description.is_empty() {
+                v.text("${key}-description", description, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+            }
+        }
+        if show_create {
+            v.row("${key}-actions", ui.Box { align: .Center, justify: .Center, gap: spec.empty_actions_gap }) { mut v =>
+                zcode_icon_label_button(mut v, "${key}-create", s, ICON_LUCIDE_PLUS, zcode_commands_create_label(), "default", "lg", .NewCommand)
+            }
+        }
+    }
+}
+
+fn command_form_prompt_editor(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    ensure_command_prompt_layout_ids(mut v, s)
+}
+
+fn ensure_command_prompt_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let line_count = if s.command_edit_prompt_lines.len() == 0u64 { 1u64 } else { s.command_edit_prompt_lines.len() }
+    let line_height = 22.75
+    let content_height = line_count.to_f32() * line_height + spec.textarea_pad_y * 2.0 + 2.0
+    let editor_height = if content_height < spec.prompt_min_height { spec.prompt_min_height } else { content_height }
+    v.col("command-prompt-editor", ui.Box { w: .Fill, h: .Fixed(editor_height), gap: 0.0, pad: ui.Insets.xy(spec.textarea_pad_x + 1.0, spec.textarea_pad_y + 1.0), style: v.style(ui.Style { bg: .Some(z.input), radius: spec.textarea_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), clip_children: true }) }) { mut v =>
+        let editor_id = v.scope_id()
+        for line_i in 0..line_count {
+            let field = if line_i < s.command_edit_prompt_lines.len() { s.command_edit_prompt_lines[line_i].clone() } else { ui.TextField {} }
+            let at_start = field.selection.start() == 0u64 && field.selection.end() == 0u64
+            let at_end = field.selection.start() == field.value.len() && field.selection.end() == field.value.len()
+            let self_id = editor_id.child("line-$line_i")
+            let up_id = editor_id.child(if line_i > 0u64 { "line-${line_i - 1u64}" } else { "line-$line_i" })
+            let down_id = editor_id.child(if line_i + 1u64 < line_count { "line-${line_i + 1u64}" } else { "line-$line_i" })
+            let newline_id = editor_id.child("line-${line_i + 1u64}")
+            command_prompt_input_line(mut v, field, s.theme, editor_id, if line_i == 0u64 && s.command_edit_prompt_text.is_empty() { zcode_commands_prompt_placeholder_label() } else { "" }, line_i, line_count, at_start, at_end, self_id, up_id, down_id, newline_id)
+        }
+    }
+}
+
+fn command_form_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let editing = !s.command_editing_path.is_empty()
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    v.col("commands-form-view", ui.Box { w: .Fixed(content_w), gap: spec.form_view_gap, pad: ui.Insets { top: spec.section_gap * 2.0 + 1.0 } }) { mut v =>
+        v.col("commands-form-heading", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.text("commands-form-title", if editing { zcode_commands_edit_label() } else { zcode_commands_add_new_label() }, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.form_title_font, FONT_SEMIBOLD), text_trim: .Cap }))
+            v.text("commands-form-description", if editing { zcode_commands_edit_description_label() } else { zcode_commands_add_description_label() }, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(spec.form_description_font, FONT_REGULAR), text_trim: .Cap }))
+        }
+        v.col("commands-form-card", ui.Box { w: .Fixed(content_w), gap: spec.form_gap, pad: ui.Insets.all(spec.form_pad + spec.form_border_width), style: v.style(ui.Style { radius: spec.form_radius, border_w: spec.form_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.row("commands-form-top", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween, gap: spec.form_top_row_gap }) { mut v =>
+                v.col("commands-name-field", ui.Box { w: .Fixed(spec.form_name_width), gap: spec.form_label_margin_bottom }) { mut v =>
+                    command_form_label(mut v, "commands-name-label", zcode_commands_name_label_label(), s)
+                    v.text_field("commands-name-input", zcode_commands_name_placeholder_label(), s.command_edit_name, .{ h: .Fixed { pt: spec.input_height }, style: command_input_style(mut v, s.theme, s.command_edit_name.value.is_empty(), editing) }, |move c| command_edit_name_changed(move c))
+                }
+                v.row("commands-form-scope-row", ui.Box { align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+                    v.text("commands-form-scope-label", zcode_commands_scope_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                    command_scope_trigger(mut v, "commands-form-scope", s.command_edit_scope, s, .CycleCommandScope)
+                }
+            }
+            if s.command_show_validation && !editing && !command_name_valid(s.command_edit_name.value) {
+                v.text("commands-name-error", if s.command_edit_name.value.trim().len() < 1u64 || s.command_edit_name.value.trim().len() > 50u64 { command_name_length_validation_label() } else { zcode_commands_name_characters_validation_label() }, v.style(ui.Style { color: .Some(z.destructive), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+            }
+            v.col("commands-description-field", ui.Box { w: .Fill, gap: spec.form_label_margin_bottom }) { mut v =>
+                command_form_label(mut v, "commands-description-label", zcode_commands_description_label_label(), s)
+                v.text_field("commands-description-input", zcode_commands_description_placeholder_label(), s.command_edit_description, .{ h: .Fixed { pt: spec.input_height }, style: command_input_style(mut v, s.theme, s.command_edit_description.value.is_empty(), false) }, |move c| command_edit_description_changed(move c))
+            }
+            v.col("commands-hint-field", ui.Box { w: .Fill, gap: spec.form_label_margin_bottom }) { mut v =>
+                command_form_label(mut v, "commands-hint-label", zcode_commands_argument_hint_label_label(), s)
+                v.text_field("commands-hint-input", zcode_commands_argument_hint_placeholder_label(), s.command_edit_argument_hint, .{ h: .Fixed { pt: spec.input_height }, style: command_input_style(mut v, s.theme, s.command_edit_argument_hint.value.is_empty(), false) }, |move c| command_edit_argument_hint_changed(move c))
+            }
+            v.col("commands-prompt-field", ui.Box { w: .Fill, gap: spec.form_label_margin_bottom }) { mut v =>
+                command_form_label(mut v, "commands-prompt-label", zcode_commands_prompt_label_label(), s)
+                command_form_prompt_editor(mut v, s)
+                if s.command_show_validation && !command_prompt_valid(s.command_edit_prompt_text) {
+                    v.text("commands-prompt-error", zcode_commands_prompt_required_validation_label(), v.style(ui.Style { color: .Some(z.destructive), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                }
+            }
+            v.row("commands-form-actions", ui.Box { w: .Fixed(content_w - (spec.form_pad + spec.form_border_width) * 2.0), align: .Center, gap: spec.actions_gap, pad: ui.Insets { top: spec.actions_pad_top } }) { mut v =>
+                if editing {
+                    danger_button(mut v, "commands-delete", zcode_commands_delete_label(), s.command_confirm_delete_path == s.command_editing_path, s.theme, .DeleteCommand { path: s.command_editing_path.clone() })
+                }
+                v.spacer("commands-form-actions-fill", .Fill, .Fixed(1.0))
+                v.row("commands-form-action-buttons", ui.Box { w: .Hug, align: .Center, justify: .End, gap: spec.action_buttons_gap }) { mut v =>
+                    zcode_button_enabled(mut v, "commands-save", zcode_commands_save_label(), 0.0, "default", "lg", s.theme, command_can_save(s), .SaveCommand)
+                    zcode_button_enabled(mut v, "commands-cancel", zcode_commands_cancel_label(), 0.0, "ghost", "lg", s.theme, true, .CancelCommandForm)
+                }
+            }
+        }
+        if !s.command_status.is_empty() {
+            v.text("commands-status", s.command_status, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+}
+
+fn zcode_settings_content_inner_width(viewport_w: f32) -> f32 {
+    let frame_spec = zcode_settings_frame_spec()
+    let available = viewport_w - frame_spec.sidebar_width - frame_spec.panel_inset_right - frame_spec.panel_border_width * 2.0
+    let outer = if available < frame_spec.content_max_width { available } else { frame_spec.content_max_width }
+    let pad_x = if viewport_w >= 1024.0 { frame_spec.content_padding_x_large } else { frame_spec.content_padding_x }
+    let inner = outer - pad_x * 2.0
+    if inner < 320.0 { 320.0 } else { inner }
+}
+
 fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let t = chrome_theme(s.theme)
-    let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
-    let command_count = 0u64
-    for skill in s.skill_defs {
-        if is_command_skill(skill) { command_count += 1u64 }
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    if s.command_form_open || !s.command_editing_path.is_empty() {
+        command_form_content(mut v, s)
+        return
     }
-    v.text("settings-commands-note", "$command_count markdown commands · user and workspace scopes are discovered by the slash menu", small_st)
-    v.col("settings-commands-form", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
-        v.row("settings-commands-form-top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            v.col("settings-command-name-wrap", ui.Box { w: .Fixed(220.0), gap: 4.0 }) { mut v =>
-                v.text("settings-command-name-label", "Command name", small_st)
-                v.text_field("settings-command-name", "review-diff", s.command_edit_name, .{ style: settings_input_style(mut v, s.theme, s.command_edit_name.value.is_empty()) }, |move c| command_edit_name_changed(move c))
+    let query = ascii_lower(s.command_search.value.trim())
+    let local_count = 0u64
+    let visible_count = 0u64
+    for command in s.skill_defs {
+        if is_command_skill(command) && command_matches_scope(command, s.command_scope_filter) {
+            if command.scope == "user" || command.scope == "project" { local_count += 1u64 }
+            if command_matches_query(command, query) { visible_count += 1u64 }
+        }
+    }
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    v.col("commands-settings-root", ui.Box { w: .Fixed(content_w), gap: spec.root_gap, pad: ui.Insets { top: 1.0 } }) { mut v =>
+        v.row("commands-controls", ui.Box { w: .Fixed(content_w), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+            v.row("commands-scope-cluster", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                command_scope_trigger(mut v, "commands-list-scope", s.command_scope_filter, s, .CycleCommandListScope)
+                v.rect("commands-scope-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.panel, false)), pad: ui.Insets.zero() }) })
+                v.row("commands-count", ui.Box { h: .Fixed(spec.header_height), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    v.text("commands-count-label", zcode_commands_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                    v.text("commands-count-value", "$visible_count", v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                }
             }
-            v.col("settings-command-scope-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                v.text("settings-command-scope-label", "Scope", small_st)
-                secondary_button(mut v, "settings-command-scope", s.command_edit_scope, false, s.theme, .CycleCommandScope)
-            }
+            command_search_input(mut v, s)
         }
-        v.text("settings-command-description-label", "Description", small_st)
-        v.text_field("settings-command-description", "Review the current diff", s.command_edit_description, .{ style: settings_input_style(mut v, s.theme, s.command_edit_description.value.is_empty()) }, |move c| command_edit_description_changed(move c))
-        v.text("settings-command-hint-label", "Argument hint", small_st)
-        v.text_field("settings-command-hint", "[file or directory]", s.command_edit_argument_hint, .{ style: settings_input_style(mut v, s.theme, s.command_edit_argument_hint.value.is_empty()) }, |move c| command_edit_argument_hint_changed(move c))
-        v.text("settings-command-prompt-label", "Prompt", small_st)
-        v.text_field("settings-command-prompt", "Review the current changes and report concrete issues.", s.command_edit_prompt, .{ style: settings_input_style(mut v, s.theme, s.command_edit_prompt.value.is_empty()) }, |move c| command_edit_prompt_changed(move c))
-        v.row("settings-command-form-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
-            solid_button(mut v, "settings-command-save", if s.command_editing_path.is_empty() { "Create command" } else { "Save command" }, 140.0, s.theme, .SaveCommand)
-        }
-    }
-    if !s.command_status.is_empty() {
-        v.text("settings-command-status", s.command_status, small_st)
-    }
-    if command_count == 0u64 {
-        v.col("settings-commands-empty", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(28.0) }) { mut v =>
-            v.text("settings-commands-empty-title", "No markdown commands", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
-            v.text("settings-commands-empty-body", "Create a command above or add a markdown file under .astra/commands. Skills and agents remain in their own sections.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-        }
-    }
-    for i in 0..s.skill_defs.len() {
-        let command = s.skill_defs[i]
-        if is_command_skill(command) {
-            v.row("settings-command-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
-                v.col("settings-command-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                    v.row("settings-command-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-                        v.text("settings-command-name-$i", "/${command.name}", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD), text_trim: .Cap }))
-                        v.text("settings-command-scope-$i", command.scope, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
-                        if !command.argument_hint.is_empty() {
-                            v.text("settings-command-hint-$i", command.argument_hint, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
+        v.col("commands-installed-section", ui.Box { w: .Fixed(content_w), gap: spec.section_gap }) { mut v =>
+                v.row("commands-installed-header", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                    v.row("commands-installed-title", ui.Box { w: .Hug, h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
+                        v.text("commands-installed-label", zcode_commands_installed_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                        v.text("commands-installed-count", "$local_count", v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                    }
+                    v.row("commands-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
+                        zcode_icon_only_button(mut v, "commands-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshCommands)
+                        zcode_icon_label_button_with_radius(mut v, "commands-new", s, ICON_LUCIDE_PLUS, zcode_commands_create_label(), "default", "default", 8.0, .NewCommand)
+                    }
+                }
+                let visible_local: Vec<core.SkillDef> = []
+                for command in s.skill_defs {
+                    if is_command_skill(command) && (command.scope == "user" || command.scope == "project") && command_matches_scope(command, s.command_scope_filter) && command_matches_query(command, query) {
+                        visible_local.push(command.clone())
+                    }
+                }
+                if visible_local.len() > 0u64 {
+                    v.col("commands-list", ui.Box { w: .Fixed(content_w), gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                        for row_i in 0..visible_local.len() {
+                            if row_i > 0u64 {
+                                v.rect("commands-separator-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.separator_height), style: v.style(ui.Style { bg: .Some(z.border.scale_alpha(0.5)), pad: ui.Insets.zero() }) })
+                            }
+                            command_row(mut v, "commands-row-$row_i", visible_local[row_i].clone(), s)
                         }
                     }
-                    if !command.description.is_empty() {
-                        v.text("settings-command-description-$i", command.description, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
-                    }
-                    v.text("settings-command-path-$i", ui.tokens.fit(command.path, 104u64, ui.tokens.Cut.Left), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
+                } else if !query.is_empty() {
+                    command_empty_panel(mut v, "commands-search-empty", zcode_commands_search_empty_label(), "", false, s)
+                } else if local_count == 0u64 {
+                    command_empty_panel(mut v, "commands-empty", zcode_commands_empty_installed_title_label(), zcode_commands_empty_installed_description_label(), true, s)
                 }
-                secondary_button(mut v, "settings-command-insert-$i", "Insert", false, s.theme, .InsertSkillCommand { index: i })
-                secondary_button(mut v, "settings-command-edit-$i", "Edit", false, s.theme, .EditCommand { path: command.path.clone() })
-                secondary_button(mut v, "settings-command-open-$i", "Open", false, s.theme, .OpenCommandFile { path: command.path.clone() })
-                danger_button(mut v, "settings-command-delete-$i", if s.command_confirm_delete_path == command.path { "Confirm" } else { "Delete" }, s.command_confirm_delete_path == command.path, s.theme, .DeleteCommand { path: command.path.clone() })
-            }
+        }
+        if !s.command_status.is_empty() {
+            v.text("commands-status", s.command_status, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
         }
     }
 }
@@ -13480,7 +13885,34 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                         }
                         v.col("settings-content-outer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: frame_spec.panel_inset_top, right: frame_spec.panel_inset_right, bottom: frame_spec.panel_inset_bottom } }) { mut v =>
                             v.col("settings-content-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), radius: frame_spec.panel_radius, border_w: frame_spec.panel_border_width, border: .Some(zcode_settings_alpha_border_fill(s.theme)), clip_children: true }) }) { mut v =>
-                                v.row("settings-content-header", ui.Box { w: .Fill, h: .Fixed(frame_spec.header_height) }) { mut v =>
+                                v.row("settings-content-header", ui.Box { w: .Fill, h: .Fixed(frame_spec.header_height), align: .Center, pad: ui.Insets { left: 10.0 } }) { mut v =>
+                                    if s.settings_section == "commands" && (s.command_form_open || !s.command_editing_path.is_empty()) {
+                                        v.row("settings-breadcrumb-list", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 0.0 }) { mut v =>
+                                            let breadcrumb_parent_id = v.scope_id().child("settings-breadcrumb-commands")
+                                            let breadcrumb_parent_font = commands_css_font(z.text_ui_base, FONT_REGULAR)
+                                            let breadcrumb_parent_st = v.style(ui.Style {
+                                                font: breadcrumb_parent_font
+                                                color: .Some(zcode_text_over(main_surface_fill(s.theme), z.foreground_subtle))
+                                                hover_color: .Some(z.foreground)
+                                                bg: .Some(ui.Color.clear())
+                                                hover_bg: .Some(z.hover)
+                                                pad: ui.Insets.xy(9.0, 0.0)
+                                                radius: 6.0
+                                                transition: .Curve(motion.SNAP.enter)
+                                                focus_for: breadcrumb_parent_id
+                                            })
+                                            v.button_box("settings-breadcrumb-commands", "Commands", .Hug, .Fixed { pt: 28.0 }, breadcrumb_parent_st, .CancelCommandForm)
+                                            let chevron_image = themed_icon_id(s, ICON_LUCIDE_CHEVRON_RIGHT)
+                                            if !chevron_image.is_none() {
+                                                v.image_styled("settings-breadcrumb-chevron", ui.Size { w: 14.0, h: 14.0 }, chevron_image, v.style(ui.Style { opacity: 0.3 }))
+                                            } else {
+                                                v.text("settings-breadcrumb-chevron", "›", v.style(ui.Style { color: .Some(zcode_text_over(main_surface_fill(s.theme), z.foreground_subtlest)), font: ui.Font.aligned(14.0, FONT_REGULAR, .Center) }))
+                                            }
+                                            v.row("settings-breadcrumb-current-wrap", ui.Box { w: .Hug, h: .Fixed(22.75), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                                v.text("settings-breadcrumb-current", if !s.command_editing_path.is_empty() { zcode_commands_edit_label() } else { zcode_commands_add_new_label() }, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                                            }
+                                        }
+                                    }
                                 }
                                 v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: frame_spec.content_gap, pad: ui.Insets { left: settings_side_pad_left, top: 0.0, right: settings_side_pad_right, bottom: settings_bottom_pad }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
@@ -13623,10 +14055,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     }
                     if s.settings_section == "commands" {
-                    section_label(mut v, "settings-commands-label", "Commands", s.theme)
-                    v.col("settings-commands-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
-                        commands_settings_content(mut v, s)
-                    }
+                    if !s.command_form_open && s.command_editing_path.is_empty() { section_label(mut v, "settings-commands-label", "Commands", s.theme) }
+                    commands_settings_content(mut v, s)
                     }
                     if s.settings_section == "memory" {
                     section_label(mut v, "settings-memory-label", "Memory", s.theme)
@@ -13935,7 +14365,7 @@ fn slash_menu_matches(value: str, dismissed: bool, skills: Vec<core.SkillDef>, a
         }
     }
     for skill in skills {
-        if !skill.user_invocable { continue }
+        if !skill.user_invocable || !skill.command_enabled { continue }
         let label = slash_entry_label("skill", skill.name.clone())
         let score = slash_entry_match_score(skill.name.clone(), label.clone(), skill.description.clone(), query.clone())
         if empty_query || score >= 0i64 {
@@ -15456,7 +15886,7 @@ fn image_preview_fit_size(path: str, w: u32, h: u32, max_w: f32, max_h: f32) -> 
 }
 
 fn icon_asset_upload_needed(variant: u64, icon: u64) -> bool {
-    variant < ICON_VARIANT_ON_LIGHT || icon == ICON_SEND || icon == ICON_STOP || icon == ICON_CHECK || icon == ICON_ARROW_RIGHT || icon == ICON_SAVE || icon == ICON_PLUS || icon == ICON_SETTINGS
+    variant < ICON_VARIANT_ON_LIGHT || icon == ICON_SEND || icon == ICON_STOP || icon == ICON_CHECK || icon == ICON_ARROW_RIGHT || icon == ICON_SAVE || icon == ICON_PLUS || icon == ICON_SETTINGS || icon == ICON_LUCIDE_PLUS
 }
 
 fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
@@ -18610,6 +19040,8 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
                     paste_text_into_personalization(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "workspace-ignore" {
                     paste_text_into_workspace_ignore(mut s, text, s.clipboard_composer_line)
+                } else if paste_target == "command-prompt" {
+                    paste_text_into_command_prompt(mut s, text, s.clipboard_composer_line)
                 } else {
                     let ix = terminal_tab_index(s, s.active_terminal_tab)
                     if ix < s.terminal_tabs.len() {
@@ -21999,38 +22431,149 @@ fn on(
                 }
             }
         }
-        .CommandEditName { change } => { let _ = s.command_edit_name.apply_change(change) }
+        .CommandEditName { change } => {
+            if s.command_editing_path.is_empty() {
+                let _ = s.command_edit_name.apply_change(change)
+            }
+        }
         .CommandEditDescription { change } => { let _ = s.command_edit_description.apply_change(change) }
         .CommandEditArgumentHint { change } => { let _ = s.command_edit_argument_hint.apply_change(change) }
-        .CommandEditPrompt { change } => { let _ = s.command_edit_prompt.apply_change(change) }
+        .CommandPromptLine { line, change } => {
+            ensure_command_prompt_lines(mut s)
+            if line < s.command_edit_prompt_lines.len() {
+                let _ = s.command_edit_prompt_lines[line].apply_change(change)
+                s.command_edit_prompt_active_line = line
+                recompute_command_prompt_from_lines(mut s)
+                s.command_status = ""
+            }
+        }
+        .InsertCommandPromptNewline { line, target } => {
+            ensure_command_prompt_lines(mut s)
+            if line < s.command_edit_prompt_lines.len() {
+                let field = s.command_edit_prompt_lines[line].clone()
+                let start = field.selection.start()
+                let end = field.selection.end()
+                let before = field.value[0u64..start].clone()
+                let after = field.value[end..field.value.len()].clone()
+                let parts: Vec<str> = []
+                for i in 0..s.command_edit_prompt_lines.len() {
+                    if i == line {
+                        parts.push(before.clone())
+                        parts.push(after.clone())
+                    } else {
+                        parts.push(s.command_edit_prompt_lines[i].value.clone())
+                    }
+                }
+                s.command_edit_prompt_active_line = line + 1u64
+                set_command_prompt_text(mut s, join_text_lines(parts))
+                if s.command_edit_prompt_active_line < s.command_edit_prompt_lines.len() {
+                    s.command_edit_prompt_lines[s.command_edit_prompt_active_line].select(0u64, 0u64)
+                }
+                cmds.focus(target)
+                cmds.after(std.time.millis(30i64), .FocusCommandPromptLine { line: s.command_edit_prompt_active_line, target })
+            }
+        }
+        .FocusCommandPromptLine { line, target } => {
+            ensure_command_prompt_lines(mut s)
+            if line < s.command_edit_prompt_lines.len() {
+                cmds.focus(target)
+            }
+        }
+        .MergeCommandPromptLine { line, forward, target } => {
+            ensure_command_prompt_lines(mut s)
+            if line < s.command_edit_prompt_lines.len() {
+                let parts: Vec<str> = []
+                for f in s.command_edit_prompt_lines { parts.push(f.value.clone()) }
+                let target_line = if forward { line } else { line - 1u64 }
+                let remove_at = if forward { line + 1u64 } else { line }
+                if target_line < parts.len() && remove_at < parts.len() && target_line != remove_at {
+                    let caret = parts[target_line].len()
+                    parts[target_line] = "${parts[target_line]}${parts[remove_at]}"
+                    let _removed = parts.remove(remove_at) catch { std.NotFound {} => "" }
+                    s.command_edit_prompt_active_line = target_line
+                    set_command_prompt_text(mut s, join_text_lines(parts))
+                    if target_line < s.command_edit_prompt_lines.len() {
+                        s.command_edit_prompt_lines[target_line].select(caret, caret)
+                        cmds.focus(target)
+                        cmds.after(std.time.millis(30i64), .FocusCommandPromptLine { line: target_line, target })
+                    }
+                }
+            }
+        }
+        .MoveCommandPromptLine { line, forward, target } => {
+            ensure_command_prompt_lines(mut s)
+            if line < s.command_edit_prompt_lines.len() {
+                let target_line = if forward { line + 1u64 } else if line > 0u64 { line - 1u64 } else { line }
+                if target_line < s.command_edit_prompt_lines.len() && target_line != line {
+                    let column = s.command_edit_prompt_lines[line].selection.caret
+                    let bounded = if column > s.command_edit_prompt_lines[target_line].value.len() { s.command_edit_prompt_lines[target_line].value.len() } else { column }
+                    s.command_edit_prompt_lines[target_line].select(bounded, bounded)
+                    s.command_edit_prompt_active_line = target_line
+                    cmds.focus(target)
+                }
+            }
+        }
+        .PasteCommandPrompt { line } => {
+            s.clipboard_paste_target = "command-prompt"
+            s.clipboard_composer_line = line
+            s.clipboard_paste_requested = true
+        }
+        .CommandSearch { change } => { let _ = s.command_search.apply_change(change) }
+        .CommandSearchClear => { s.command_search.set("") }
         .CycleCommandScope => {
             s.command_edit_scope = if s.command_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() }
         }
+        .CycleCommandListScope => {
+            s.command_scope_filter = if s.command_scope_filter == "workspace" { "user".clone() } else { "workspace".clone() }
+        }
+        .NewCommand => {
+            s.command_edit_name.set("")
+            s.command_edit_description.set("")
+            s.command_edit_argument_hint.set("")
+            set_command_prompt_text(mut s, "")
+            s.command_edit_scope = "user"
+            s.command_editing_path = ""
+            s.command_confirm_delete_path = ""
+            s.command_show_validation = false
+            s.command_form_open = true
+            s.command_status = ""
+        }
+        .CancelCommandForm => {
+            s.command_form_open = false
+            s.command_editing_path = ""
+            s.command_confirm_delete_path = ""
+            s.command_show_validation = false
+            s.command_status = ""
+        }
+        .RefreshCommands => {
+            refresh_command_skills(mut s)
+            s.command_status = "Commands refreshed".clone()
+        }
         .SaveCommand => {
+            let editing = !s.command_editing_path.is_empty()
             let name = s.command_edit_name.value.trim()
-            let prompt = s.command_edit_prompt.value.trim()
-            if name.is_empty() {
-                s.command_status = "Command name is required".clone()
-            } else if name.contains("/") || name.contains("\\") || name.contains("..") {
-                s.command_status = "Command name cannot contain path separators or ..".clone()
-            } else if prompt.is_empty() {
-                s.command_status = "Command prompt is required".clone()
+            let prompt = s.command_edit_prompt_text.trim()
+            if !command_prompt_valid(s.command_edit_prompt_text) || (!editing && !command_name_valid(name)) {
+                s.command_show_validation = true
             } else {
                 let root = command_root_for_scope(s.command_edit_scope, s.workspace, s.config_root)
                 let stem = command_file_stem(name)
-                let path = if s.command_editing_path.is_empty() { std.path.join(root, "$stem.md") } else { s.command_editing_path.clone() }
-                if s.command_editing_path.is_empty() && (std.sys.Fs.exists(path) catch { _ => false }) {
+                let path = if editing { s.command_editing_path.clone() } else { std.path.join(root, "$stem.md") }
+                if !editing && (std.sys.Fs.exists(path) catch { _ => false }) {
                     s.command_status = "Command already exists: $name".clone()
+                    s.command_show_validation = true
                 } else {
                     std.sys.Fs.make_dir_all(root) catch { _ => () }
-                    let markdown = command_markdown(name, s.command_edit_description.value, s.command_edit_argument_hint.value, prompt)
+                    let markdown = command_markdown(name, s.command_edit_description.value, s.command_edit_argument_hint.value, s.command_edit_prompt_text)
                     let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, markdown)?) } catch { err => .Err(err) }
                     if wrote is .Err(err) {
                         s.command_status = "Could not save command: $err".clone()
                     } else {
                         refresh_command_skills(mut s)
-                        s.command_editing_path = path.clone()
+                        s.command_form_open = false
+                        s.command_editing_path = ""
                         s.command_confirm_delete_path = ""
+                        s.command_show_validation = false
                         s.command_status = "Command saved: /$name".clone()
                     }
                 }
@@ -22043,11 +22586,13 @@ fn on(
                     s.command_edit_description.set(skill.description)
                     s.command_edit_argument_hint.set(skill.argument_hint)
                     let body = if read_text_optional_desktop(path) is .Some(text) { command_body_from_markdown(text) } else { "".clone() }
-                    s.command_edit_prompt.set(body)
+                    set_command_prompt_text(mut s, body)
                     s.command_edit_scope = if skill.scope == "user" { "user".clone() } else { "workspace".clone() }
                     s.command_editing_path = path.clone()
+                    s.command_form_open = true
                     s.command_confirm_delete_path = ""
-                    s.command_status = "Editing /${skill.name}".clone()
+                    s.command_show_validation = false
+                    s.command_status = ""
                     break
                 }
             }
@@ -22061,13 +22606,11 @@ fn on(
                 if removed is .Err(err) {
                     s.command_status = "Could not delete command: $err".clone()
                 } else {
+                    let _ = core.set_command_enabled_override(s.config_root, path, true)
                     refresh_command_skills(mut s)
                     if s.command_editing_path == path {
                         s.command_editing_path = ""
-                        s.command_edit_name.set("")
-                        s.command_edit_description.set("")
-                        s.command_edit_argument_hint.set("")
-                        s.command_edit_prompt.set("")
+                        s.command_form_open = false
                     }
                     s.command_confirm_delete_path = ""
                     s.command_status = "Command deleted".clone()
@@ -22079,6 +22622,20 @@ fn on(
                 s.command_status = "Opened command file".clone()
             } else {
                 s.command_status = "Could not open command file".clone()
+            }
+        }
+        .ToggleCommandEnabled { path } => {
+            for skill in s.skill_defs {
+                if skill.path == path {
+                    let enabled = !skill.command_enabled
+                    if core.set_command_enabled_override(s.config_root, path, enabled) {
+                        refresh_command_skills(mut s)
+                        s.command_status = if enabled { "Command enabled" } else { "Command disabled" }
+                    } else {
+                        s.command_status = "Could not update command state".clone()
+                    }
+                    break
+                }
             }
         }
         .ToggleWorkspaceHookTrust => {
@@ -23680,6 +24237,17 @@ fn icon_stem(icon: u64) -> str {
         ICON_ROTATE_CCW => "rotate_ccw",
         ICON_UNDO_2 => "undo_2",
         ICON_FILE_SEARCH => "file_search",
+        ICON_LUCIDE_PLUS => "lucide_plus",
+        ICON_LUCIDE_REFRESH_CCW => "lucide_refresh_ccw",
+        ICON_LUCIDE_TRASH_2 => "lucide_trash_2",
+        ICON_LUCIDE_TERMINAL => "lucide_terminal",
+        ICON_LUCIDE_SEARCH => "lucide_search",
+        ICON_LUCIDE_CHEVRON_DOWN => "lucide_chevron_down",
+        ICON_LUCIDE_MONITOR => "lucide_monitor",
+        ICON_LUCIDE_FOLDER => "lucide_folder",
+        ICON_LUCIDE_USER_ROUND => "lucide_circle_user_round",
+        ICON_LUCIDE_X => "lucide_x",
+        ICON_LUCIDE_CHEVRON_RIGHT => "lucide_chevron_right",
         _ => "plus",
     }
 }
@@ -24429,12 +24997,23 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 98u64
+    assert ICON_COUNT == 109u64
     assert icon_stem(ICON_USER) == "user"
     assert icon_stem(ICON_SAVE) == "save"
     assert icon_stem(ICON_ROTATE_CCW) == "rotate_ccw"
     assert icon_stem(ICON_UNDO_2) == "undo_2"
     assert icon_stem(ICON_FILE_SEARCH) == "file_search"
+    assert icon_stem(ICON_LUCIDE_PLUS) == "lucide_plus"
+    assert icon_stem(ICON_LUCIDE_REFRESH_CCW) == "lucide_refresh_ccw"
+    assert icon_stem(ICON_LUCIDE_TRASH_2) == "lucide_trash_2"
+    assert icon_stem(ICON_LUCIDE_TERMINAL) == "lucide_terminal"
+    assert icon_stem(ICON_LUCIDE_SEARCH) == "lucide_search"
+    assert icon_stem(ICON_LUCIDE_CHEVRON_DOWN) == "lucide_chevron_down"
+    assert icon_stem(ICON_LUCIDE_CHEVRON_RIGHT) == "lucide_chevron_right"
+    assert icon_stem(ICON_LUCIDE_MONITOR) == "lucide_monitor"
+    assert icon_stem(ICON_LUCIDE_FOLDER) == "lucide_folder"
+    assert icon_stem(ICON_LUCIDE_USER_ROUND) == "lucide_circle_user_round"
+    assert icon_stem(ICON_LUCIDE_X) == "lucide_x"
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -25781,6 +26360,46 @@ Report concrete issues.")
 Report concrete issues."
     assert command_file_stem("Review Diff") == "review-diff"
     assert is_command_skill(core.SkillDef { name: "review-diff", path: "/tmp/project/.astra/commands/review-diff.md", scope: "project" })
+}
+
+test "zcode commands settings spec validation filtering and multiline state are deterministic" {
+    let spec = zcode_commands_spec()
+    assert spec.root_gap == 24.0
+    assert spec.section_gap == 16.0
+    assert spec.row_pad_x == 16.0
+    assert spec.row_pad_y == 12.0
+    assert spec.row_icon_box == 36.0
+    assert spec.search_width == 256.0
+    assert spec.search_height == 36.0
+    assert spec.form_radius == 12.0
+    assert spec.form_pad == 16.0
+    assert spec.input_height == 32.0
+    assert spec.prompt_min_height == 112.0
+    assert zcode_commands_add_new_label() == "New command"
+    assert zcode_commands_local_device_label() == "This computer"
+    assert command_name_valid("review-diff_2")
+    assert !command_name_valid("")
+    assert !command_name_valid("bad/name")
+    assert !command_name_valid("bad name")
+    assert command_prompt_valid(" prompt ")
+    assert !command_prompt_valid("   ")
+    let project = core.SkillDef { name: "deploy", description: "Deploy workspace", argument_hint: "[env]", scope: "project", path: "/repo/.astra/commands/deploy.md" }
+    let user = core.SkillDef { name: "review", description: "Review code", scope: "user", path: "/home/commands/review.md", command_enabled: false }
+    assert command_matches_scope(project, "workspace")
+    assert !command_matches_scope(project, "user")
+    assert command_matches_scope(user, "user")
+    assert command_matches_query(project, "deploy")
+    assert command_matches_query(project, "env")
+    assert !command_matches_query(project, "missing")
+    let no_agents: Vec<core.AgentDef> = []
+    let skills: Vec<core.SkillDef> = [user]
+    assert slash_menu_matches("/review", false, skills, no_agents).len() == 0u64
+    let state = DesktopState {}
+    set_command_prompt_text(mut state, "one\n\ntwo")
+    assert state.command_edit_prompt_lines.len() == 3u64
+    assert state.command_edit_prompt_lines[1u64].value == ""
+    recompute_command_prompt_from_lines(mut state)
+    assert state.command_edit_prompt_text == "one\n\ntwo"
 }
 
 test "agent markdown helper writes executable frontmatter" {

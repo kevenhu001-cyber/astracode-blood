@@ -12,6 +12,7 @@ pub struct SkillDef {
     pub disable_model_invocation: bool = false,
     pub model: str = "",
     pub effort: str = "",
+    pub command_enabled: bool = true,
 }
 
 fn skill_name_exists(skills: Vec<SkillDef>, name: str) -> bool {
@@ -48,6 +49,71 @@ fn parse_tool_list(text: str) -> Vec<str> {
         if !item.is_empty() { out.push(item.clone()) }
     }
     out
+}
+
+pub struct CommandEnabledOverride {
+    pub path: str,
+    pub enabled: bool = true,
+}
+
+pub fn command_enabled_overrides_path(config_root: str) -> str {
+    std.path.join(config_root, "command-overrides.json")
+}
+
+pub fn load_command_enabled_overrides(config_root: str) -> Vec<CommandEnabledOverride> needs { std.sys.Fs } {
+    let out: Vec<CommandEnabledOverride> = []
+    if read_text_optional(command_enabled_overrides_path(config_root)) is .Some(text) {
+        let parsed = std.json.Value.parse(text) catch { _ => return out }
+        if parsed is std.json.Value.List { .. } {
+            for i in 0..parsed.len() {
+                if parsed.at_view(i) is .Some(item) {
+                    let path = jget(item.to_owned(), "path") ?? ""
+                    if path.is_empty() { continue }
+                    out.push(CommandEnabledOverride { path, enabled: jget_bool(item.to_owned(), "enabled") ?? true })
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn command_enabled_for_path(path: str, config_root: str) -> bool needs { std.sys.Fs } {
+    for entry in load_command_enabled_overrides(config_root) {
+        if entry.path == path { return entry.enabled }
+    }
+    true
+}
+
+pub fn save_command_enabled_overrides(config_root: str, entries: Vec<CommandEnabledOverride>) -> bool needs { std.sys.Fs } {
+    let items = std.buf.new<std.json.Value>()
+    for entry in entries {
+        let o = jobject()
+        jput_str(mut o, "path", entry.path)
+        jput_bool(mut o, "enabled", entry.enabled)
+        std.buf.push(mut items, jdone(move o))
+    }
+    let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(command_enabled_overrides_path(config_root), jencode(jlist(move items)))?) } catch { err => .Err(err) }
+    wrote is .Ok(_)
+}
+
+pub fn set_command_enabled_override(config_root: str, path: str, enabled: bool) -> bool needs { std.sys.Fs } {
+    let entries = load_command_enabled_overrides(config_root)
+    let next: Vec<CommandEnabledOverride> = []
+    let replaced = false
+    for entry in entries {
+        if entry.path == path {
+            replaced = true
+            if !enabled { next.push(CommandEnabledOverride { path: path.clone(), enabled: false }) }
+        } else {
+            next.push(entry.clone())
+        }
+    }
+    if !replaced && !enabled { next.push(CommandEnabledOverride { path: path.clone(), enabled: false }) }
+    save_command_enabled_overrides(config_root, next)
+}
+
+fn path_is_command_file(path: str) -> bool {
+    path.contains("/commands/") || path.contains("\\commands\\")
 }
 
 pub fn parse_skill_markdown(text: str, fallback_name: str) -> SkillDef {
@@ -102,26 +168,26 @@ pub fn parse_skill_markdown(text: str, fallback_name: str) -> SkillDef {
             }
         }
     }
-    SkillDef { name, description, when_to_use, argument_hint, allowed_tools, user_invocable, disable_model_invocation, model, effort }
+    SkillDef { name, description, when_to_use, argument_hint, allowed_tools, user_invocable, disable_model_invocation, model, effort, command_enabled: true }
 }
 
-fn scan_skill_file(mut out: Vec<SkillDef>, path: str, fallback_name: str, scope: str) needs { std.sys.Fs } {
+fn scan_skill_file(mut out: Vec<SkillDef>, path: str, fallback_name: str, scope: str, config_root: str) needs { std.sys.Fs } {
     if read_text_optional(path) is .Some(text) {
         let skill = parse_skill_markdown(text, fallback_name)
         if !skill_name_exists(out, skill.name) {
-            out.push(SkillDef { name: skill.name.clone(), description: skill.description.clone(), path: path.clone(), scope: scope.clone(), when_to_use: skill.when_to_use.clone(), argument_hint: skill.argument_hint.clone(), allowed_tools: skill.allowed_tools.clone(), user_invocable: skill.user_invocable, disable_model_invocation: skill.disable_model_invocation, model: skill.model.clone(), effort: skill.effort.clone() })
+            out.push(SkillDef { name: skill.name.clone(), description: skill.description.clone(), path: path.clone(), scope: scope.clone(), when_to_use: skill.when_to_use.clone(), argument_hint: skill.argument_hint.clone(), allowed_tools: skill.allowed_tools.clone(), user_invocable: skill.user_invocable, disable_model_invocation: skill.disable_model_invocation, model: skill.model.clone(), effort: skill.effort.clone(), command_enabled: if path_is_command_file(path) { command_enabled_for_path(path, config_root) } else { true } })
         }
     }
 }
 
-fn scan_skills_root(mut out: Vec<SkillDef>, root: str, scope: str) needs { std.sys.Fs } {
+fn scan_skills_root(mut out: Vec<SkillDef>, root: str, scope: str, config_root: str) needs { std.sys.Fs } {
     let entries = std.sys.Fs.list(root) catch { _ => return }
     for e in entries {
         let child = std.path.join(root, e.name)
         if e.kind == std.sys.FileKind.Dir {
-            scan_skill_file(mut out, std.path.join(child, "SKILL.md"), e.name, scope)
+            scan_skill_file(mut out, std.path.join(child, "SKILL.md"), e.name, scope, config_root)
         } else if e.kind == std.sys.FileKind.File && e.name.ends_with(".md") {
-            scan_skill_file(mut out, child, strip_markdown_extension(e.name), scope)
+            scan_skill_file(mut out, child, strip_markdown_extension(e.name), scope, config_root)
         }
     }
 }
@@ -136,21 +202,21 @@ pub fn discover_skills(workspace: str, config_root: str) -> Vec<SkillDef> needs 
     while mut_i > 0u64 {
         mut_i -= 1u64
         let dir = chain[mut_i]
-        scan_skills_root(mut out, std.path.join(dir, ".astra/skills"), "project")
-        scan_skills_root(mut out, std.path.join(dir, ".agents/skills"), "project")
-        scan_skills_root(mut out, std.path.join(dir, ".astra/commands"), "project")
-        scan_skills_root(mut out, std.path.join(dir, ".claude/skills"), "project-claude")
-        scan_skills_root(mut out, std.path.join(dir, ".cursor/skills"), "project-cursor")
+        scan_skills_root(mut out, std.path.join(dir, ".astra/skills"), "project", config_root)
+        scan_skills_root(mut out, std.path.join(dir, ".agents/skills"), "project", config_root)
+        scan_skills_root(mut out, std.path.join(dir, ".astra/commands"), "project", config_root)
+        scan_skills_root(mut out, std.path.join(dir, ".claude/skills"), "project-claude", config_root)
+        scan_skills_root(mut out, std.path.join(dir, ".cursor/skills"), "project-cursor", config_root)
     }
-    scan_skills_root(mut out, std.path.join(config_root, "skills"), "user")
-    scan_skills_root(mut out, std.path.join(config_root, "commands"), "user")
+    scan_skills_root(mut out, std.path.join(config_root, "skills"), "user", config_root)
+    scan_skills_root(mut out, std.path.join(config_root, "commands"), "user", config_root)
     for plugin in discover_plugins(workspace, config_root) {
         if !plugin.trusted { continue }
         for dir in plugin.skill_dirs {
-            scan_skills_root(mut out, dir, "plugin:${plugin.name}")
+            scan_skills_root(mut out, dir, "plugin:${plugin.name}", config_root)
         }
         for dir in plugin.command_dirs {
-            scan_skills_root(mut out, dir, "plugin:${plugin.name}")
+            scan_skills_root(mut out, dir, "plugin:${plugin.name}", config_root)
         }
     }
     out
@@ -160,6 +226,9 @@ pub fn load_skill(workspace: str, config_root: str, name: str) -> str needs { st
     let skills = discover_skills(workspace, config_root)
     for skill in skills {
         if skill.name == name {
+            if path_is_command_file(skill.path) && !skill.command_enabled {
+                fail tool_error("command '$name' is disabled", "use_skill", true)
+            }
             if skill.disable_model_invocation {
                 fail tool_error("skill '$name' is user-invocable only; invoke it as /$name", "use_skill", true)
             }
@@ -185,6 +254,7 @@ pub fn skills_json(workspace: str, config_root: str) -> str needs { std.sys.Fs }
         jput_str(mut o, "argument_hint", skill.argument_hint)
         jput_bool(mut o, "user_invocable", skill.user_invocable)
         jput_bool(mut o, "disable_model_invocation", skill.disable_model_invocation)
+        jput_bool(mut o, "command_enabled", skill.command_enabled)
         jput_str(mut o, "model", skill.model)
         jput_str(mut o, "effort", skill.effort)
         std.buf.push(mut items, jdone(move o))
@@ -252,4 +322,25 @@ Body", "fallback")
     assert skill.disable_model_invocation
     assert skill.model == "mock"
     assert skill.effort == "high"
+}
+test "command enabled overrides are persistent removable and applied to discovery" {
+    provide { std.sys.MemFs } {
+        let root = "/homeastra"
+        std.sys.Fs.make_dir_all("$root/commands")?
+        let path = "$root/commands/review.md"
+        std.sys.write_text(path, "---
+name: review
+description: review
+---
+Review carefully.")?
+        assert discover_skills("/repo", root)[0].command_enabled
+        assert set_command_enabled_override(root, path, false)
+        assert !command_enabled_for_path(path, root)
+        assert !discover_skills("/repo", root)[0].command_enabled
+        let saved = std.sys.Fs.read_text(command_enabled_overrides_path(root))?
+        assert saved.contains("\"enabled\":false")
+        assert set_command_enabled_override(root, path, true)
+        assert command_enabled_for_path(path, root)
+        assert discover_skills("/repo", root)[0].command_enabled
+    }
 }

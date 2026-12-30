@@ -1,25 +1,90 @@
-ZCode Commands settings validation
+# ZCode Commands settings -> Astracode Blood validation
 
-Implementation
-- Added a real Commands page to Settings under Agent capabilities.
-- Discovers markdown command files through the existing skill/command registry and filters paths under `commands/`, separating them from skills and agents.
-- Lists `/name`, scope, argument hint, description, and backing file path.
-- Supports real create/save for workspace or user scope, writing markdown files with frontmatter and prompt body.
-- Supports Edit by loading the markdown body back into the form, Insert into the composer through the existing slash-command path, Open in the system opener, and two-step Delete.
-- Settings search now includes the Commands section and create/edit row.
+Date: 2026-12-30
+Scope: automated source conversion and real desktop integration of ZCode Commands settings (`CommandsSection`, `CommandCard`, `CommandForm`, resource list/header/search/scope shell).
+Upstream: https://github.com/zai-org/zcode @ 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+Blood desktop binary sha256: 5b8443ede258491dfe0ec249a1850eca6ec71bf7436d43cf374232faf4ccdfb4
 
-Real Linux GUI validation
-- commands-section.png shows the pre-existing real project command `/deploy-check` discovered from `/tmp/branchswitch-repo/.astra/commands/deploy-check.md`.
-- The form was filled in the Linux GUI and Create command was clicked; `/tmp/branchswitch-repo/.astra/commands/test-command.md` was created on disk and the page refreshed from 1 to 2 commands.
-- created-command.png shows the persisted row and `Command saved: /test-command` status.
-- edit-populated.png shows Edit loading `/deploy-check` metadata and prompt body into the form.
+## Automated conversion evidence
 
-Automated validation
-- `blood check desktop`: pass.
-- `blood test desktop`: 130/130 passed.
-- `blood build desktop`: pass.
+- `node tools/zcode-ui-port/src/cli.mjs commands` completed successfully.
+- Re-running the generator produced byte-identical `desktop/zcode_commands_generated.blood` and `tools/zcode-ui-port/reports/commands-report.json` (sha256 comparison passed).
+- The generator uses the TypeScript AST and Tailwind mapper, not string replacement. It extracts list/row/header/search/scope/form/input/textarea/action geometry, typography, validation copy and real upstream locale strings.
+- `tools/zcode-ui-port/reports/commands-report.json` explicitly records 12 unsupported Tailwind/browser features and 9 adapter boundaries; unsupported behavior is not silently dropped.
+- Converter test suite: PASS, 42/42.
+- Generated exact Lucide SVG assets are rasterized for plus, refresh, trash, terminal, search, chevrons, monitor, folder, user-round and close. Lucide remains under its own ISC license as documented in the upstream notices.
 
-Known boundaries
-- The settings editor currently uses a single-line text control for the prompt. Existing multiline markdown bodies are preserved in the backing value when loaded, but rich multiline editing is not yet the ZCode textarea experience.
-- Command validation and overwrite semantics are simpler than ZCode's full command form: duplicate new names are rejected, while editing writes back to the original path.
-- ZCode import/export, plugin command scope projection, richer validation, argument interpolation preview, and marketplace integration are not yet implemented.
+## Real ZCode vs Blood visual measurement
+
+Reference measurement script: `tools/zcode-ui-port/validation/measure_zcode_commands.py`
+Blood probe: `tools/zcode-ui-port/validation/probe_blood_commands.py`
+Comparison script: `tools/zcode-ui-port/validation/compare_commands_captures.py`
+Result file: `visual-compare.json`
+Checks: 63/63 PASS; 47/63 exact equality and maximum absolute delta 1 logical pixel.
+
+Measured in real running applications at 1280x800 logical pixels:
+
+List page:
+- command row surface: browser/Blood exactly x351 y225 w832 h65
+- search box: exactly x927 y121 w256 h36
+- scope trigger: exactly x351 y125 w203 h28
+- command icon tile: x/y/width exact, raster height 36 browser vs 35 Blood (within measured raster tolerance)
+- enabled switch bright bbox: x/y/right exact, bottom browser266 vs Blood265
+- New button bright bbox: x exact, other antialiased edges within 1 px
+- title/description first ink x exact, y within 1 px
+- row surface and page background exact colors match
+
+Form page:
+- name input: exactly x368 y195 w192 h32
+- description input: exactly x368 y264 w798 h32
+- argument-hint input: exactly x368 y333 w798 h32
+- prompt textarea shell: exactly x368 y402 w798 h112
+- form scope trigger: exactly x963 y170 w203 h28
+- label ink x positions exact; y positions within 1 px due font rasterization
+- breadcrumb parent/chevron/current ink x/y within 1 px
+- breadcrumb/header and form input fill colors exactly match
+
+Screenshots: `zcode-reference-list.png`, `zcode-reference-form.png`, `blood-list.png`, `blood-form.png`.
+DOM/computed-layout reference JSON: `zcode-list-dom-measure.json`, `zcode-form-dom-measure.json`.
+
+## Real X11 behavior validation
+
+Script: `tools/zcode-ui-port/validation/probe_blood_commands.py --functional`
+Result file: `x11-functional-result.json`
+Checks: 7/7 PASS
+
+Validated in the real Linux X11 application:
+
+1. Existing user markdown command is discovered.
+2. Switch writes a real disabled override to `command-overrides.json`.
+3. Re-enabling removes that override.
+4. Search filtering is real UI behavior.
+5. Editing and saving writes the changed description back to the original markdown file.
+6. Two-step delete removes the markdown file.
+7. Creating a workspace-scope command writes real markdown containing description, argument hint and a multiline prompt (`First line\nSecond line`).
+
+Additional regression coverage verifies disabled commands are filtered from slash autocomplete while enabled commands remain visible.
+
+Screenshots: `x11-list-disabled.png`, `x11-edit-form.png`, `x11-form-filled.png`, `x11-after-create.png`.
+
+## Repository validation
+
+- `blood test core`: PASS, 132/132
+- `BLOOD_CC=$HOME/wgpu-cc blood test desktop`: PASS, 177/177
+- `BLOOD_CC=$HOME/wgpu-cc blood check`: PASS
+- `BLOOD_CC=$HOME/wgpu-cc blood build` in `desktop/`: PASS
+- converter tests: PASS, 42/42
+- `git diff --check`: PASS
+- `blood lint`: FAIL because the repository still has broad pre-existing lint warnings; not clean and not claimed as clean.
+
+## Honest remaining boundaries
+
+- Scope selection is a real local User/workspace trigger, but activating it cycles scopes; it is not yet ZCode's full device-aware dropdown with remote devices, project submenus, icons and floating collision behavior.
+- Delete is a real two-step destructive control in the form, not yet ZCode's destructive confirmation dialog with focus restoration and keyboard shortcut hints.
+- External-agent command import is absent rather than faked because Astracode does not yet have the upstream settings-sync/import core.
+- Trusted plugin commands are discovered in core, but upstream plugin grouping, marketplace avatar assets and remote metadata fallback are not yet rendered in this settings page.
+- User commands are stored under Astracode's own config-root `commands` directory and workspace commands under `.astra/commands`; these are product-specific real paths, not ZCode's `~/.zcode/commands` / `.zcode/commands` paths.
+- The prompt editor is a composition of native single-line rows inside the measured textarea shell. Newline insertion and multiline persistence are real and validated. Paste routing, caret movement and line merging are implemented but not fully covered by this end-to-end probe; wrapping, textarea-wide selection and browser focus chrome are not yet textarea-equivalent.
+- The empty-state dashed border is represented by a measured solid border because pkg/ui does not yet expose dashed border painting; this is explicit in the conversion report.
+- Command descriptions currently use single-line truncation rather than upstream `line-clamp-2`.
+- Remote device/workspace command management is unavailable until Astracode has a remote workspace host.
