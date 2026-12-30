@@ -71,6 +71,7 @@ LUCIDE_ICONS = {
     'wrench': 'wrench.svg',
     'plug': 'plug.svg',
     'file_output': 'file-output.svg',
+    'circle_stop': 'circle-stop.svg',
 }
 
 VARIANTS = {

@@ -962,7 +962,8 @@ priv const ICON_WAND_SPARKLES: u64 = 86u64
 priv const ICON_WRENCH: u64 = 87u64
 priv const ICON_PLUG: u64 = 88u64
 priv const ICON_FILE_OUTPUT: u64 = 89u64
-priv const ICON_COUNT: u64 = 90u64
+priv const ICON_CIRCLE_STOP: u64 = 90u64
+priv const ICON_COUNT: u64 = 91u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -2497,8 +2498,12 @@ fn tool_is_task_output_family(name: str) -> bool {
     name == "background_output"
 }
 
+fn tool_is_task_stop_family(name: str) -> bool {
+    name == "background_cancel"
+}
+
 fn tool_is_fallback_family(name: str) -> bool {
-    !(tool_is_shell_family(name) || tool_is_edit_family(name) || tool_is_read_family(name) || tool_is_agent_family(name) || tool_is_web_fetch_family(name) || tool_is_web_search_family(name) || tool_is_skill_family(name) || tool_is_mcp_family(name) || tool_is_task_output_family(name))
+    !(tool_is_shell_family(name) || tool_is_edit_family(name) || tool_is_read_family(name) || tool_is_agent_family(name) || tool_is_web_fetch_family(name) || tool_is_web_search_family(name) || tool_is_skill_family(name) || tool_is_mcp_family(name) || tool_is_task_output_family(name) || tool_is_task_stop_family(name))
 }
 
 fn tool_is_explore_family(name: str) -> bool {
@@ -2798,6 +2803,8 @@ fn tool_kind_label(name: str, running: bool) -> str {
         "MCP"
     } else if tool_is_task_output_family(name) {
         if running { zcode_task_output_fetching_label() } else { zcode_task_output_kind_label() }
+    } else if tool_is_task_stop_family(name) {
+        if running { zcode_task_stop_stopping_label() } else { zcode_task_stop_kind_label() }
     } else if tool_is_fallback_family(name) {
         fallback_capitalized_kind_label(name)
     } else {
@@ -2821,6 +2828,7 @@ fn tool_message_icon(name: str) -> u64 {
     else if tool_is_skill_family(name) { ICON_WAND_SPARKLES }
     else if tool_is_mcp_family(name) { ICON_PLUG }
     else if tool_is_task_output_family(name) { ICON_FILE_OUTPUT }
+    else if tool_is_task_stop_family(name) { ICON_CIRCLE_STOP }
     else if tool_is_read_family(name) || tool_is_web_search_family(name) { ICON_SEARCH }
     else { ICON_WRENCH }
 }
@@ -2850,6 +2858,9 @@ fn tool_primary_text(info: ToolMessageInfo) -> str {
     } else if tool_is_task_output_family(info.name) {
         let id = core.json_field_or_empty(args, "id")
         if id.is_empty() { zcode_task_output_fallback_primary_label() } else { id }
+    } else if tool_is_task_stop_family(info.name) {
+        let id = task_stop_task_id_from_arguments(args)
+        if id.is_empty() { zcode_task_stop_fallback_primary_label() } else { id }
     } else if tool_is_agent_family(info.name) {
         core.json_field_or_empty(args, "prompt")
     } else {
@@ -2864,6 +2875,7 @@ fn tool_message_can_expand(info: ToolMessageInfo) -> bool {
     if tool_is_web_fetch_family(info.name) { return zcode_web_tools_spec().web_fetch_can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
     if tool_is_web_search_family(info.name) { return zcode_web_tools_spec().search_can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
     if tool_is_task_output_family(info.name) { return zcode_task_output_spec().has_output_toggle != 0.0 && task_output_has_output(info) }
+    if tool_is_task_stop_family(info.name) { return zcode_task_stop_spec().has_details_toggle != 0.0 && task_stop_has_details(info) }
     !info.output.is_empty() || !info.arguments_json.is_empty()
 }
 
@@ -5682,8 +5694,8 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 if !primary.is_empty() && !(expanded && tool_is_shell_family(info.name)) {
                     if is_file_tool {
                         tool_file_chip(mut v, "${key}-file", primary, info.name != "list_dir", theme, s)
-                    } else if tool_is_task_output_family(info.name) {
-                        v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_task_output_mono_font() }))
+                    } else if tool_is_task_output_family(info.name) || tool_is_task_stop_family(info.name) {
+                        v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: if tool_is_task_stop_family(info.name) { if zcode_task_stop_spec().mono_primary != 0.0 { tool_task_stop_mono_font() } else { tool_summary_text_font() } } else { tool_task_output_mono_font() } }))
                     } else {
                         v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: if tool_is_skill_family(info.name) { tool_skill_mono_font() } else { tool_summary_text_font() } }))
                     }
@@ -5692,6 +5704,12 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                     let outcome = task_output_outcome_label(info)
                     if !outcome.is_empty() {
                         v.text("${key}-task-output-status", outcome, v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_summary_text_font() }))
+                    }
+                }
+                if tool_is_task_stop_family(info.name) {
+                    let stop_status = task_stop_status_label(info)
+                    if !stop_status.is_empty() {
+                        v.text("${key}-task-stop-status", stop_status, v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_summary_text_font() }))
                     }
                 }
                 if tool_is_mcp_family(info.name) && (info.status == "stopped" || info.status == "cancelled") {
@@ -5810,6 +5828,23 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             }) }) { mut v =>
                 if expanded || detail_closing {
                     tool_task_output_detail(mut v, "${key}-detail", info, theme, s)
+                }
+            }
+            v.spring_size()
+        } else if tool_is_task_stop_family(info.name) && can_expand {
+            let natural_detail_h = tool_task_stop_detail_outer_height(mut v, info, s)
+            let collapse_duration = zcode_tool_summary_spec().collapse_duration_ms / 1000.0
+            let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
+            let target_detail_opacity = if expanded { 1.0 } else { 0.0001 }
+            v.col("${key}-detail-collapse", ui.Box { w: .Fill, h: .Fixed(target_detail_h), pad: ui.Insets.zero(), style: v.style(ui.Style {
+                clip_children: true
+                bg: .Some(ui.Color.clear())
+                opacity: target_detail_opacity
+                transition: .Curve(motion.Spring { duration: collapse_duration, bounce: 0.0 })
+                animate: true
+            }) }) { mut v =>
+                if expanded || detail_closing {
+                    tool_task_stop_detail(mut v, "${key}-detail", info, theme, s)
                 }
             }
             v.spring_size()
@@ -7085,6 +7120,177 @@ fn tool_task_output_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo,
                     }
                 }
             }
+        }
+    }
+}
+
+fn task_stop_output_field(info: ToolMessageInfo, key: str) -> str {
+    core.json_field_or_empty(info.output, key).trim().clone()
+}
+
+fn task_stop_task_id_from_arguments(args: str) -> str {
+    let task_id = core.json_field_or_empty(args, "task_id").trim()
+    if !task_id.is_empty() { return task_id.clone() }
+    let shell_id = core.json_field_or_empty(args, "shell_id").trim()
+    if !shell_id.is_empty() { return shell_id.clone() }
+    core.json_field_or_empty(args, "id").trim().clone()
+}
+
+fn task_stop_task_id(info: ToolMessageInfo) -> str {
+    let output_id = task_stop_output_field(info, "task_id")
+    if !output_id.is_empty() { return output_id }
+    let legacy_output_id = task_stop_output_field(info, "id")
+    if !legacy_output_id.is_empty() { return legacy_output_id }
+    task_stop_task_id_from_arguments(info.arguments_json)
+}
+
+fn task_stop_task_type(info: ToolMessageInfo) -> str {
+    task_stop_output_field(info, "task_type")
+}
+
+fn task_stop_command(info: ToolMessageInfo) -> str {
+    task_stop_output_field(info, "command")
+}
+
+fn task_stop_message(info: ToolMessageInfo) -> str {
+    task_stop_output_field(info, "message")
+}
+
+fn task_stop_is_unsuccessful(info: ToolMessageInfo) -> bool {
+    info.status == "failed" || info.status == "denied" || info.status == "stopped" || info.status == "cancelled"
+}
+
+fn task_stop_result_message(info: ToolMessageInfo) -> str {
+    let message = task_stop_message(info)
+    if task_stop_is_unsuccessful(info) { return message }
+    if zcode_task_stop_spec().compact_legacy_message == 0.0 { return message }
+    let task_id = task_stop_task_id(info)
+    let command = task_stop_command(info)
+    if message.is_empty() || task_id.is_empty() || command.is_empty() { return message }
+    let standard = "Successfully stopped task: $task_id ($command)"
+    if message == standard { "Successfully stopped task: $task_id" } else { message }
+}
+
+fn task_stop_task_detail(info: ToolMessageInfo) -> str {
+    let command = task_stop_command(info)
+    if zcode_task_stop_spec().local_agent_logic != 0.0 && task_stop_task_type(info) == "local_agent" {
+        // Astracode has no structured local-agent display projection yet; ZCode
+        // deliberately does not treat a legacy full prompt as the short description.
+        return ""
+    }
+    command
+}
+
+fn task_stop_has_details(info: ToolMessageInfo) -> bool {
+    !task_stop_task_type(info).is_empty() || !task_stop_task_detail(info).is_empty() || !task_stop_result_message(info).is_empty()
+}
+
+fn task_stop_status_label(info: ToolMessageInfo) -> str {
+    if info.status == "failed" {
+        zcode_task_stop_failed_label()
+    } else if info.status == "denied" {
+        zcode_task_stop_denied_label()
+    } else if info.status == "stopped" || info.status == "cancelled" {
+        zcode_task_stop_stopped_label()
+    } else {
+        ""
+    }
+}
+
+fn tool_task_stop_mono_font() -> ui.Font {
+    let spec = zcode_task_stop_spec()
+    let font = ui.Font.sized(spec.body_font_size, ui.FACE_MONO)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    font
+}
+
+fn tool_task_stop_label_font() -> ui.Font {
+    let spec = zcode_task_stop_spec()
+    let font = ui.Font.sized(spec.body_font_size, FONT_MEDIUM)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    font
+}
+
+fn tool_task_stop_result_font() -> ui.Font {
+    let spec = zcode_task_stop_spec()
+    let font = ui.Font.sized(spec.body_font_size, FONT_REGULAR)
+    font.line_height = spec.result_line_height
+    font.trim_line_height = false
+    font
+}
+
+fn tool_task_stop_available_width(s: DesktopState) -> f32 {
+    let spec = zcode_task_stop_spec()
+    let sidebar_w = if s.sidebar_width > 0.0 { s.sidebar_width } else { zcode_workspace_shell_spec().sidebar_default_width }
+    let panel_w = s.viewport_w - sidebar_w - 48.0
+    ui.nonneg_f32(panel_w - (spec.panel_padding_x * 2.0) - (spec.panel_border_width * 2.0))
+}
+
+fn task_stop_field_height(mut v: ui.View<Msg>, value: str, value_font: ui.Font, value_line_height: f32, s: DesktopState) -> f32 {
+    if value.is_empty() { return 0.0 }
+    let spec = zcode_task_stop_spec()
+    let lines = measured_visual_text_lines(mut v, value, tool_task_stop_available_width(s), value_font)
+    spec.line_height + spec.field_gap + (lines.len().to_f32() * value_line_height)
+}
+
+fn task_stop_detail_content_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState) -> f32 {
+    let spec = zcode_task_stop_spec()
+    let task_type = task_stop_task_type(info)
+    let detail = task_stop_task_detail(info)
+    let result = task_stop_result_message(info)
+    let height = 0.0
+    let fields = 0u64
+    if !task_type.is_empty() {
+        height += task_stop_field_height(mut v, task_type, tool_task_stop_mono_font(), spec.line_height, s)
+        fields += 1u64
+    }
+    if !detail.is_empty() {
+        height += task_stop_field_height(mut v, detail, tool_task_stop_mono_font(), spec.line_height, s)
+        fields += 1u64
+    }
+    if !result.is_empty() {
+        height += task_stop_field_height(mut v, result, tool_task_stop_result_font(), spec.result_line_height, s)
+        fields += 1u64
+    }
+    if fields > 1u64 { height += (fields - 1u64).to_f32() * spec.group_gap }
+    height
+}
+
+fn tool_task_stop_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState) -> f32 {
+    let spec = zcode_task_stop_spec()
+    8.0 + (spec.panel_border_width * 2.0) + (spec.panel_padding_y * 2.0) + task_stop_detail_content_height(mut v, info, s)
+}
+
+fn task_stop_detail_field(mut v: ui.View<Msg>, key: str, label: str, value: str, mono: bool, theme: ui.tokens.Theme, panel_bg: ui.Color, s: DesktopState) {
+    if value.is_empty() { return }
+    let spec = zcode_task_stop_spec()
+    let value_font = if mono { tool_task_stop_mono_font() } else { tool_task_stop_result_font() }
+    let lines = measured_visual_text_lines(mut v, value, tool_task_stop_available_width(s), value_font)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: spec.field_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(zcode_subtle_over(theme, panel_bg)), font: tool_task_stop_label_font() }))
+        v.col("${key}-value-lines", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            for i in 0..lines.len() {
+                v.text("${key}-value-$i", if lines[i].is_empty() { " " } else { lines[i] }, v.style(ui.Style { color: .Some(ztheme(theme).foreground), font: value_font }))
+            }
+        }
+    }
+}
+
+fn tool_task_stop_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_task_stop_spec()
+    let z = ztheme(theme)
+    let panel_border = zcode_border_over(theme, z.panel, false)
+    let task_type = task_stop_task_type(info)
+    let detail = task_stop_task_detail(info)
+    let result = task_stop_result_message(info)
+    let detail_label = if task_type == "local_agent" { zcode_task_stop_description_label() } else { zcode_task_stop_command_label() }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: spec.group_gap, pad: ui.Insets.xy(spec.panel_padding_x + spec.panel_border_width, spec.panel_padding_y + spec.panel_border_width), style: v.style(ui.Style { bg: .Some(z.panel), radius: spec.panel_radius, border_w: spec.panel_border_width, border: .Some(panel_border), clip_children: true }) }) { mut v =>
+            task_stop_detail_field(mut v, "${key}-type", zcode_task_stop_task_type_label(), task_type, spec.mono_task_type != 0.0, theme, z.panel, s)
+            task_stop_detail_field(mut v, "${key}-detail", detail_label, detail, task_type != "local_agent" && spec.mono_task_type != 0.0, theme, z.panel, s)
+            task_stop_detail_field(mut v, "${key}-result", zcode_task_stop_result_label(), result, false, theme, z.panel, s)
         }
     }
 }
@@ -21774,6 +21980,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_WRENCH => "wrench",
         ICON_PLUG => "plug",
         ICON_FILE_OUTPUT => "file_output",
+        ICON_CIRCLE_STOP => "circle_stop",
         _ => "plus",
     }
 }
@@ -22523,7 +22730,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 90u64
+    assert ICON_COUNT == 91u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -24198,6 +24405,53 @@ test "zcode task output adapter projects real background output schema" {
     let both = info.clone()
     both.output = "{\"task\":{\"id\":\"abc123\",\"state\":\"completed\"},\"stdout\":\"out\\n\",\"stderr\":\"err\\n\"}"
     assert task_output_text(both) == "out\nerr"
+}
+
+test "zcode task stop adapter projects real background cancel schema" {
+    let spec = zcode_task_stop_spec()
+    assert spec.icon_size == 16.0
+    assert spec.panel_radius == 8.0
+    assert spec.panel_padding_x == 16.0
+    assert spec.panel_padding_y == 12.0
+    assert spec.field_gap == 4.0
+    assert spec.group_gap == 12.0
+    assert spec.line_height == 21.0
+    assert spec.result_line_height == 20.0
+    assert spec.has_details_toggle == 1.0
+    assert spec.mono_primary == 1.0
+    let info = ToolMessageInfo {
+        valid: true,
+        id: "bgstop1",
+        name: "background_cancel",
+        status: "completed",
+        arguments_json: "{\"id\":\"abc123\"}",
+        output: "{\"id\":\"abc123\",\"task_id\":\"abc123\",\"task_type\":\"background_task\",\"command\":\"sleep 300\",\"message\":\"Successfully stopped task: abc123 (sleep 300)\",\"signalled\":true}",
+    }
+    assert tool_is_task_stop_family(info.name)
+    assert !tool_is_fallback_family(info.name)
+    assert tool_kind_label(info.name, false) == zcode_task_stop_kind_label()
+    assert tool_kind_label(info.name, true) == zcode_task_stop_stopping_label()
+    assert tool_message_icon(info.name) == ICON_CIRCLE_STOP
+    assert tool_primary_text(info) == "abc123"
+    assert task_stop_task_id(info) == "abc123"
+    assert task_stop_task_type(info) == "background_task"
+    assert task_stop_task_detail(info) == "sleep 300"
+    assert task_stop_result_message(info) == "Successfully stopped task: abc123"
+    assert task_stop_status_label(info).is_empty()
+    assert task_stop_has_details(info)
+    assert tool_message_can_expand(info)
+    let legacy = info.clone()
+    legacy.arguments_json = "{\"task_id\":\"ztask\"}"
+    assert task_stop_task_id_from_arguments(legacy.arguments_json) == "ztask"
+    let shell_legacy = info.clone()
+    shell_legacy.arguments_json = "{\"shell_id\":\"shell-1\"}"
+    assert task_stop_task_id_from_arguments(shell_legacy.arguments_json) == "shell-1"
+    let failed = info.clone()
+    failed.status = "failed"
+    assert task_stop_status_label(failed) == zcode_task_stop_failed_label()
+    let agent = info.clone()
+    agent.output = "{\"task_id\":\"agent1\",\"task_type\":\"local_agent\",\"command\":\"full prompt\",\"message\":\"Successfully stopped task: agent1\"}"
+    assert task_stop_task_detail(agent).is_empty()
 }
 
 test "tooltip popover uses the generated 150ms motion budget" {

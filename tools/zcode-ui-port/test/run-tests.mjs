@@ -35,6 +35,7 @@ import { generateBloodFallbackTool } from '../src/fallbackToolBloodgen.mjs';
 import { generateBloodMcpTool } from '../src/mcpToolBloodgen.mjs';
 import { generateBloodAgentTool } from '../src/agentToolBloodgen.mjs';
 import { generateBloodTaskOutputTool } from '../src/taskOutputBloodgen.mjs';
+import { generateBloodTaskStopTool } from '../src/taskStopBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -738,6 +739,27 @@ test('TaskOutput generation extracts summary detail geometry and semantics', () 
   assert.equal(generated.boundaries.length, 5);
   assert.match(generated.blood, /output_max_height: f32 = 100\.0/);
   assert.match(generated.blood, /pub fn zcode_task_output_kind_label\(\) -> str \{ "Task output" \}/);
+});
+
+test('TaskStop generation extracts summary detail geometry and semantics', () => {
+  const generated = generateBloodTaskStopTool(path.join(here, 'fixtures/tool-task-stop'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.panelRadius, 8);
+  assert.equal(generated.spec.panelBorderWidth, 1);
+  assert.equal(generated.spec.panelPaddingX, 16);
+  assert.equal(generated.spec.panelPaddingY, 12);
+  assert.equal(generated.spec.fieldGap, 4);
+  assert.equal(generated.spec.groupGap, 12);
+  assert.equal(generated.spec.lineHeight, 21);
+  assert.equal(generated.spec.resultLineHeight, 20);
+  assert.equal(generated.spec.hasDetailsToggle, 1);
+  assert.equal(generated.spec.legacyInputFallback, 1);
+  assert.equal(generated.spec.compactLegacyMessage, 1);
+  assert.equal(generated.spec.monoPrimary, 1);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 6);
+  assert.match(generated.blood, /result_line_height: f32 = 20\.0/);
+  assert.match(generated.blood, /pub fn zcode_task_stop_kind_label\(\) -> str \{ "Stop task" \}/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

@@ -242,8 +242,23 @@ pub fn background_cancel_tool(args: view std.json.Value, config_root: str) -> st
         e => fail background_error("could not signal background task $id: $e", tool),
     }
     let signalled = output.status is std.sys.Exit.Code { code: 0u8 }
+    let command = value_str_at(meta, "command") ?? ""
     let o = jobject()
     jput_str(mut o, "id", id)
+    jput_str(mut o, "task_id", id)
+    jput_str(mut o, "task_type", "background_task")
+    if !command.is_empty() {
+        jput_str(mut o, "command", command)
+    }
+    if signalled {
+        if command.is_empty() {
+            jput_str(mut o, "message", "Successfully stopped task: $id")
+        } else {
+            jput_str(mut o, "message", "Successfully stopped task: $id ($command)")
+        }
+    } else {
+        jput_str(mut o, "message", "Failed to stop task: $id")
+    }
     jput_bool(mut o, "signalled", signalled)
     if !signalled {
         jput_str(mut o, "stderr", output.stderr)
