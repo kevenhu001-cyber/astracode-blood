@@ -1,0 +1,64 @@
+ZCode consecutive tool-group validation
+=======================================
+
+Scope
+-----
+- Corrected the Blood grouped tool-row adapter using the generated `ZCodeToolSummarySpec` rather than the old approximate 20px row estimate.
+- Added the missing generated `groupContentMarginTop` extraction (`mt-2` = 8px).
+- Expanded/collapsed group children are now a persistent Blood spring-size height/fade collapsible with delayed unmount, matching the same adapter family as shell/reasoning/inline-diff details.
+- Validation used the real desktop process, mock provider, real parallel read/shell/write tool rows and Linux X11 input/screenshots.
+
+Artifacts
+---------
+- Validation binary SHA256: 55959a9f2c9945f896e338f28614c7756b75c2de44fe965e6f8774ee3a0c6227
+- Browser CSS-contract probe: `browser-group-rows.json` / `browser-group-rows.png`
+- Numeric comparison: `group-measurements.json` — 10/10 checks passed
+
+Measured contract and results
+-----------------------------
+Browser CSS contract values:
+- group header row height 21px
+- content top margin 8px
+- guide starts 8px right of the group header row start
+- child rows start 16px right of the guide
+- child row pitch 29px (21px row + 8px gap)
+- three-child inner content height 79px
+- generated group scroll ceiling 456px
+
+Blood real-window measurements:
+- guide/header x offset: browser 8px, Blood 8px
+- child/guide x offset: browser 16px, Blood 16px
+- all three child rows share exactly the same indentation
+- header-to-first-child pitch: browser 29px, Blood 29px
+- first and second child pitches: browser 29px, Blood 29px
+- guide length: browser 79px, Blood 79px
+- guide color exact rgb(45,45,45)
+- closing intermediate frame: guide visibly clipped to 43px while remaining pinned at the content top, proving a real intermediate collapse frame rather than an instant unmount
+
+Commands run
+------------
+- `node tools/zcode-ui-port/test/run-tests.mjs` — passed, including tool-summary and inline-diff generation tests
+- `node tools/zcode-ui-port/src/cli.mjs tool-summary --zcode /home/ubuntu/repos/zcode` — regenerated spec/report
+- `node tools/zcode-ui-port/validation/probe_browser_group_rows.mjs` — browser CSS contract captured
+- `sh tools/zcode-ui-port/validation/capture_group_rows_interaction.sh /tmp/astracode-group /tmp/group-script-probe` — deterministic interaction capture passed and selected a partial closing frame
+- `python3 tools/zcode-ui-port/validation/validate_group_rows.py expanded closing-frame browser-json out` — 10/10 passed
+- `BIN=/tmp/astracode-collapse OUT=/tmp/collapse-group-regression2 sh tools/zcode-ui-port/validation/validate-tool-execute-linux.sh` — execute regression passed (collapsed 21/21, summary spacing/chevron passed, opening/closing motion passed, expanded 14/14, recollapsed 2/2)
+- `BLOOD_CC="$HOME/wgpu-cc" blood check desktop` — passed
+- `BLOOD_CC="$HOME/wgpu-cc" blood build` in `desktop/` — passed
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop` — passed (`picked=155 executed=155 passed=155 failed=0`)
+
+Long grouped rows
+-----------------
+- Added a validation-only mock-provider branch that emits 20 parallel real `read_file` tool calls.
+- `blood-long-collapsed.png` shows the real grouped summary `Explore 20 items` after expanding transcript history.
+- `blood-long-expanded.png` shows the expanded long group constrained by the nested viewport instead of rendering all 20 rows linearly.
+- Unit coverage now uses the exact generated row height: 20 rows are `20*21 + 19*8 = 572px`, which crosses the generated 456px scroll ceiling.
+
+Honest boundaries
+-----------------
+- The long-row fixture uses identical `hello.txt` row labels, so raster evidence cannot prove exactly which row index is visible after wheel scrolling.
+- Blood nested scroll does not yet reproduce ZCode's bottom-following/frozen state, scroll masks, or reliable wheel chaining from the inner group viewport to the outer conversation. This is now explicitly recorded in the generated adapter-boundary report.
+- The collapse curve is Blood spring motion, not a bit-identical CSS ease-in-out curve.
+- `QueuedSummaryContent` rolling text for live group headers is still missing.
+- Keyboard focus-ring exactness is still missing.
+- Long-group 456px validation is currently logic/unit plus constrained visual evidence; outer conversation clipping in the 1280x800 fixture prevents direct raster measurement of the full logical 456px viewport.

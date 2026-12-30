@@ -57,9 +57,16 @@ function adapterBoundaries(summaryPath, layoutPath, collapsiblePath) {
     {
       source: sourceLocation(layoutPath, 'TOOL_CONTENT_COLLAPSE_UNMOUNT_DELAY_MS'),
       reason: 'ZCode keeps children mounted through the Radix collapsible close animation before unmounting them',
-      currentHandling: 'the execute detail adapter keeps children mounted through a persistent Blood spring-size height/fade collapse and unmounts them after the extracted delay',
-      impact: 'execute-tool open/close motion is real and raster-validated, but Blood spring physics are not the exact CSS ease-in-out curve and non-shell detail types are not yet generalized',
-      futureSolution: 'generalize the persistent collapsible adapter to every detail type and add a native cubic-bezier/ease-in-out motion curve to pkg/ui',
+      currentHandling: 'shell, reasoning, inline-diff and summary-group children use persistent Blood spring-size height/fade collapse and unmount after the extracted delay',
+      impact: 'those open/close motions are real and raster-validated, but Blood spring physics are not the exact CSS ease-in-out curve and generic/noop detail types are not yet generalized',
+      futureSolution: 'generalize the persistent collapsible adapter to the remaining detail types and add a native cubic-bezier/ease-in-out motion curve to pkg/ui',
+    },
+    {
+      source: sourceLocation(summaryPath, 'useBottomFollowingScroll'),
+      reason: 'ZCode bottom-follows newly arriving grouped rows, freezes while the user inspects upward, exposes scroll masks, and relies on native nested-scroll chaining',
+      currentHandling: 'Blood uses a plain nested vertical scroll viewport without bottom-following state, scroll masks, or reliable wheel chaining to the outer conversation',
+      impact: 'collapsed and static expanded geometry match, but long live groups do not yet reproduce ZCode scrolling behavior exactly',
+      futureSolution: 'implement bottom-following/frozen scroll state and nested wheel chaining in the Blood scroll adapter, then measure the generated 456px viewport against ZCode',
     },
     {
       source: sourceLocation(summaryPath, 'rotate-90'),
@@ -100,6 +107,7 @@ export function generateBloodToolSummary(zcodeRoot, upstream = {}) {
   const rowMapped = mapTailwindClasses(rowClasses);
   const chevronMapped = mapTailwindClasses(chevronClasses);
   const groupContentMapped = mapTailwindClasses(groupContentClasses);
+  const groupScrollMapped = mapTailwindClasses(groupScrollClasses);
   const executeSource = fs.existsSync(executePath) ? fs.readFileSync(executePath, 'utf8') : '';
   const executeIconClasses = executeSource.match(/EXECUTE_TOOL_ICON\s*=\s*<[^>]*className="([^"]+)"/s)?.[1] ?? '';
   const executeIconMapped = mapTailwindClasses(executeIconClasses);
@@ -115,6 +123,7 @@ export function generateBloodToolSummary(zcodeRoot, upstream = {}) {
     chevronSize: requiredNumber(chevronMapped.style.width, 'tool summary chevron size', report, summaryPath),
     chevronDurationMs: /\bduration-200\b/.test(chevronClasses) ? 200.0 : 0.0,
     chevronExpandedRotation: findStringLiteral(summaryPath, 'rotate-90') ? 90.0 : 0.0,
+    groupContentMarginTop: requiredNumber(groupScrollMapped.style.margin?.top, 'summary group content top margin', report, summaryPath),
     groupMarginLeft: requiredNumber(groupContentMapped.style.margin?.left, 'summary group left margin', report, summaryPath),
     groupGap: requiredNumber(groupContentMapped.style.gap, 'summary group child gap', report, summaryPath),
     groupPaddingLeft: requiredNumber(groupContentMapped.style.padding?.left, 'summary group left padding', report, summaryPath),

@@ -4860,10 +4860,11 @@ fn tool_detail_estimated_height(info: ToolMessageInfo) -> f32 {
 }
 
 fn tool_group_estimated_height(messages: [str], start: u64, count: u64, s: DesktopState) -> f32 {
+    let spec = zcode_tool_summary_spec()
     let total: f32 = 0.0
     for offset in 0..count {
-        total = total + 20.0
-        if offset + 1u64 < count { total = total + 8.0 }
+        total = total + spec.summary_line_height
+        if offset + 1u64 < count { total = total + spec.group_gap }
         let info = decode_tool_message(messages[start + offset])
         if info.valid && tool_message_expanded(s, info.id) { total = total + tool_detail_estimated_height(info) + 4.0 }
     }
@@ -4922,17 +4923,32 @@ fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, c
             tool_summary_chevron(mut v, "${key}-chevron", s, expanded, row_hovered)
         }
         v.on_click(.ToggleToolMessage { id: group_id.clone() })
-        if expanded {
-            let content_h = tool_group_estimated_height(messages, start, count, s)
-            v.spacer("${key}-children-top", .Fixed(1.0), .Fixed(8.0))
-            if content_h > tool_group_scroll_max_height() {
-                v.scroll("${key}-children-scroll", ui.Box { w: .Fill, h: .Fixed(tool_group_scroll_max_height()) }) { mut v =>
+        let spec = zcode_tool_summary_spec()
+        let content_h = tool_group_estimated_height(messages, start, count, s)
+        let visible_content_h = if content_h > tool_group_scroll_max_height() { tool_group_scroll_max_height() } else { content_h }
+        let natural_children_h = spec.group_content_margin_top + visible_content_h
+        let target_children_h = if expanded { natural_children_h } else { 0.0001 }
+        let target_children_opacity = if expanded { 1.0 } else { 0.0001 }
+        let detail_closing = tool_message_closing(s, group_id)
+        v.col("${key}-children-collapse", ui.Box { w: .Fill, h: .Fixed(target_children_h), pad: ui.Insets.zero(), style: v.style(ui.Style {
+            clip_children: true
+            bg: .Some(ui.Color.clear())
+            opacity: target_children_opacity
+            transition: .Curve(motion.Spring { duration: spec.collapse_duration_ms / 1000.0, bounce: 0.0 })
+            animate: true
+        }) }) { mut v =>
+            if expanded || detail_closing {
+                v.spacer("${key}-children-top", .Fixed(1.0), .Fixed(spec.group_content_margin_top))
+                if content_h > tool_group_scroll_max_height() {
+                    v.scroll("${key}-children-scroll", ui.Box { w: .Fill, h: .Fixed(tool_group_scroll_max_height()) }) { mut v =>
+                        tool_group_child_rows(mut v, key, messages, start, count, content_h, theme, s)
+                    }
+                } else {
                     tool_group_child_rows(mut v, key, messages, start, count, content_h, theme, s)
                 }
-            } else {
-                tool_group_child_rows(mut v, key, messages, start, count, content_h, theme, s)
             }
         }
+        v.spring_size()
     }
 }
 
@@ -22138,7 +22154,7 @@ test "tool group estimate crosses the zcode scroll ceiling" {
         messages.push(encode_tool_message("r$i", "read_file", "completed", "{\"path\":\"a.txt\"}", "a"))
     }
     let height = tool_group_estimated_height(messages.view_of(), 0u64, 20u64, DesktopState {})
-    assert height == 552.0
+    assert height == 572.0
     assert height > tool_group_scroll_max_height()
 }
 
