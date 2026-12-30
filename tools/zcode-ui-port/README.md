@@ -25,6 +25,7 @@ node src/cli.mjs user-row-actions --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs tooltip --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs control-hint --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs tool-execute --zcode /home/ubuntu/repos/zcode
+node src/cli.mjs tool-summary --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs all --zcode /home/ubuntu/repos/zcode
 ```
 
@@ -57,4 +58,4 @@ Generated files carry `@generated` headers and must not be edited by hand. Hand-
 
 ## Boundary
 
-The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation covers tokens, several primitives, shell/sidebar/composer geometry, provider-settings shell geometry, provider-model table/dialog geometry, provider detail geometry, user-message bubble/collapse geometry, user-row copy actions, tooltip/control-hint primitives, execute-tool geometry, and memory-settings viewer geometry. It is a working repeatable stage of the porting pipeline, not a claim of complete React conversion. Adapter-boundary reports must stay explicit whenever behavior or assets cannot yet be ported.
+The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation covers tokens, several primitives, shell/sidebar/composer geometry, provider-settings shell geometry, provider-model table/dialog geometry, provider detail geometry, user-message bubble/collapse geometry, user-row copy actions, tooltip/control-hint primitives, execute-tool geometry, tool-summary row/group geometry, and memory-settings viewer geometry. It is a working repeatable stage of the porting pipeline, not a claim of complete React conversion. Adapter-boundary reports must stay explicit whenever behavior or assets cannot yet be ported.

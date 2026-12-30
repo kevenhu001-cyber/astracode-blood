@@ -88,6 +88,15 @@ sleep .12
 DISPLAY=:0 xdotool key Return
 sleep 2.5
 # The shell summary row is deterministic in this 1280x800 scale-1 fixture.
+# Capture the chevron at rest and after hover settles before using the same row to expand details.
+move_mouse_away 20 20
+sleep .2
+"$ROOT/capture-linux-window.sh" "$OUT/summary-chevron-rest.png" >/dev/null 2>&1
+DISPLAY=:0 xdotool mousemove $((WX + 330)) $((WY + 208))
+sleep .35
+"$ROOT/capture-linux-window.sh" "$OUT/summary-chevron-hover.png" >/dev/null 2>&1
+python3 "$ROOT/measure_tool_summary_chevron.py" "$OUT/summary-chevron-rest.png" "$OUT/summary-chevron-hover.png" >"$OUT/summary-chevron.json"
+chev_rc=$?
 click_exact $((WX + 330)) $((WY + 208))
 sleep .7
 "$ROOT/capture-linux-window.sh" "$OUT/collapsed.png" >/dev/null 2>&1
@@ -98,6 +107,8 @@ python3 "$ROOT/measure_browser_tool_execute.py" "$OUT/browser-probe.png" "$OUT/b
 python3 "$ROOT/measure_blood_tool_execute.py" "$OUT/collapsed.png" >"$OUT/blood-collapsed-measurement.json"
 python3 "$ROOT/compare_tool_execute_measurement.py" "$OUT/browser-measurement.json" "$OUT/blood-collapsed-measurement.json" >"$OUT/comparison.json"
 cmp_rc=$?
+python3 "$ROOT/measure_tool_summary_spacing.py" "$OUT/browser-probe.json" "$OUT/collapsed.png" "$OUT/blood-collapsed-measurement.json" >"$OUT/summary-spacing.json"
+sum_rc=$?
 # Click the measured ZCode grid-aligned toggle, not a guessed fixed coordinate.
 TOGGLE=$(python3 - "$OUT/blood-collapsed-measurement.json" <<'PY'
 import json,sys
@@ -172,13 +183,17 @@ fi
 {
   echo "collapsed_comparison_rc=$cmp_rc"
   cat "$OUT/comparison.json"
+  echo "summary_spacing_rc=$sum_rc"
+  cat "$OUT/summary-spacing.json"
+  echo "summary_chevron_rc=$chev_rc"
+  cat "$OUT/summary-chevron.json"
   echo "expanded_check_rc=$exp_rc"
   cat "$OUT/expanded-check.json"
   echo "recollapse_check_rc=$rec_rc"
   cat "$OUT/recollapse-check.json"
 } >"$OUT/measurement-summary.txt"
 kill_app
-if [ "$cmp_rc" -eq 0 ] && [ "$exp_rc" -eq 0 ] && [ "$rec_rc" -eq 0 ]; then
+if [ "$cmp_rc" -eq 0 ] && [ "$sum_rc" -eq 0 ] && [ "$chev_rc" -eq 0 ] && [ "$exp_rc" -eq 0 ] && [ "$rec_rc" -eq 0 ]; then
   echo 'tool execute validation passed'
   exit 0
 fi

@@ -25,6 +25,7 @@ import { generateBloodUserRowActions } from '../src/userRowActionsBloodgen.mjs';
 import { generateBloodTooltip } from '../src/tooltipBloodgen.mjs';
 import { generateBloodControlHint } from '../src/controlHintBloodgen.mjs';
 import { generateBloodToolExecute } from '../src/toolExecuteBloodgen.mjs';
+import { generateBloodToolSummary } from '../src/toolSummaryBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -487,6 +488,27 @@ test('control hint generation extracts compact shortcut tooltip and badge contra
   assert.match(generated.blood, /ui\.Color\.srgb\(54u8, 54u8, 54u8, 1\.0\)/);
 });
 
+
+
+test('tool summary generation extracts row chevron and nested group geometry', () => {
+  const generated = generateBloodToolSummary(path.join(here, 'fixtures/tool-summary'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.summaryGap, 8);
+  assert.equal(generated.spec.summaryFontSize, 14);
+  assert.equal(generated.spec.summaryLineHeight, 21);
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.chevronSize, 16);
+  assert.equal(generated.spec.chevronDurationMs, 200);
+  assert.equal(generated.spec.chevronExpandedRotation, 90);
+  assert.equal(generated.spec.groupMarginLeft, 8);
+  assert.equal(generated.spec.groupGap, 8);
+  assert.equal(generated.spec.groupPaddingLeft, 16);
+  assert.equal(generated.spec.groupScrollMaxHeight, 456);
+  assert.equal(generated.spec.collapseUnmountDelayMs, 300);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 4);
+  assert.match(generated.blood, /summary_line_height: f32 = 21\.0/);
+  assert.match(generated.blood, /group_scroll_max_height: f32 = 456\.0/);
+});
 
 test('tool execute generation extracts ZCode command output geometry', () => {
   const generated = generateBloodToolExecute(path.join(here, 'fixtures/tool-execute'), { repository: 'fixture', commit: 'fixture' });

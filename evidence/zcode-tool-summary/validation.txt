@@ -1,0 +1,47 @@
+# ZCode tool-summary UI validation
+
+Date: 2026-12-30
+ZCode source commit: 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+Validation binary: /tmp/astracode-summary built from the current worktree
+Window: real Linux X11 Astracode window, 1280x800 logical pixels, ASTRACODE_UI_SCALE=1.0
+Provider/tool path: real OpenAI-compatible mock server plus real shell tool execution.
+
+## Result
+
+- Summary-row spacing measurement: 2/2 checks passed.
+- Summary-chevron rest/hover measurement: 3/3 checks passed.
+- Execute-detail collapsed measurement remains 21/21 passed.
+- Expanded interaction measurement remains 14/14 passed.
+- Recollapse interaction measurement remains 2/2 passed.
+- `BIN=/tmp/astracode-summary OUT=/tmp/tool-summary-validation tools/zcode-ui-port/validation/validate-tool-execute-linux.sh` exited 0.
+
+## Measured highlights
+
+- Browser summary icon-to-panel spacing: exactly 18.5px.
+- Blood summary icon-to-panel spacing: exactly 18.5px.
+- Expected spacing from ZCode is `21px line box / 2 + 8px detail top padding = 18.5px`.
+- Rest chevron visible pixels in the isolated chevron slot: 0.
+- Hover chevron visible pixels in the same slot: 20, mean bright-channel value 232.05.
+- Generated nested-group geometry is extracted as margin-left 8px, border 1px, padding-left 16px, child gap 8px, scroll max 456px.
+
+## Artifacts
+
+- `summary-chevron-rest.png`: collapsed shell row with pointer outside the window; chevron is hidden.
+- `summary-chevron-hover.png`: same row hovered; chevron is visible.
+- `collapsed.png`, `expanded-command.png`, `recollapsed.png`: execute detail interaction captures in the same real session.
+- `summary-spacing.json`: browser-vs-Blood line-box/padding measurement.
+- `summary-chevron.json`: rest-vs-hover raster measurement.
+- `measurement-summary.txt`: complete validation output.
+
+## Adapter boundaries recorded in the generated report
+
+- `packages/ui/src/ToolCallBlocks/ToolSummaryRow.tsx:11`: ZCode rolls updated summary text through QueuedSummaryContent with its own queue/timing semantics Current handling: Astracode has rolling labels for composer selectors, but tool summary text is still statically replaced Impact: geometry and interaction match, while rapidly changing tool summaries lack the exact text roll animation Future: reuse the Blood rolling-label primitive for tool summary primary/secondary text after measuring its exact timing
+- `packages/ui/src/ToolCallBlocks/ToolLayout.tsx:20`: ZCode keeps children mounted through the Radix collapsible close animation before unmounting them Current handling: Blood currently mounts and unmounts tool detail content immediately when expansion state changes Impact: expansion geometry is correct at rest, but collapse lacks the exact height/fade exit animation Future: add a delayed-unmount animated container primitive to the generated Blood UI layer
+- `packages/ui/src/ToolCallBlocks/ToolSummaryRow.tsx:240`: ZCode rotates the chevron-right vector 90 degrees with a CSS transform, while Linux rotation runs are not enabled in Blood Current handling: the adapter uses the visually equivalent native chevron-down vector asset for the expanded end state Impact: rest geometry matches; the rotation is a visual end-state substitution rather than transform interpolation Future: enable Linux rotation runs in pkg/ui and emit the generated rotate-90 transform semantics
+- `packages/ui/src/ToolCallBlocks/ToolSummaryRow.tsx:204`: ZCode exposes keyboard focus with a two-pixel input-border-focused ring Current handling: Blood rows are clickable but do not yet reproduce the exact keyboard focus ring for every tool summary row Impact: mouse geometry matches; keyboard focus visibility is less precise than ZCode Future: extend generated focus-ring tokens and row focus state handling in the Blood adapter
+
+## Honest limitations
+
+- The chevron test validates hidden/rest and visible/hover end states rasterly. The 200ms duration is source-extracted and unit-tested, but this test does not yet measure an intermediate alpha frame.
+- The spacing test validates the shell-row fixture at 1280x800 dark scale 1.0. Light theme, HiDPI, narrow widths, and grouped multi-tool rows still need the same raster matrix.
+- Collapse unmount/exit height animation is not yet implemented; it is an explicit adapter boundary rather than a hidden omission.
