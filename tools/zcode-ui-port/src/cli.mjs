@@ -36,6 +36,7 @@ import { writeGeneratedAgentTool } from './agentToolBloodgen.mjs';
 import { writeGeneratedTaskOutputTool } from './taskOutputBloodgen.mjs';
 import { writeGeneratedTaskStopTool } from './taskStopBloodgen.mjs';
 import { writeGeneratedSwitchModeTool } from './switchModeBloodgen.mjs';
+import { writeGeneratedEditTool } from './editToolBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -617,6 +618,25 @@ function extractSwitchModeTool() {
   console.log(`switch-mode-tool: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
+function extractEditTool() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_edit_tool_generated.blood')));
+  const generated = writeGeneratedEditTool(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/edit-tool-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`edit-tool: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
 function extractSettingsFrame() {
   const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
   const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_settings_frame_generated.blood')));
@@ -668,6 +688,7 @@ if (command === 'all') {
   extractTaskOutputTool();
   extractTaskStopTool();
   extractSwitchModeTool();
+  extractEditTool();
   extractSettingsFrame();
 } else {
   if (command === 'tokens') extractTokens();
@@ -698,9 +719,10 @@ if (command === 'all') {
   if (command === 'task-output-tool') extractTaskOutputTool();
   if (command === 'task-stop-tool') extractTaskStopTool();
   if (command === 'switch-mode-tool') extractSwitchModeTool();
+  if (command === 'edit-tool') extractEditTool();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'task-stop-tool', 'switch-mode-tool', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

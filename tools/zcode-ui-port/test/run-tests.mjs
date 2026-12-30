@@ -37,6 +37,7 @@ import { generateBloodAgentTool } from '../src/agentToolBloodgen.mjs';
 import { generateBloodTaskOutputTool } from '../src/taskOutputBloodgen.mjs';
 import { generateBloodTaskStopTool } from '../src/taskStopBloodgen.mjs';
 import { generateBloodSwitchModeTool } from '../src/switchModeBloodgen.mjs';
+import { generateBloodEditTool } from '../src/editToolBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -806,6 +807,36 @@ test('switch-mode generation extracts ZCode plan card geometry and semantics', (
   assert.match(generated.blood, /pub fn zcode_switch_mode_view_full_label\(\) -> str \{ "View full plan" \}/);
   assert.match(generated.blood, /markdown_line_height: f32 = 24\.5/);
   assert.match(generated.blood, /markdown_list_item_gap: f32 = 6\.0/);
+});
+
+test('edit tool generation extracts file chip diff count and operation semantics', () => {
+  const generated = generateBloodEditTool(path.join(here, 'fixtures/tool-edit'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.fileIconSize, 16);
+  assert.equal(generated.spec.fileChipGap, 6);
+  assert.equal(generated.spec.fileChipHoverUnderline, 1);
+  assert.equal(generated.spec.diffCountGap, 4);
+  assert.equal(generated.spec.diffCountLeadingNone, 1);
+  assert.equal(generated.spec.diffCountTabular, 1);
+  assert.equal(generated.spec.multiMarginLeft, 8);
+  assert.equal(generated.spec.multiGap, 8);
+  assert.equal(generated.spec.multiPaddingLeft, 14);
+  assert.equal(generated.spec.multiBorderWidth, 1);
+  assert.equal(generated.spec.singleContentGap, 12);
+  assert.equal(generated.spec.canToggle, 1);
+  assert.equal(generated.spec.forceOpen, 0);
+  assert.equal(generated.spec.clickableFileChip, 1);
+  assert.equal(generated.spec.joinedFileChips, 1);
+  assert.equal(generated.spec.patchInlinePreview, 1);
+  assert.equal(generated.spec.realFileSummaries, 1);
+  assert.equal(generated.spec.leafFileChipText, 1);
+  assert.equal(generated.labels.wrote, 'Wrote');
+  assert.equal(generated.labels.edited, 'Edited');
+  assert.equal(generated.labels.multipleFiles, '{count} files');
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 6);
+  assert.match(generated.blood, /file_chip_gap: f32 = 6\.0/);
+  assert.match(generated.blood, /pub fn zcode_edit_wrote_label\(\) -> str \{ "Wrote" \}/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

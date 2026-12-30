@@ -750,6 +750,7 @@ enum Msg {
     ReviewContextRevealTree
     OpenWorkspaceFile { path: str, wide: bool }
     OpenArtifact { path: str }
+    OpenEditDiff { path: str }
     CopyArtifact
     RevealArtifact
     ToggleFileManagerNav
@@ -2784,6 +2785,14 @@ fn mcp_pretty_arguments(info: ToolMessageInfo) -> str {
     }
 }
 
+fn edit_diff_count_font() -> ui.Font {
+    let font = ui.Font.sized(zcode_tool_summary_spec().summary_font_size, ui.FACE_MONO)
+    font.line_height = zcode_tool_summary_spec().summary_font_size
+    font.trim_line_height = false
+    font.tabular_digits = zcode_edit_tool_spec().diff_count_tabular != 0.0
+    font
+}
+
 fn tool_kind_label(name: str, running: bool) -> str {
     if tool_is_agent_family(name) {
         "SubAgent"
@@ -2798,9 +2807,9 @@ fn tool_kind_label(name: str, running: bool) -> str {
     } else if tool_is_shell_family(name) {
         if running { "Running" } else { "Ran" }
     } else if name == "write_file" {
-        if running { "Writing" } else { "Wrote" }
+        if running { zcode_edit_writing_label() } else { zcode_edit_wrote_label() }
     } else if tool_is_edit_family(name) {
-        if running { "Editing" } else { "Edited" }
+        if running { zcode_edit_editing_label() } else { zcode_edit_edited_label() }
     } else if tool_is_mcp_family(name) {
         "MCP"
     } else if tool_is_task_output_family(name) {
@@ -3853,7 +3862,7 @@ fn markdown_inline_unit(mut v: ui.View<Msg>, key: str, token: InlineMarkdownToke
                     v.text("${key}-path", ui.tokens.fit(token.text, 36u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR) }))
                 }
             } else {
-                tool_file_chip(mut v, key, path, true, theme, s)
+                tool_file_chip(mut v, key, path, true, false, theme, s)
             }
         } else {
             let link_id = v.scope_id().child(key)
@@ -4243,36 +4252,48 @@ fn tool_file_chip_hover_tooltip(mut v: ui.View<Msg>, key: str, path: str, displa
     }
 }
 
-fn tool_file_chip(mut v: ui.View<Msg>, key: str, path: str, clickable: bool, theme: ui.tokens.Theme, s: DesktopState) {
+fn tool_file_chip(mut v: ui.View<Msg>, key: str, path: str, clickable: bool, open_edit: bool, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
-    let spec = zcode_read_tool_spec()
+    let read_spec = zcode_read_tool_spec()
+    let edit_spec = zcode_edit_tool_spec()
+    let chip_line_height = if open_edit { zcode_tool_summary_spec().summary_line_height } else { read_spec.chip_line_height }
+    let chip_icon_size = if open_edit { edit_spec.file_icon_size } else { read_spec.chip_icon_size }
+    let chip_gap = if open_edit { edit_spec.file_chip_gap } else { read_spec.chip_gap }
     let font = tool_summary_text_font()
     let display = ui.tokens.fit(path_leaf_display(path), 36u64, ui.tokens.Cut.Right)
     let chip_id = v.scope_id().child(key)
     let filename_id = chip_id.child("${key}-content").child("${key}-path")
     let chip_hovered = v.hover_within(chip_id)
     let filename_hovered = v.hover_within(filename_id)
-    let show_underline = clickable && spec.chip_hover_underline != 0.0 && chip_hovered
-    v.row(key, ui.Box { h: .Fixed(spec.chip_line_height), align: .Center, gap: 0.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) }) { mut v =>
+    let show_underline = clickable && (if open_edit { edit_spec.file_chip_hover_underline } else { read_spec.chip_hover_underline }) != 0.0 && chip_hovered
+    v.row(key, ui.Box { h: .Fixed(chip_line_height), align: .Center, gap: 0.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) }) { mut v =>
         if filename_hovered {
             tool_file_chip_hover_tooltip(mut v, key, path, display, font, theme)
         }
         if show_underline {
             let text_w = v.measure_text(display, font)
-            v.col("${key}-underline-anchor", ui.Box { w: .Fixed(0.0), h: .Fixed(spec.chip_line_height), align: .Start, justify: .Start, pad: ui.Insets { left: spec.chip_icon_size + spec.chip_gap, top: 16.5, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.col("${key}-underline-anchor", ui.Box { w: .Fixed(0.0), h: .Fixed(chip_line_height), align: .Start, justify: .Start, pad: ui.Insets { left: chip_icon_size + chip_gap, top: 16.5, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 v.rect("${key}-underline", ui.Box { w: .Fixed(text_w), h: .Fixed(1.0), pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(t.text) }) })
             }
         }
-        v.row("${key}-content", ui.Box { h: .Fixed(spec.chip_line_height), align: .Center, gap: spec.chip_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-            app_icon(mut v, "${key}-icon", s, command_center_file_icon(path), spec.chip_icon_size)
+        v.row("${key}-content", ui.Box { h: .Fixed(chip_line_height), align: .Center, gap: chip_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            app_icon(mut v, "${key}-icon", s, command_center_file_icon(path), chip_icon_size)
             v.text("${key}-path", display, v.style(ui.Style { color: .Some(t.text), font }))
             if clickable {
-                v.on_click(.OpenWorkspaceFile { path: path.clone(), wide: false })
+                if open_edit {
+                    v.on_click(.OpenEditDiff { path: path.clone() })
+                } else {
+                    v.on_click(.OpenWorkspaceFile { path: path.clone(), wide: false })
+                }
             }
         }
     }
     if clickable {
-        v.on_click(.OpenWorkspaceFile { path: path.clone(), wide: false })
+        if open_edit {
+            v.on_click(.OpenEditDiff { path: path.clone() })
+        } else {
+            v.on_click(.OpenWorkspaceFile { path: path.clone(), wide: false })
+        }
     }
 }
 
@@ -6117,7 +6138,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             } else {
                 if !primary.is_empty() && !(expanded && tool_is_shell_family(info.name)) {
                     if is_file_tool {
-                        tool_file_chip(mut v, "${key}-file", primary, info.name != "list_dir", theme, s)
+                        tool_file_chip(mut v, "${key}-file", primary, info.name != "list_dir", tool_is_edit_family(info.name), theme, s)
                     } else if tool_is_task_output_family(info.name) || tool_is_task_stop_family(info.name) {
                         v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: if tool_is_task_stop_family(info.name) { if zcode_task_stop_spec().mono_primary != 0.0 { tool_task_stop_mono_font() } else { tool_summary_text_font() } } else { tool_task_output_mono_font() } }))
                     } else {
@@ -6143,12 +6164,12 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                     v.text("${key}-secondary-status", fallback_status_label(info.status), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_summary_text_font() }))
                 }
                 if stats.0 > 0u64 || stats.1 > 0u64 {
-                    v.row("${key}-diff-count", ui.Box { w: .Hug, h: .Fixed(zcode_tool_summary_spec().summary_line_height), align: .Center, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.row("${key}-diff-count", ui.Box { w: .Hug, h: .Fixed(zcode_tool_summary_spec().summary_line_height), align: .Center, gap: zcode_edit_tool_spec().diff_count_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                         if stats.0 > 0u64 {
-                            v.text("${key}-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: ui.Font.sized(14.0, ui.FACE_MONO) }))
+                            v.text("${key}-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: edit_diff_count_font() }))
                         }
                         if stats.1 > 0u64 {
-                            v.text("${key}-del", "−${stats.1}", v.style(ui.Style { color: .Some(del_color), font: ui.Font.sized(14.0, ui.FACE_MONO) }))
+                            v.text("${key}-del", "-${stats.1}", v.style(ui.Style { color: .Some(del_color), font: edit_diff_count_font() }))
                         }
                     }
                 }
@@ -21948,6 +21969,18 @@ fn on(
                 }
             }
         }
+        .OpenEditDiff { path } => {
+            refresh_workspace_review(mut s)
+            s.side_pane_tab = "review".clone()
+            s.review_visible = true
+            let remove_ix = std.u64.MAX
+            for i in 0..s.collapsed_review_files.len() {
+                if s.collapsed_review_files[i] == path { remove_ix = i }
+            }
+            if remove_ix != std.u64.MAX {
+                let _ = s.collapsed_review_files.remove(remove_ix) catch { std.NotFound {} => "" }
+            }
+        }
         .OpenArtifact { path } => {
             load_artifact_preview(mut s, path)
         }
@@ -24007,8 +24040,29 @@ test "edit kind labels distinguish zcode write and edit operations" {
     assert tool_kind_label("apply_patch", true) == "Editing"
     let created = ToolMessageInfo { valid: true, name: "write_file", status: "completed", output: "{\"operation\":\"write\"}" }
     let updated = ToolMessageInfo { valid: true, name: "write_file", status: "completed", output: "{\"operation\":\"update\"}" }
-    assert tool_kind_label_info(created) == "Wrote"
-    assert tool_kind_label_info(updated) == "Edited"
+    assert tool_kind_label_info(created) == zcode_edit_wrote_label()
+    assert tool_kind_label_info(updated) == zcode_edit_edited_label()
+}
+
+test "generated edit spec and diff count font preserve zcode summary contract" {
+    let spec = zcode_edit_tool_spec()
+    assert spec.icon_size == 16.0
+    assert spec.file_icon_size == 16.0
+    assert spec.file_chip_gap == 6.0
+    assert spec.file_chip_hover_underline == 1.0
+    assert spec.diff_count_gap == 4.0
+    assert spec.diff_count_leading_none == 1.0
+    assert spec.diff_count_tabular == 1.0
+    assert spec.clickable_file_chip == 1.0
+    assert spec.patch_inline_preview == 1.0
+    assert spec.real_file_summaries == 1.0
+    assert spec.leaf_file_chip_text == 1.0
+    assert zcode_edit_wrote_label() == "Wrote"
+    assert zcode_edit_edited_label() == "Edited"
+    assert zcode_edit_multiple_files_label() == "{count} files"
+    let font = edit_diff_count_font()
+    assert font.line_height == zcode_tool_summary_spec().summary_font_size
+    assert font.tabular_digits
 }
 
 test "reasoning streaming summary uses last nonempty line" {

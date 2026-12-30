@@ -1,0 +1,88 @@
+ZCode edit/write tool migration validation
+==========================================
+
+Scope
+-----
+- AST/Tailwind conversion of ZCode `ToolCallBlocks/renderers/edit.tsx`, shared `renderers.tsx`, file-summary extraction code and the en-US locale into `desktop/zcode_edit_tool_generated.blood`.
+- Real Blood desktop integration for write_file/replace_in_file/apply_patch edit rows: ZCode file chip, leaf filename, file-type icon, operation-aware labels, mono/tabular diff counts, ASCII minus sign, clickable chip behavior and the existing generated inline diff detail.
+- Validation used the real desktop process, deterministic mock model server, real `write_file` tool output and Linux X11 screenshots. No static mock replaced the Blood implementation.
+
+Reference and generated artifacts
+---------------------------------
+- ZCode upstream pinned in converter: https://github.com/zai-org/zcode @ 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+- Generated spec SHA256: 6ba7c7ba53920bbf2ba62c05436e166f555773e365a6d14f82b5c551c99b237d
+- Conversion report SHA256: 5f8f5c5bca6e78d4fb244953ec3dae683333b94589d7152fcc8336ee6b2ed2de
+- Final validation binary SHA256: 1def6e3c975433ac4165d051ac900463e11947d24d60acfef5c2073723b7f1e4
+- Full `node src/cli.mjs all --zcode /home/ubuntu/repos/zcode` completed; the edit generated spec/report hashes were unchanged across regeneration (deterministic).
+
+Extracted ZCode contract
+------------------------
+- Pencil summary icon 16px; file icon 16px; file-chip internal gap 6px.
+- Diff-count internal gap 4px; `leading-none`; tabular numbers; mono font.
+- Nested multi-file boundary: margin-left 8px, child gap 8px, padding-left 14px, 1px guide border.
+- Single edit content child gap 12px; `canToggle=true`; `forceOpen=false`.
+- Real file-summary semantics, leaf filename chip text, clickable file chip, inline patch preview.
+- Locale labels: Writing/Wrote, Updating/Updated, Deleting/Deleted, Editing/Edited, `{count} files`.
+
+Commands run
+------------
+- `node tools/zcode-ui-port/test/run-tests.mjs` — passed, including `edit tool generation extracts file chip diff count and operation semantics`.
+- `node tools/zcode-ui-port/src/cli.mjs edit-tool --zcode /home/ubuntu/repos/zcode` — passed.
+- `node tools/zcode-ui-port/src/cli.mjs all --zcode /home/ubuntu/repos/zcode` — passed and deterministic for edit artifacts.
+- `BLOOD_CC="$HOME/wgpu-cc" blood check` — passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood build` in `desktop/` — passed.
+- `BLOOD_CC="$HOME/wgpu-cc" blood test desktop/main.blood` — passed (`picked=167 executed=167 passed=167 failed=0`).
+- `tools/zcode-ui-port/validation/probe_blood_edit_tool.sh /tmp/astracode-edittool /tmp/edittool-final3 /tmp/edittool-final3-fixture` — real write_file chain captured. The probe captures the rest state before hovering so a fading tooltip cannot pollute rest-state measurement.
+- `node tools/zcode-ui-port/validation/probe_browser_edit_tool.mjs` — Chromium CSS-contract reference captured.
+- `python3 tools/zcode-ui-port/validation/validate_edit_tool.py /tmp/edittool-final /tmp/browser-edit-row.json /tmp/edit-final-measurements.json` — passed 36/36.
+- `python3 tools/zcode-ui-port/validation/validate_inline_diff.py /tmp/edittool-final/open.png /tmp/browser-inline-diff.json /tmp/browser-inline-diff.png /tmp/edit-final-inline-measurements.json` — passed 17/17.
+- `tools/zcode-ui-port/validation/validate-tool-execute-linux.sh` — passed as regression.
+- `blood lint` — still exits 1 because of broad pre-existing lint warnings in TUI/desktop markdown code; no edit-tool-specific lint diagnostic was introduced.
+
+Real-window measurement, dark theme, scale 1.0
+----------------------------------------------
+Chromium CSS-contract probe: `browser-edit-row.json` / `browser-edit-row.png`.
+This probe evaluates the exact extracted ZCode CSS/token declarations in Chromium; it is not yet a full running ZCode application capture.
+Blood captures: `rest.png`, `hover.png`, `open.png`, `review.png`, `closed.png`, `reopened.png`.
+Comparison output: `edit-final-measurements.json` — 36/36 checks passed.
+
+Key results:
+- Browser measured summary row height exactly 21px; pencil/file/chevron boxes exactly 16px.
+- Browser measured summary gaps exactly 8px; file-chip icon/text gap exactly 6px; diff-count internal gap exactly 4px.
+- Browser measured diff-count line box exactly 14px (`leading-none`) with tabular numeric setting.
+- Blood first-ink positions matched browser-derived positions within 1px after glyph-bearing tolerance:
+  kind delta 0px; filename delta 0.5625px; added-count delta 0.2891px; removed-count delta 0.90625px.
+- Blood filename raster width 52px vs browser advance 52.7265625px.
+- Hover underline width 52px vs browser advance 52.7265625px; visible inside the 21px line box; exact tooltip fill rgb(43,43,43) present.
+- Blood inline diff detail passed the pre-existing 17/17 panel/row/gutter/color measurement. Panel raster height 61px for the fractional 60.5px browser border box.
+- Closing Review expanded the inline diff tint span from 437px to 957px in raster evidence; clicking the file chip reopened the real Review pane and did not collapse the expanded edit diff.
+
+Real behavior validation
+------------------------
+- The mock model emitted a real `write_file` call. Astracode Core wrote `hello.txt` and returned a real unified diff.
+- The row displayed `Edited`, the leaf filename `hello.txt`, a file icon, `+1 -1`, and an expand chevron.
+- Clicking the summary row expanded the real inline diff detail.
+- Clicking the file chip did not collapse the row. After the Review pane was manually closed, clicking the same chip reopened the real Review side pane containing the workspace diff.
+- The create/write versus update/edit operation split is covered by desktop unit tests using the real output schema (`operation: write` → `Wrote`, `operation: update` → `Edited`).
+
+Honest boundaries
+-----------------
+- Astracode write_file/replace_in_file/apply_patch are currently single-file tools. ZCode's multi-file nested child blocks are converted into the generated contract but are not exercised by a real multi-file Astracode tool yet.
+- The file chip opens Astracode's real Review side pane/current workspace diff, not a frozen historical per-tool patch document. Normal immediate edit review is real, but exact historical patch viewing remains an adapter boundary.
+- Tooltip behavior reuses the converted full-path tooltip primitive, but full Radix collision/transform-origin behavior is not yet complete.
+- File-type icons use Astracode's existing native icon fallback rather than a bit-identical complete ZCode file icon catalog.
+- ZCode's Shiki overlay timing, snapshot lazy-field loading, diff-count flip animation and exact keyboard focus ring remain documented adapter boundaries in `tools/zcode-ui-port/reports/edit-tool-report.json`.
+- Browser references are CSS-contract probes, not yet automated captures from the full running ZCode application.
+
+Artifacts
+---------
+- `rest.png` — collapsed real edit row.
+- `hover.png` — file-chip hover underline and full-path tooltip.
+- `open.png` — expanded inline diff detail.
+- `review.png` — file-chip click with Review visible and diff still expanded.
+- `closed.png` — Review manually closed and transcript responsively expanded.
+- `reopened.png` — file-chip click reopened the real Review pane.
+- `browser-edit-row.json/png` — Chromium edit summary CSS contract.
+- `browser-inline-diff.json/png` — Chromium inline diff CSS contract.
+- `edit-final-measurements.json` — 36/36 edit-row validation result.
+- `edit-final-inline-measurements.json` — 17/17 inline-diff validation result.
