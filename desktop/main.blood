@@ -165,6 +165,13 @@ struct DesktopState {
     memory_search: ui.TextField = ui.TextField {}
     confirm_remove_memory_id: str = ""
     memory_status: str = ""
+    personalization_baseline: str = ""
+    personalization_text: str = ""
+    personalization_lines: Vec<ui.TextField> = []
+    personalization_active_line: u64 = 0
+    personalization_loaded: bool = false
+    personalization_status: str = ""
+    personalization_error: str = ""
     show_sidebar: bool = true
     prompt_open: bool = false
     search_open: bool = false
@@ -674,6 +681,15 @@ enum Msg {
     SettingsMemorySearch { change: ui.FieldChange }
     RefreshMemorySettings
     RemoveMemoryEntry { id: str }
+    PersonalizationLine { line: u64, change: ui.FieldChange }
+    InsertPersonalizationNewline { line: u64, target: ui.Id }
+    FocusPersonalizationLine { line: u64, target: ui.Id }
+    MergePersonalizationLine { line: u64, forward: bool, target: ui.Id }
+    MovePersonalizationLine { line: u64, forward: bool, target: ui.Id }
+    PastePersonalization { line: u64 }
+    SavePersonalization
+    CancelPersonalization
+    RetryPersonalization
     SetPermissionMode { mode: str }
     SetReasoningEffort { effort: str }
     SetReasoningEffortSlider { effort: str }
@@ -875,10 +891,10 @@ linear struct PermissionUi {
     router_config: std.sync.Shared<std.sync.Mutex<core.AstraConfig>>,
 }
 
-priv const FONT_REGULAR: u8 = ui.FACE_USER
-priv const FONT_MEDIUM: u8 = ui.FACE_USER + 1u8
-priv const FONT_SEMIBOLD: u8 = ui.FACE_USER + 2u8
-priv const FONT_BOLD: u8 = ui.FACE_USER + 3u8
+priv const FONT_REGULAR: u8 = ui.FACE_REGULAR
+priv const FONT_MEDIUM: u8 = ui.FACE_MEDIUM
+priv const FONT_SEMIBOLD: u8 = ui.FACE_SEMIBOLD
+priv const FONT_BOLD: u8 = ui.FACE_BOLD
 
 priv const ICON_PLUS: u64 = 0u64
 priv const ICON_SEARCH: u64 = 1u64
@@ -973,7 +989,8 @@ priv const ICON_FILE_OUTPUT: u64 = 89u64
 priv const ICON_CIRCLE_STOP: u64 = 90u64
 priv const ICON_NOTEPAD_TEXT: u64 = 91u64
 priv const ICON_ARROW_RIGHT: u64 = 92u64
-priv const ICON_COUNT: u64 = 93u64
+priv const ICON_USER: u64 = 93u64
+priv const ICON_COUNT: u64 = 94u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -987,6 +1004,10 @@ fn composer_changed(move change: ui.FieldChange) -> Msg {
 
 fn plan_feedback_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
     .PlanFeedbackLine { line, change: move change }
+}
+
+fn personalization_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
+    .PersonalizationLine { line, change: move change }
 }
 
 fn composer_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
@@ -2101,6 +2122,10 @@ fn ztheme(theme: ui.tokens.Theme) -> ZCodeTheme {
     if theme is .Dark { zcode_theme_zai_dark() } else { zcode_theme_zai_light() }
 }
 
+fn zcode_text_over(bg: ui.Color, fg: ui.Color) -> ui.Color {
+    ui.Color.over_srgb(bg, fg, fg.a)
+}
+
 fn zcode_hover_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
     let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
     ui.Color.over_srgb(bg, ink, 0.05)
@@ -2142,6 +2167,28 @@ fn zcode_button_with_spec(mut v: ui.View<Msg>, key: str, label: str, width: f32,
 
 fn zcode_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, size: str, theme: ui.tokens.Theme, move msg: Msg) {
     zcode_button_with_spec(mut v, key, label, width, zcode_button_spec(ztheme(theme), variant, size), move msg)
+}
+
+fn zcode_button_enabled(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, size: str, theme: ui.tokens.Theme, enabled: bool, move msg: Msg) {
+    let spec = zcode_button_spec(ztheme(theme), variant, size)
+    if enabled {
+        zcode_button_with_spec(mut v, key, label, width, spec, move msg)
+    } else {
+        let st = v.style(ui.Style {
+            font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center)
+            pad: ui.Insets.xy(spec.pad_x, 0.0)
+            radius: spec.radius
+            bg: .Some(spec.bg)
+            color: .Some(spec.fg)
+            border_w: spec.border_w
+            border: .Some(spec.border)
+            opacity: 0.5
+        })
+        let box_w = if spec.width > 0.0 { ui.Sizing.Fixed { pt: spec.width } } else if width > 0.0 { ui.Sizing.Fixed { pt: width } } else { ui.Sizing.Hug }
+        v.row("$key-disabled", ui.Box { w: box_w, h: .Fixed(spec.height), align: .Center, justify: .Center, style: st }) { mut v =>
+            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(spec.fg), font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center), text_trim: .Cap }))
+        }
+    }
 }
 
 fn zcode_icon_label_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, move msg: Msg) {
@@ -3462,6 +3509,133 @@ fn paste_text_into_plan_feedback(mut s: DesktopState, paste: str, line: u64) {
     set_plan_feedback_text(mut s, join_text_lines(parts))
     if target_line < s.plan_feedback_lines.len() {
         s.plan_feedback_lines[target_line].select(target_caret, target_caret)
+    }
+}
+
+fn ensure_personalization_lines(mut s: DesktopState) {
+    if s.personalization_lines.len() == 0u64 {
+        let field = ui.TextField {}
+        s.personalization_lines.push(field)
+    }
+}
+
+fn rebuild_personalization_lines(mut s: DesktopState) {
+    s.personalization_lines.clear()
+    for line in split_exact_lines(s.personalization_text) {
+        let field = ui.TextField {}
+        field.set(line)
+        s.personalization_lines.push(field)
+    }
+    ensure_personalization_lines(mut s)
+    if s.personalization_active_line >= s.personalization_lines.len() { s.personalization_active_line = s.personalization_lines.len() - 1u64 }
+}
+
+fn set_personalization_text(mut s: DesktopState, text: str) {
+    s.personalization_text = text.clone()
+    rebuild_personalization_lines(mut s)
+}
+
+fn recompute_personalization_from_lines(mut s: DesktopState) {
+    ensure_personalization_lines(mut s)
+    s.personalization_text = join_composer_lines(s.personalization_lines)
+}
+
+fn personalization_dirty(s: DesktopState) -> bool {
+    s.personalization_loaded && s.personalization_text != s.personalization_baseline
+}
+
+fn personalization_over_limit(s: DesktopState) -> bool {
+    s.personalization_text.len() > zcode_personalization_spec().max_bytes.to_u64()
+}
+
+fn personalization_can_save(s: DesktopState) -> bool {
+    personalization_dirty(s) && !personalization_over_limit(s)
+}
+
+fn personalization_kb(bytes: u64) -> u64 {
+    (bytes + 1023u64) / 1024u64
+}
+
+fn write_personalization_settings(s: DesktopState) -> (bool, str) needs { std.sys.Fs } {
+    let path = core.user_instructions_path(s.config_root)
+    let made: std.Result<(), str> = try { .Ok(std.sys.Fs.make_dir_all(s.config_root)?) } catch { _ => .Err("could not create settings directory") }
+    if made is .Err(err) { return (false, err) }
+    let wrote: std.Result<(), str> = try { .Ok(std.sys.write_text(path, s.personalization_text)?) } catch { _ => .Err("could not write $path".clone()) }
+    if wrote is .Err(err) { return (false, err) }
+    (true, "")
+}
+
+fn load_personalization_settings(mut s: DesktopState) needs { std.sys.Fs } {
+    let path = core.user_instructions_path(s.config_root)
+    let exists_result: std.Result<bool, str> = try { .Ok(std.sys.Fs.exists(path)?) } catch { _ => .Err("stat failed") }
+    if exists_result is .Err(err) {
+        s.personalization_error = zcode_personalization_load_failed_label()
+        s.personalization_status = "could not inspect $path: $err"
+        return
+    }
+    let exists = if exists_result is .Ok(value) { value } else { false }
+    let read_result: std.Result<str, str> = if exists {
+        try { .Ok(std.sys.Fs.read_text(path)?) } catch { _ => .Err("read failed") }
+    } else {
+        .Ok("")
+    }
+    if read_result is .Err(err) {
+        s.personalization_error = zcode_personalization_load_failed_label()
+        s.personalization_status = "could not read $path: $err"
+        return
+    }
+    let content = if read_result is .Ok(value) { value } else { "" }
+    let preserve_draft = s.personalization_loaded && personalization_dirty(s) && content == s.personalization_baseline
+    s.personalization_baseline = content.clone()
+    s.personalization_loaded = true
+    s.personalization_error = ""
+    if !preserve_draft { set_personalization_text(mut s, content) }
+}
+
+fn paste_text_into_personalization(mut s: DesktopState, paste: str, line: u64) {
+    let normalized = std.text.replace(paste, "\r\n", "\n")
+    normalized = std.text.replace(normalized, "\r", "\n")
+    if normalized.is_empty() { return }
+    ensure_personalization_lines(mut s)
+    let line_index = if line < s.personalization_lines.len() { line } else { 0u64 }
+    if !normalized.contains("\n") {
+        let _ = s.personalization_lines[line_index].paste(normalized)
+        s.personalization_active_line = line_index
+        recompute_personalization_from_lines(mut s)
+        return
+    }
+
+    let source_lines: Vec<str> = []
+    for f in s.personalization_lines { source_lines.push(f.value.clone()) }
+    let current = s.personalization_lines[line_index].clone()
+    let start = current.selection.start()
+    let end = current.selection.end()
+    let before = current.value[0u64..start].clone()
+    let after = current.value[end..current.value.len()].clone()
+    let paste_lines = split_exact_lines(normalized)
+    let replacement: Vec<str> = []
+    replacement.push("$before${paste_lines[0u64]}")
+    if paste_lines.len() > 2u64 {
+        for mid in 1..(paste_lines.len() - 1u64) {
+            replacement.push(paste_lines[mid].clone())
+        }
+    }
+    let last_index = paste_lines.len() - 1u64
+    replacement.push("${paste_lines[last_index]}$after")
+    let parts: Vec<str> = []
+    for i in 0..source_lines.len() {
+        if i == line_index {
+            for part in replacement { parts.push(part.clone()) }
+        } else {
+            parts.push(source_lines[i].clone())
+        }
+    }
+    let target_line = line_index + last_index
+    let target_caret = paste_lines[last_index].len()
+    s.personalization_active_line = target_line
+    set_personalization_text(mut s, join_text_lines(parts))
+    if target_line < s.personalization_lines.len() {
+        s.personalization_lines[target_line].select(target_caret, target_caret)
     }
 }
 
@@ -6755,6 +6929,38 @@ fn permission_primary_button(mut v: ui.View<Msg>, key: str, label: str, theme: u
     v.button_box(key, label, .Hug, .Fixed { pt: 28.0 }, st, move msg)
 }
 
+priv fn personalization_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, line: u64, line_count: u64, at_start: bool, at_end: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id) {
+    let key = "line-$line"
+    let spec = zcode_personalization_spec()
+    let z = ztheme(theme)
+    let font = ui.Font.sized(spec.editor_font, FONT_REGULAR)
+    font.line_height = 22.75
+    font.trim_line_height = false
+    let st = v.style(ui.Style {
+        color: .Some(if f.value.is_empty() && !placeholder.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+        font
+        pad: ui.Insets.zero()
+        radius: 0.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
+        focus_for: focus_owner
+    })
+    v.text_field(key, placeholder, f, .{ h: .Fixed { pt: 22.75 }, style: st }, |move c| personalization_line_changed(line, move c))
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PastePersonalization { line }) } else if ch == 's' && mods.cmd { .Send(Msg.SavePersonalization) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if line + 1u64 < line_count { .Send(Msg.MovePersonalizationLine { line, forward: true, target: down_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if line > 0u64 { .Send(Msg.MovePersonalizationLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergePersonalizationLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergePersonalizationLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.InsertPersonalizationNewline { line, target: newline_target }),
+        _ => .Pass,
+    })
+}
+
 fn plan_feedback_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, line: u64, line_count: u64, at_start: bool, at_end: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id) {
     let t = chrome_theme(theme)
     let key = "permission-feedback-line-$line"
@@ -7248,8 +7454,13 @@ fn theme_switch(mut v: ui.View<Msg>, key: str, on: bool, theme: ui.tokens.Theme,
 fn section_label(mut v: ui.View<Msg>, key: str, label: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     let z = ztheme(theme)
-    let title_size = if v.width() >= 1024.0 { z.text_ui_settings_title_lg } else { z.text_ui_settings_title }
-    v.text(key, label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(title_size, FONT_SEMIBOLD) }))
+    let large_title = v.width() >= 1024.0
+    let title_size = if large_title { z.text_ui_settings_title_lg } else { z.text_ui_settings_title }
+    let title_font = ui.Font.sized(title_size, FONT_SEMIBOLD)
+    title_font.line_height = if large_title { z.text_ui_settings_title_lg_line_height } else { z.text_ui_settings_title_line_height }
+    title_font.trim_line_height = false
+    title_font.letter_spacing = title_size * zcode_settings_frame_spec().title_letter_spacing_em
+    v.text(key, label, v.style(ui.Style { color: .Some(t.text), font: title_font }))
 }
 
 fn session_age_label(updated_at: str, now_ns: u64) -> str {
@@ -11797,6 +12008,8 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Provider API base URL", section: "providers", section_label: "Model settings", keywords: "provider api base url endpoint" })
     entries.push(SettingsSearchEntry { title: "Provider API key environment variable", section: "providers", section_label: "Model settings", keywords: "provider api key environment variable env" })
     entries.push(SettingsSearchEntry { title: "Enable or disable provider", section: "providers", section_label: "Model settings", keywords: "enable disable provider remove save" })
+    entries.push(SettingsSearchEntry { title: "Personalization", section: "personalization", section_label: "Personalization", keywords: "personalization custom instructions user agents md save cancel", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Custom instructions", section: "personalization", section_label: "Personalization", keywords: "custom instructions personalize agent responses future conversations 100 kb" })
     entries.push(SettingsSearchEntry { title: "Permissions", section: "permissions", section_label: "Behavior and tools", keywords: "permissions approval security mode", is_section: true })
     entries.push(SettingsSearchEntry { title: "Default permissions", section: "permissions", section_label: "Behavior and tools", keywords: "default permissions ask writing files shell commands" })
     entries.push(SettingsSearchEntry { title: "Auto-edit", section: "permissions", section_label: "Behavior and tools", keywords: "auto edit file git edits shell asks" })
@@ -12611,6 +12824,88 @@ fn provider_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn personalization_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let spec = zcode_personalization_spec()
+    let z = ztheme(s.theme)
+    let body_font = ui.Font.sized(spec.description_font, FONT_REGULAR)
+    body_font.line_height = 21.0
+    body_font.trim_line_height = false
+    let count_font = ui.Font.sized(spec.size_count_font, FONT_REGULAR)
+    count_font.line_height = 18.0
+    count_font.trim_line_height = false
+    v.col("personalization-root", ui.Box { w: .Fill, gap: spec.section_gap }) { mut v =>
+        let description_avail_w = std.num.min<f32>(zcode_settings_frame_spec().content_max_width - zcode_settings_frame_spec().content_padding_x_large * 2.0, v.width())
+        let description_lines = measured_visual_text_lines(mut v, zcode_personalization_description_label(), description_avail_w, body_font)
+        v.col("personalization-description", ui.Box { w: .Fill, h: .Fixed(42.0), gap: 0.0 }) { mut v =>
+            for description_i in 0..description_lines.len() {
+                v.row("personalization-description-line-$description_i", ui.Box { w: .Fill, h: .Fixed(21.0), align: .Center }) { mut v =>
+                    v.text("personalization-description-text-$description_i", description_lines[description_i], v.style(ui.Style { color: .Some(zcode_text_over(main_surface_fill(s.theme), z.foreground_subtle)), font: body_font, text_trim: .Cap }))
+                }
+            }
+        }
+        if !s.personalization_error.is_empty() {
+            v.col("personalization-load-error", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.text("personalization-load-error-text", s.personalization_error, v.style(ui.Style { color: .Some(zcode_text_over(main_surface_fill(s.theme), z.foreground_subtle)), font: body_font }))
+                zcode_button(mut v, "personalization-retry", zcode_personalization_retry_label(), 0.0, "outline", "sm", s.theme, .RetryPersonalization)
+            }
+        }
+
+        let input_border = zcode_border_over_input(s.theme, false)
+        v.col("personalization-editor", ui.Box { w: .Fill, h: .Fixed(spec.editor_min_height), pad: ui.Insets.xy(spec.editor_padding_x, spec.editor_padding_y), style: v.style(ui.Style {
+            radius: spec.editor_radius
+            bg: .Some(z.input)
+            border_w: spec.editor_border_width
+            border: .Some(input_border)
+            hover_border: .Some(zcode_border_over_input(s.theme, true))
+            clip_children: true
+        }) }) { mut v =>
+            let editor_id = v.scope_id()
+            v.scroll("personalization-editor-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                let lines_id = v.scope_id()
+                v.row("personalization-editor-optical-top", ui.Box { w: .Fill, h: .Fixed(2.0) }) { _v => }
+                let line_count = if s.personalization_lines.len() == 0u64 { 1u64 } else { s.personalization_lines.len() }
+                for line_i in 0..line_count {
+                    let field = if line_i < s.personalization_lines.len() { s.personalization_lines[line_i].clone() } else { ui.TextField {} }
+                    let at_start = field.selection.empty() && field.selection.caret == 0u64
+                    let at_end = field.selection.empty() && field.selection.caret == field.value.len()
+                    let self_id = lines_id.child("personalization-line-row-$line_i").child("line-$line_i")
+                    let up_line = if line_i > 0u64 { line_i - 1u64 } else { 0u64 }
+                    let down_line = if line_i + 1u64 < line_count { line_i + 1u64 } else { line_i }
+                    let next_line = line_i + 1u64
+                    let up_id = lines_id.child("personalization-line-row-$up_line").child("line-$up_line")
+                    let down_id = lines_id.child("personalization-line-row-$down_line").child("line-$down_line")
+                    let newline_id = lines_id.child("personalization-line-row-$next_line").child("line-$next_line")
+                    v.row("personalization-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(22.75), align: .Center }) { mut v =>
+                        personalization_input_line(mut v, field, s.theme, editor_id, if line_i == 0u64 && s.personalization_text.is_empty() { zcode_personalization_placeholder_label() } else { "" }, line_i, line_count, at_start, at_end, self_id, up_id, down_id, newline_id)
+                    }
+                }
+            }
+        }
+
+        let over_limit = personalization_over_limit(s)
+        let bytes = s.personalization_text.len()
+        let limit_bytes = spec.max_bytes.to_u64()
+        v.row("personalization-count-row", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween, gap: spec.count_row_gap }) { mut v =>
+            v.col("personalization-limit-message", ui.Box { w: .Fill }) { mut v =>
+                if over_limit {
+                    v.text("personalization-limit-message-text", zcode_personalization_size_over_limit_label(), v.style(ui.Style { color: .Some(z.destructive), font: body_font }))
+                }
+            }
+            v.text("personalization-byte-count", "${personalization_kb(bytes)} KB / ${personalization_kb(limit_bytes)} KB", v.style(ui.Style { color: .Some(if over_limit { z.destructive } else { zcode_text_over(main_surface_fill(s.theme), z.foreground_subtlest) }), font: count_font, text_trim: .Cap }))
+        }
+
+        let dirty = personalization_dirty(s)
+        let can_save = personalization_can_save(s)
+        v.row("personalization-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: spec.action_buttons_gap, style: v.style(ui.Style { pad: ui.Insets { top: spec.actions_padding_top } }) }) { mut v =>
+            zcode_button_enabled(mut v, "personalization-save", zcode_personalization_save_label(), 0.0, "default", "lg", s.theme, can_save, .SavePersonalization)
+            zcode_button_enabled(mut v, "personalization-cancel", zcode_personalization_cancel_label(), 0.0, "ghost", "lg", s.theme, dirty, .CancelPersonalization)
+            if dirty && !over_limit {
+                v.text("personalization-unsaved", zcode_personalization_unsaved_label(), v.style(ui.Style { color: .Some(zcode_text_over(main_surface_fill(s.theme), z.foreground_subtle)), font: body_font, text_trim: .Cap }))
+            }
+        }
+    }
+}
+
 fn memory_entry_matches_query(entry: core.MemoryEntry, query: str) -> bool {
     if query.is_empty() { return true }
     if ascii_lower(entry.text).contains(query) { return true }
@@ -12845,9 +13140,11 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     let min_content_pad_x = if large_content { frame_spec.content_padding_x_large } else { frame_spec.content_padding_x }
     let settings_bottom_pad = if large_content { frame_spec.content_padding_bottom_large } else { frame_spec.content_padding_bottom }
     let settings_available_w = viewport_w - settings_nav_w - frame_spec.panel_inset_right - frame_spec.panel_border_width * 2.0
+    let settings_scrollbar_gutter_w = frame_spec.content_scrollbar_gutter_width
     let settings_outer_pad_raw = (settings_available_w - settings_content_w) / 2.0
     let settings_outer_pad = if settings_outer_pad_raw < 0.0 { 0.0 } else { settings_outer_pad_raw }
-    let settings_side_pad = settings_outer_pad + min_content_pad_x
+    let settings_side_pad_left = settings_outer_pad + min_content_pad_x - settings_scrollbar_gutter_w / 2.0 + 1.0
+    let settings_side_pad_right = settings_outer_pad + min_content_pad_x + settings_scrollbar_gutter_w / 2.0 + 1.0
     v.stack("settings-overlay", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(desktop_window_fill(s.theme)) }), w: .Fill, h: .Fill }) { mut v =>
         v.col("settings-center", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("settings-panel", ui.Box { style: v.style(ui.Style {
@@ -12879,6 +13176,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                 }
                                 v.col("settings-nav-group-agent", ui.Box { w: .Fill, gap: frame_spec.nav_item_gap_y }) { mut v =>
                                     settings_nav_group_label(mut v, "settings-group-agent", "Agent capabilities", s)
+                                    settings_nav_item(mut v, "settings-nav-personalization", ICON_USER, zcode_personalization_title_label(), "personalization", s)
                                     settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Behavior and tools", "permissions", s)
                                     settings_nav_item(mut v, "settings-nav-memory", ICON_BRAIN, "Memory", "memory", s)
                                     settings_nav_item(mut v, "settings-nav-subagents", ICON_BRAIN, "Subagents", "subagents", s)
@@ -12895,7 +13193,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                             v.col("settings-content-panel", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_surface_fill(s.theme)), radius: frame_spec.panel_radius, border_w: frame_spec.panel_border_width, border: .Some(zcode_settings_alpha_border_fill(s.theme)), clip_children: true }) }) { mut v =>
                                 v.row("settings-content-header", ui.Box { w: .Fill, h: .Fixed(frame_spec.header_height) }) { mut v =>
                                 }
-                                v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: frame_spec.content_gap, pad: ui.Insets { left: settings_side_pad, top: 0.0, right: settings_side_pad, bottom: settings_bottom_pad }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
+                                v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: frame_spec.content_gap, pad: ui.Insets { left: settings_side_pad_left, top: 0.0, right: settings_side_pad_right, bottom: settings_bottom_pad }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
                     if s.settings_section == "model" {
                     section_label(mut v, "settings-model-label", "Model catalog", s.theme)
@@ -12997,6 +13295,10 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     if s.settings_section == "providers" {
                     section_label(mut v, "settings-provider-manager-label", "Model settings", s.theme)
                     provider_settings_content(mut v, s)
+                    }
+                    if s.settings_section == "personalization" {
+                    section_label(mut v, "settings-personalization-label", zcode_personalization_title_label(), s.theme)
+                    personalization_settings_content(mut v, s)
                     }
                     if s.settings_section == "permissions" {
                     section_label(mut v, "settings-permission-label", "Behavior and tools", s.theme)
@@ -17972,6 +18274,8 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
                     paste_text_into_composer(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "plan-feedback" {
                     paste_text_into_plan_feedback(mut s, text, s.clipboard_composer_line)
+                } else if paste_target == "personalization" {
+                    paste_text_into_personalization(mut s, text, s.clipboard_composer_line)
                 } else {
                     let ix = terminal_tab_index(s, s.active_terminal_tab)
                     if ix < s.terminal_tabs.len() {
@@ -18910,6 +19214,109 @@ fn on(
             s.clipboard_paste_target = "plan-feedback"
             s.clipboard_composer_line = line
             s.clipboard_paste_requested = true
+        }
+        .PersonalizationLine { line, change } => {
+            ensure_personalization_lines(mut s)
+            if line < s.personalization_lines.len() {
+                let _ = s.personalization_lines[line].apply_change(change)
+                s.personalization_active_line = line
+                recompute_personalization_from_lines(mut s)
+                s.personalization_status = ""
+            }
+        }
+        .InsertPersonalizationNewline { line, target } => {
+            ensure_personalization_lines(mut s)
+            if line < s.personalization_lines.len() {
+                let field = s.personalization_lines[line].clone()
+                let start = field.selection.start()
+                let end = field.selection.end()
+                let before = field.value[0u64..start].clone()
+                let after = field.value[end..field.value.len()].clone()
+                let parts: Vec<str> = []
+                for i in 0..s.personalization_lines.len() {
+                    if i == line {
+                        parts.push(before.clone())
+                        parts.push(after.clone())
+                    } else {
+                        parts.push(s.personalization_lines[i].value.clone())
+                    }
+                }
+                s.personalization_active_line = line + 1u64
+                set_personalization_text(mut s, join_text_lines(parts))
+                if s.personalization_active_line < s.personalization_lines.len() {
+                    s.personalization_lines[s.personalization_active_line].select(0u64, 0u64)
+                }
+                cmds.focus(target)
+                cmds.after(std.time.millis(30i64), .FocusPersonalizationLine { line: s.personalization_active_line, target })
+            }
+        }
+        .FocusPersonalizationLine { line, target } => {
+            ensure_personalization_lines(mut s)
+            if line < s.personalization_lines.len() {
+                cmds.focus(target)
+            }
+        }
+        .MergePersonalizationLine { line, forward, target } => {
+            ensure_personalization_lines(mut s)
+            if line < s.personalization_lines.len() {
+                let parts: Vec<str> = []
+                for f in s.personalization_lines { parts.push(f.value.clone()) }
+                let target_line = if forward { line } else { line - 1u64 }
+                let remove_at = if forward { line + 1u64 } else { line }
+                if target_line < parts.len() && remove_at < parts.len() && target_line != remove_at {
+                    let caret = parts[target_line].len()
+                    parts[target_line] = "${parts[target_line]}${parts[remove_at]}"
+                    let _removed = parts.remove(remove_at) catch { std.NotFound {} => "" }
+                    s.personalization_active_line = target_line
+                    set_personalization_text(mut s, join_text_lines(parts))
+                    if target_line < s.personalization_lines.len() {
+                        s.personalization_lines[target_line].select(caret, caret)
+                        cmds.focus(target)
+                        cmds.after(std.time.millis(30i64), .FocusPersonalizationLine { line: target_line, target })
+                    }
+                }
+            }
+        }
+        .MovePersonalizationLine { line, forward, target } => {
+            ensure_personalization_lines(mut s)
+            if line < s.personalization_lines.len() {
+                let target_line = if forward { line + 1u64 } else if line > 0u64 { line - 1u64 } else { line }
+                if target_line < s.personalization_lines.len() && target_line != line {
+                    let column = s.personalization_lines[line].selection.caret
+                    let bounded = if column > s.personalization_lines[target_line].value.len() { s.personalization_lines[target_line].value.len() } else { column }
+                    s.personalization_lines[target_line].select(bounded, bounded)
+                    s.personalization_active_line = target_line
+                    cmds.focus(target)
+                }
+            }
+        }
+        .PastePersonalization { line } => {
+            s.clipboard_paste_target = "personalization"
+            s.clipboard_composer_line = line
+            s.clipboard_paste_requested = true
+        }
+        .SavePersonalization => {
+            if personalization_can_save(s) {
+                let wrote = write_personalization_settings(s)
+                if wrote.0 {
+                    s.personalization_baseline = s.personalization_text.clone()
+                    s.personalization_loaded = true
+                    s.personalization_status = zcode_personalization_saved_label()
+                    push_desktop_toast(mut s, mut cmds, zcode_personalization_saved_label(), "success", "top-center")
+                } else {
+                    s.personalization_status = wrote.1.clone()
+                    push_desktop_toast(mut s, mut cmds, zcode_personalization_save_failed_label(), "error", "top-center")
+                }
+            }
+        }
+        .CancelPersonalization => {
+            if personalization_dirty(s) {
+                set_personalization_text(mut s, s.personalization_baseline.clone())
+                s.personalization_status = ""
+            }
+        }
+        .RetryPersonalization => {
+            load_personalization_settings(mut s)
         }
         .InsertComposerNewline { line, target } => {
             if s.composer_multiline {
@@ -20874,6 +21281,7 @@ fn on(
             s.settings_search_open = false
             s.settings_search_query.set("")
             s.settings_search_active = 0u64
+            if s.settings_section == "personalization" { load_personalization_settings(mut s) }
         }
         .SettingsMemorySearch { change } => {
             let _ = s.memory_search.apply_change(change)
@@ -20909,6 +21317,9 @@ fn on(
                 s.memory_entries = core.load_memory_at(s.config_root)
                 s.confirm_remove_memory_id = ""
                 s.memory_status = ""
+            }
+            if s.settings_section == "personalization" {
+                load_personalization_settings(mut s)
             }
         }
         .TogglePluginsPanel => {
@@ -21744,6 +22155,7 @@ fn on(
                 s.memory_entries = core.load_memory_at(s.config_root)
                 s.confirm_remove_memory_id = ""
                 s.memory_status = ""
+                if s.settings_section == "personalization" { load_personalization_settings(mut s) }
             }
         }
         .SetReasoningEffortSlider { effort } => {
@@ -22817,6 +23229,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_CIRCLE_STOP => "circle_stop",
         ICON_NOTEPAD_TEXT => "notepad_text",
         ICON_ARROW_RIGHT => "arrow_right",
+        ICON_USER => "user",
         _ => "plus",
     }
 }
@@ -23566,7 +23979,8 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 93u64
+    assert ICON_COUNT == 94u64
+    assert icon_stem(ICON_USER) == "user"
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -25427,4 +25841,60 @@ test "zcode generated button cascade keeps large confirm radius at six px" {
     assert spec.height == 32.0
     assert spec.pad_x == 10.0
     assert spec.radius == 6.0
+}
+
+test "personalization draft state tracks dirty cancel and generated byte limit" {
+    let s = DesktopState {}
+    assert !personalization_dirty(s)
+    s.personalization_loaded = true
+    set_personalization_text(mut s, "answer concisely")
+    assert personalization_dirty(s)
+    assert personalization_can_save(s)
+    s.personalization_baseline = s.personalization_text.clone()
+    assert !personalization_dirty(s)
+    set_personalization_text(mut s, "")
+    assert personalization_kb(0u64) == 0u64
+    assert personalization_kb(1024u64) == 1u64
+    assert personalization_kb(1025u64) == 2u64
+    assert zcode_personalization_spec().max_bytes == 102400.0
+}
+
+test "personalization multiline paste preserves caret and newline structure" {
+    let s = DesktopState {}
+    set_personalization_text(mut s, "alpha beta")
+    s.personalization_lines[0u64].select(5u64, 5u64)
+    paste_text_into_personalization(mut s, "one\ntwo", 0u64)
+    assert s.personalization_text == "alphaone\ntwo beta"
+    assert s.personalization_lines.len() == 2u64
+    assert s.personalization_active_line == 1u64
+    assert s.personalization_lines[1u64].selection.caret == 3u64
+}
+
+test "personalization load preserves dirty draft then external file wins" {
+    provide { std.sys.MemFs } {
+        let s = DesktopState { config_root: "/homeastra" }
+        std.sys.Fs.make_dir_all("/homeastra")?
+        std.sys.write_text("/homeastra/AGENTS.md", "baseline instructions")?
+        load_personalization_settings(mut s)
+        assert s.personalization_text == "baseline instructions"
+        assert !personalization_dirty(s)
+        set_personalization_text(mut s, "unsaved draft")
+        load_personalization_settings(mut s)
+        assert s.personalization_text == "unsaved draft"
+        assert personalization_dirty(s)
+        std.sys.write_text("/homeastra/AGENTS.md", "externally changed")?
+        load_personalization_settings(mut s)
+        assert s.personalization_text == "externally changed"
+        assert !personalization_dirty(s)
+    }
+}
+
+test "personalization write persists user instructions file" {
+    provide { std.sys.MemFs } {
+        let s = DesktopState { config_root: "/homeastra-write" }
+        set_personalization_text(mut s, "first line\nsecond line")
+        let wrote = write_personalization_settings(s)
+        assert wrote.0
+        assert std.sys.Fs.read_text("/homeastra-write/AGENTS.md")? == "first line\nsecond line"
+    }
 }

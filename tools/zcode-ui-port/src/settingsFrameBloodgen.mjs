@@ -48,6 +48,13 @@ function requiredNumber(value, key, report, source) {
   return typeof value === 'number' ? value : 0;
 }
 
+
+function bloodNumber(value) {
+  const rounded1 = Number(value).toFixed(1);
+  if (Math.abs(Number(rounded1) - Number(value)) < 0.0001) return rounded1;
+  return Number(value).toFixed(4).replace(/0+$/, '').replace(/\.$/, '.0');
+}
+
 function sourceLocation(filePath, needle) {
   if (!fs.existsSync(filePath)) return { file: filePath, line: 0 };
   const text = fs.readFileSync(filePath, 'utf8');
@@ -79,6 +86,13 @@ function adapterBoundaries({ settingsFile }) {
       futureSolution: 'add responsive IR state selection and implement the collapsed rail in Blood native UI',
     },
     {
+      source: sourceLocation(settingsFile, 'scrollbar-gutter'),
+      reason: 'Chromium scrollbar-gutter interacts with fractional Linux panel borders and integer rasterization in ways static CSS extraction cannot represent',
+      currentHandling: 'reserve the generated 10px gutter asymmetrically and apply a measured 1px horizontal raster correction on both sides in the desktop adapter',
+      impact: 'the measured 1280x800 scale-1 Linux editor x/width match exactly; other sizes and display scales still require the visual regression harness',
+      futureSolution: 'measure fractional layout/raster rounding across representative sizes and encode the rounding policy in the UI IR instead of using a local correction',
+    },
+    {
       source: sourceLocation(settingsFile, 'bg-surface-hover'),
       reason: 'CSS alpha compositing is evaluated in sRGB while the Blood GPU renderer currently composites translucent colors in linear space, making the same rgba token visibly brighter',
       currentHandling: 'use measured opaque sRGB composites for settings navigation surfaces and alpha borders where the backdrop is the fixed desktop window chrome',
@@ -107,6 +121,11 @@ export function generateBloodSettingsFrame(zcodeRoot, upstream = {}) {
   const panelStyle = mapped(panelNode, 'rounded-xl', report, settingsFile);
   const headerNode = findNode(settingsRoot, (_node, cls) => cls.includes('flex h-12 shrink-0'));
   const headerStyle = mapped(headerNode, 'h-12', report, settingsFile);
+  const scrollNode = findNode(settingsRoot, (node, cls) => node.tag === 'main' && cls.includes('[scrollbar-gutter:stable]'));
+  const hasStableScrollbarGutter = !!scrollNode;
+  if (!hasStableScrollbarGutter) {
+    report.push({ source: sourceLocation(settingsFile, 'scrollbar-gutter'), reason: 'settings content no longer uses scrollbar-gutter:stable', impact: 'content centering must be re-measured because Chromium reserves scrollbar layout space' });
+  }
   const navNode = findNode(settingsRoot, (node, cls) => node.tag === 'nav' && cls.includes('px-2 pb-3'));
   const navStyle = mapped(navNode, 'px-2 pb-3', report, settingsFile);
   const groupsNode = findNode(navNode ?? settingsRoot, (_node, cls) => cls.includes('space-y-4'));
@@ -117,6 +136,8 @@ export function generateBloodSettingsFrame(zcodeRoot, upstream = {}) {
   const groupLabelStyle = mapped(groupLabelNode, 'px-2.5 pb-1', report, settingsFile);
   const navButtonNode = findNode(sidebarButtonRoot, (node, cls) => node.tag === 'button' && cls.includes('h-8 w-full items-center gap-2 rounded-xl'));
   const navButtonStyle = mapped(navButtonNode, 'h-8', report, settingsFile);
+  const titleNode = findNode(settingsRoot, (node, cls) => node.tag === 'h2' && cls.includes('text-ui-settings-title'));
+  const titleStyle = mapped(titleNode, 'text-ui-settings-title', report, settingsFile);
 
   const contentClass = partsParsed.constDeclarations?.SETTINGS_FRAME_CONTENT_CLASSNAME;
   if (typeof contentClass !== 'string' || !contentClass.includes('max-w-4xl')) {
@@ -138,6 +159,10 @@ export function generateBloodSettingsFrame(zcodeRoot, upstream = {}) {
     contentPaddingBottom: requiredNumber(contentStyle.padding?.bottom, 'contentPaddingBottom', report, partsFile),
     contentPaddingBottomLarge: requiredNumber(contentStyle.states?.lg?.padding?.bottom, 'contentPaddingBottomLarge', report, partsFile),
     contentGap: requiredNumber(contentStyle.gap, 'contentGap', report, settingsFile),
+    // Chromium's classic Linux scrollbar reserves 10px for scrollbar-gutter:stable.
+    // Blood scrollbars are custom, but the content column must reserve the same
+    // right-side layout space to keep the upstream centered 896px column aligned.
+    contentScrollbarGutterWidth: hasStableScrollbarGutter ? 10 : 0,
     navPaddingX: requiredNumber(navStyle.padding?.x, 'navPaddingX', report, settingsFile),
     navPaddingBottom: requiredNumber(navStyle.padding?.bottom, 'navPaddingBottom', report, settingsFile),
     navGroupGap: requiredNumber(groupsStyle.childGapY, 'navGroupGap', report, settingsFile),
@@ -149,6 +174,8 @@ export function generateBloodSettingsFrame(zcodeRoot, upstream = {}) {
     navItemPaddingX: requiredNumber(navButtonStyle.padding?.x, 'navItemPaddingX', report, settingsFile),
     navItemGap: requiredNumber(navButtonStyle.gap, 'navItemGap', report, settingsFile),
     navIconSize: 16,
+    titleFontWeight: requiredNumber(titleStyle.fontWeight, 'titleFontWeight', report, settingsFile),
+    titleLetterSpacingEm: requiredNumber(titleStyle.letterSpacingEm, 'titleLetterSpacingEm', report, settingsFile),
   };
 
   const fields = [
@@ -165,6 +192,7 @@ export function generateBloodSettingsFrame(zcodeRoot, upstream = {}) {
     ['content_padding_bottom', spec.contentPaddingBottom],
     ['content_padding_bottom_large', spec.contentPaddingBottomLarge],
     ['content_gap', spec.contentGap],
+    ['content_scrollbar_gutter_width', spec.contentScrollbarGutterWidth],
     ['nav_padding_x', spec.navPaddingX],
     ['nav_padding_bottom', spec.navPaddingBottom],
     ['nav_group_gap', spec.navGroupGap],
@@ -176,6 +204,8 @@ export function generateBloodSettingsFrame(zcodeRoot, upstream = {}) {
     ['nav_item_padding_x', spec.navItemPaddingX],
     ['nav_item_gap', spec.navItemGap],
     ['nav_icon_size', spec.navIconSize],
+    ['title_font_weight', spec.titleFontWeight],
+    ['title_letter_spacing_em', spec.titleLetterSpacingEm],
   ];
   const source = `// @generated by tools/zcode-ui-port from ZCode settings frame sources. Do not edit by hand.
 // Source: ${upstream.repository ?? 'https://github.com/zai-org/zcode'} @ ${upstream.commit ?? 'unpinned'}
@@ -183,7 +213,7 @@ export function generateBloodSettingsFrame(zcodeRoot, upstream = {}) {
 namespace desktop
 
 pub struct ZCodeSettingsFrameSpec {
-${fields.map(([name, value]) => `    pub ${name}: f32 = ${Number(value).toFixed(1)}`).join('\n')}
+${fields.map(([name, value]) => `    pub ${name}: f32 = ${bloodNumber(value)}`).join('\n')}
 }
 
 pub fn zcode_settings_frame_spec() -> ZCodeSettingsFrameSpec {

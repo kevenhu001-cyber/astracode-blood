@@ -50,12 +50,17 @@ pub fn workspace_chain(workspace: str) -> Vec<str> needs { std.sys.Fs } {
     chain
 }
 
-/// Loads Astracode/Claude/Cursor-style project instructions. User rules load
-/// first, then repository or directory rules from the filesystem root down to
-/// the workspace so deeper instructions take precedence. This is intentionally
-/// file-based and deterministic; no network or vendor service is involved.
+pub fn user_instructions_path(config_root: str) -> str {
+    std.path.join(config_root, "AGENTS.md")
+}
+
+/// Loads Astracode/Claude/Cursor-style project instructions. The user-level
+/// AGENTS.md and user rules load first, then repository or directory rules from
+/// the filesystem root down to the workspace so deeper instructions take precedence.
+/// This is intentionally file-based and deterministic; no network or vendor service is involved.
 pub fn load_project_instructions(workspace: str, config_root: str) -> ProjectInstructions needs { std.sys.Fs } {
     let out = ProjectInstructions {}
+    append_instruction_file(mut out, user_instructions_path(config_root))
     append_rules_dir(mut out, std.path.join(config_root, "rules"))
 
     let chain = workspace_chain(workspace)
@@ -153,6 +158,25 @@ test "project instructions load home rules then deeper project rules" {
         assert loaded.text.contains("local rule")
         assert loaded.text.find("user rule")? < loaded.text.find("root rule")?
         assert loaded.text.find("root rule")? < loaded.text.find("local rule")?
+    }
+}
+
+test "user instructions file loads before user rules and project rules" {
+    provide { std.sys.MemFs } {
+        let base = "/tmp/astracode-user-instructions-test"
+        let ws = "$base/project"
+        let home = "$base/home"
+        std.sys.Fs.make_dir_all("$home/rules")?
+        std.sys.Fs.make_dir_all(ws)?
+        std.sys.write_text("$home/AGENTS.md", "single user instructions")?
+        std.sys.write_text("$home/rules/extra.md", "extra user rule")?
+        std.sys.write_text("$ws/AGENTS.md", "project rule")?
+        let loaded = load_project_instructions(ws, home)
+        assert loaded.files.len() == 3u64
+        assert loaded.text.contains("single user instructions")
+        assert loaded.text.find("single user instructions")? < loaded.text.find("extra user rule")?
+        assert loaded.text.find("extra user rule")? < loaded.text.find("project rule")?
+        assert compose_system_prompt(ws, home, "").contains("single user instructions")
     }
 }
 

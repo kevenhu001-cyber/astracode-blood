@@ -16,6 +16,7 @@ import { writeGeneratedComposer } from '../src/composerBloodgen.mjs';
 import { writeGeneratedProviderSettings } from '../src/providerSettingsBloodgen.mjs';
 import { writeGeneratedSettingsFrame } from '../src/settingsFrameBloodgen.mjs';
 import { generateBloodMemorySettings } from '../src/memorySettingsBloodgen.mjs';
+import { generateBloodPersonalization } from '../src/personalizationBloodgen.mjs';
 import { generateBloodProviderModels } from '../src/providerModelsBloodgen.mjs';
 import { generateBloodProviderModelDialog } from '../src/providerModelDialogBloodgen.mjs';
 import { generateBloodProviderDetail } from '../src/providerDetailBloodgen.mjs';
@@ -326,7 +327,7 @@ test('settings frame generation extracts exact desktop shell navigation and cont
   const out = path.join(os.tmpdir(), 'zcode-settings-frame-test-generated.blood');
   const generated = writeGeneratedSettingsFrame(root, out, { repository: 'fixture', commit: 'fixture' });
   assert.equal(generated.report.length, 0);
-  assert.equal(generated.boundaries.length, 4);
+  assert.equal(generated.boundaries.length, 5);
   assert.equal(generated.spec.sidebarWidth, 268);
   assert.equal(generated.spec.panelInsetTop, 4);
   assert.equal(generated.spec.panelInsetRight, 4);
@@ -337,6 +338,9 @@ test('settings frame generation extracts exact desktop shell navigation and cont
   assert.equal(generated.spec.contentPaddingXLarge, 32);
   assert.equal(generated.spec.contentPaddingBottomLarge, 40);
   assert.equal(generated.spec.contentGap, 32);
+  assert.equal(generated.spec.contentScrollbarGutterWidth, 10);
+  assert.equal(generated.spec.titleFontWeight, 600);
+  assert.equal(generated.spec.titleLetterSpacingEm, -0.025);
   assert.equal(generated.spec.navGroupGap, 16);
   assert.equal(generated.spec.navItemGapY, 4);
   assert.equal(generated.spec.navItemHeight, 32);
@@ -362,6 +366,35 @@ test('memory settings generation extracts list row empty-state and search geomet
   assert.equal(generated.spec.emptyPaddingY, 32);
   assert.equal(generated.boundaries.length, 3);
 });
+
+test('personalization generation extracts textarea byte-limit actions and exact locale copy', () => {
+  const generated = generateBloodPersonalization(path.join(here, 'fixtures/personalization-settings'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.sectionGap, 16);
+  assert.equal(generated.spec.editorMinHeight, 256);
+  assert.equal(generated.spec.editorRadius, 8);
+  assert.equal(generated.spec.editorBorderWidth, 1);
+  assert.equal(generated.spec.editorPaddingX, 8);
+  assert.equal(generated.spec.editorPaddingY, 8);
+  assert.equal(generated.spec.editorFont, 14);
+  assert.equal(generated.spec.countRowGap, 12);
+  assert.equal(generated.spec.sizeCountFont, 12);
+  assert.equal(generated.spec.actionsGap, 8);
+  assert.equal(generated.spec.actionsPaddingTop, 4);
+  assert.equal(generated.spec.actionButtonsGap, 8);
+  assert.equal(generated.spec.maxBytes, 102400);
+  assert.equal(generated.spec.desktopRowActions, 1);
+  assert.equal(generated.labels.title, 'Personalization');
+  assert.equal(generated.labels.placeholder, 'Add custom instructions...');
+  assert.equal(generated.labels.unsaved, 'Unsaved changes');
+  assert.equal(generated.labels.sizeOverLimit, 'Content exceeds the 100 KB limit the Agent reads; anything beyond it is ignored. Trim before saving.');
+  assert.equal(generated.report.length, 2);
+  assert.ok(generated.report.some((item) => item.reason.includes('shadow-none')));
+  assert.ok(generated.report.some((item) => item.reason.includes('sm:ml-auto')));
+  assert.equal(generated.boundaries.length, 8);
+  assert.match(generated.blood, /editor_min_height: f32 = 256\.0/);
+  assert.match(generated.blood, /max_bytes: f32 = 102400\.0/);
+});
+
 test('provider models generation extracts row badge empty-state and list geometry', () => {
   const generated = generateBloodProviderModels(path.join(here, 'fixtures/provider-models'), { repository: 'fixture', commit: 'fixture' });
   assert.equal(generated.report.length, 0);

@@ -1,0 +1,149 @@
+{
+  "upstream": {
+    "repository": "https://github.com/zai-org/zcode",
+    "commit": "82a618d43999f50b22115cfba5d602ec2c6b9e8b",
+    "versionLabel": "ZCode v4.2.0 source sync",
+    "license": "Apache-2.0 for first-party ZCode source; third-party assets retain their own licenses",
+    "localCheckout": "<zcode-checkout>",
+    "capturedAt": "2026-12-29",
+    "notice": "ZCode NOTICE.md states first-party code is Apache-2.0 and third-party software, copied code, native binaries, fonts, icons, web assets and other resources may carry independent terms. Generated ports must preserve attribution and must not assume asset reuse without checking THIRD-PARTY-NOTICES.md."
+  },
+  "generatedBlood": "desktop/zcode_personalization_generated.blood",
+  "extractedSpec": {
+    "sectionGap": 16,
+    "descriptionFont": 14,
+    "editorMinHeight": 256,
+    "editorRadius": 8,
+    "editorBorderWidth": 1,
+    "editorPaddingX": 8,
+    "editorPaddingY": 8,
+    "editorFont": 14,
+    "countRowGap": 12,
+    "sizeCountFont": 12,
+    "actionsGap": 8,
+    "actionsPaddingTop": 4,
+    "actionButtonsGap": 8,
+    "unsavedFont": 14,
+    "maxBytes": 102400,
+    "textareaFocusRingWidth": 0,
+    "desktopRowActions": 1,
+    "editorFullWidth": 1,
+    "placeholderSubtlest": 1
+  },
+  "labels": {
+    "title": "Personalization",
+    "description": "Add custom instructions to personalize Agent responses. Instructions apply to future conversations of the local Agent; remote devices need separate configuration.",
+    "placeholder": "Add custom instructions...",
+    "editorLabel": "Custom instructions editor",
+    "saved": "Saved; effective for new conversations",
+    "saveFailed": "Failed to save. Check the logs",
+    "loadFailed": "Failed to load custom instructions. Check the logs",
+    "unsaved": "Unsaved changes",
+    "sizeOverLimit": "Content exceeds the 100 KB limit the Agent reads; anything beyond it is ignored. Trim before saving.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "retry": "Retry"
+  },
+  "unsupported": [
+    {
+      "source": "/home/ubuntu/repos/zcode/packages/ui/src/settings/SettingsFormTextarea.tsx",
+      "reason": "unsupported Tailwind utility in rounded-lg border border-input-border bg-input px-2 py-2 text-ui-base: shadow-none",
+      "impact": "reported explicitly; generated adapter must not silently drop it"
+    },
+    {
+      "source": "/home/ubuntu/repos/zcode/packages/ui/src/settings/SettingsFormActions.tsx",
+      "reason": "unsupported Tailwind utility in gap-2: sm:ml-auto",
+      "impact": "reported explicitly; generated adapter must not silently drop it"
+    }
+  ],
+  "adapterBoundaries": [
+    {
+      "source": {
+        "file": "packages/ui/src/settings/PersonalizationSection.tsx",
+        "line": 63,
+        "excerpt": "usePersonalizationDraftStore"
+      },
+      "reason": "ZCode uses a module-level zustand store with service-generation and asynchronous load invalidation",
+      "currentHandling": "Astracode keeps the draft and baseline in its persistent DesktopState and reloads synchronously when the section opens; dirty drafts survive section switches and external file changes win",
+      "impact": "equivalent desktop-local user behavior for draft survival, without cross-host remote invalidation because Astracode has no remote-control host boundary",
+      "futureSolution": "if Astracode gains multi-window or remote editing, version the file load/save pipeline and preserve in-flight drafts across connections"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/settings/PersonalizationSection.tsx",
+        "line": 20,
+        "excerpt": "saveUserInstructions"
+      },
+      "reason": "ZCode serializes FIFO atomic private writes through a host setting service",
+      "currentHandling": "Astracode writes the single user-level AGENTS.md synchronously through Blood std.sys.write_text, whose SystemFs implementation uses a sibling temporary file, durable atomic rename, 0600 creation mode and preservation of existing permission bits",
+      "impact": "local save is real, durable, atomic and private, but multi-process concurrent writes do not yet have upstream-style FIFO lock arbitration",
+      "futureSolution": "add cross-process FIFO/lock arbitration around the existing atomic private write path if concurrent editors become supported"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/settings/SettingsFormTextarea.tsx",
+        "line": 11,
+        "excerpt": "focus-visible:border-input-border-focused"
+      },
+      "reason": "Blood multiline text editing is composed from native single-line field rows, so focus is per-row rather than a single textarea DOM element",
+      "currentHandling": "use the extracted textarea geometry, colors, padding and font with real multiline row editing; row-level focus/caret remains native",
+      "impact": "visual focus chrome may differ subtly from a single focused textarea, and long unbroken lines are clipped rather than textarea-wrapped even though newline editing behavior is real",
+      "futureSolution": "finish Blood SharedDocument multiline editor input routing or add a scene-level textarea primitive that exposes one focus owner"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/settings/SettingsFormTextarea.tsx",
+        "line": 11,
+        "excerpt": "text-ui-base"
+      },
+      "reason": "a browser textarea uses UA form-control line-height:normal rather than the inherited Tailwind body line box; static Tailwind extraction cannot derive the platform font metric",
+      "currentHandling": "the desktop adapter uses 22.75px rows plus a measured 2px optical top offset from the real ZCode Linux desktop reference at deviceScaleFactor=1",
+      "impact": "the measured Linux line pitch and glyph placement match the reference raster, but other platforms may need their own system-ui metric measurement",
+      "futureSolution": "add a platform system-ui metric probe to the visual acceptance harness and emit per-platform line-height data into the UI IR"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/settings/PersonalizationSection.tsx",
+        "line": 223,
+        "excerpt": "text-ui-base text-foreground-subtle"
+      },
+      "reason": "Blood automatic wrapped-text rendering currently uses the host font natural pitch inside a wrapped run even when an explicit CSS-like line box is requested",
+      "currentHandling": "the adapter performs greedy measured word wrapping and lays out each visual line in an explicit 21px native row",
+      "impact": "the real Linux measurements match the browser wrapping point and 21px pitch for the reference width; the adapter is more imperative than a declarative textarea/text node",
+      "futureSolution": "fix pkg/ui wrapped-run baseline pitch so automatic wrapping can replace the measured-row adapter without visual regression"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/settings/SettingsFormActions.tsx",
+        "line": 13,
+        "excerpt": "sm:ml-auto"
+      },
+      "reason": "Blood native layout has flex row justification but no exact responsive sm:ml-auto utility primitive",
+      "currentHandling": "desktop-width rendering uses the extracted row direction, alignment and gap with right-aligned actions",
+      "impact": "the measured desktop layout matches; narrow/mobile responsive behavior is not applicable to the current fixed-size desktop shell",
+      "futureSolution": "extend the layout IR/compiler with responsive utility state semantics if Astracode adds narrow adaptive layouts"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/settings/PersonalizationSection.tsx",
+        "line": 156,
+        "excerpt": "text-foreground-subtle"
+      },
+      "reason": "Chromium composites translucent text in encoded sRGB while the Blood GPU renderer composites straight-alpha colors in linear space",
+      "currentHandling": "the desktop adapter composites foreground-subtle/subtlest text over the measured opaque panel or input surface using browser-style encoded-sRGB blending",
+      "impact": "the Linux raster no longer has the tens-of-channels linear alpha wash-out; dominant glyph colors match within the explicit one-channel font-raster tolerance",
+      "futureSolution": "teach the token compiler to emit background-aware encoded-sRGB text colors wherever ZCode uses translucent foreground tokens"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/settings/SettingsFormTextarea.tsx",
+        "line": 0,
+        "excerpt": "font-sans"
+      },
+      "reason": "the browser font stack is ui-sans-serif/system-ui and its concrete face is platform and fontconfig dependent rather than a static asset",
+      "currentHandling": "the Linux adapter uses Blood system font faces because direct reference measurements resolved system-ui rather than the bundled Inter assets",
+      "impact": "Linux glyph positions and widths match the measured reference closely, but macOS/Windows still need platform-specific visual measurements",
+      "futureSolution": "extend the cross-platform visual harness to measure system-ui concrete faces and tune font fallback per platform"
+    }
+  ]
+}

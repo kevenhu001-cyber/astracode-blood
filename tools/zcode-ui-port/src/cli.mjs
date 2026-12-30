@@ -15,6 +15,7 @@ import { writeGeneratedComposer } from './composerBloodgen.mjs';
 import { writeGeneratedProviderSettings } from './providerSettingsBloodgen.mjs';
 import { writeGeneratedSettingsFrame } from './settingsFrameBloodgen.mjs';
 import { writeGeneratedMemorySettings } from './memorySettingsBloodgen.mjs';
+import { writeGeneratedPersonalization } from './personalizationBloodgen.mjs';
 import { writeGeneratedProviderModels } from './providerModelsBloodgen.mjs';
 import { writeGeneratedProviderModelDialog } from './providerModelDialogBloodgen.mjs';
 import { writeGeneratedProviderDetail } from './providerDetailBloodgen.mjs';
@@ -215,6 +216,26 @@ function extractMemorySettings() {
     adapterBoundaries: portableBoundaries,
   });
   console.log(`memory-settings: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
+function extractPersonalization() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_personalization_generated.blood')));
+  const generated = writeGeneratedPersonalization(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/personalization-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    labels: generated.labels,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`personalization: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
 function extractProviderModels() {
@@ -687,6 +708,7 @@ if (command === 'all') {
   extractComposer();
   extractProviderSettings();
   extractMemorySettings();
+  extractPersonalization();
   extractProviderModels();
   extractProviderModelDialog();
   extractProviderDetail();
@@ -719,6 +741,7 @@ if (command === 'all') {
   if (command === 'composer') extractComposer();
   if (command === 'provider-settings') extractProviderSettings();
   if (command === 'memory-settings') extractMemorySettings();
+  if (command === 'personalization') extractPersonalization();
   if (command === 'provider-models') extractProviderModels();
   if (command === 'provider-model-dialog') extractProviderModelDialog();
   if (command === 'provider-detail') extractProviderDetail();
@@ -744,7 +767,7 @@ if (command === 'all') {
   if (command === 'permission-dialog') extractPermissionDialog();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

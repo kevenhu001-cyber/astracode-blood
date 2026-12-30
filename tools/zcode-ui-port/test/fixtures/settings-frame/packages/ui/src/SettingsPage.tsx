@@ -20,6 +20,9 @@ export function SettingsPage({ isDesktop, isWindowsDesktop, items }: any) {
       <div className={cn("shrink-0 [app-region:drag]", isDesktop && (isWindowsDesktop ? "h-1.5" : "h-1"))} />
       <div className={cn("relative flex flex-col min-h-0 h-full border border-border bg-background", isWindowsDesktop ? "rounded-md" : "rounded-xl")}>
         <div className="flex h-12 shrink-0" />
+        <main className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+          <h2 className="text-ui-settings-title font-semibold tracking-tight text-foreground lg:text-ui-settings-title-lg" />
+        </main>
       </div>
     </section>
   </div>;

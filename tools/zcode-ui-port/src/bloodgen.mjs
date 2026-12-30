@@ -60,6 +60,11 @@ const BACKGROUND_COMPOSITE_FIELDS = [
   ['hover_on_background', 'color-hover'],
 ];
 
+const TEXT_LINE_HEIGHT_FIELDS = [
+  ['text_ui_settings_title_line_height', 'text-ui-settings-title', 'text-ui-settings-title--line-height'],
+  ['text_ui_settings_title_lg_line_height', 'text-ui-settings-title-lg', 'text-ui-settings-title-lg--line-height'],
+];
+
 const TEXT_FIELDS = [
   ['text_ui_settings_title', 'text-ui-settings-title'],
   ['text_ui_settings_title_lg', 'text-ui-settings-title-lg'],
@@ -105,6 +110,17 @@ function resolveUiSize(raw) {
   return null;
 }
 
+function resolveUiLineHeight(raw, fontSize) {
+  if (!raw || fontSize == null) return null;
+  const numeric = raw.match(/^([0-9.]+)$/);
+  if (numeric) return fontSize * parseFloat(numeric[1]);
+  const ratioCalc = raw.match(/^calc\(([0-9.]+)\s*\/\s*([0-9.]+)\)$/);
+  if (ratioCalc) return fontSize * (parseFloat(ratioCalc[1]) / parseFloat(ratioCalc[2]));
+  const px = raw.match(/^([0-9.]+)px$/);
+  if (px) return parseFloat(px[1]);
+  return null;
+}
+
 export function generateBloodTokens(themes, upstream) {
   const report = [];
   const structFields = [];
@@ -112,6 +128,7 @@ export function generateBloodTokens(themes, upstream) {
   for (const [field] of WINDOW_COMPOSITE_FIELDS) structFields.push(`    pub ${field}: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)`);
   for (const [field] of BACKGROUND_COMPOSITE_FIELDS) structFields.push(`    pub ${field}: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)`);
   for (const [field] of TEXT_FIELDS) structFields.push(`    pub ${field}: f32 = 14.0`);
+  for (const [field] of TEXT_LINE_HEIGHT_FIELDS) structFields.push(`    pub ${field}: f32 = 21.0`);
 
   const emitTheme = (fnName, themeName) => {
     const theme = themes[themeName];
@@ -129,10 +146,17 @@ export function generateBloodTokens(themes, upstream) {
       const color = compositeOverWindow(theme.resolved[token], theme.resolved['color-background']);
       entries.push(`        ${field}: ${Array.isArray(color) ? bloodColor(color) : missingColor(field, `${token}-on-background`, themeName, report)}`);
     }
+    const resolvedTextSizes = {};
     for (const [field, token] of TEXT_FIELDS) {
       const size = resolveUiSize(theme.resolved[token]);
+      resolvedTextSizes[token] = size;
       if (size == null) report.push({ theme: themeName, field, token, raw: theme.resolved[token], reason: 'unsupported font-size expression; using 14px fallback' });
       entries.push(`        ${field}: ${(size ?? 14.0).toFixed(1)}`);
+    }
+    for (const [field, sizeToken, lineHeightToken] of TEXT_LINE_HEIGHT_FIELDS) {
+      const lineHeight = resolveUiLineHeight(theme.resolved[lineHeightToken], resolvedTextSizes[sizeToken]);
+      if (lineHeight == null) report.push({ theme: themeName, field, token: lineHeightToken, raw: theme.resolved[lineHeightToken], reason: 'unsupported line-height expression; using 1.5x font-size fallback' });
+      entries.push(`        ${field}: ${(lineHeight ?? (resolvedTextSizes[sizeToken] ?? 14.0) * 1.5).toFixed(1)}`);
     }
     return `pub fn ${fnName}() -> ZCodeTheme {\n    ZCodeTheme {\n${entries.join(',\n')}\n    }\n}\n`;
   };

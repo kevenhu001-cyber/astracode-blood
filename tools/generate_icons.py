@@ -74,6 +74,7 @@ LUCIDE_ICONS = {
     'circle_stop': 'circle-stop.svg',
     'notepad_text': 'notepad-text.svg',
     'arrow_right': 'arrow-right.svg',
+    'user': 'user.svg',
 }
 
 VARIANTS = {

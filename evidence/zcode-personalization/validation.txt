@@ -1,0 +1,58 @@
+ZCode Personalization settings validation
+========================================
+
+Scope
+-----
+- Automated TypeScript AST/Tailwind/locale/constant extraction from the real pinned ZCode source.
+- Generated Blood spec/labels in desktop/zcode_personalization_generated.blood.
+- Real Astracode desktop integration backed by config_root/AGENTS.md and the core instruction loader.
+
+Real functional validation (Linux X11 desktop)
+----------------------------------------------
+- Opened Settings -> Personalization in the real Blood desktop app.
+- Typed two lines into the editor and clicked Save.
+- Verified AGENTS.md bytes exactly: "alpha instructions\nbeta instructions".
+- Typed additional text and clicked Save again; verified the second persisted file.
+- Typed a cancelled draft, clicked Cancel, then pressed Ctrl+S; verified the cancelled text was not persisted.
+- Persisted file mode measured as 0600. Blood std.sys.write_text performs a durable atomic private replacement on SystemFs.
+
+Real one-to-one measurement
+---------------------------
+- Reference: real ZCode desktop Electron DOM/computed layout plus same-text raster at 1280x800, deviceScaleFactor=1.
+- Blood: real X11 window raster scan at 1280x800 logical pixels.
+- Result: 12/12 checks passed.
+- Exact matches: editor x=351, width=832, height=256; description first ink y=125; description pitch=21px; editor first ink y=193; editor pitch=23px; editor fill rgb(43,43,43); description/count/unsaved dominant glyph colors match within the explicit 1-channel font-raster tolerance. Alpha text is composited in browser-style encoded sRGB rather than Blood linear space, avoiding the tens-of-channels wash-out seen before correction.
+- Editor y is 178 vs 179, inside the recorded 1px integer raster tolerance.
+
+Conversion and adaptation boundaries
+------------------------------------
+- settings form textarea shadow-none and responsive sm:ml-auto are explicitly reported, not silently dropped.
+- The editor is a real native multiline row editor, not a browser textarea or SharedDocument control. Long unbroken lines are clipped rather than textarea-wrapped.
+- Browser textarea normal line-height is platform/UA dependent; the Linux adapter uses 22.75px rows plus a measured 2px optical top offset from the real reference.
+- Blood automatic wrapped-run pitch currently does not match CSS line boxes, so description text uses measured greedy wrapping into explicit 21px rows.
+- Save uses explicit Save/Cancel like upstream. Disabled buttons are non-interactive, not merely visually dimmed. Dirty drafts survive section switches; external file changes win when clean.
+- Cross-process FIFO lock arbitration is not implemented; concurrent writes are whole-file atomic but last-writer-wins.
+
+
+Final verification results
+--------------------------
+- desktop tests: 282/282 passed.
+- core target tests: 126/126 passed.
+- ZCode UI converter tests: 40/40 passed.
+- blood check: passed.
+- desktop blood build: passed; final binary sha256 is recorded in desktop-binary.sha256.
+- blood lint: still exits 1 because of pre-existing workspace warnings; personalization-specific lint diagnostics were checked and are zero.
+- git diff --check: passed.
+
+Generated/source quality
+------------------------
+- Added exact Lucide User v1.17.0 icon geometry (ISC) for the upstream Personalization navigation item.
+- Settings title line-height and tracking-tight are generated/extracted rather than hand-copied.
+- Tailwind tracking utilities are now represented in the converter.
+- System font faces are used for system-ui text because direct Linux measurements showed the Chromium reference resolves to the system font rather than bundled Inter.
+
+Known limitations not hidden
+----------------------------
+- No remote-device/local-only branching because Astracode has no ZCode remote-control host boundary.
+- No true single textarea focus owner; focus is row-level.
+- No responsive narrow/mobile behavior beyond the measured desktop shell.

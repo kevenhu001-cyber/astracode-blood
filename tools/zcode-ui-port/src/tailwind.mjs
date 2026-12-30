@@ -3,6 +3,7 @@ const FONT_WEIGHTS = { thin: 100, extralight: 200, light: 300, normal: 400, medi
 const RADII = { none: 0, xs: 2, sm: 2, DEFAULT: 4, md: 6, lg: 8, xl: 12, '2xl': 16, '3xl': 24, full: 9999 };
 const MAX_WIDTHS = { xs: 320, sm: 384, md: 448, lg: 512, xl: 576, '2xl': 672, '3xl': 768, '4xl': 896, '5xl': 1024, '6xl': 1152, '7xl': 1280, full: 'full' };
 const TEXT_SIZES = { xs: 12, sm: 14, base: 16, lg: 18, xl: 20, '2xl': 24, '3xl': 30, '4xl': 36 };
+const TRACKING_EMS = { tighter: -0.05, tight: -0.025, normal: 0, wide: 0.025, wider: 0.05, widest: 0.1 };
 
 function pxValue(raw) {
   let value = raw;
@@ -192,6 +193,9 @@ function parseOne(cls) {
   if (!handled && base.startsWith('text-ui-')) {
     const key = base.slice(5).split('/')[0];
     out.fontSizeToken = `text-${key}`; handled = true;
+  }
+  if (!handled && base.startsWith('tracking-') && TRACKING_EMS[base.slice(9)] != null) {
+    out.letterSpacingEm = TRACKING_EMS[base.slice(9)]; handled = true;
   }
   if (!handled && base.startsWith('leading-')) {
     const raw = base.slice(8);
