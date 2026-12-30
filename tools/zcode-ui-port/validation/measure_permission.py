@@ -191,8 +191,8 @@ def main():
         checks.append({'name': name, 'actual': actual, 'expected': expected, 'tolerance': tol, 'pass': ok})
 
     mode = browser.get('mode', 'edit')
-    expected_height = {'edit': 255.5, 'execute': 317.5, 'skill': 359.5, 'fallback': 342.5}[mode]
-    expected_row_rel = {'edit': 79.5, 'execute': 141.5, 'skill': 183.5, 'fallback': 166.5}[mode]
+    expected_height = {'edit': 255.5, 'webfetch': 255.5, 'search': 255.5, 'mcp': 255.5, 'execute': 317.5, 'skill': 359.5, 'fallback': 342.5}[mode]
+    expected_row_rel = {'edit': 79.5, 'webfetch': 79.5, 'search': 79.5, 'mcp': 79.5, 'execute': 141.5, 'skill': 183.5, 'fallback': 166.5}[mode]
     bouter = browser['outer']['rect']
     brow = browser['rows'][0]['rect']
     check('browser outer width dom', bouter['width'], 968.0)

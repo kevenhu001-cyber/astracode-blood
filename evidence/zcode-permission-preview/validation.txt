@@ -3,16 +3,18 @@ ZCode permission tool-preview validation
 Scope
 - Converts upstream PermissionDialog PermissionBlock metadata from real TypeScript AST (including grouped case fallthrough) into the generated Blood permission spec.
 - Integrates real pending core.PermissionRequest data into the native Blood permission dialog.
-- Covers write/edit row previews plus force-open execute, skill, and generic fallback detail bodies. No tool output, diff, or approval result is fabricated before execution.
+- Covers write/edit row previews, force-open execute/skill/fallback detail bodies, and upstream-intentional row-only MCP/web-fetch/search previews. No tool output, diff, or approval result is fabricated before execution.
+- MCP permission primary text uses the canonical upstream-style `mcp__server__tool` projection of Astracode's typed server/name payload; fallback primary text uses the real request kind/tool name.
 
 Generated artifacts
-- permission spec sha256: eebd64e78dd3122731f08c1935961fa8464b52c1507b162579702fb561e39603
-- permission report sha256: 0daaff844509b47fe3fe16b2dd6717ad886da29d325e2455ae260e91a6c50cb9
+- permission spec sha256: a77bf0b38e3f5942fb291a13005c22300368ac19a16918aa72e4d0d2b0bef761
+- permission report sha256: d4266b9453b6484e83d1d20b16e2871a3353335fa7f074cccb8e7a78578986a9
+- validated desktop binary sha256: b87d283558ba8f324d4d130dd8cb7129602fac4ac34ed7902968b92d67663648
 - repeated full converter generation is byte-stable for the permission spec and report.
 
 Real browser reference harness
 - Real ZCode web runtime and compiled Tailwind were used with source-derived PermissionDialog/ToolLayout DOM structure.
-- Edit reference: no reason row, title 17.5px, preview row 21px, outer 968x255.5, first option top +79.5.
+- Row-only edit/MCP/web-fetch/search reference: outer 968x255.5, first option top +79.5.
 - Execute reference: force-open detail starts +75.5, detail 942x46, outer 968x317.5, first option top +141.5.
 - Skill reference: force-open detail 942x88, outer 968x359.5, first option top +183.5.
 - Fallback reference: force-open detail 942x79, outer 968x342.5, first option top +166.5.
@@ -22,14 +24,20 @@ Blood real-X11 measurements
 - Shell execute permission: measurement-execute.json passes 31/31. Raster geometry: outer exactly 968x317.5, selected row relative top exactly 141.5, detail exactly 942x46 at relative top 75.5; detail fill rgb(32,32,32) and border rgb(54,54,54) match exactly.
 - Skill permission: measurement-skill.json passes 31/31. Raster geometry: outer exactly 968x359.5, selected row relative top exactly 183.5, detail exactly 942x88; detail fill rgb(32,32,32) and border rgb(54,54,54) match exactly.
 - Generic fallback permission: measurement-fallback.json passes 31/31. Raster geometry: outer exactly 968x342.5, selected row relative top exactly 166.5, detail exactly 942x79; permission-popover-specific surface rgb(47,47,47) and border rgb(67,67,67) match exactly.
+- MCP permission: measurement-mcp.json passes 22/22. Raster geometry: row-only outer exactly 968x255.5 and first option top exactly 79.5; no detail panel is present, matching upstream null content.
+- Web-fetch permission: measurement-webfetch.json passes 22/22 with the same exact row-only 968x255.5/+79.5 geometry.
+- Search permission: measurement-search.json passes 22/22 with the same exact row-only 968x255.5/+79.5 geometry.
 - Half-pixel vertical rasterization is measured geometrically rather than hidden; horizontal outer bounds are exactly 968px.
 
 Real interaction and execution evidence
-- Edit/write probe exited 0. Hover, click selection, ArrowDown wrap, roving focus, Enter approval all ran against the real X11 window.
+- Edit/write probe exited 0. Enter approval wrote real hello.txt content `hello from integration`.
 - Execute probe exited 0 with prompt trigger "measure shell permission". Enter approval executed the real shell command `printf alpha > shell-proof.txt`; the proof file contained `alpha`.
 - Skill probe exited 0 with prompt trigger "measure skill permission". Enter approval executed the real use_skill call; the persisted session transcript contains `Validation skill instructions`.
 - Fallback probe exited 0 with prompt trigger "measure fallback permission". Enter approval executed the real memory_write call; memory.jsonl contains `fallback permission proof`.
-- Direct-submit probes after the preview-layout change all exited 0 for write/edit permissions: confirm, numeric, click-selected, enter.
+- Web-fetch probe exited 0. Enter approval fetched the real local HTTP fixture and the persisted session transcript contains `hello permission`.
+- Search probe exited 0. Enter approval queried the deterministic Tavily mock and the persisted session transcript contains `deterministic mock result for blood language`.
+- MCP probe exited 0. Enter approval called the real streamable-HTTP MCP echo tool and the persisted session transcript contains `echo:hello permission`.
+- Final direct-submit probes for write/edit permissions each pass 2/2 and exited 0: confirm, numeric, click-selected, enter.
 - blood-*-after-approval.png files are post-approval real-window captures.
 
 Checks
@@ -37,10 +45,9 @@ Checks
 - workspace blood check: passed.
 - desktop blood build: passed.
 - converter tests: passed.
-- 80005ae edit/execute permission-preview CI: completed success before this incremental skill/fallback work.
+- 80005ae edit/execute permission-preview CI: completed success before the skill/fallback increment.
 
 Known remaining boundaries (not hidden)
-- MCP, web-fetch, and search permission previews intentionally remain row-only because upstream McpPermissionBlock/search render null detail content; exact MCP primary naming is constrained by Astracode core's typed mcp_call_tool representation rather than upstream raw mcp__server__tool names.
 - Workflow/saveWorkflow previews, typed permissionUpdates/modeSwitch, and dynamic freeText options are absent because Astracode core does not yet model those typed payloads.
 - Exact Chromium focus-visible ring pixels remain a shared pkg/ui modality boundary, although real focus and keyboard submission are implemented.
 - Browser references are generated inside the real ZCode web runtime from source-derived DOM/classes; they are not captures of a fully seeded upstream agent session.

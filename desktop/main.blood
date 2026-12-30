@@ -6830,6 +6830,14 @@ fn permission_tool_info(req: core.PermissionRequest) -> ToolMessageInfo {
     ToolMessageInfo { valid: true, id: req.call.id.clone(), name: req.call.name.clone(), status: "completed", arguments_json: req.call.arguments_json.clone(), output: "" }
 }
 
+fn permission_mcp_tool_name(req: core.PermissionRequest) -> str {
+    if req.call.name.starts_with("mcp__") { return req.call.name.clone() }
+    let server = core.json_field_or_empty(req.call.arguments_json, "server").trim()
+    let tool = core.json_field_or_empty(req.call.arguments_json, "name").trim()
+    if !server.is_empty() && !tool.is_empty() { return "mcp__${server}__${tool}" }
+    if !tool.is_empty() { tool.clone() } else { "MCP" }
+}
+
 fn permission_logical_lines(text: str) -> Vec<str> {
     let out: Vec<str> = []
     if text.is_empty() { return out }
@@ -6968,6 +6976,7 @@ fn permission_preview_block(mut v: ui.View<Msg>, req: core.PermissionRequest, th
     let info = permission_tool_info(req)
     let kind = permission_preview_kind(req)
     let primary = tool_primary_text(info)
+    if kind == "mcp" { primary = permission_mcp_tool_name(req) }
     let subtle = zcode_subtle_over(theme, z.popover)
     let subtlest = zcode_subtlest_over(theme, z.popover)
     v.col("permission-preview", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -6989,7 +6998,7 @@ fn permission_preview_block(mut v: ui.View<Msg>, req: core.PermissionRequest, th
                     }
                 }
             } else {
-                let shown = if !primary.is_empty() { primary } else if kind == "fallback" { zcode_fallback_tool_call_label() } else { "" }
+                let shown = if !primary.is_empty() { primary } else if kind == "fallback" { req.call.name.clone() } else { "" }
                 if !shown.is_empty() {
                     v.text("permission-preview-primary", ui.tokens.fit(shown, 72u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if kind == "execute" { subtlest } else { subtle }), font: if kind == "skill" { tool_skill_mono_font() } else { tool_summary_text_font() } }))
                 }
@@ -25403,6 +25412,9 @@ test "zcode permission dialog generated geometry and real request scope" {
     assert permission_preview_kind(skill_req) == "skill"
     let fallback_req = core.PermissionRequest { call: core.ToolCall { id: "p4", name: "custom_tool", arguments_json: "{\"value\":1}" } }
     assert permission_preview_kind(fallback_req) == "fallback"
+    let mcp_req = core.PermissionRequest { call: core.ToolCall { id: "p5", name: "mcp_call_tool", arguments_json: "{\"server\":\"validation-mcp\",\"name\":\"echo\"}" } }
+    assert permission_preview_kind(mcp_req) == "mcp"
+    assert permission_mcp_tool_name(mcp_req) == "mcp__validation-mcp__echo"
     assert permission_fallback_detail_height() == 87.0
     assert spec.execute_force_open == 1.0
     assert spec.skill_force_open == 1.0

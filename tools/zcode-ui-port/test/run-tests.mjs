@@ -173,6 +173,15 @@ test('permission dialog generation extracts zcode frame options and labels', () 
   assert.equal(generated.spec.reasonLineHeight, 20);
   assert.equal(generated.spec.clickSelectedToSubmit, 1);
   assert.equal(generated.spec.numericShortcutSubmit, 1);
+  assert.equal(generated.spec.editForceOpen, 0);
+  assert.equal(generated.spec.executeForceOpen, 1);
+  assert.equal(generated.spec.mcpForceOpen, 1);
+  assert.equal(generated.spec.webFetchForceOpen, 1);
+  assert.equal(generated.spec.searchForceOpen, 1);
+  assert.equal(generated.spec.skillForceOpen, 1);
+  assert.equal(generated.spec.workflowForceOpen, 1);
+  assert.equal(generated.spec.saveWorkflowForceOpen, 1);
+  assert.equal(generated.spec.fallbackForceOpen, 1);
   assert.equal(generated.labels.title, 'Permission required');
   assert.equal(generated.labels.allowAlways, 'Always allow');
   assert.equal(generated.labels.keyboardHint, 'Use Tab / arrow keys to choose, then press Enter to confirm');

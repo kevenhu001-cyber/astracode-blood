@@ -83,6 +83,15 @@ class H(BaseHTTPRequestHandler):
         elif not saw_tool and 'measure fallback permission' in latest_user_text:
             args=json.dumps({'text':'fallback permission proof','tags':['validation']},separators=(',',':'))
             events=reasoning_events+[{"id":"fallbackperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"fallbackpermcall1","type":"function","function":{"name":"memory_write","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'measure webfetch permission' in latest_user_text:
+            args=json.dumps({'url':'http://127.0.0.1:18235/hello.txt','max_chars':200},separators=(',',':'))
+            events=reasoning_events+[{"id":"webfetchperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"webfetchpermcall1","type":"function","function":{"name":"web_fetch","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'measure search permission' in latest_user_text:
+            args=json.dumps({'query':'blood language','max_results':1},separators=(',',':'))
+            events=reasoning_events+[{"id":"searchperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"searchpermcall1","type":"function","function":{"name":"web_search","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'measure mcp permission' in latest_user_text:
+            args=json.dumps({'server':'validation-mcp','name':'echo','arguments':{'text':'hello permission'}},separators=(',',':'))
+            events=reasoning_events+[{"id":"mcpperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"mcppermcall1","type":"function","function":{"name":"mcp_call_tool","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool and 'measure shell permission' in latest_user_text:
             args=json.dumps({'command':'printf alpha > shell-proof.txt'},separators=(',',':'))
             events=reasoning_events+[{"id":"shellperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"shellpermcall1","type":"function","function":{"name":"shell","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
