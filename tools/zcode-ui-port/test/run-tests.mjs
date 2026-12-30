@@ -33,6 +33,7 @@ import { generateBloodWebTools } from '../src/webToolsBloodgen.mjs';
 import { generateBloodSkillTool } from '../src/skillToolBloodgen.mjs';
 import { generateBloodFallbackTool } from '../src/fallbackToolBloodgen.mjs';
 import { generateBloodMcpTool } from '../src/mcpToolBloodgen.mjs';
+import { generateBloodAgentTool } from '../src/agentToolBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -694,6 +695,28 @@ test('MCP tool generation extracts summary and detail geometry', () => {
   assert.equal(generated.boundaries.length, 6);
   assert.match(generated.blood, /compact_result_max_length: f32 = 160\.0/);
   assert.match(generated.blood, /pub fn zcode_mcp_call_details_label\(\) -> str \{ "View call details" \}/);
+});
+
+test('Agent tool generation extracts row and face semantics', () => {
+  const generated = generateBloodAgentTool(path.join(here, 'fixtures/tool-agent'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.faceViewbox, 20);
+  assert.equal(generated.spec.faceRadius, 7);
+  assert.equal(generated.spec.detailGap, 8);
+  assert.equal(generated.spec.nameMaxWidth, 144);
+  assert.equal(generated.spec.statusIconSize, 14);
+  assert.equal(generated.spec.lineHeight, 21);
+  assert.equal(generated.spec.faceColorCount, 9);
+  assert.equal(generated.spec.singleRowNoToggle, 1);
+  assert.equal(generated.spec.parentRowBoundary, 1);
+  assert.equal(generated.spec.primarySubtlest, 1);
+  assert.equal(generated.spec.contentHappy, 1);
+  assert.equal(generated.spec.failedSad, 1);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 6);
+  assert.match(generated.blood, /name_max_width: f32 = 144\.0/);
+  assert.match(generated.blood, /0x54b9a6u32/);
+  assert.match(generated.blood, /pub fn zcode_agent_open_side_pane_label\(\) -> str \{ "Open in side pane" \}/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

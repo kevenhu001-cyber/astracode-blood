@@ -3021,16 +3021,8 @@ fn agent_identity_color(theme: ui.tokens.Theme, name: str) -> ui.Color {
     for i in 0..name.len() {
         hash = (hash * 31u64 + name.byte(i).to_u64()) % 360u64
     }
-    let index = hash % 9u64
-    if index == 0u64 { ui.Color.from_rgb(0x54b9a6u32, 1.0) }
-    else if index == 1u64 { ui.Color.from_rgb(0xf19d38u32, 1.0) }
-    else if index == 2u64 { ui.Color.from_rgb(0x6464efu32, 1.0) }
-    else if index == 3u64 { ui.Color.from_rgb(0x885cf5u32, 1.0) }
-    else if index == 4u64 { ui.Color.from_rgb(0x3c82f6u32, 1.0) }
-    else if index == 5u64 { ui.Color.from_rgb(0xed712eu32, 1.0) }
-    else if index == 6u64 { ui.Color.from_rgb(0xeb4699u32, 1.0) }
-    else if index == 7u64 { ui.Color.from_rgb(0x5bc67au32, 1.0) }
-    else { ui.Color.from_rgb(0xea4045u32, 1.0) }
+    let index = hash % zcode_agent_tool_spec().face_color_count.to_u64()
+    ui.Color.from_rgb(zcode_agent_face_color_hex(index), 1.0)
 }
 
 fn tool_agent_raw_name(info: ToolMessageInfo) -> str {
@@ -5352,8 +5344,8 @@ fn agent_result_badge_marks(mut v: ui.View<Msg>, key: str, result: str, theme: u
         v.canvas_static(key, ui.Size { w: 16.0, h: 16.0 }, |mut c| {
             let ink = glyph
             let st = ui.canvas.StrokeStyle { width: 1.2, ink, caps: ui.CAP_ROUND }
-            c.line(ui.canvas.Pt.new(0.4, 13.6), ui.canvas.Pt.new(1.76, 14.96), st)
-            c.line(ui.canvas.Pt.new(1.76, 14.96), ui.canvas.Pt.new(4.4, 12.24), st)
+            c.line(ui.canvas.Pt.new(0.4, 13.6), ui.canvas.Pt.new(1.36, 14.96), st)
+            c.line(ui.canvas.Pt.new(1.36, 14.96), ui.canvas.Pt.new(4.4, 12.24), st)
         })
     } else if result == "failed" {
         let ink = glyph
@@ -5373,10 +5365,12 @@ fn agent_face_result(status: str) -> str {
 }
 
 fn tool_agent_face(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme) {
+    let spec = zcode_agent_tool_spec()
     let name = tool_agent_raw_name(info)
     let face_color = agent_identity_color(theme, name)
-    let face_st = v.style(ui.Style { radius: 5.6, bg: .Some(face_color), border_w: 0.0, border: .Some(ui.Color.clear()), clip_children: false })
-    v.row(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: face_st }) { mut v =>
+    let face_scale = spec.icon_size / spec.face_viewbox
+    let face_st = v.style(ui.Style { radius: spec.face_radius * face_scale, bg: .Some(face_color), border_w: 0.0, border: .Some(ui.Color.clear()), clip_children: false })
+    v.row(key, ui.Box { w: .Fixed(spec.icon_size), h: .Fixed(spec.icon_size), style: face_st }) { mut v =>
         let result = agent_face_result(info.status)
         if result == "failed" {
             agent_result_badge_marks(mut v, "${key}-badge-strokes", result, theme)
@@ -5644,19 +5638,32 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 let agent_color = agent_identity_color(theme, tool_agent_raw_name(info))
                 let agent_font = tool_summary_text_font()
                 let measured_name_w = v.measure_text(agent_name, agent_font)
-                let agent_name_w = if measured_name_w > 144.0 { 144.0 } else { measured_name_w }
+                let agent_name_max_w = zcode_agent_tool_spec().name_max_width
+                let agent_name_w = if measured_name_w > agent_name_max_w { agent_name_max_w } else { measured_name_w }
                 v.row("${key}-agent-name-box", ui.Box { w: .Fixed(agent_name_w), h: .Fixed(zcode_tool_summary_spec().summary_line_height), align: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.clear()) }) }) { mut v =>
                     v.text("${key}-agent-name", agent_name, v.style(ui.Style { color: .Some(agent_color), font: agent_font, text_trim: .Cap }))
                 }
                 if running && primary.trim() == agent_name {
-                    v.text("${key}-agent-status", "Pending", v.style(ui.Style { color: .Some(t.subtle), font: tool_summary_text_font() }))
+                    v.text("${key}-agent-status", "Pending", v.style(ui.Style { color: .Some(zcode_subtlest_over(theme, ztheme(theme).background)), font: tool_summary_text_font() }))
                 } else if !primary.is_empty() {
-                    v.text("${key}-agent-primary", ui.tokens.fit(primary, 58u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: tool_summary_text_font() }))
+                    v.text("${key}-agent-primary", ui.tokens.fit(primary, 58u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(zcode_subtlest_over(theme, ztheme(theme).background)), font: tool_summary_text_font() }))
                 }
                 if failed {
                     v.row("${key}-agent-failure-status", ui.Box { w: .Hug, h: .Fixed(zcode_tool_summary_spec().summary_line_height), align: .Center, gap: 6.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-                        failure_status_x_icon(mut v, "${key}-agent-failure-x", t.muted)
+                        failure_status_x_icon(mut v, "${key}-agent-failure-x", zcode_subtle_over(theme, ztheme(theme).background))
                         tool_failed_status(mut v, "${key}-agent-failed", tool_failure_visible_text(info), theme)
+                    }
+                }
+                if info.status == "stopped" || info.status == "cancelled" {
+                    v.row("${key}-agent-stopped-status", ui.Box { w: .Hug, h: .Fixed(zcode_tool_summary_spec().summary_line_height), align: .Center, gap: 6.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.canvas_static("${key}-agent-stopped-square", ui.Size { w: zcode_agent_tool_spec().status_icon_size, h: zcode_agent_tool_spec().status_icon_size }, |mut c| {
+                            let st = ui.canvas.StrokeStyle { width: 1.2, ink: zcode_subtle_over(theme, ztheme(theme).background), caps: ui.CAP_ROUND }
+                            c.line(ui.canvas.Pt.new(3.0, 2.3), ui.canvas.Pt.new(11.0, 2.3), st)
+                            c.line(ui.canvas.Pt.new(11.7, 3.0), ui.canvas.Pt.new(11.7, 11.0), st)
+                            c.line(ui.canvas.Pt.new(11.0, 11.7), ui.canvas.Pt.new(3.0, 11.7), st)
+                            c.line(ui.canvas.Pt.new(2.3, 11.0), ui.canvas.Pt.new(2.3, 3.0), st)
+                        })
+                        v.text("${key}-agent-stopped-label", zcode_fallback_status_stopped_label(), v.style(ui.Style { color: .Some(zcode_subtle_over(theme, ztheme(theme).background)), font: tool_summary_text_font() }))
                     }
                 }
             } else {
@@ -23219,6 +23226,20 @@ test "reasoning streaming summary uses last nonempty line" {
 test "agent titlecase capitalizes hyphenated words" {
     assert agent_titlecase("general-purpose") == "General Purpose"
     assert agent_titlecase("code-reviewer") == "Code Reviewer"
+}
+
+test "generated agent spec preserves zcode row and face contract" {
+    let spec = zcode_agent_tool_spec()
+    assert spec.icon_size == 16.0
+    assert spec.face_viewbox == 20.0
+    assert spec.face_radius == 7.0
+    assert spec.detail_gap == 8.0
+    assert spec.name_max_width == 144.0
+    assert spec.status_icon_size == 14.0
+    assert spec.single_row_no_toggle == 1.0
+    assert spec.parent_row_boundary == 1.0
+    assert zcode_agent_face_color_hex(7u64) == 0x5bc67au32
+    assert zcode_agent_open_side_pane_label() == "Open in side pane"
 }
 
 test "failure tooltip extracts shell stderr" {
