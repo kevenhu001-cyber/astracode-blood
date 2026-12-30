@@ -1,0 +1,80 @@
+# ZCode ControlHintTooltip migration validation
+
+## Scope
+
+This evidence covers the compact rich-tooltip variant generated from ZCode
+`packages/ui/src/ControlHintTooltip.tsx` and `ControlShortcutBadge.tsx` through
+`tools/zcode-ui-port/src/controlHintBloodgen.mjs` with TypeScript AST and
+Tailwind extraction. It is not a handwritten visual approximation.
+
+The generated contract includes:
+
+- compact no-description padding: left 10px, right 4px when a shortcut badge is present, vertical 4px
+- gap 8px, max width min(448px, viewport - 16px), side offset 2px
+- title font size 12px, line-height 18px, medium weight
+- shortcut badge height 16px, radius 6px, horizontal padding 6px, font size 10px, line-height 15px
+- exact dark/light badge colors extracted from ZCode tokens
+- border-box height 28px
+
+## Truthful call sites migrated
+
+- `New chat` now shows `Ctrl+N` because the application already has a real Ctrl+N New Session binding.
+- `Close sidebar` / `Open sidebar` now show `Ctrl+B`; this migration also added the real Ctrl+B sidebar toggle binding instead of displaying a false shortcut.
+
+## Real Linux/X11 validation
+
+Command:
+
+```sh
+OUT=/tmp/zcodecontrolhint tools/zcode-ui-port/validation/validate-control-hint-linux.sh
+```
+
+Result: 10/10 checks passed.
+
+The validation launches the real Blood desktop application in X11 at scale 1.0,
+closes the sidebar using the actual Ctrl+B keyboard binding, hovers the real
+collapsed-topbar `New chat` control, captures the composited window, and probes
+browser CSS geometry for the same compact ControlHint structure.
+
+Measured values in `measurement-comparison.json`:
+
+- outer height: 28.0 vs browser 28.0
+- outer width: raster coverage 129.0 vs native FreeType logical expectation 128.359375; delta +0.640625, within the 0.75px rasterization tolerance
+- position: left 0.0, top 42.0 exactly after trigger rect + 2px side offset
+- badge height: 16.0 exactly
+- badge width: exact-color interior raster width 47.0 vs logical 48.09375; delta -1.09375, within the 1.25px rounded-edge rasterization tolerance
+- fill sample: exact rgb(43,43,43)
+- visible light title pixels: 68
+- badge pixels present: 584
+- Ctrl+B reopened the real sidebar; the rgb(43,43,43) sidebar surface pixel was verified
+
+`control-hint-entering.png` captures an early motion frame and `control-hint.png`
+captures the settled frame. `collapsed.png` and `reopened.png` document the real
+Ctrl+B close/reopen behavior.
+
+## Font/raster measurement note
+
+Browser `system-ui` resolution in Chromium is not byte-identical to Blood's
+fontconfig/FreeType resolution. As in the base-tooltip validation, strict width
+comparison therefore uses native FreeType metrics for DejaVu Sans/DejaVu Sans
+Mono. Browser output is still used for font-independent structure: height,
+padding, gap, border, radius, line-height, max-width and colors.
+
+The logical outer width is fractional (128.359375px). At scale 1.0 it covers
+129 physical pixel columns, so the raster measurement is compared with a 0.75px
+tolerance rather than pretending fractional vector edges are integer CSS border
+boxes. The badge has rounded antialiased edges; its exact-color interior is one
+pixel narrower than the logical vector width.
+
+## Remaining honest boundaries
+
+Recorded in `tools/zcode-ui-port/reports/control-hint-report.json`:
+
+- description-bearing rich variant is not migrated
+- multi-line title wrapping/max-width shrink behavior is not fully implemented
+- controlled open/focus/touch/sidebar-delay behavior is not fully implemented
+- Radix collision/transform-origin behavior is simplified
+- macOS shortcut presentation and medium-weight monospace are not exact: Blood currently uses the Linux regular monospace face and caller-supplied Ctrl-style labels
+
+No shortcut badge is displayed for an action unless the corresponding shortcut
+binding exists in Astracode.

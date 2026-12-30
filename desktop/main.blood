@@ -183,6 +183,7 @@ struct DesktopState {
     tooltip_visible: bool = false
     tooltip_text: str = ""
     tooltip_copy_text: str = ""
+    tooltip_shortcut: str = ""
     tooltip_copy_copied: bool = false
     tooltip_hovering: bool = false
     tooltip_hide_serial: u64 = 0
@@ -504,7 +505,7 @@ enum Msg {
     ToggleCommandCenterHistoryExpanded
     ClearCommandCenterHistory
     DismissToast { id: u64 }
-    TooltipShow { text: str, copy_text: str, x: f32, y: f32, w: f32, h: f32 }
+    TooltipShow { text: str, copy_text: str, shortcut: str, x: f32, y: f32, w: f32, h: f32 }
     TooltipHide
     TooltipHideNow { serial: u64 }
     TooltipBubbleEnter
@@ -6008,6 +6009,21 @@ fn ghost_icon_button_tip(mut v: ui.View<Msg>, key: str, icon: u64, active: bool,
     if !tooltip.is_empty() { attach_zai_tooltip(mut v, tooltip) }
 }
 
+fn ghost_icon_button_control_hint(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: DesktopState, tooltip: str, shortcut: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        radius: 6.0
+        bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() })
+        hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) })
+        pressed_bg: .Some(hero_pressed_fill(s.theme))
+        transition: .Curve(motion.SNAP.enter)
+    })
+    v.row(key, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 18.0)
+    }
+    v.on_click(move msg)
+    attach_zai_control_hint_tooltip(mut v, tooltip, shortcut)
+}
+
 fn ghost_icon_button(mut v: ui.View<Msg>, key: str, icon: u64, active: bool, s: DesktopState, move msg: Msg) {
     ghost_icon_button_tip(mut v, key, icon, active, s, "", move msg)
 }
@@ -7051,12 +7067,21 @@ fn zai_tooltip_text(theme: ui.tokens.Theme) -> ui.Color {
 fn tooltip_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.tooltip_visible || s.tooltip_text.is_empty() { return }
     let spec = zcode_tooltip_spec()
-    let font = ui.Font.sized(spec.font_size, ui.FACE_REGULAR)
-    font.line_height = spec.line_height
-    font.trim_line_height = false
+    let control_spec = zcode_control_hint_spec()
     let failure_copy = !s.tooltip_copy_text.is_empty()
+    let has_shortcut = !failure_copy && !s.tooltip_shortcut.is_empty()
+    let font_size = if has_shortcut { control_spec.font_size } else { spec.font_size }
+    let font_face = if has_shortcut { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+    let font = ui.Font.sized(font_size, font_face)
+    font.line_height = if has_shortcut { control_spec.line_height } else { spec.line_height }
+    font.trim_line_height = false
+    let badge_font = ui.Font.sized(control_spec.badge_font_size, ui.FACE_MONO)
+    badge_font.line_height = control_spec.badge_line_height
+    badge_font.trim_line_height = false
     let failure_lines = if failure_copy { failure_tooltip_display_lines(s.tooltip_text) } else { Vec.new<str>() }
     let text_w = v.measure_text(s.tooltip_text, font)
+    let badge_text_w = if has_shortcut { v.measure_text(s.tooltip_shortcut, badge_font) } else { 0.0 }
+    let badge_w = if has_shortcut { badge_text_w + control_spec.badge_padding_x * 2.0 } else { 0.0 }
     let failure_text_w: f32 = 0.0
     if failure_copy {
         let failure_font = ui.Font.sized(12.0, FONT_REGULAR)
@@ -7066,29 +7091,36 @@ fn tooltip_overlay(mut v: ui.View<Msg>, s: DesktopState) {
         }
     }
     let natural_failure_w = failure_text_w + 60.0
-    let simple_w = text_w + (spec.padding_x + spec.border_width) * 2.0
-    let bubble_w = if failure_copy { if natural_failure_w > 384.0 { 384.0 } else { natural_failure_w } } else if simple_w > spec.max_width { spec.max_width } else { simple_w }
-    let failure_col_w = bubble_w - 60.0
-    let bubble_h = if failure_copy { 12.0 + (failure_lines.len().to_f32() * 18.0) } else { spec.border_box_height }
     let viewport_w = v.width()
     let viewport_h = v.height()
+    let simple_w = text_w + (spec.padding_x + spec.border_width) * 2.0
+    let viewport_max_control_w = viewport_w - control_spec.viewport_margin
+    let control_max_w = if control_spec.max_width < viewport_max_control_w { control_spec.max_width } else { viewport_max_control_w }
+    let control_natural_w = text_w + badge_w + control_spec.gap + control_spec.padding_x + control_spec.kbd_right_padding + spec.border_width * 2.0
+    let bubble_w = if failure_copy { if natural_failure_w > 384.0 { 384.0 } else { natural_failure_w } } else if has_shortcut { if control_natural_w > control_max_w { control_max_w } else { control_natural_w } } else if simple_w > spec.max_width { spec.max_width } else { simple_w }
+    let failure_col_w = bubble_w - 60.0
+    let bubble_h = if failure_copy { 12.0 + (failure_lines.len().to_f32() * 18.0) } else if has_shortcut { control_spec.border_box_height } else { spec.border_box_height }
     let zoom = popover_scale(s, "tooltip")
     let enter_opacity = ui.clamp01((zoom - spec.enter_scale) / (1.0 - spec.enter_scale))
     let ideal_x = if failure_copy { s.tooltip_x } else { s.tooltip_x + (s.tooltip_w * 0.5) - (bubble_w * 0.5) }
     let x = if ideal_x < 0.0 { 0.0 } else if ideal_x + bubble_w > viewport_w { viewport_w - bubble_w } else { ideal_x }
-    let above_y = s.tooltip_y - bubble_h - spec.side_offset
-    let below_y = s.tooltip_y + s.tooltip_h + spec.side_offset
+    let side_offset = if has_shortcut { control_spec.side_offset } else { spec.side_offset }
+    let above_y = s.tooltip_y - bubble_h - side_offset
+    let below_y = s.tooltip_y + s.tooltip_h + side_offset
     let placed_above = above_y >= 0.0
     let placed_below = !placed_above && below_y + bubble_h <= viewport_h
     let y = if placed_above { above_y } else if placed_below { below_y } else { 0.0 }
     let slide_sign = if placed_above { 1.0 } else { -1.0 }
     y = y + (1.0 - enter_opacity) * spec.slide_distance * slide_sign
+    let bubble_pad_left = (if has_shortcut { control_spec.padding_x } else { spec.padding_x }) + spec.border_width
+    let bubble_pad_right = (if has_shortcut { control_spec.kbd_right_padding } else { spec.padding_x }) + spec.border_width
+    let bubble_pad_y = (if has_shortcut { control_spec.padding_y } else { spec.padding_y }) + spec.border_width
     v.col("zai-tooltip-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.spacer("tooltip-top-space", .Fixed(0.0), .Fixed(if y > 0.0 { y } else { 0.0 }))
         v.row("tooltip-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero() }) { mut v =>
             v.spacer("tooltip-left-space", .Fixed(if x > 0.0 { x } else { 0.0 }), .Fixed(1.0))
             let bubble_bg = zai_tooltip_fill(s.theme)
-            v.row("tooltip-bubble", ui.Box { w: .Fixed(bubble_w), h: .Fixed(bubble_h), align: if failure_copy { ui.Align.Start } else { ui.Align.Center }, justify: .Center, pad: ui.Insets.xy(spec.padding_x + spec.border_width, spec.padding_y + spec.border_width), style: v.style(ui.Style { radius: spec.radius, bg: .Some(bubble_bg), border_w: spec.border_width, border: .Some(zcode_border_over(s.theme, bubble_bg, false)), scale: zoom, opacity: enter_opacity, fade_exit: true, clip_children: true }) }) { mut v =>
+            v.row("tooltip-bubble", ui.Box { w: .Fixed(bubble_w), h: .Fixed(bubble_h), align: if failure_copy { ui.Align.Start } else { ui.Align.Center }, justify: .Center, pad: ui.Insets { left: bubble_pad_left, top: bubble_pad_y, right: bubble_pad_right, bottom: bubble_pad_y }, style: v.style(ui.Style { radius: spec.radius, bg: .Some(bubble_bg), border_w: spec.border_width, border: .Some(zcode_border_over(s.theme, bubble_bg, false)), scale: zoom, opacity: enter_opacity, fade_exit: true, clip_children: true }) }) { mut v =>
                 if failure_copy {
                     v.row("tooltip-failure-row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                         v.col("tooltip-failure-text", ui.Box { w: .Fixed(failure_col_w), h: .Fill, align: .Start, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -7102,6 +7134,13 @@ fn tooltip_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                         }
                         v.on_click(.TooltipCopyFailure)
                     }
+                } else if has_shortcut {
+                    v.row("tooltip-control-hint-row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: control_spec.gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.text("tooltip-label", s.tooltip_text, v.style(ui.Style { color: .Some(zai_tooltip_text(s.theme)), font, text_trim: .Cap }))
+                        v.row("tooltip-shortcut-badge", ui.Box { w: .Fixed(badge_w), h: .Fixed(control_spec.badge_height), align: .Center, justify: .Center, pad: ui.Insets.xy(control_spec.badge_padding_x, 0.0), style: v.style(ui.Style { radius: control_spec.badge_radius, bg: .Some(zcode_control_hint_badge_bg(s.theme)), clip_children: true }) }) { mut v =>
+                            v.text("tooltip-shortcut-label", s.tooltip_shortcut, v.style(ui.Style { color: .Some(zcode_control_hint_badge_fg(s.theme)), font: badge_font, text_trim: .Cap }))
+                        }
+                    }
                 } else {
                     v.text("tooltip-label", s.tooltip_text, v.style(ui.Style { color: .Some(zai_tooltip_text(s.theme)), font, text_trim: .Cap }))
                 }
@@ -7114,7 +7153,17 @@ fn tooltip_overlay(mut v: ui.View<Msg>, s: DesktopState) {
 fn attach_zai_tooltip(mut v: ui.View<Msg>, text: str) {
     let label = text.clone()
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TooltipShow { text: label.clone(), copy_text: "", x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TooltipShow { text: label.clone(), copy_text: "", shortcut: "", x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        ui.InputEvent { kind: .Leave, .. } => .Send(Msg.TooltipHide),
+        _ => .Pass,
+    })
+}
+
+fn attach_zai_control_hint_tooltip(mut v: ui.View<Msg>, text: str, shortcut: str) {
+    let label = text.clone()
+    let keys = shortcut.clone()
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TooltipShow { text: label.clone(), copy_text: "", shortcut: keys.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
         ui.InputEvent { kind: .Leave, .. } => .Send(Msg.TooltipHide),
         _ => .Pass,
     })
@@ -7123,7 +7172,7 @@ fn attach_zai_tooltip(mut v: ui.View<Msg>, text: str) {
 fn attach_failure_tooltip(mut v: ui.View<Msg>, text: str) {
     let label = text.clone()
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TooltipShow { text: label.clone(), copy_text: label.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        ui.InputEvent { kind: .Move, rect, .. } => .Send(Msg.TooltipShow { text: label.clone(), copy_text: label.clone(), shortcut: "", x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
         ui.InputEvent { kind: .Leave, .. } => .Send(Msg.TooltipHide),
         _ => .Pass,
     })
@@ -13755,7 +13804,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         if sidebar_w > 1.0 {
             v.col("session-sidebar", ui.Box { w: .Fixed(sidebar_w), h: .Fill, pad: ui.Insets.zero(), gap: 0.0, style: panel_bg }) { mut v =>
                 v.row("sidebar-window-controls", ui.Box { h: .Fixed(project_sidebar_spec.drag_strip_height), align: .Center, gap: 4.0, pad: ui.Insets { left: 12.0, top: 4.0, right: 12.0, bottom: 0.0 } }) { mut v =>
-                    ghost_icon_button_tip(mut v, "collapse-sidebar", ICON_SIDEBAR, false, s, "Close sidebar", .ToggleSidebar)
+                    ghost_icon_button_control_hint(mut v, "collapse-sidebar", ICON_SIDEBAR, false, s, "Close sidebar", "Ctrl+B", .ToggleSidebar)
                     v.spacer("sidebar-window-fill", .Fill, .Fill)
                 }
                 v.col("sidebar-primary-navigation", ui.Box { w: .Fill, h: .Hug, gap: project_sidebar_spec.navigation_gap, pad: ui.Insets.xy(project_sidebar_spec.navigation_padding_x, project_sidebar_spec.navigation_padding_y) }) { mut v =>
@@ -13921,16 +13970,16 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
             v.row("session-topbar", ui.Box { h: .Fixed(44.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center, gap: 6.0, style: top_border }) { mut v =>
                 if s.messages.len() == 0u64 {
                     if !s.show_sidebar {
-                        ghost_icon_button_tip(mut v, "top-sessions", ICON_SIDEBAR, false, s, "Open sidebar", .ToggleSidebar)
-                        ghost_icon_button_tip(mut v, "top-new", ICON_COMPOSE, false, s, "New chat", .NewSession)
+                        ghost_icon_button_control_hint(mut v, "top-sessions", ICON_SIDEBAR, false, s, "Open sidebar", "Ctrl+B", .ToggleSidebar)
+                        ghost_icon_button_control_hint(mut v, "top-new", ICON_COMPOSE, false, s, "New chat", "Ctrl+N", .NewSession)
                     }
                     v.spacer("top-fill", .Fill, .Fill)
                     toolbar_plain_icon_button(mut v, "toggle-files-pane", ICON_FOLDER, "Files", s.side_pane_tab == "files" && s.side_pane_manual_open, s, .ToggleFilesPane)
                     toolbar_plain_icon_button(mut v, "toggle-tasks-pane", ICON_CLOCK, "Tasks", s.side_pane_tab == "tasks" && s.side_pane_manual_open, s, .ToggleTasksPane)
                 } else {
                     if !s.show_sidebar {
-                        ghost_icon_button_tip(mut v, "top-sessions", ICON_SIDEBAR, false, s, "Open sidebar", .ToggleSidebar)
-                        ghost_icon_button_tip(mut v, "top-new", ICON_COMPOSE, false, s, "New chat", .NewSession)
+                        ghost_icon_button_control_hint(mut v, "top-sessions", ICON_SIDEBAR, false, s, "Open sidebar", "Ctrl+B", .ToggleSidebar)
+                        ghost_icon_button_control_hint(mut v, "top-new", ICON_COMPOSE, false, s, "New chat", "Ctrl+N", .NewSession)
                     }
                     v.row("top-session-heading", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
                         let compact_topbar = content_w < 700.0
@@ -14354,6 +14403,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
     v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, Msg.ToggleCommandCenter)
     v.key(ui.KeyIn.Char { ch: 'n' }, ui.Mods { cmd: true }, Msg.NewSession)
+    v.key(ui.KeyIn.Char { ch: 'b' }, ui.Mods { cmd: true }, Msg.ToggleSidebar)
     v.key(ui.KeyIn.Char { ch: 'm' }, ui.Mods { cmd: true }, Msg.ToggleModelMenu)
     v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods { cmd: true }, Msg.ToggleSettings)
 }
@@ -18893,8 +18943,8 @@ fn on(
                 i += 1u64
             }
         }
-        .TooltipShow { text, copy_text, x, y, w, h } => {
-            let changed = s.tooltip_text != text || s.tooltip_copy_text != copy_text
+        .TooltipShow { text, copy_text, shortcut, x, y, w, h } => {
+            let changed = s.tooltip_text != text || s.tooltip_copy_text != copy_text || s.tooltip_shortcut != shortcut
             let was_visible = s.tooltip_visible
             s.tooltip_hide_serial += 1u64
             if changed {
@@ -18904,6 +18954,7 @@ fn on(
             s.tooltip_visible = true
             s.tooltip_text = move text
             s.tooltip_copy_text = move copy_text
+            s.tooltip_shortcut = move shortcut
             s.tooltip_x = x
             s.tooltip_y = y
             s.tooltip_w = w
@@ -22217,6 +22268,26 @@ test "zcode tooltip spec carries border-box typography and motion" {
     assert spec.slide_distance == 8.0
     assert spec.motion_duration_ms == 150.0
     assert spec.border_box_height == 32.0
+}
+
+test "zcode control hint spec carries compact shortcut geometry" {
+    let spec = zcode_control_hint_spec()
+    assert spec.padding_x == 10.0
+    assert spec.padding_y == 4.0
+    assert spec.kbd_right_padding == 4.0
+    assert spec.gap == 8.0
+    assert spec.max_width == 448.0
+    assert spec.viewport_margin == 16.0
+    assert spec.side_offset == 2.0
+    assert spec.font_size == 12.0
+    assert spec.line_height == 18.0
+    assert spec.badge_height == 16.0
+    assert spec.badge_radius == 6.0
+    assert spec.badge_padding_x == 6.0
+    assert spec.badge_font_size == 10.0
+    assert spec.badge_line_height == 15.0
+    assert spec.badge_uses_mono == 1.0
+    assert spec.border_box_height == 28.0
 }
 
 test "tooltip popover uses the generated 150ms motion budget" {

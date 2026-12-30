@@ -22,6 +22,7 @@ import { writeGeneratedUserMessage } from './userMessageBloodgen.mjs';
 import { writeGeneratedUserInputBody } from './userInputBodyBloodgen.mjs';
 import { writeGeneratedUserRowActions } from './userRowActionsBloodgen.mjs';
 import { writeGeneratedTooltip } from './tooltipBloodgen.mjs';
+import { writeGeneratedControlHint } from './controlHintBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -337,6 +338,25 @@ function extractTooltip() {
   console.log(`tooltip: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
+function extractControlHint() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_control_hint_generated.blood')));
+  const generated = writeGeneratedControlHint(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/control-hint-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`control-hint: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
 function extractSettingsFrame() {
   const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
   const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_settings_frame_generated.blood')));
@@ -374,6 +394,7 @@ if (command === 'all') {
   extractUserInputBody();
   extractUserRowActions();
   extractTooltip();
+  extractControlHint();
   extractSettingsFrame();
 } else {
   if (command === 'tokens') extractTokens();
@@ -390,9 +411,10 @@ if (command === 'all') {
   if (command === 'user-input-body') extractUserInputBody();
   if (command === 'user-row-actions') extractUserRowActions();
   if (command === 'tooltip') extractTooltip();
+  if (command === 'control-hint') extractControlHint();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

@@ -23,6 +23,7 @@ import { generateBloodUserMessage } from '../src/userMessageBloodgen.mjs';
 import { generateBloodUserInputBody } from '../src/userInputBodyBloodgen.mjs';
 import { generateBloodUserRowActions } from '../src/userRowActionsBloodgen.mjs';
 import { generateBloodTooltip } from '../src/tooltipBloodgen.mjs';
+import { generateBloodControlHint } from '../src/controlHintBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -456,4 +457,31 @@ test('tooltip generation extracts border-box typography and zoom contract', () =
   assert.equal(generated.report.length, 0);
   assert.equal(generated.boundaries.length, 5);
   assert.match(generated.blood, /enter_scale: f32 = 0\.95/);
+});
+
+
+test('control hint generation extracts compact shortcut tooltip and badge contract', () => {
+  const generated = generateBloodControlHint(path.join(here, 'fixtures/control-hint'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.paddingX, 10);
+  assert.equal(generated.spec.paddingY, 4);
+  assert.equal(generated.spec.kbdRightPadding, 4);
+  assert.equal(generated.spec.gap, 8);
+  assert.equal(generated.spec.maxWidth, 448);
+  assert.equal(generated.spec.viewportMargin, 16);
+  assert.equal(generated.spec.sideOffset, 2);
+  assert.equal(generated.spec.fontSize, 12);
+  assert.equal(generated.spec.lineHeight, 18);
+  assert.equal(generated.spec.titleFontWeight, 500);
+  assert.equal(generated.spec.badgeHeight, 16);
+  assert.equal(generated.spec.badgeRadius, 6);
+  assert.equal(generated.spec.badgePaddingX, 6);
+  assert.equal(generated.spec.badgeFontSize, 10);
+  assert.equal(generated.spec.badgeLineHeight, 15);
+  assert.equal(generated.spec.badgeFontWeight, 500);
+  assert.equal(generated.spec.badgeUsesMono, 1);
+  assert.equal(generated.spec.borderBoxHeight, 28);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 5);
+  assert.match(generated.blood, /badge_uses_mono: f32 = 1\.0/);
+  assert.match(generated.blood, /ui\.Color\.srgb\(54u8, 54u8, 54u8, 1\.0\)/);
 });
