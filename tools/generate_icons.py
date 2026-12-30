@@ -75,6 +75,10 @@ LUCIDE_ICONS = {
     'notepad_text': 'notepad-text.svg',
     'arrow_right': 'arrow-right.svg',
     'user': 'user.svg',
+    'save': 'save.svg',
+    'rotate_ccw': 'rotate-ccw.svg',
+    'undo_2': 'undo-2.svg',
+    'file_search': 'file-search.svg',
 }
 
 VARIANTS = {

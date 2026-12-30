@@ -172,6 +172,14 @@ struct DesktopState {
     personalization_loaded: bool = false
     personalization_status: str = ""
     personalization_error: str = ""
+    workspace_ignore_baseline: str = ""
+    workspace_ignore_text: str = ""
+    workspace_ignore_lines: Vec<ui.TextField> = []
+    workspace_ignore_active_line: u64 = 0
+    workspace_ignore_loaded: bool = false
+    workspace_ignore_source: str = "template"
+    workspace_ignore_status: str = ""
+    workspace_ignore_error: str = ""
     show_sidebar: bool = true
     prompt_open: bool = false
     search_open: bool = false
@@ -528,6 +536,7 @@ enum Msg {
     ToggleSessionMenu
     ToggleOpenMenu
     RevealWorkspace
+    RevealWorkspaceIgnoreFile
     CopyWorkspacePath
     RunProject
     CopyCodeBlock { text: str }
@@ -690,6 +699,15 @@ enum Msg {
     SavePersonalization
     CancelPersonalization
     RetryPersonalization
+    WorkspaceIgnoreLine { line: u64, change: ui.FieldChange }
+    InsertWorkspaceIgnoreNewline { line: u64, target: ui.Id }
+    FocusWorkspaceIgnoreLine { line: u64, target: ui.Id }
+    MergeWorkspaceIgnoreLine { line: u64, forward: bool, target: ui.Id }
+    MoveWorkspaceIgnoreLine { line: u64, forward: bool, target: ui.Id }
+    PasteWorkspaceIgnore { line: u64 }
+    SaveWorkspaceIgnore
+    TransformWorkspaceIgnore { transform: str }
+    RetryWorkspaceIgnore
     SetPermissionMode { mode: str }
     SetReasoningEffort { effort: str }
     SetReasoningEffortSlider { effort: str }
@@ -990,7 +1008,11 @@ priv const ICON_CIRCLE_STOP: u64 = 90u64
 priv const ICON_NOTEPAD_TEXT: u64 = 91u64
 priv const ICON_ARROW_RIGHT: u64 = 92u64
 priv const ICON_USER: u64 = 93u64
-priv const ICON_COUNT: u64 = 94u64
+priv const ICON_SAVE: u64 = 94u64
+priv const ICON_ROTATE_CCW: u64 = 95u64
+priv const ICON_UNDO_2: u64 = 96u64
+priv const ICON_FILE_SEARCH: u64 = 97u64
+priv const ICON_COUNT: u64 = 98u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1008,6 +1030,10 @@ fn plan_feedback_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
 
 fn personalization_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
     .PersonalizationLine { line, change: move change }
+}
+
+fn workspace_ignore_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
+    .WorkspaceIgnoreLine { line, change: move change }
 }
 
 fn composer_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
@@ -2144,7 +2170,7 @@ fn zcode_button_with_spec(mut v: ui.View<Msg>, key: str, label: str, width: f32,
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center)
-        pad: ui.Insets.xy(spec.pad_x, 0.0)
+        pad: ui.Insets.xy(spec.pad_x + spec.border_w, 0.0)
         radius: spec.radius
         bg: .Some(spec.bg)
         hover_bg: .Some(spec.hover_bg)
@@ -2176,7 +2202,7 @@ fn zcode_button_enabled(mut v: ui.View<Msg>, key: str, label: str, width: f32, v
     } else {
         let st = v.style(ui.Style {
             font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center)
-            pad: ui.Insets.xy(spec.pad_x, 0.0)
+            pad: ui.Insets.xy(spec.pad_x + spec.border_w, 0.0)
             radius: spec.radius
             bg: .Some(spec.bg)
             color: .Some(spec.fg)
@@ -2200,7 +2226,7 @@ fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: Desktop
     if radius_override > 0.0 { spec.radius = radius_override }
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        pad: ui.Insets.xy(spec.pad_x, 0.0)
+        pad: ui.Insets.xy(spec.pad_x + spec.border_w, 0.0)
         radius: spec.radius
         bg: .Some(spec.bg)
         hover_bg: .Some(spec.hover_bg)
@@ -2210,11 +2236,31 @@ fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: Desktop
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, gap: 6.0, style: st }) { mut v =>
-        app_icon(mut v, "${key}-icon", s, icon, 14.0)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
+        if variant == "default" { app_icon_inverted(mut v, "${key}-icon", s, icon, 16.0) } else { app_icon(mut v, "${key}-icon", s, icon, 16.0) }
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(spec.fg), font: ui.Font.sized(spec.font_size, FONT_REGULAR), text_trim: .Cap }))
     }
     v.on_click(move msg)
+}
+
+fn zcode_icon_label_button_enabled(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, enabled: bool, move msg: Msg) {
+    if enabled {
+        zcode_icon_label_button(mut v, key, s, icon, label, variant, size, move msg)
+    } else {
+        let spec = zcode_button_spec(ztheme(s.theme), variant, size)
+        let st = v.style(ui.Style {
+            pad: ui.Insets.xy(spec.pad_x + spec.border_w, 0.0)
+            radius: spec.radius
+            bg: .Some(spec.bg)
+            border_w: spec.border_w
+            border: .Some(spec.border)
+            opacity: 0.5
+        })
+        v.row("$key-disabled", ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
+            if variant == "default" { app_icon_inverted(mut v, "$key-disabled-icon", s, icon, 16.0) } else { app_icon(mut v, "$key-disabled-icon", s, icon, 16.0) }
+            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(spec.fg), font: ui.Font.sized(spec.font_size, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
 }
 
 fn zcode_icon_only_button_sized(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, variant: str, size: str, icon_size: f32, move msg: Msg) {
@@ -3198,21 +3244,20 @@ fn mention_sensitive_name(name: str) -> bool {
     lower.contains("secret") || lower.contains("credential") || lower.contains("api_key") || lower.contains("apikey") || lower.contains("token") || lower.contains(".env") || lower.ends_with(".pem") || lower.ends_with(".key") || lower.ends_with(".p12") || lower.ends_with(".pfx")
 }
 
-fn scan_workspace_tree_recursive(abs_dir: str, rel_dir: str, depth: u64, mut files: Vec<str>, mut dirs: Vec<str>, mut visited: u64) needs { std.sys.Fs } {
+fn scan_workspace_tree_recursive(abs_dir: str, rel_dir: str, depth: u64, matcher: walk.Ignore, mut files: Vec<str>, mut dirs: Vec<str>, mut visited: u64) needs { std.sys.Fs } {
     if depth > 6u64 || files.len() >= 400u64 || visited >= 2500u64 { return }
     let entries = std.sys.Fs.list(abs_dir) catch { _ => return }
     for e in entries {
         if files.len() >= 400u64 || visited >= 2500u64 { return }
         if e.hidden || e.name.starts_with(".") { continue }
-        let lower = ascii_lower(e.name)
-        if lower == "target" || lower == "node_modules" || lower == "dist" || lower == "build" || lower == "__pycache__" { continue }
         if mention_sensitive_name(e.name) { continue }
         visited += 1u64
         let child_abs = std.path.join_in(std.path.host_flavor(), abs_dir, e.name)
         let child_rel = if rel_dir.is_empty() { e.name.clone() } else { "$rel_dir/${e.name}" }
+        if core.workspace_file_search_path_ignored(matcher, child_rel, e.kind == std.sys.FileKind.Dir) { continue }
         if e.kind == std.sys.FileKind.Dir {
             dirs.push(child_rel.clone())
-            scan_workspace_tree_recursive(child_abs, child_rel, depth + 1u64, mut files, mut dirs, mut visited)
+            scan_workspace_tree_recursive(child_abs, child_rel, depth + 1u64, matcher, mut files, mut dirs, mut visited)
         } else if e.kind == std.sys.FileKind.File {
             files.push(child_rel.clone())
         }
@@ -3222,7 +3267,8 @@ fn scan_workspace_tree_recursive(abs_dir: str, rel_dir: str, depth: u64, mut fil
 fn scan_workspace_tree(workspace: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } {
     let files: Vec<str> = []
     let dirs: Vec<str> = []
-    scan_workspace_tree_recursive(workspace, "", 0u64, mut files, mut dirs, mut 0u64)
+    let matcher = core.load_workspace_file_search_ignore_matcher(workspace)
+    scan_workspace_tree_recursive(workspace, "", 0u64, matcher, mut files, mut dirs, mut 0u64)
     (files, dirs)
 }
 
@@ -3637,6 +3683,109 @@ fn paste_text_into_personalization(mut s: DesktopState, paste: str, line: u64) {
     if target_line < s.personalization_lines.len() {
         s.personalization_lines[target_line].select(target_caret, target_caret)
     }
+}
+
+fn ensure_workspace_ignore_lines(mut s: DesktopState) {
+    if s.workspace_ignore_lines.len() == 0u64 {
+        let field = ui.TextField {}
+        s.workspace_ignore_lines.push(field)
+    }
+}
+
+fn rebuild_workspace_ignore_lines(mut s: DesktopState) {
+    s.workspace_ignore_lines.clear()
+    for line in split_exact_lines(s.workspace_ignore_text) {
+        let field = ui.TextField {}
+        field.set(line)
+        s.workspace_ignore_lines.push(field)
+    }
+    ensure_workspace_ignore_lines(mut s)
+    if s.workspace_ignore_active_line >= s.workspace_ignore_lines.len() { s.workspace_ignore_active_line = s.workspace_ignore_lines.len() - 1u64 }
+}
+
+fn set_workspace_ignore_text(mut s: DesktopState, text: str) {
+    s.workspace_ignore_text = text.clone()
+    rebuild_workspace_ignore_lines(mut s)
+}
+
+fn recompute_workspace_ignore_from_lines(mut s: DesktopState) {
+    ensure_workspace_ignore_lines(mut s)
+    s.workspace_ignore_text = join_composer_lines(s.workspace_ignore_lines)
+}
+
+fn workspace_ignore_dirty(s: DesktopState) -> bool {
+    s.workspace_ignore_loaded && s.workspace_ignore_source == "file" && s.workspace_ignore_text != s.workspace_ignore_baseline
+}
+
+fn workspace_ignore_can_save(s: DesktopState) -> bool {
+    !s.workspace_ignore_loaded || s.workspace_ignore_source == "template" || s.workspace_ignore_text != s.workspace_ignore_baseline
+}
+
+fn load_workspace_ignore_settings(mut s: DesktopState) needs { std.sys.Fs } {
+    let loaded = core.read_workspace_file_search_ignore(s.workspace)
+    if !loaded.error.is_empty() {
+        s.workspace_ignore_error = zcode_workspace_file_search_load_failed_label()
+        s.workspace_ignore_status = loaded.error
+        return
+    }
+    let preserve_draft = s.workspace_ignore_loaded && workspace_ignore_dirty(s) && loaded.content == s.workspace_ignore_baseline
+    s.workspace_ignore_baseline = loaded.content.clone()
+    s.workspace_ignore_source = loaded.source.clone()
+    s.workspace_ignore_loaded = true
+    s.workspace_ignore_error = ""
+    if !preserve_draft { set_workspace_ignore_text(mut s, loaded.content) }
+}
+
+fn paste_text_into_workspace_ignore(mut s: DesktopState, paste: str, line: u64) {
+    let normalized = std.text.replace(paste, "\r\n", "\n")
+    normalized = std.text.replace(normalized, "\r", "\n")
+    if normalized.is_empty() { return }
+    ensure_workspace_ignore_lines(mut s)
+    let line_index = if line < s.workspace_ignore_lines.len() { line } else { 0u64 }
+    if !normalized.contains("\n") {
+        let _ = s.workspace_ignore_lines[line_index].paste(normalized)
+        s.workspace_ignore_active_line = line_index
+        recompute_workspace_ignore_from_lines(mut s)
+        return
+    }
+
+    let source_lines: Vec<str> = []
+    for f in s.workspace_ignore_lines { source_lines.push(f.value.clone()) }
+    let current = s.workspace_ignore_lines[line_index].clone()
+    let start = current.selection.start()
+    let end = current.selection.end()
+    let before = current.value[0u64..start].clone()
+    let after = current.value[end..current.value.len()].clone()
+    let paste_lines = split_exact_lines(normalized)
+    let replacement: Vec<str> = []
+    replacement.push("$before${paste_lines[0u64]}")
+    if paste_lines.len() > 2u64 {
+        for mid in 1..(paste_lines.len() - 1u64) {
+            replacement.push(paste_lines[mid].clone())
+        }
+    }
+    let last_index = paste_lines.len() - 1u64
+    replacement.push("${paste_lines[last_index]}$after")
+    let parts: Vec<str> = []
+    for i in 0..source_lines.len() {
+        if i == line_index {
+            for part in replacement { parts.push(part.clone()) }
+        } else {
+            parts.push(source_lines[i].clone())
+        }
+    }
+    let target_line = line_index + last_index
+    let target_caret = paste_lines[last_index].len()
+    s.workspace_ignore_active_line = target_line
+    set_workspace_ignore_text(mut s, join_text_lines(parts))
+    if target_line < s.workspace_ignore_lines.len() {
+        s.workspace_ignore_lines[target_line].select(target_caret, target_caret)
+    }
+}
+
+fn workspace_ignore_input_fill(theme: ui.tokens.Theme) -> ui.Color {
+    let z = ztheme(theme)
+    ui.Color.over_srgb(z.card, z.input, zcode_workspace_file_search_spec().editor_input_alpha)
 }
 
 fn workspace_mention_is_directory(s: DesktopState, path: str) -> bool {
@@ -6957,6 +7106,39 @@ priv fn personalization_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: 
         ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergePersonalizationLine { line, forward: false, target: up_id }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergePersonalizationLine { line, forward: true, target: self_id }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.InsertPersonalizationNewline { line, target: newline_target }),
+        _ => .Pass,
+    })
+}
+
+priv fn workspace_ignore_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, line: u64, line_count: u64, at_start: bool, at_end: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id) {
+    let key = "line-$line"
+    let spec = zcode_workspace_file_search_spec()
+    let z = ztheme(theme)
+    let font = ui.Font.sized(spec.editor_font, ui.FACE_MONO)
+    font.line_height = spec.editor_line_height
+    font.trim_line_height = false
+    let fill = workspace_ignore_input_fill(theme)
+    let st = v.style(ui.Style {
+        color: .Some(if f.value.is_empty() && !placeholder.is_empty() { zcode_text_over(fill, z.foreground_subtlest) } else { z.foreground })
+        font
+        pad: ui.Insets.zero()
+        radius: 0.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
+        focus_for: focus_owner
+    })
+    v.text_field(key, placeholder, f, .{ h: .Fixed { pt: spec.editor_line_height }, style: st }, |move c| workspace_ignore_line_changed(line, move c))
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteWorkspaceIgnore { line }) } else if ch == 's' && mods.cmd { .Send(Msg.SaveWorkspaceIgnore) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if line + 1u64 < line_count { .Send(Msg.MoveWorkspaceIgnoreLine { line, forward: true, target: down_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if line > 0u64 { .Send(Msg.MoveWorkspaceIgnoreLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergeWorkspaceIgnoreLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergeWorkspaceIgnoreLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.InsertWorkspaceIgnoreNewline { line, target: newline_target }),
         _ => .Pass,
     })
 }
@@ -12036,6 +12218,8 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Enable or remove MCP server", section: "mcp", section_label: "MCP Servers", keywords: "edit enable disable remove mcp server" })
     entries.push(SettingsSearchEntry { title: "Terminal", section: "terminal", section_label: "Terminal", keywords: "terminal shell profile environment", is_section: true })
     entries.push(SettingsSearchEntry { title: "Inherit system terminal profile", section: "terminal", section_label: "Terminal", keywords: "inherit system terminal profile path proxy kubeconfig locale login shell" })
+    entries.push(SettingsSearchEntry { title: "Workspace Search Scope", section: "workspace-search", section_label: "Workspace Search Scope", keywords: "workspace search scope ignore rules gitignore file search mention command center", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Sync from .gitignore", section: "workspace-search", section_label: "Workspace Search Scope", keywords: "sync gitignore restore default rules reveal ignore editor" })
     entries.push(SettingsSearchEntry { title: "Appearance", section: "appearance", section_label: "Appearance", keywords: "appearance theme light dark auto", is_section: true })
     entries.push(SettingsSearchEntry { title: "Theme", section: "appearance", section_label: "Appearance", keywords: "theme auto light dark neutral surfaces" })
     entries
@@ -12906,6 +13090,110 @@ fn personalization_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn workspace_file_search_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let spec = zcode_workspace_file_search_spec()
+    let z = ztheme(s.theme)
+    let body_font = ui.Font.sized(spec.description_font, FONT_MEDIUM)
+    body_font.line_height = 21.0
+    body_font.trim_line_height = false
+    let hint_font = ui.Font.sized(spec.description_font, FONT_REGULAR)
+    hint_font.line_height = spec.template_hint_line_height
+    hint_font.trim_line_height = false
+    let editor_font = ui.Font.sized(spec.editor_font, ui.FACE_MONO)
+    editor_font.line_height = spec.editor_line_height
+    editor_font.trim_line_height = false
+    let surface = main_surface_fill(s.theme)
+    v.col("workspace-file-search-root", ui.Box { w: .Fill, gap: spec.section_gap }) { mut v =>
+        let available_w = std.num.min<f32>(zcode_settings_frame_spec().content_max_width - zcode_settings_frame_spec().content_padding_x_large * 2.0, v.width())
+        let description_lines = measured_visual_text_lines(mut v, zcode_workspace_file_search_description_label(), available_w, body_font)
+        let description_h = description_lines.len().to_f32() * 21.0
+        v.col("workspace-file-search-description", ui.Box { w: .Fill, h: .Fixed(description_h), gap: 0.0 }) { mut v =>
+            for description_i in 0..description_lines.len() {
+                v.row("workspace-file-search-description-line-$description_i", ui.Box { w: .Fill, h: .Fixed(21.0), align: .Center }) { mut v =>
+                    v.text("workspace-file-search-description-text-$description_i", description_lines[description_i], v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: body_font, text_trim: .Cap }))
+                }
+            }
+        }
+        let card_border = zcode_border_over(s.theme, z.card, false)
+        let card_inner_pad_x = spec.inner_pad_x + spec.card_border_width
+        let card_inner_pad_y = spec.inner_pad_y + spec.card_border_width
+        let editor_pad_x = spec.editor_padding_x + spec.editor_border_width
+        let editor_pad_y = spec.editor_padding_y + spec.editor_border_width
+        v.col("workspace-file-search-card", ui.Box { w: .Fill, style: v.style(ui.Style {
+            radius: spec.card_radius
+            bg: .Some(z.card)
+            border_w: spec.card_border_width
+            border: .Some(card_border)
+            clip_children: true
+        }) }) { mut v =>
+            v.col("workspace-file-search-inner", ui.Box { w: .Fill, gap: spec.inner_gap, pad: ui.Insets.xy(card_inner_pad_x, card_inner_pad_y) }) { mut v =>
+                if s.workspace_ignore_source == "template" {
+                    let hint_lines = measured_visual_text_lines(mut v, zcode_workspace_file_search_template_hint_label(), available_w - card_inner_pad_x * 2.0, hint_font)
+                    let hint_h = hint_lines.len().to_f32() * spec.template_hint_line_height
+                    v.col("workspace-file-search-template-hint", ui.Box { w: .Fill, h: .Fixed(hint_h), gap: 0.0 }) { mut v =>
+                        for hint_i in 0..hint_lines.len() {
+                            v.row("workspace-file-search-template-line-$hint_i", ui.Box { w: .Fill, h: .Fixed(spec.template_hint_line_height), align: .Center }) { mut v =>
+                                v.text("workspace-file-search-template-text-$hint_i", hint_lines[hint_i], v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: hint_font, text_trim: .Cap }))
+                            }
+                        }
+                    }
+                }
+                if !s.workspace_ignore_error.is_empty() {
+                    v.col("workspace-file-search-load-error", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        v.text("workspace-file-search-load-error-text", s.workspace_ignore_error, v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: hint_font }))
+                        zcode_button(mut v, "workspace-file-search-retry", "Retry", 0.0, "outline", "sm", s.theme, .RetryWorkspaceIgnore)
+                    }
+                }
+                let line_count = if s.workspace_ignore_lines.len() == 0u64 { 1u64 } else { s.workspace_ignore_lines.len() }
+                let text_h = line_count.to_f32() * spec.editor_line_height
+                let natural_h = text_h + editor_pad_y * 2.0
+                let editor_h = if natural_h > spec.editor_min_height { natural_h } else { spec.editor_min_height }
+                let editor_fill = workspace_ignore_input_fill(s.theme)
+                v.col("workspace-file-search-editor", ui.Box { w: .Fill, h: .Fixed(editor_h), pad: ui.Insets.xy(editor_pad_x, editor_pad_y), style: v.style(ui.Style {
+                    radius: spec.editor_radius
+                    bg: .Some(editor_fill)
+                    border_w: spec.editor_border_width
+                    border: .Some(z.input)
+                    hover_border: .Some(z.input)
+                    clip_children: true
+                }) }) { mut v =>
+                    let editor_id = v.scope_id()
+                    v.scroll("workspace-file-search-editor-scroll", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        let lines_id = v.scope_id()
+                        for line_i in 0..line_count {
+                            let field = if line_i < s.workspace_ignore_lines.len() { s.workspace_ignore_lines[line_i].clone() } else { ui.TextField {} }
+                            let at_start = field.selection.empty() && field.selection.caret == 0u64
+                            let at_end = field.selection.empty() && field.selection.caret == field.value.len()
+                            let self_id = lines_id.child("workspace-ignore-line-row-$line_i").child("line-$line_i")
+                            let up_line = if line_i > 0u64 { line_i - 1u64 } else { 0u64 }
+                            let down_line = if line_i + 1u64 < line_count { line_i + 1u64 } else { line_i }
+                            let next_line = line_i + 1u64
+                            let up_id = lines_id.child("workspace-ignore-line-row-$up_line").child("line-$up_line")
+                            let down_id = lines_id.child("workspace-ignore-line-row-$down_line").child("line-$down_line")
+                            let newline_id = lines_id.child("workspace-ignore-line-row-$next_line").child("line-$next_line")
+                            v.row("workspace-ignore-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(spec.editor_line_height), align: .Center }) { mut v =>
+                                workspace_ignore_input_line(mut v, field, s.theme, editor_id, if line_i == 0u64 && s.workspace_ignore_text.is_empty() { zcode_workspace_file_search_editor_label_label() } else { "" }, line_i, line_count, at_start, at_end, self_id, up_id, down_id, newline_id)
+                            }
+                        }
+                    }
+                }
+                let dirty = workspace_ignore_dirty(s)
+                let can_save = workspace_ignore_can_save(s)
+                let can_reveal = s.workspace_ignore_source == "file"
+                v.row("workspace-file-search-actions", ui.Box { w: .Fill, align: .Center, gap: spec.actions_gap }) { mut v =>
+                    zcode_icon_label_button_enabled(mut v, "workspace-ignore-save", s, ICON_SAVE, zcode_workspace_file_search_save_label(), "default", "sm", can_save, .SaveWorkspaceIgnore)
+                    zcode_icon_label_button_enabled(mut v, "workspace-ignore-resync", s, ICON_ROTATE_CCW, zcode_workspace_file_search_resync_label(), "outline", "sm", true, .TransformWorkspaceIgnore { transform: "sync-gitignore" })
+                    zcode_icon_label_button_enabled(mut v, "workspace-ignore-restore", s, ICON_UNDO_2, zcode_workspace_file_search_restore_defaults_label(), "outline", "sm", true, .TransformWorkspaceIgnore { transform: "reset-defaults" })
+                    zcode_icon_label_button_enabled(mut v, "workspace-ignore-reveal", s, ICON_FOLDER_OPEN, zcode_workspace_file_search_reveal_label(), "outline", "sm", can_reveal, .RevealWorkspaceIgnoreFile)
+                    if dirty {
+                        v.text("workspace-file-search-unsaved", zcode_workspace_file_search_unsaved_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: ui.Font.sized(spec.unsaved_font, FONT_REGULAR), text_trim: .Cap }))
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn memory_entry_matches_query(entry: core.MemoryEntry, query: str) -> bool {
     if query.is_empty() { return true }
     if ascii_lower(entry.text).contains(query) { return true }
@@ -13173,6 +13461,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                     settings_nav_item(mut v, "settings-nav-providers", ICON_PLUGIN, "Model settings", "providers", s)
                                     settings_nav_item(mut v, "settings-nav-appearance", ICON_SUN, "Appearance", "appearance", s)
                                     settings_nav_item(mut v, "settings-nav-terminal", ICON_TERMINAL, "Terminal", "terminal", s)
+                                    settings_nav_item(mut v, "settings-nav-workspace-search", ICON_FILE_SEARCH, zcode_workspace_file_search_title_label(), "workspace-search", s)
                                 }
                                 v.col("settings-nav-group-agent", ui.Box { w: .Fill, gap: frame_spec.nav_item_gap_y }) { mut v =>
                                     settings_nav_group_label(mut v, "settings-group-agent", "Agent capabilities", s)
@@ -13342,6 +13631,10 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     if s.settings_section == "memory" {
                     section_label(mut v, "settings-memory-label", "Memory", s.theme)
                     memory_settings_content(mut v, s)
+                    }
+                    if s.settings_section == "workspace-search" {
+                    section_label(mut v, "settings-workspace-search-label", zcode_workspace_file_search_title_label(), s.theme)
+                    workspace_file_search_settings_content(mut v, s)
                     }
                     if s.settings_section == "subagents" {
                     section_label(mut v, "settings-subagents-label", "Subagents", s.theme)
@@ -15163,7 +15456,7 @@ fn image_preview_fit_size(path: str, w: u32, h: u32, max_w: f32, max_h: f32) -> 
 }
 
 fn icon_asset_upload_needed(variant: u64, icon: u64) -> bool {
-    variant < ICON_VARIANT_ON_LIGHT || icon == ICON_SEND || icon == ICON_STOP || icon == ICON_CHECK || icon == ICON_ARROW_RIGHT
+    variant < ICON_VARIANT_ON_LIGHT || icon == ICON_SEND || icon == ICON_STOP || icon == ICON_CHECK || icon == ICON_ARROW_RIGHT || icon == ICON_SAVE || icon == ICON_PLUS || icon == ICON_SETTINGS
 }
 
 fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
@@ -18123,6 +18416,45 @@ fn spawn_system_opener(target: str) -> bool needs { std.sys.Process } {
     }
 }
 
+fn spawn_system_reveal_item(target: str) -> bool needs { std.sys.Process } {
+    let cmd = if std.os.target() is .Windows {
+        let c = std.sys.command("explorer.exe")
+        std.sys.arg(mut c, "/select,$target")
+        c
+    } else if std.os.target() is .MacOs {
+        let c = std.sys.command("open")
+        std.sys.arg(mut c, "-R")
+        std.sys.arg(mut c, target)
+        c
+    } else {
+        let c = std.sys.command("dbus-send")
+        std.sys.arg(mut c, "--session")
+        std.sys.arg(mut c, "--print-reply")
+        std.sys.arg(mut c, "--dest=org.freedesktop.FileManager1")
+        std.sys.arg(mut c, "/org/freedesktop/FileManager1")
+        std.sys.arg(mut c, "org.freedesktop.FileManager1.ShowItems")
+        std.sys.arg(mut c, "array:string:${core.lsp_file_uri(target)}")
+        std.sys.arg(mut c, "string:")
+        c
+    }
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions.piped()
+    options.stdin = std.sys.StdinMode.Null
+    options.stdout = std.sys.Stream.Null
+    options.stderr = std.sys.Stream.Null
+    options.own_group = true
+    options.detached = true
+    let child = std.sys.spawn_io(cmd, options) catch { _ => return false }
+    let detached = std.sys.IoChild.detach(move child)
+    match move detached {
+        .Ok(_) => true,
+        .Err(detach_error) => {
+            let std.sys.IoDetachError { child: failed_child, .. } = move detach_error
+            std.sys.IoChild.abort(move failed_child)
+            false
+        },
+    }
+}
+
 fn terminal_tab_index(s: DesktopState, id: u64) -> u64 {
     for i in 0..s.terminal_tabs.len() {
         if s.terminal_tabs[i].id == id { return i }
@@ -18276,6 +18608,8 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
                     paste_text_into_plan_feedback(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "personalization" {
                     paste_text_into_personalization(mut s, text, s.clipboard_composer_line)
+                } else if paste_target == "workspace-ignore" {
+                    paste_text_into_workspace_ignore(mut s, text, s.clipboard_composer_line)
                 } else {
                     let ix = terminal_tab_index(s, s.active_terminal_tab)
                     if ix < s.terminal_tabs.len() {
@@ -19317,6 +19651,110 @@ fn on(
         }
         .RetryPersonalization => {
             load_personalization_settings(mut s)
+        }
+        .WorkspaceIgnoreLine { line, change } => {
+            ensure_workspace_ignore_lines(mut s)
+            if line < s.workspace_ignore_lines.len() {
+                let _ = s.workspace_ignore_lines[line].apply_change(change)
+                s.workspace_ignore_active_line = line
+                recompute_workspace_ignore_from_lines(mut s)
+                s.workspace_ignore_status = ""
+            }
+        }
+        .InsertWorkspaceIgnoreNewline { line, target } => {
+            ensure_workspace_ignore_lines(mut s)
+            if line < s.workspace_ignore_lines.len() {
+                let field = s.workspace_ignore_lines[line].clone()
+                let start = field.selection.start()
+                let end = field.selection.end()
+                let before = field.value[0u64..start].clone()
+                let after = field.value[end..field.value.len()].clone()
+                let parts: Vec<str> = []
+                for i in 0..s.workspace_ignore_lines.len() {
+                    if i == line {
+                        parts.push(before.clone())
+                        parts.push(after.clone())
+                    } else {
+                        parts.push(s.workspace_ignore_lines[i].value.clone())
+                    }
+                }
+                s.workspace_ignore_active_line = line + 1u64
+                set_workspace_ignore_text(mut s, join_text_lines(parts))
+                if s.workspace_ignore_active_line < s.workspace_ignore_lines.len() {
+                    s.workspace_ignore_lines[s.workspace_ignore_active_line].select(0u64, 0u64)
+                }
+                cmds.focus(target)
+                cmds.after(std.time.millis(30i64), .FocusWorkspaceIgnoreLine { line: s.workspace_ignore_active_line, target })
+            }
+        }
+        .FocusWorkspaceIgnoreLine { line, target } => {
+            ensure_workspace_ignore_lines(mut s)
+            if line < s.workspace_ignore_lines.len() {
+                cmds.focus(target)
+            }
+        }
+        .MergeWorkspaceIgnoreLine { line, forward, target } => {
+            ensure_workspace_ignore_lines(mut s)
+            if line < s.workspace_ignore_lines.len() {
+                let parts: Vec<str> = []
+                for f in s.workspace_ignore_lines { parts.push(f.value.clone()) }
+                let target_line = if forward { line } else { line - 1u64 }
+                let remove_at = if forward { line + 1u64 } else { line }
+                if target_line < parts.len() && remove_at < parts.len() && target_line != remove_at {
+                    let caret = parts[target_line].len()
+                    parts[target_line] = "${parts[target_line]}${parts[remove_at]}"
+                    let _removed = parts.remove(remove_at) catch { std.NotFound {} => "" }
+                    s.workspace_ignore_active_line = target_line
+                    set_workspace_ignore_text(mut s, join_text_lines(parts))
+                    if target_line < s.workspace_ignore_lines.len() {
+                        s.workspace_ignore_lines[target_line].select(caret, caret)
+                        cmds.focus(target)
+                        cmds.after(std.time.millis(30i64), .FocusWorkspaceIgnoreLine { line: target_line, target })
+                    }
+                }
+            }
+        }
+        .MoveWorkspaceIgnoreLine { line, forward, target } => {
+            ensure_workspace_ignore_lines(mut s)
+            if line < s.workspace_ignore_lines.len() {
+                let target_line = if forward { line + 1u64 } else if line > 0u64 { line - 1u64 } else { line }
+                if target_line < s.workspace_ignore_lines.len() && target_line != line {
+                    let column = s.workspace_ignore_lines[line].selection.caret
+                    let bounded = if column > s.workspace_ignore_lines[target_line].value.len() { s.workspace_ignore_lines[target_line].value.len() } else { column }
+                    s.workspace_ignore_lines[target_line].select(bounded, bounded)
+                    s.workspace_ignore_active_line = target_line
+                    cmds.focus(target)
+                }
+            }
+        }
+        .PasteWorkspaceIgnore { line } => {
+            s.clipboard_paste_target = "workspace-ignore"
+            s.clipboard_composer_line = line
+            s.clipboard_paste_requested = true
+        }
+        .SaveWorkspaceIgnore => {
+            if workspace_ignore_can_save(s) {
+                let wrote = core.write_workspace_file_search_ignore(s.workspace, s.workspace_ignore_text)
+                if wrote.ok {
+                    s.workspace_ignore_baseline = s.workspace_ignore_text.clone()
+                    s.workspace_ignore_source = "file"
+                    s.workspace_ignore_loaded = true
+                    s.workspace_ignore_status = zcode_workspace_file_search_saved_label()
+                    refresh_workspace_files(mut s)
+                    push_desktop_toast(mut s, mut cmds, zcode_workspace_file_search_saved_label(), "success", "top-center")
+                } else {
+                    s.workspace_ignore_status = wrote.error.clone()
+                    push_desktop_toast(mut s, mut cmds, zcode_workspace_file_search_save_failed_label(), "error", "top-center")
+                }
+            }
+        }
+        .TransformWorkspaceIgnore { transform } => {
+            let content = core.transform_workspace_file_search_ignore(s.workspace, transform)
+            set_workspace_ignore_text(mut s, content)
+            s.workspace_ignore_status = ""
+        }
+        .RetryWorkspaceIgnore => {
+            load_workspace_ignore_settings(mut s)
         }
         .InsertComposerNewline { line, target } => {
             if s.composer_multiline {
@@ -21321,6 +21759,9 @@ fn on(
             if s.settings_section == "personalization" {
                 load_personalization_settings(mut s)
             }
+            if s.settings_section == "workspace-search" {
+                load_workspace_ignore_settings(mut s)
+            }
         }
         .TogglePluginsPanel => {
             if s.plugins_open {
@@ -21917,6 +22358,11 @@ fn on(
             }
             s.open_menu_open = false
             s.file_tree_menu_open = false
+        }
+        .RevealWorkspaceIgnoreFile => {
+            if !spawn_system_reveal_item(core.workspace_file_search_ignore_path(s.workspace)) {
+                s.messages.push("Astracode error: could not reveal the workspace ignore file in the system file manager")
+            }
         }
         .CopyWorkspacePath => {
             s.clipboard_write_request = s.workspace.clone()
@@ -23230,6 +23676,10 @@ fn icon_stem(icon: u64) -> str {
         ICON_NOTEPAD_TEXT => "notepad_text",
         ICON_ARROW_RIGHT => "arrow_right",
         ICON_USER => "user",
+        ICON_SAVE => "save",
+        ICON_ROTATE_CCW => "rotate_ccw",
+        ICON_UNDO_2 => "undo_2",
+        ICON_FILE_SEARCH => "file_search",
         _ => "plus",
     }
 }
@@ -23979,8 +24429,12 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 94u64
+    assert ICON_COUNT == 98u64
     assert icon_stem(ICON_USER) == "user"
+    assert icon_stem(ICON_SAVE) == "save"
+    assert icon_stem(ICON_ROTATE_CCW) == "rotate_ccw"
+    assert icon_stem(ICON_UNDO_2) == "undo_2"
+    assert icon_stem(ICON_FILE_SEARCH) == "file_search"
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -24236,6 +24690,17 @@ test "workspace mention scanning skips hidden dependency and secret files" {
             if dir == "src" { has_src_dir = true }
         }
         assert has_empty_dir && has_src_dir
+        std.sys.write_text("/repo/.astracodeignore", "src/lib.txt\n")?
+        let custom_files = scan_workspace_files("/repo")
+        let custom_has_readme = false
+        let custom_has_lib = false
+        let custom_has_dep = false
+        for file in custom_files {
+            if file == "README.md" { custom_has_readme = true }
+            if file == "src/lib.txt" { custom_has_lib = true }
+            if file == "node_modules/pkg/index.js" { custom_has_dep = true }
+        }
+        assert custom_has_readme && !custom_has_lib && custom_has_dep
     }
 }
 
@@ -24972,6 +25437,9 @@ test "icon assets reserve gpu image slots for dynamic previews" {
     assert !icon_asset_upload_needed(ICON_VARIANT_ON_DARK, ICON_FOLDER)
     assert icon_asset_upload_needed(ICON_VARIANT_ON_DARK, ICON_SEND)
     assert icon_asset_upload_needed(ICON_VARIANT_ON_LIGHT, ICON_CHECK)
+    assert icon_asset_upload_needed(ICON_VARIANT_ON_LIGHT, ICON_SAVE)
+    assert icon_asset_upload_needed(ICON_VARIANT_ON_LIGHT, ICON_PLUS)
+    assert icon_asset_upload_needed(ICON_VARIANT_ON_LIGHT, ICON_SETTINGS)
 }
 
 
@@ -25896,5 +26364,72 @@ test "personalization write persists user instructions file" {
         let wrote = write_personalization_settings(s)
         assert wrote.0
         assert std.sys.Fs.read_text("/homeastra-write/AGENTS.md")? == "first line\nsecond line"
+    }
+}
+
+test "workspace file search generated spec labels and dirty save semantics" {
+    let spec = zcode_workspace_file_search_spec()
+    assert spec.section_gap == 12.0
+    assert spec.card_radius == 12.0
+    assert spec.inner_pad_x == 16.0
+    assert spec.editor_min_height == 256.0
+    assert spec.editor_radius == 6.0
+    assert spec.editor_line_height == 22.75
+    assert spec.editor_mono == 1.0
+    assert spec.editor_input_alpha == 0.2
+    assert spec.actions_gap == 8.0
+    assert spec.action_icon_size == 16.0
+    assert spec.textarea_focus_ring_width == 2.0
+    assert zcode_workspace_file_search_title_label() == "Workspace Search Scope"
+    assert zcode_workspace_file_search_template_hint_label().contains(".astracodeignore")
+    assert !zcode_workspace_file_search_template_hint_label().contains(".zcodeignore")
+    let s = DesktopState {}
+    assert workspace_ignore_can_save(s)
+    assert !workspace_ignore_dirty(s)
+    s.workspace_ignore_loaded = true
+    s.workspace_ignore_source = "template"
+    assert workspace_ignore_can_save(s)
+    s.workspace_ignore_source = "file"
+    s.workspace_ignore_baseline = "node_modules/\n"
+    set_workspace_ignore_text(mut s, "node_modules/\n")
+    assert !workspace_ignore_can_save(s)
+    assert !workspace_ignore_dirty(s)
+    set_workspace_ignore_text(mut s, "node_modules/\ncustom/\n")
+    assert workspace_ignore_can_save(s)
+    assert workspace_ignore_dirty(s)
+}
+
+test "workspace ignore multiline paste preserves caret and newline structure" {
+    let s = DesktopState {}
+    set_workspace_ignore_text(mut s, "alpha beta")
+    s.workspace_ignore_lines[0u64].select(5u64, 5u64)
+    paste_text_into_workspace_ignore(mut s, "one\ntwo", 0u64)
+    assert s.workspace_ignore_text == "alphaone\ntwo beta"
+    assert s.workspace_ignore_lines.len() == 2u64
+    assert s.workspace_ignore_active_line == 1u64
+    assert s.workspace_ignore_lines[1u64].selection.caret == 3u64
+}
+
+test "workspace ignore settings load save and dirty preservation use real workspace file" {
+    provide { std.sys.MemFs } {
+        let s = DesktopState { workspace: "/repo" }
+        std.sys.Fs.make_dir_all("/repo")?
+        std.sys.write_text("/repo/.gitignore", "dist/\n")?
+        load_workspace_ignore_settings(mut s)
+        assert s.workspace_ignore_source == "template"
+        assert s.workspace_ignore_text.contains("dist/")
+        assert s.workspace_ignore_text.contains("node_modules/")
+        assert workspace_ignore_can_save(s)
+        set_workspace_ignore_text(mut s, "dist/\ncustom-rule/\n")
+        let wrote = core.write_workspace_file_search_ignore("/repo", s.workspace_ignore_text)
+        assert wrote.ok
+        s.workspace_ignore_baseline = s.workspace_ignore_text.clone()
+        s.workspace_ignore_source = "file"
+        assert !workspace_ignore_dirty(s)
+        set_workspace_ignore_text(mut s, "dist/\nchanged/\n")
+        load_workspace_ignore_settings(mut s)
+        assert s.workspace_ignore_text == "dist/\nchanged/\n"
+        assert workspace_ignore_dirty(s)
+        assert std.sys.Fs.read_text("/repo/.astracodeignore")? == "dist/\ncustom-rule/\n"
     }
 }

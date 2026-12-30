@@ -1,0 +1,352 @@
+namespace core
+
+pub const WORKSPACE_FILE_SEARCH_IGNORE_FILE_NAME: str = ".astracodeignore"
+priv const GITIGNORE_FILE_NAME: str = ".gitignore"
+
+pub struct WorkspaceFileSearchIgnoreContent {
+    pub content: str = ""
+    pub source: str = "template"
+    pub error: str = ""
+}
+
+pub struct WorkspaceFileSearchIgnoreWriteResult {
+    pub ok: bool = false
+    pub error: str = ""
+}
+
+pub const WORKSPACE_FILE_SEARCH_IGNORE_SYNC_MARKER: str = "# ===== ↑ 以上同步自 .gitignore（「从 .gitignore 同步」只重写以上部分）====="
+pub const WORKSPACE_FILE_SEARCH_IGNORE_DEFAULTS_MARKER: str = "# ----- ↑ 以上为 Astracode 默认排除规则（自定义规则请写在本行下方，不会被同步/恢复改动）-----"
+priv const CUSTOM_SECTION_HINT: str = "# 自定义规则写在下方（本行提示可删除）"
+
+fn builtin_ignore_lines() -> Vec<str> {
+    [
+        ".git/",
+        ".hg/",
+        ".svn/",
+        "node_modules/",
+        "bower_components/",
+        "jspm_packages/",
+        "__pycache__/",
+        "site-packages/",
+        "venv/",
+        "coverage/",
+        "htmlcov/",
+        "lcov-report/",
+        "cmakefiles/",
+        "cmake-build-*/",
+        "bazel-*/",
+        "pods/",
+        "deriveddata/",
+        "storybook-static/",
+        "playwright-report/",
+        "test-results/",
+        "allure-results/",
+        "allure-report/",
+        "cdk.out/",
+        "*.egg-info/",
+        "*.dist-info/",
+        "eggs/",
+        "pip-wheel-metadata/",
+        "wheels/",
+    ]
+}
+
+fn template_header() -> Vec<str> {
+    [
+        "# Astracode 工作区文件搜索忽略规则（.astracodeignore）",
+        "# 语法与 .gitignore 一致，只影响 Astracode 的 @ 文件候选 / Command Center / 文件树搜索，",
+        "# 不影响文件树浏览、上传或 Agent 文件访问。",
+        "# 修改 .gitignore 不会自动同步到本文件；可在设置页「从 .gitignore 同步」。",
+        "",
+    ]
+}
+
+fn normalize_ignore_newlines(text: str) -> str {
+    std.text.replace(std.text.replace(text, "\r\n", "\n"), "\r", "\n")
+}
+
+fn split_ignore_lines(text: str) -> Vec<str> {
+    let normalized = normalize_ignore_newlines(text)
+    let out: Vec<str> = []
+    let start = 0u64
+    for i in 0..normalized.len() {
+        if normalized.byte(i) == 10u8 {
+            out.push(normalized[start..i].clone())
+            start = i + 1u64
+        }
+    }
+    out.push(normalized[start..normalized.len()].clone())
+    out
+}
+
+fn join_ignore_lines(lines: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..lines.len() {
+        if i > 0u64 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+fn join_ignore_parts(parts: Vec<str>) -> str {
+    join_ignore_lines(parts)
+}
+
+fn ensure_trailing_newline(text: str) -> str {
+    if text.ends_with("\n") { text.clone() } else { "$text\n" }
+}
+
+fn single_trailing_newline(text: str) -> str {
+    let out = text.clone()
+    while out.ends_with("\n") {
+        out = out[0..out.len() - 1u64].clone()
+    }
+    out.push("\n")
+    out
+}
+
+fn build_builtin_defaults_section(gitignore_content: Option<str>) -> str {
+    if gitignore_content is .None { return join_ignore_lines(builtin_ignore_lines()) }
+    let declared: Vec<str> = []
+    if gitignore_content is .Some(content) {
+        for raw_line in split_ignore_lines(content) {
+            let line = raw_line.trim()
+            if line.is_empty() || line.starts_with("#") || line.starts_with("!") { continue }
+            declared.push(line.clone())
+            if line.ends_with("/") { declared.push(line[0..line.len() - 1u64].clone()) }
+        }
+    }
+    let out: Vec<str> = []
+    for line in builtin_ignore_lines() {
+        let bare = if line.ends_with("/") { line[0..line.len() - 1u64].clone() } else { line.clone() }
+        let duplicate = false
+        for existing in declared {
+            if existing == line || existing == bare { duplicate = true }
+        }
+        if !duplicate { out.push(line.clone()) }
+    }
+    join_ignore_lines(out)
+}
+
+pub fn build_workspace_file_search_ignore_template(gitignore_content: Option<str>) -> str {
+    let gitignore_section = if gitignore_content is .Some(content) && !content.trim().is_empty() {
+        ensure_trailing_newline(normalize_ignore_newlines(content))
+    } else {
+        let header = join_ignore_lines(template_header())
+        "$header\n"
+    }
+    join_ignore_parts([
+        gitignore_section,
+        WORKSPACE_FILE_SEARCH_IGNORE_SYNC_MARKER.clone(),
+        build_builtin_defaults_section(gitignore_content),
+        WORKSPACE_FILE_SEARCH_IGNORE_DEFAULTS_MARKER.clone(),
+        CUSTOM_SECTION_HINT.clone(),
+        "",
+    ])
+}
+
+struct IgnoreSections {
+    gitignore_section: str = ""
+    defaults_section: str = ""
+    custom_section: str = ""
+}
+
+fn trim_leading_newlines(text: str) -> str {
+    let out = text.clone()
+    while out.starts_with("\n") { out = out[1..out.len()].clone() }
+    out
+}
+
+fn trim_blank_edges(text: str) -> str {
+    text.trim()
+}
+
+fn split_workspace_file_search_ignore_sections(content: str) -> Option<IgnoreSections> {
+    let lines = split_ignore_lines(content)
+    let sync_index = lines.len()
+    let defaults_index = lines.len()
+    for i in 0..lines.len() {
+        let line = lines[i].trim()
+        if sync_index == lines.len() && line == WORKSPACE_FILE_SEARCH_IGNORE_SYNC_MARKER { sync_index = i }
+        if line == WORKSPACE_FILE_SEARCH_IGNORE_DEFAULTS_MARKER { defaults_index = i }
+    }
+    if sync_index == lines.len() || defaults_index == lines.len() || defaults_index <= sync_index { return .None }
+    let git_lines: Vec<str> = []
+    let default_lines: Vec<str> = []
+    let custom_lines: Vec<str> = []
+    for i in 0..sync_index { git_lines.push(lines[i].clone()) }
+    for i in (sync_index + 1u64)..defaults_index { default_lines.push(lines[i].clone()) }
+    for i in (defaults_index + 1u64)..lines.len() { custom_lines.push(lines[i].clone()) }
+    .Some(IgnoreSections {
+        gitignore_section: join_ignore_lines(git_lines),
+        defaults_section: trim_blank_edges(join_ignore_lines(default_lines)),
+        custom_section: trim_leading_newlines(join_ignore_lines(custom_lines)),
+    })
+}
+
+pub fn sync_workspace_file_search_ignore_from_gitignore(current_content: str, gitignore_content: Option<str>) -> str {
+    let sections = split_workspace_file_search_ignore_sections(current_content)
+    if sections is .None { return build_workspace_file_search_ignore_template(gitignore_content) }
+    let parts = if sections is .Some(value) { value } else { IgnoreSections {} }
+    let gitignore_section = if gitignore_content is .Some(content) && !content.trim().is_empty() {
+        ensure_trailing_newline(normalize_ignore_newlines(content))
+    } else {
+        let header = join_ignore_lines(template_header())
+        "$header\n"
+    }
+    single_trailing_newline(join_ignore_parts([
+        gitignore_section,
+        WORKSPACE_FILE_SEARCH_IGNORE_SYNC_MARKER.clone(),
+        parts.defaults_section,
+        WORKSPACE_FILE_SEARCH_IGNORE_DEFAULTS_MARKER.clone(),
+        parts.custom_section,
+    ]))
+}
+
+pub fn reset_workspace_file_search_ignore_defaults(current_content: str, gitignore_content: Option<str>) -> str {
+    let sections = split_workspace_file_search_ignore_sections(current_content)
+    if sections is .None { return build_workspace_file_search_ignore_template(gitignore_content) }
+    let parts = if sections is .Some(value) { value } else { IgnoreSections {} }
+    single_trailing_newline(join_ignore_parts([
+        parts.gitignore_section.clone(),
+        WORKSPACE_FILE_SEARCH_IGNORE_SYNC_MARKER.clone(),
+        build_builtin_defaults_section(gitignore_content),
+        WORKSPACE_FILE_SEARCH_IGNORE_DEFAULTS_MARKER.clone(),
+        parts.custom_section,
+    ]))
+}
+
+pub fn workspace_file_search_ignore_path(workspace: str) -> str {
+    std.path.join(workspace, WORKSPACE_FILE_SEARCH_IGNORE_FILE_NAME)
+}
+
+fn workspace_gitignore_path(workspace: str) -> str {
+    std.path.join(workspace, GITIGNORE_FILE_NAME)
+}
+
+fn read_ignore_text_optional(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return .None }
+    .Some(text)
+}
+
+fn read_gitignore(workspace: str) -> Option<str> needs { std.sys.Fs } {
+    read_ignore_text_optional(workspace_gitignore_path(workspace))
+}
+
+pub fn read_workspace_file_search_ignore(workspace: str) -> WorkspaceFileSearchIgnoreContent needs { std.sys.Fs } {
+    let path = workspace_file_search_ignore_path(workspace)
+    let exists = std.sys.Fs.exists(path) catch { _ => false }
+    if exists {
+        if read_ignore_text_optional(path) is .Some(text) {
+            return WorkspaceFileSearchIgnoreContent { content: text, source: "file" }
+        }
+        return WorkspaceFileSearchIgnoreContent { error: "could not read $path" }
+    }
+    WorkspaceFileSearchIgnoreContent {
+        content: build_workspace_file_search_ignore_template(read_gitignore(workspace)),
+        source: "template",
+    }
+}
+
+pub fn transform_workspace_file_search_ignore(workspace: str, transform: str) -> str needs { std.sys.Fs } {
+    let path = workspace_file_search_ignore_path(workspace)
+    let existing = read_ignore_text_optional(path)
+    let gitignore = read_gitignore(workspace)
+    let current = if existing is .Some(content) { content } else { build_workspace_file_search_ignore_template(read_gitignore(workspace)) }
+    if transform == "sync-gitignore" {
+        sync_workspace_file_search_ignore_from_gitignore(current, gitignore)
+    } else {
+        reset_workspace_file_search_ignore_defaults(current, gitignore)
+    }
+}
+
+pub fn write_workspace_file_search_ignore(workspace: str, content: str) -> WorkspaceFileSearchIgnoreWriteResult needs { std.sys.Fs } {
+    let path = workspace_file_search_ignore_path(workspace)
+    let wrote: std.Result<(), str> = try { .Ok(std.sys.write_text(path, content)?) } catch { _ => .Err("could not write $path") }
+    if wrote is .Err(err) { return WorkspaceFileSearchIgnoreWriteResult { error: err } }
+    WorkspaceFileSearchIgnoreWriteResult { ok: true }
+}
+
+pub fn workspace_file_search_ignore_scan_text(workspace: str) -> str needs { std.sys.Fs } {
+    let path = workspace_file_search_ignore_path(workspace)
+    if read_ignore_text_optional(path) is .Some(content) { return content }
+    if read_gitignore(workspace) is .Some(gitignore) {
+        return build_workspace_file_search_ignore_template(.Some(gitignore))
+    }
+    build_workspace_file_search_ignore_template(.None)
+}
+
+pub fn load_workspace_file_search_ignore_matcher(workspace: str) -> walk.Ignore needs { std.sys.Fs } {
+    let matcher = walk.Ignore.empty()
+    matcher.add("", workspace_file_search_ignore_scan_text(workspace))
+    matcher
+}
+
+pub fn workspace_file_search_path_ignored(matcher: walk.Ignore, rel_path: str, is_dir: bool) -> bool {
+    let kind = if is_dir { walk.EntryKind.Dir } else { walk.EntryKind.File }
+    matcher.verdict(rel_path, kind) is .Some(true)
+}
+
+test "workspace ignore template sync and reset preserve custom section" {
+    let template = build_workspace_file_search_ignore_template(.Some("dist/\ncustom-build/\n"))
+    assert template.contains("dist/")
+    assert template.contains(WORKSPACE_FILE_SEARCH_IGNORE_SYNC_MARKER)
+    assert template.contains("node_modules/")
+    assert template.contains("cmake-build-*/")
+    assert !template.contains("dist/\nnode_modules/")
+    let custom = template.clone()
+    custom.push("custom-rule/\n")
+    let synced = sync_workspace_file_search_ignore_from_gitignore(custom, .Some("new-dist/\n"))
+    assert synced.contains("new-dist/")
+    assert !synced.contains("\ndist/\n")
+    assert synced.contains("node_modules/")
+    assert synced.contains("custom-rule/")
+    let without_default = synced.replace("node_modules/\n", "")
+    let reset = reset_workspace_file_search_ignore_defaults(without_default, .Some("new-dist/\n"))
+    assert reset.contains("node_modules/")
+    assert reset.contains("custom-rule/")
+}
+
+test "workspace ignore matcher uses real gitignore semantics" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo")?
+        std.sys.write_text("/repo/.astracodeignore", "node_modules/\n*.log\n!keep.log\nsrc/generated/\n")?
+        let matcher = load_workspace_file_search_ignore_matcher("/repo")
+        assert workspace_file_search_path_ignored(matcher, "node_modules", true)
+        assert !workspace_file_search_path_ignored(matcher, "node_modules/pkg/index.js", false)
+        assert workspace_file_search_path_ignored(matcher, "debug.log", false)
+        assert !workspace_file_search_path_ignored(matcher, "keep.log", false)
+        assert workspace_file_search_path_ignored(matcher, "src/generated", true)
+        assert !workspace_file_search_path_ignored(matcher, "src/main.rs", false)
+    }
+}
+
+test "workspace ignore read write and transforms use workspace file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo")?
+        std.sys.write_text("/repo/.gitignore", "dist/\n")?
+        let initial = read_workspace_file_search_ignore("/repo")
+        assert initial.source == "template"
+        assert initial.content.contains("dist/")
+        assert initial.content.contains("node_modules/")
+        let wrote = write_workspace_file_search_ignore("/repo", initial.content)
+        assert wrote.ok
+        let loaded = read_workspace_file_search_ignore("/repo")
+        assert loaded.source == "file"
+        std.sys.write_text("/repo/.gitignore", "release/\n")?
+        let synced = transform_workspace_file_search_ignore("/repo", "sync-gitignore")
+        assert synced.contains("release/")
+        assert !synced.contains("dist/")
+        assert synced.contains("node_modules/")
+        let stale = synced.replace("release/", "node_modules/\nrelease/")
+        let wrote_stale = write_workspace_file_search_ignore("/repo", stale)
+        assert wrote_stale.ok
+        let reset = transform_workspace_file_search_ignore("/repo", "reset-defaults")
+        let split = split_workspace_file_search_ignore_sections(reset)
+        if split is .Some(parts) {
+            assert parts.defaults_section.contains("node_modules/")
+        } else {
+            assert false
+        }
+    }
+}

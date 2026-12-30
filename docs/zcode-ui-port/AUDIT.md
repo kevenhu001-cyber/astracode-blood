@@ -111,10 +111,17 @@ ZCode styles.css/TSX
 6. 记录移植前后启动、内存、流式渲染、滚动、大文件树和大型 diff 性能。
 7. 逐页替换旧手工近似 UI；在达到高保真基线前不删除回滚路径。
 
+
+## 2026-12-30 当前移植状态补充
+
+审计后移植链路已持续扩展，不再停留在 token/Button 第一阶段。当前已经通过同一套 AST/Tailwind/IR/Blood 生成管线接入真实桌面端的主要面包括：设置框架、草稿工作区、composer、Provider/Model 设置、Memory、Personalization、用户消息与折叠、tooltip/control hint、执行/读取/diff/reasoning/web/skill/fallback/MCP/Agent/task/switch-mode/edit 工具卡片、权限确认及工具预览，以及 Workspace File Search 设置页。每项必须保留独立 evidence 目录；视觉对齐声明必须附带真实 ZCode DOM/截图与 Blood 实机截图的数值测量。
+
+Workspace File Search 当前状态：核心 `.astracodeignore` 模板、同步、恢复默认、0600 原子写入、真实扫描过滤、设置页编辑/保存和 Linux reveal 已实机验证；ZCode 参考与 Blood 实机视觉测量 15/15 通过。上游 ZCode 当前把该设置入口列在 `HIDDEN_SETTINGS_SECTIONS` 中；Astracode 有意暴露该本地设置入口，差异已记录在生成报告而不是隐瞒。
+
 ## 当前诚实边界
 
-- 转换工具是已经可运行的第一阶段实现，不是完整 React 编译器。
-- 目前已接入真实桌面端的是 token 和 Button primitive；完整页面自动转换仍在推进。
+- 转换工具已经覆盖多类页面和复杂工具卡片，但仍不是完整 React 编译器。
+- 许多页面已接入真实桌面端并有独立测量证据；尚未覆盖的页面、状态和平台不能以“已完整迁移”描述。
 - 生成的 token 是 CSS 计算语义的原生 Blood 表达，不依赖浏览器。
 - 复杂动态组件仍需适配层；适配层必须连接 AstraCode 真实状态，不能用 mock 数据冒充。
 

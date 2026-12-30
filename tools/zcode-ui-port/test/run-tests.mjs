@@ -17,6 +17,7 @@ import { writeGeneratedProviderSettings } from '../src/providerSettingsBloodgen.
 import { writeGeneratedSettingsFrame } from '../src/settingsFrameBloodgen.mjs';
 import { generateBloodMemorySettings } from '../src/memorySettingsBloodgen.mjs';
 import { generateBloodPersonalization } from '../src/personalizationBloodgen.mjs';
+import { generateBloodWorkspaceFileSearch } from '../src/workspaceFileSearchBloodgen.mjs';
 import { generateBloodProviderModels } from '../src/providerModelsBloodgen.mjs';
 import { generateBloodProviderModelDialog } from '../src/providerModelDialogBloodgen.mjs';
 import { generateBloodProviderDetail } from '../src/providerDetailBloodgen.mjs';
@@ -393,6 +394,34 @@ test('personalization generation extracts textarea byte-limit actions and exact 
   assert.equal(generated.boundaries.length, 8);
   assert.match(generated.blood, /editor_min_height: f32 = 256\.0/);
   assert.match(generated.blood, /max_bytes: f32 = 102400\.0/);
+});
+
+test('workspace file search generation extracts textarea actions icons and exact adapted locale copy', () => {
+  const generated = generateBloodWorkspaceFileSearch(path.join(here, 'fixtures/workspace-file-search'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.sectionGap, 12);
+  assert.equal(generated.spec.descriptionFontWeight, 500);
+  assert.equal(generated.spec.cardRadius, 12);
+  assert.equal(generated.spec.innerPadX, 16);
+  assert.equal(generated.spec.innerPadY, 12);
+  assert.equal(generated.spec.templateHintLineHeight, 24);
+  assert.equal(generated.spec.editorMinHeight, 256);
+  assert.equal(generated.spec.editorRadius, 6);
+  assert.equal(generated.spec.editorPaddingX, 8);
+  assert.equal(generated.spec.editorPaddingY, 8);
+  assert.equal(generated.spec.editorLineHeight, 22.75);
+  assert.equal(generated.spec.editorMono, 1);
+  assert.equal(generated.spec.editorInputAlpha, 0.2);
+  assert.equal(generated.spec.actionsGap, 8);
+  assert.equal(generated.spec.actionIconSize, 16);
+  assert.equal(generated.spec.textareaFocusRingWidth, 2);
+  assert.equal(generated.labels.title, 'Workspace Search Scope');
+  assert.ok(generated.labels.templateHint.includes('.astracodeignore'));
+  assert.ok(!generated.labels.templateHint.includes('.zcodeignore'));
+  assert.ok(generated.report.some((item) => item.reason.includes('field-sizing-content')));
+  assert.ok(generated.report.some((item) => item.reason.includes('shadow-none')));
+  assert.equal(generated.boundaries.length, 6);
+  assert.match(generated.blood, /editor_min_height: f32 = 256\.0/);
+  assert.match(generated.blood, /editor_line_height: f32 = 22\.75/);
 });
 
 test('provider models generation extracts row badge empty-state and list geometry', () => {

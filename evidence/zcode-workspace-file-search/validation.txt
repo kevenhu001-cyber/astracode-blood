@@ -1,0 +1,85 @@
+# ZCode Workspace File Search -> Astracode Blood validation
+
+Date: 2026-12-30
+Scope: automated source conversion and real desktop integration of ZCode `WorkspaceFileSearchSection` / workspace ignore rules.
+Upstream: https://github.com/zai-org/zcode @ 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+Blood desktop binary sha256: d79f344aca3e66951f7ea76b9b12d1ee9145f68ea7c35826a61b23b9f0659bb8
+
+## Automated conversion evidence
+
+- `node tools/zcode-ui-port/src/cli.mjs workspace-file-search` completed successfully.
+- Re-running the generator produced byte-identical `desktop/zcode_workspace_file_search_generated.blood` and `tools/zcode-ui-port/reports/workspace-file-search-report.json` (sha256 comparison passed).
+- The generator uses the TypeScript AST and Tailwind mapper, not string replacement. It extracts section/card/editor geometry, line height, mono font use, input alpha, action gap, icon size, focus-ring width, and adapted locale copy.
+- The extraction report explicitly records unsupported textarea/browser features (`field-sizing-content`, `resize-none`, `outline-none`, `shadow-none`, `disabled:cursor-not-allowed`) and adapter boundaries instead of silently dropping them.
+- Converter test suite: PASS (`npm test`, all tests; no failing tests).
+
+## Real X11 behavior validation
+
+Script: `tools/zcode-ui-port/validation/probe_blood_workspace_file_search.py`
+Result file: `x11-functional-result.json`
+Checks: 9/9 PASS
+
+Validated against a real workspace on the Linux X11 desktop:
+
+1. Missing `.astracodeignore` shows the in-memory template and does not prewrite the file.
+2. Real typing in the editor followed by Ctrl+S writes `.astracodeignore`.
+3. The saved file begins with the typed rule (`custom-ignored/`).
+4. The saved file mode is exactly 0600.
+5. “Sync from .gitignore” modifies only the draft and does not save by itself.
+6. Saving after sync uses the real `.gitignore` content (`dist/`).
+7. Sync rewrites only the synchronized section.
+8. “Restore default rules” modifies only the draft and does not save by itself.
+9. Saving after restore reinstates `node_modules/`.
+
+The probe's editor click target was moved onto the actual editor field area to reduce X11/xdotool hit variance; the validated product behavior is unchanged.
+
+## Real file-manager reveal validation
+
+Result file: `reveal-result.json`
+Status: PASS
+
+Clicking “Reveal file location” launched the real system file manager with:
+
+`/usr/bin/dolphin --new-window --select /tmp/workspace-blood-probe/fixture/repo/.astracodeignore`
+
+and a Dolphin window was present. Linux reveal is therefore validated end-to-end. macOS (`open -R`) and Windows (`explorer /select`) implementations exist but still require platform-runner validation.
+
+## Real ZCode vs Blood visual measurement
+
+Reference measurement script: `tools/zcode-ui-port/validation/measure_zcode_workspace_file_search.py`
+Comparison script: `tools/zcode-ui-port/validation/compare_workspace_file_search_captures.py`
+Result file: `visual-compare.json`
+Checks: 15/15 PASS
+
+Measured in real running applications at 1280x800 logical pixels:
+
+- card x: browser 351, Blood 351, delta 0
+- card y: browser 175, Blood 174, delta -1
+- card width: browser 832, Blood 832, delta 0
+- description first ink: x/y exact
+- template hint first ink: x exact, y delta -1
+- editor first ink: x/y exact
+- editor line pitch: browser 23, Blood 23, delta 0
+- save fill left/top/right/bottom within 1/0/1/2 px respectively
+- card and background exact fill colors match (`#2b2b2b`, `#161616`)
+
+Screenshots: `zcode-reference-top.png`, `zcode-reference-bottom.png`, `blood-top.png`, `blood-bottom.png`.
+
+Note: upstream ZCode currently hides this settings entry in `HIDDEN_SETTINGS_SECTIONS`. The reference measurement used a temporary reference-only unhide patch and restored the upstream file afterward. Astracode intentionally exposes the completed local settings entry so users can edit the active ignore file without manual filesystem work; this deliberate navigation difference is recorded in the generation report.
+
+## Repository validation
+
+- `blood test core`: PASS, 130/130
+- `BLOOD_CC=$HOME/wgpu-cc blood test desktop`: PASS, 176/176
+- `blood check`: PASS
+- `BLOOD_CC=$HOME/wgpu-cc blood build` in `desktop/`: PASS
+- `git diff --check`: PASS
+- `blood lint`: FAIL because of pre-existing warnings in other packages/files; not clean and not claimed as clean.
+
+## Honest remaining boundaries
+
+- The Blood editor is a native composition of single-line field rows inside the measured textarea shell. Newline editing, paste, Ctrl+S, persistence, sync, and reset are real, but it is not yet a browser-equivalent textarea document: long unbroken lines clip instead of wrapping, text selection is row-scoped, and textarea-wide native selection/focus chrome is incomplete.
+- Dynamic textarea height is approximated from measured content; the template-sized case matches the reference raster, but browser `field-sizing-content` wrapping behavior is not fully replicated.
+- Cross-process write arbitration is absent. Writes themselves use Blood `std.sys.write_text` atomic durable private writes.
+- macOS and Windows reveal behavior is implemented but not yet end-to-end validated on those platforms.
+- The upstream hidden-entry state means Astracode's visible navigation intentionally differs from current ZCode navigation, while the editor geometry/behavior was measured against the real upstream implementation.

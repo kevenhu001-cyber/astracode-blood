@@ -16,6 +16,8 @@ node src/cli.mjs sidebar --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs composer --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs provider-settings --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs memory-settings --zcode /home/ubuntu/repos/zcode
+node src/cli.mjs personalization --zcode /home/ubuntu/repos/zcode
+node src/cli.mjs workspace-file-search --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs provider-models --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs provider-model-dialog --zcode /home/ubuntu/repos/zcode
 node src/cli.mjs provider-detail --zcode /home/ubuntu/repos/zcode
@@ -51,6 +53,8 @@ Outputs:
 - `desktop/zcode_composer_generated.blood` — generated composer geometry/typography spec.
 - `desktop/zcode_provider_settings_generated.blood` — generated provider-settings split-panel and navigation spec.
 - `desktop/zcode_memory_settings_generated.blood` — generated memory-settings list, row, search and empty-state spec.
+- `desktop/zcode_personalization_generated.blood` — generated personalization editor, actions, byte-limit and locale-copy spec.
+- `desktop/zcode_workspace_file_search_generated.blood` — generated Workspace File Search section/card/editor/action geometry, typography, icon-size and adapted locale-copy spec.
 - `desktop/zcode_provider_models_generated.blood` — generated provider-model table row, badge, list and empty-state spec.
 - `desktop/zcode_provider_model_dialog_generated.blood` — generated provider-model metadata dialog shell, body, feedback and footer spec.
 - `desktop/zcode_provider_detail_generated.blood` — generated provider detail header, connection input and API-key geometry spec.
@@ -81,4 +85,4 @@ Generated files carry `@generated` headers and must not be edited by hand. Hand-
 
 ## Boundary
 
-The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation covers tokens, several primitives, shell/sidebar/composer geometry, provider-settings shell geometry, provider-model table/dialog geometry, provider detail geometry, user-message bubble/collapse geometry, user-row copy actions, tooltip/control-hint primitives, execute-tool geometry, tool-summary row/group/collapsible-motion geometry, reasoning content/collapsible-motion geometry, read-tool file-chip geometry, inline-diff panel/row/gutter geometry, web/search summary semantics/grouping, skill-tool, fallback-tool, MCP-tool, Agent-tool, TaskOutput-tool, TaskStop-tool, switch-mode plan-card and edit/write-tool summary/detail geometry, and memory-settings viewer geometry. It is a working repeatable stage of the porting pipeline, not a claim of complete React conversion. Adapter-boundary reports must stay explicit whenever behavior or assets cannot yet be ported.
+The TypeScript AST parser is used for TSX/cva extraction. The Tailwind mapper is intentionally explicit about unsupported utilities instead of silently dropping them. The current implementation covers tokens, several primitives, shell/sidebar/composer geometry, provider-settings shell geometry, provider-model table/dialog geometry, provider detail geometry, user-message bubble/collapse geometry, user-row copy actions, tooltip/control-hint primitives, execute-tool geometry, tool-summary row/group/collapsible-motion geometry, reasoning content/collapsible-motion geometry, read-tool file-chip geometry, inline-diff panel/row/gutter geometry, web/search summary semantics/grouping, skill-tool, fallback-tool, MCP-tool, Agent-tool, TaskOutput-tool, TaskStop-tool, switch-mode plan-card and edit/write-tool summary/detail geometry, memory-settings viewer geometry, personalization editor geometry, and Workspace File Search editor/action geometry. It is a working repeatable stage of the porting pipeline, not a claim of complete React conversion. Adapter-boundary reports must stay explicit whenever behavior or assets cannot yet be ported.

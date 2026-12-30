@@ -272,7 +272,9 @@ function componentFromFunction(node, source, file, unsupported) {
 
 function componentInitializer(node) {
   let init = node;
-  while (init && ts.isCallExpression(init) && ['memo', 'forwardRef'].includes(init.expression.getText())) {
+  while (init && ts.isCallExpression(init)) {
+    const callee = init.expression.getText();
+    if (!['memo', 'forwardRef', 'React.memo', 'React.forwardRef'].includes(callee)) break;
     init = init.arguments[0];
   }
   return init;

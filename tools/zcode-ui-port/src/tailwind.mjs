@@ -69,7 +69,7 @@ function parseSpacingClass(cls, style) {
 }
 
 function parseColorClass(cls, style) {
-  const m = cls.match(/^(bg|text|border|fill|stroke|decoration)-(.+)$/);
+  const m = cls.match(/^(bg|text|border|fill|stroke|decoration|ring)-(.+)$/);
   if (!m) return false;
   const [, prop, raw] = m;
   if (prop === 'border' && /^[trbl](?:-(?:0|2|4|8))?$/.test(raw)) return false;
@@ -83,6 +83,7 @@ function parseColorClass(cls, style) {
   if (prop === 'fill') style.fill = value;
   if (prop === 'stroke') style.stroke = value;
   if (prop === 'decoration') style.textDecorationColor = value;
+  if (prop === 'ring') style.ringColor = value;
   return true;
 }
 
@@ -100,8 +101,11 @@ function parseOne(cls) {
   const out = {};
   let handled = false;
   if (base.startsWith('text-ui-')) {
-    const key = base.slice(5).split('/')[0];
+    const parts = base.slice(5).split('/');
+    const key = parts[0];
     out.fontSizeToken = `text-${key}`;
+    if (parts[1] === 'relaxed') out.lineHeightEm = 1.625;
+    if (parts[1] === 'normal') out.lineHeightEm = 1.5;
     handled = true;
   }
   if (!handled) handled = parseSpacingClass(base, out);
@@ -190,6 +194,8 @@ function parseOne(cls) {
   if (!handled && base.startsWith('font-') && FONT_WEIGHTS[base.slice(5)]) {
     out.fontWeight = FONT_WEIGHTS[base.slice(5)]; handled = true;
   }
+  if (!handled && base === 'font-mono') { out.fontFamily = 'mono'; handled = true; }
+  if (!handled && base === 'font-sans') { out.fontFamily = 'sans'; handled = true; }
   if (!handled && base.startsWith('text-ui-')) {
     const key = base.slice(5).split('/')[0];
     out.fontSizeToken = `text-${key}`; handled = true;
@@ -211,7 +217,9 @@ function parseOne(cls) {
   if (!handled && base === 'transition-colors') { out.transition = { properties: ['color', 'background-color', 'border-color'], durationMs: 150 }; handled = true; }
   if (!handled && base === 'transition-all') { out.transition = { properties: ['all'], durationMs: 150 }; handled = true; }
   if (!handled && base === 'transition-transform') { out.transition = { properties: ['transform'], durationMs: 150 }; handled = true; }
-  if (!handled && base === 'ring-0') { out.ringWidth = 0; handled = true; }
+  if (!handled && base.match(/^ring-(?:[0-9]+(?:\.[0-9]+)?)$/)) {
+    out.ringWidth = parseFloat(base.slice(5)); handled = true;
+  }
   if (!handled && base === 'translate-x-0') { out.translateX = 0; handled = true; }
   if (!handled && base.startsWith('translate-x-[calc(')) {
     const calc = base.slice('translate-x-[calc('.length, -2);
