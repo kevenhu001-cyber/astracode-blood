@@ -155,6 +155,37 @@
     "deleteDescriptionTemplate": "Are you sure you want to delete the command \"{name}\"? This action cannot be undone.",
     "clearSearch": "Clear search"
   },
+  "pluginGrouping": {
+    "separatesLocalAndPlugin": true,
+    "localQueryFields": [
+      "command.name",
+      "command.description",
+      "command.prompt"
+    ],
+    "pluginQueryFields": [
+      "command.name",
+      "command.description",
+      "command.prompt",
+      "command.pluginName"
+    ],
+    "pluginQueryIncludesPluginName": true,
+    "groupsByPluginAndMarketplace": true,
+    "sortsGroupsById": true,
+    "rendersGroupedSections": true,
+    "canonicalNameAcronyms": {
+      "aws": "AWS",
+      "mcp": "MCP",
+      "zcode": "ZCode"
+    },
+    "canonicalNameSplitsSlug": true,
+    "canonicalNameCapitalizesParts": true,
+    "canonicalNameJoinsWithSpace": true,
+    "displayNamePrefersListing": true,
+    "hasUserPredicate": true,
+    "pushesLocal": true,
+    "hasPluginPredicate": true,
+    "pushesPlugin": true
+  },
   "unsupported": [
     {
       "source": "/home/ubuntu/repos/zcode/packages/ui/src/settings/CommandCard.tsx",
@@ -498,9 +529,31 @@
         "excerpt": "PluginStoreAvatar"
       },
       "reason": "ZCode groups plugin-contributed commands under marketplace/plugin identity with avatar assets and marketplace metadata",
-      "currentHandling": "Astracode discovers trusted plugin commands in core, but the first settings adapter does not yet render upstream plugin groups, avatar assets or remote metadata fallback",
-      "impact": "user/workspace command rows can match closely; plugin command visual identity is a documented adaptation, not a 1:1 asset port",
-      "futureSolution": "complete the plugin marketplace metadata/license asset pipeline and emit avatar resources into the UI IR"
+      "currentHandling": "Astracode discovers trusted plugin commands in core, records their plugin name/scope, and renders upstream plugin group sections; because Astracode has no marketplace listing service, plugin rows use the upstream no-listing Terminal fallback rather than fabricated marketplace avatars",
+      "impact": "local plugin grouping, ordering, read-only rows and no-listing fallback geometry can match upstream exactly; marketplace-provided avatar artwork and display names remain unavailable until Astracode has a licensed marketplace metadata pipeline",
+      "futureSolution": "complete the plugin marketplace metadata/license asset pipeline and emit avatar resources plus listing display names into the UI IR"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/settings/pluginCapabilityProjection.ts",
+        "line": 115,
+        "excerpt": "selectCommandsForScope"
+      },
+      "reason": "ZCode filters plugin-contributed commands through the enabled plugin projection for the selected user/workspace configuration scope",
+      "currentHandling": "Astracode activates trusted local plugins and groups their commands, but does not yet implement the upstream enabledPlugins marketplace configuration projection or per-plugin disablement in this Commands page",
+      "impact": "trusted local plugin commands are real, but disabling an individual plugin does not yet remove its commands from the user/workspace command projection",
+      "futureSolution": "implement Astracode plugin enablement state in core first, then regenerate the scope projection so plugin commands are filtered exactly like upstream"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/settings/pluginManagedResourceGroups.ts",
+        "line": 142,
+        "excerpt": "normalizedQueryMatches"
+      },
+      "reason": "ZCode command search includes the markdown prompt body but not argument-hint text",
+      "currentHandling": "the Astracode adapter searches real command name, description and plugin name metadata; because SkillDef currently stores only markdown metadata and path, prompt-body search is not fabricated",
+      "impact": "plugin-name search and metadata search match upstream behavior, while a query that appears only inside the prompt body will not match until prompt indexing exists",
+      "futureSolution": "index command markdown bodies in core discovery or a bounded search cache and regenerate the query predicate with prompt text included"
     },
     {
       "source": {

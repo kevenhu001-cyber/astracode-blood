@@ -228,7 +228,25 @@ test('commands settings generation extracts list form search scope and locale co
   assert.equal(generated.labels.projects, 'Projects');
   assert.equal(generated.labels.searchProjects, 'Search projects');
   assert.equal(generated.labels.noMatchingProjects, 'No matching projects');
+  assert.equal(generated.pluginGrouping.separatesLocalAndPlugin, true);
+  assert.equal(generated.pluginGrouping.pluginQueryIncludesPluginName, true);
+  assert.deepEqual(generated.pluginGrouping.pluginQueryFields, [
+    'command.name',
+    'command.description',
+    'command.prompt',
+    'command.pluginName',
+  ]);
+  assert.equal(generated.pluginGrouping.groupsByPluginAndMarketplace, true);
+  assert.equal(generated.pluginGrouping.sortsGroupsById, true);
+  assert.equal(generated.pluginGrouping.rendersGroupedSections, true);
+  assert.deepEqual(generated.pluginGrouping.canonicalNameAcronyms, { aws: 'AWS', mcp: 'MCP', zcode: 'ZCode' });
+  assert.equal(generated.pluginGrouping.canonicalNameSplitsSlug, true);
+  assert.equal(generated.pluginGrouping.canonicalNameCapitalizesParts, true);
+  assert.equal(generated.pluginGrouping.canonicalNameJoinsWithSpace, true);
+  assert.equal(generated.pluginGrouping.displayNamePrefersListing, true);
   assert.match(generated.blood, /pub struct ZCodeCommandsSpec/);
+  assert.match(generated.blood, /pub fn zcode_commands_plugin_acronym/);
+  assert.match(generated.blood, /if word == "zcode" \{ return "ZCode" \}/);
   assert.match(generated.blood, /prompt_min_height: f32 = 112\.0/);
   assert.match(generated.blood, /scope_menu_width: f32 = 256\.0/);
   assert.match(generated.blood, /scope_project_search_threshold: f32 = 8\.0/);

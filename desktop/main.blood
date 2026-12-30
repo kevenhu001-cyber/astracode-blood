@@ -2214,6 +2214,11 @@ fn zcode_border_over_input(theme: ui.tokens.Theme, hover: bool) -> ui.Color {
     zcode_border_over(theme, ztheme(theme).input, hover)
 }
 
+fn zcode_border_half_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    ui.Color.over_srgb(bg, ink, 0.05)
+}
+
 fn zcode_input_half_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
     ui.Color.over_srgb(bg, ztheme(theme).input, 0.5)
 }
@@ -12919,14 +12924,47 @@ fn command_delete_display_name(s: DesktopState, path: str) -> str {
 
 fn command_matches_query(command: core.SkillDef, query: str) -> bool {
     if query.is_empty() { return true }
-    let haystack = ascii_lower("${command.name} ${command.description} ${command.argument_hint}")
+    let haystack = ascii_lower("${command.name} ${command.description} ${command.plugin_name}")
     haystack.contains(query)
 }
 
+fn command_is_plugin(command: core.SkillDef) -> bool {
+    command.scope.starts_with("plugin:") || !command.plugin_name.is_empty()
+}
+
 fn command_matches_scope(command: core.SkillDef, scope: str) -> bool {
-    if scope == "user" { return command.scope == "user" }
-    if scope == "workspace" { return command.scope == "project" || command.scope.starts_with("plugin:") }
+    let plugin = command_is_plugin(command)
+    if scope == "user" { return command.scope == "user" || (plugin && (command.plugin_scope == "user" || command.plugin_scope.is_empty())) }
+    if scope == "workspace" { return command.scope == "project" || plugin }
     true
+}
+
+fn command_plugin_name(command: core.SkillDef) -> str {
+    if !command.plugin_name.is_empty() { return command.plugin_name.clone() }
+    if command.scope.starts_with("plugin:") { return command.scope[7u64..command.scope.len()].clone() }
+    "plugin".clone()
+}
+
+fn ascii_title_word(word: str) -> str {
+    let acronym = zcode_commands_plugin_acronym(word)
+    if !acronym.is_empty() { return acronym }
+    let out = ""
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        out.push_char(std.text.Char(if i == 0u64 { std.text.ascii_upper(b).to_u32() } else { b.to_u32() }))
+    }
+    out
+}
+
+fn command_plugin_display_name(name: str) -> str {
+    let normalized = std.text.replace(name.trim(), "_", "-")
+    let out = ""
+    for part in std.text.split(normalized, "-") {
+        if part.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(ascii_title_word(part))
+    }
+    if out.is_empty() { "Plugin".clone() } else { out }
 }
 
 fn command_name_valid(name: str) -> bool {
@@ -13426,14 +13464,35 @@ fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
         return
     }
     let query = ascii_lower(s.command_search.value.trim())
-    let local_count = 0u64
-    let visible_count = 0u64
+    let direct_local_count = 0u64
+    let visible_local: Vec<core.SkillDef> = []
+    let visible_plugins: Vec<core.SkillDef> = []
     for command in s.skill_defs {
         if is_command_skill(command) && command_matches_scope(command, s.command_scope_filter) {
-            if command.scope == "user" || command.scope == "project" { local_count += 1u64 }
-            if command_matches_query(command, query) { visible_count += 1u64 }
+            let plugin = command_is_plugin(command)
+            if !plugin { direct_local_count += 1u64 }
+            if command_matches_query(command, query) {
+                if plugin {
+                    visible_plugins.push(command.clone())
+                } else {
+                    visible_local.push(command.clone())
+                }
+            }
         }
     }
+    let visible_count = visible_local.len() + visible_plugins.len()
+    let has_empty_search = !query.is_empty() && visible_count == 0u64
+    let hide_installed = !query.is_empty() && visible_local.len() == 0u64
+    let plugin_names: Vec<str> = []
+    for command in visible_plugins {
+        let name = command_plugin_name(command)
+        let exists = false
+        for existing in plugin_names {
+            if existing == name { exists = true }
+        }
+        if !exists { plugin_names.push(name) }
+    }
+    plugin_names.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
     let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
     v.col("commands-settings-root", ui.Box { w: .Fixed(content_w), gap: spec.root_gap, pad: ui.Insets { top: 1.0 } }) { mut v =>
         v.row("commands-controls", ui.Box { w: .Fixed(content_w), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
@@ -13447,37 +13506,63 @@ fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
             }
             command_search_input(mut v, s)
         }
-        v.col("commands-installed-section", ui.Box { w: .Fixed(content_w), gap: spec.section_gap }) { mut v =>
-                v.row("commands-installed-header", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-                    v.row("commands-installed-title", ui.Box { w: .Hug, h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
-                        v.text("commands-installed-label", zcode_commands_installed_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
-                        v.text("commands-installed-count", "$local_count", v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
-                    }
-                    v.row("commands-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
-                        zcode_icon_only_button(mut v, "commands-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshCommands)
-                        zcode_icon_label_button_with_radius(mut v, "commands-new", s, ICON_LUCIDE_PLUS, zcode_commands_create_label(), "default", "default", 8.0, .NewCommand)
-                    }
-                }
-                let visible_local: Vec<core.SkillDef> = []
-                for command in s.skill_defs {
-                    if is_command_skill(command) && (command.scope == "user" || command.scope == "project") && command_matches_scope(command, s.command_scope_filter) && command_matches_query(command, query) {
-                        visible_local.push(command.clone())
-                    }
-                }
-                if visible_local.len() > 0u64 {
-                    v.col("commands-list", ui.Box { w: .Fixed(content_w), gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
-                        for row_i in 0..visible_local.len() {
-                            if row_i > 0u64 {
-                                v.rect("commands-separator-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.separator_height), style: v.style(ui.Style { bg: .Some(z.border.scale_alpha(0.5)), pad: ui.Insets.zero() }) })
-                            }
-                            command_row(mut v, "commands-row-$row_i", visible_local[row_i].clone(), s)
+        if has_empty_search {
+            command_empty_panel(mut v, "commands-search-empty", zcode_commands_search_empty_label(), "", false, s)
+        } else {
+            if !hide_installed {
+                v.col("commands-installed-section", ui.Box { w: .Fixed(content_w), gap: spec.section_gap }) { mut v =>
+                    v.row("commands-installed-header", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                        v.row("commands-installed-title", ui.Box { w: .Hug, h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
+                            v.text("commands-installed-label", zcode_commands_installed_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                            v.text("commands-installed-count", "${visible_local.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                        }
+                        v.row("commands-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
+                            zcode_icon_only_button(mut v, "commands-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshCommands)
+                            zcode_icon_label_button_with_radius(mut v, "commands-new", s, ICON_LUCIDE_PLUS, zcode_commands_create_label(), "default", "default", 8.0, .NewCommand)
                         }
                     }
-                } else if !query.is_empty() {
-                    command_empty_panel(mut v, "commands-search-empty", zcode_commands_search_empty_label(), "", false, s)
-                } else if local_count == 0u64 {
-                    command_empty_panel(mut v, "commands-empty", zcode_commands_empty_installed_title_label(), zcode_commands_empty_installed_description_label(), true, s)
+                    if visible_local.len() > 0u64 {
+                        v.col("commands-list", ui.Box { w: .Fixed(content_w), gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                            for row_i in 0..visible_local.len() {
+                                if row_i > 0u64 {
+                                    v.rect("commands-separator-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.separator_height), style: v.style(ui.Style { bg: .Some(zcode_border_half_over(s.theme, z.surface_on_background)), pad: ui.Insets.zero() }) })
+                                }
+                                command_row(mut v, "commands-row-$row_i", visible_local[row_i].clone(), s)
+                            }
+                        }
+                    } else if direct_local_count == 0u64 && query.is_empty() {
+                        command_empty_panel(mut v, "commands-empty", zcode_commands_empty_installed_title_label(), zcode_commands_empty_installed_description_label(), true, s)
+                    }
                 }
+            }
+            for group_i in 0..plugin_names.len() {
+                let plugin_name = plugin_names[group_i].clone()
+                let group_items: Vec<core.SkillDef> = []
+                for command in visible_plugins {
+                    if command_plugin_name(command) == plugin_name {
+                        group_items.push(command.clone())
+                    }
+                }
+                if group_items.len() > 0u64 {
+                    let display_name = command_plugin_display_name(plugin_name)
+                    v.col("commands-plugin-section-$group_i", ui.Box { w: .Fixed(content_w), gap: spec.section_gap }) { mut v =>
+                        v.row("commands-plugin-header-$group_i", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, gap: 12.0 }) { mut v =>
+                            v.row("commands-plugin-title-$group_i", ui.Box { w: .Hug, h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
+                                v.text("commands-plugin-label-$group_i", display_name, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                                v.text("commands-plugin-count-$group_i", "${group_items.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                            }
+                        }
+                        v.col("commands-plugin-list-$group_i", ui.Box { w: .Fixed(content_w), gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                            for row_i in 0..group_items.len() {
+                                if row_i > 0u64 {
+                                    v.rect("commands-plugin-separator-$group_i-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.separator_height), style: v.style(ui.Style { bg: .Some(zcode_border_half_over(s.theme, z.surface_on_background)), pad: ui.Insets.zero() }) })
+                                }
+                                command_row(mut v, "commands-plugin-row-$group_i-$row_i", group_items[row_i].clone(), s)
+                            }
+                        }
+                    }
+                }
+            }
         }
         if !s.command_status.is_empty() {
             v.text("commands-status", s.command_status, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
@@ -26812,8 +26897,14 @@ test "zcode commands settings spec validation filtering and multiline state are 
     assert !command_matches_scope(project, "user")
     assert command_matches_scope(user, "user")
     assert command_matches_query(project, "deploy")
-    assert command_matches_query(project, "env")
+    assert !command_matches_query(project, "env")
     assert !command_matches_query(project, "missing")
+    let plugin = core.SkillDef { name: "site-analytics", description: "Show analytics", scope: "plugin:zcode-sites", path: "/home/plugins/zcode-sites/commands/site-analytics.md", plugin_name: "zcode-sites", plugin_scope: "user" }
+    assert command_matches_scope(plugin, "user")
+    assert command_matches_scope(plugin, "workspace")
+    assert command_matches_query(plugin, "zcode-sites")
+    assert zcode_commands_plugin_acronym("zcode") == "ZCode"
+    assert command_plugin_display_name("zcode-sites") == "ZCode Sites"
     let no_agents: Vec<core.AgentDef> = []
     let skills: Vec<core.SkillDef> = [user]
     assert slash_menu_matches("/review", false, skills, no_agents).len() == 0u64

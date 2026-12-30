@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseTsxFile } from './tsxAst.mjs';
 import { mapTailwindClasses } from './tailwind.mjs';
+import ts from 'typescript';
 
 function classOf(node) {
   const prop = node?.props?.find((p) => p.name === 'className');
@@ -138,7 +139,143 @@ function readLocaleString(localePath, key, report) {
   }
 }
 
-function adapterBoundaries(commandsPath, cardPath, formPath, scopePath, importPath, servicePath) {
+
+function analyzePluginCommandGrouping(groupingPath, commandsPath, report) {
+  const empty = {
+    separatesLocalAndPlugin: false,
+    localQueryFields: [],
+    pluginQueryFields: [],
+    pluginQueryIncludesPluginName: false,
+    groupsByPluginAndMarketplace: false,
+    sortsGroupsById: false,
+    rendersGroupedSections: false,
+    canonicalNameAcronyms: {},
+    canonicalNameSplitsSlug: false,
+    canonicalNameCapitalizesParts: false,
+    canonicalNameJoinsWithSpace: false,
+    displayNamePrefersListing: false,
+  };
+  if (!fs.existsSync(groupingPath) || !fs.existsSync(commandsPath)) {
+    report.push({ source: groupingPath, reason: 'plugin grouping source missing', impact: 'plugin command grouping cannot be converted from upstream source' });
+    return empty;
+  }
+  const groupingText = fs.readFileSync(groupingPath, 'utf8');
+  const groupingSource = ts.createSourceFile(groupingPath, groupingText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let fn = null;
+  const findGroupingFn = (node) => {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'groupCommandsByPlugin') fn = node;
+    ts.forEachChild(node, findGroupingFn);
+  };
+  findGroupingFn(groupingSource);
+  if (!fn) {
+    report.push({ source: groupingPath, reason: 'groupCommandsByPlugin function missing', impact: 'plugin command grouping cannot be converted from upstream source' });
+    return empty;
+  }
+  const result = { ...empty };
+  const queryCalls = [];
+  const visitGrouping = (node) => {
+    if (ts.isCallExpression(node)) {
+      const text = node.expression.getText(groupingSource);
+      if (text === 'isUserCommand') result.hasUserPredicate = true;
+      if (text === 'isPluginCommand') result.hasPluginPredicate = true;
+      if (text === 'normalizedQueryMatches') queryCalls.push(node);
+      if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'push') {
+        const receiver = node.expression.expression.getText(groupingSource);
+        if (receiver === 'local') result.pushesLocal = true;
+        if (receiver === 'plugin') result.pushesPlugin = true;
+      }
+    }
+    ts.forEachChild(node, visitGrouping);
+  };
+  visitGrouping(fn);
+  for (const call of queryCalls) {
+    const fieldsArg = call.arguments[1];
+    const fields = ts.isArrayLiteralExpression(fieldsArg) ? fieldsArg.elements.map((item) => item.getText(groupingSource)) : [];
+    if (fields.some((item) => item.includes('pluginName'))) result.pluginQueryFields = fields;
+    else result.localQueryFields = fields;
+  }
+  result.pluginQueryIncludesPluginName = result.pluginQueryFields.some((item) => item === 'command.pluginName');
+  result.separatesLocalAndPlugin = Boolean(result.hasUserPredicate && result.hasPluginPredicate && result.pushesLocal && result.pushesPlugin);
+
+  const commandsText = fs.readFileSync(commandsPath, 'utf8');
+  const commandsSource = ts.createSourceFile(commandsPath, commandsText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let pluginGroupsDecl = null;
+  const findRenderState = (node) => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(commandsSource) === 'pluginCommandGroups') pluginGroupsDecl = node;
+    ts.forEachChild(node, findRenderState);
+  };
+  findRenderState(commandsSource);
+  if (pluginGroupsDecl) {
+    const declText = pluginGroupsDecl.getText(commandsSource);
+    result.groupsByPluginAndMarketplace = declText.includes('command.pluginName.trim()') && declText.includes('command.pluginMarketplace.trim()');
+    result.sortsGroupsById = declText.includes('.sort(') && declText.includes('localeCompare');
+  }
+  const component = parseTsxFile(commandsPath).components.find((item) => item.name === 'CommandsSection');
+  const groupedSection = findInComponent(component, (node, cls) => node.tag === 'section' && cls.includes('space-y-4') && (node.mapSource ?? '').includes('pluginCommandGroups'));
+  result.rendersGroupedSections = Boolean(groupedSection || commandsText.includes('pluginCommandGroups.map'));
+  for (const [key, ok] of Object.entries({
+    separatesLocalAndPlugin: result.separatesLocalAndPlugin,
+    pluginQueryIncludesPluginName: result.pluginQueryIncludesPluginName,
+    groupsByPluginAndMarketplace: result.groupsByPluginAndMarketplace,
+    sortsGroupsById: result.sortsGroupsById,
+    rendersGroupedSections: result.rendersGroupedSections,
+  })) {
+    if (!ok) report.push({ source: key === 'separatesLocalAndPlugin' || key === 'pluginQueryIncludesPluginName' ? groupingPath : commandsPath, reason: `required plugin grouping semantic missing: ${key}`, impact: 'Blood adapter may diverge from upstream plugin command grouping' });
+  }
+  return result;
+}
+
+function analyzeCanonicalPluginDisplayName(displayNamePath, report) {
+  const result = {
+    canonicalNameAcronyms: {},
+    canonicalNameSplitsSlug: false,
+    canonicalNameCapitalizesParts: false,
+    canonicalNameJoinsWithSpace: false,
+    displayNamePrefersListing: false,
+  };
+  if (!fs.existsSync(displayNamePath)) {
+    report.push({ source: displayNamePath, reason: 'canonical plugin display-name source missing', impact: 'plugin group titles cannot be converted from upstream source' });
+    return result;
+  }
+  const text = fs.readFileSync(displayNamePath, 'utf8');
+  const source = ts.createSourceFile(displayNamePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'CANONICAL_PLUGIN_NAME_ACRONYMS') {
+      let initializer = node.initializer;
+      if (initializer && ts.isAsExpression(initializer)) initializer = initializer.expression;
+      if (initializer && ts.isObjectLiteralExpression(initializer)) {
+        for (const prop of initializer.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue;
+          const key = prop.name.getText(source).replace(/^['"]|['"]$/g, '');
+          result.canonicalNameAcronyms[key] = prop.initializer.getText(source).replace(/^['"]|['"]$/g, '');
+        }
+      }
+    }
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'formatCanonicalPluginName') {
+      const body = node.getText(source);
+      result.canonicalNameSplitsSlug = body.includes('.split(/[-_]+/u)');
+      result.canonicalNameCapitalizesParts = body.includes('charAt(0)') && body.includes('toLocaleUpperCase');
+      result.canonicalNameJoinsWithSpace = body.includes('.join(" ")');
+    }
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'resolvePluginDisplayName') {
+      const body = node.getText(source);
+      result.displayNamePrefersListing = body.includes('resolveLocalizedText') && body.includes('formatCanonicalPluginName');
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  for (const [key, ok] of Object.entries({
+    canonicalNameSplitsSlug: result.canonicalNameSplitsSlug,
+    canonicalNameCapitalizesParts: result.canonicalNameCapitalizesParts,
+    canonicalNameJoinsWithSpace: result.canonicalNameJoinsWithSpace,
+    displayNamePrefersListing: result.displayNamePrefersListing,
+  })) {
+    if (!ok) report.push({ source: displayNamePath, reason: `required canonical plugin display-name semantic missing: ${key}`, impact: 'Blood adapter may diverge from upstream plugin group titles' });
+  }
+  return result;
+}
+
+function adapterBoundaries(commandsPath, cardPath, formPath, scopePath, importPath, servicePath, groupingPath, capabilityPath) {
   return [
     {
       source: sourceLocation(commandsPath, 'useWorkspaceServicesResolution'),
@@ -164,9 +301,23 @@ function adapterBoundaries(commandsPath, cardPath, formPath, scopePath, importPa
     {
       source: sourceLocation(cardPath, 'PluginStoreAvatar'),
       reason: 'ZCode groups plugin-contributed commands under marketplace/plugin identity with avatar assets and marketplace metadata',
-      currentHandling: 'Astracode discovers trusted plugin commands in core, but the first settings adapter does not yet render upstream plugin groups, avatar assets or remote metadata fallback',
-      impact: 'user/workspace command rows can match closely; plugin command visual identity is a documented adaptation, not a 1:1 asset port',
-      futureSolution: 'complete the plugin marketplace metadata/license asset pipeline and emit avatar resources into the UI IR',
+      currentHandling: 'Astracode discovers trusted plugin commands in core, records their plugin name/scope, and renders upstream plugin group sections; because Astracode has no marketplace listing service, plugin rows use the upstream no-listing Terminal fallback rather than fabricated marketplace avatars',
+      impact: 'local plugin grouping, ordering, read-only rows and no-listing fallback geometry can match upstream exactly; marketplace-provided avatar artwork and display names remain unavailable until Astracode has a licensed marketplace metadata pipeline',
+      futureSolution: 'complete the plugin marketplace metadata/license asset pipeline and emit avatar resources plus listing display names into the UI IR',
+    },
+    {
+      source: sourceLocation(capabilityPath, 'selectCommandsForScope'),
+      reason: 'ZCode filters plugin-contributed commands through the enabled plugin projection for the selected user/workspace configuration scope',
+      currentHandling: 'Astracode activates trusted local plugins and groups their commands, but does not yet implement the upstream enabledPlugins marketplace configuration projection or per-plugin disablement in this Commands page',
+      impact: 'trusted local plugin commands are real, but disabling an individual plugin does not yet remove its commands from the user/workspace command projection',
+      futureSolution: 'implement Astracode plugin enablement state in core first, then regenerate the scope projection so plugin commands are filtered exactly like upstream',
+    },
+    {
+      source: sourceLocation(groupingPath, 'normalizedQueryMatches'),
+      reason: 'ZCode command search includes the markdown prompt body but not argument-hint text',
+      currentHandling: 'the Astracode adapter searches real command name, description and plugin name metadata; because SkillDef currently stores only markdown metadata and path, prompt-body search is not fabricated',
+      impact: 'plugin-name search and metadata search match upstream behavior, while a query that appears only inside the prompt body will not match until prompt indexing exists',
+      futureSolution: 'index command markdown bodies in core discovery or a bounded search cache and regenerate the query predicate with prompt text included',
     },
     {
       source: sourceLocation(importPath, 'CommandsImportDialog'),
@@ -226,6 +377,9 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
   const buttonPath = path.join(rootDir, 'packages/ui/src/components/ui/button.tsx');
   const confirmDialogPath = path.join(rootDir, 'packages/ui/src/ConfirmDialog.tsx');
   const pluginsSectionPath = path.join(rootDir, 'packages/ui/src/settings/PluginsSection.tsx');
+  const groupingPath = path.join(rootDir, 'packages/ui/src/settings/pluginManagedResourceGroups.ts');
+  const capabilityPath = path.join(rootDir, 'packages/ui/src/settings/pluginCapabilityProjection.ts');
+  const displayNamePath = path.join(rootDir, 'packages/shared/src/plugin-display-name.ts');
   const localePath = path.join(rootDir, 'packages/ui/src/i18n/locales/en-US.ts');
   const importPath = path.join(rootDir, 'packages/ui/src/settings/ExternalAgentImportDialog.tsx');
   const servicePath = path.join(rootDir, 'packages/client/node_modules/@zcode/services/src/commands/commandsService.ts');
@@ -381,6 +535,10 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
   const deleteLinkButtonMapped = mapped(deleteLinkButtonNode, 'px-0 text-destructive', report, formPath);
   const deleteLinkIconNode = findNode(formRoot, (node, cls) => node.tag === 'Trash2' && cls.includes('size-3.5'));
   const deleteLinkIconMapped = mapped(deleteLinkIconNode, 'size-3.5', report, formPath);
+  const pluginGrouping = {
+    ...analyzePluginCommandGrouping(groupingPath, commandsPath, report),
+    ...analyzeCanonicalPluginDisplayName(displayNamePath, report),
+  };
 
   const labels = {
     title: readLocaleString(localePath, 'settings.commands.title', report),
@@ -550,12 +708,17 @@ pub fn zcode_commands_spec() -> ZCodeCommandsSpec {
     ZCodeCommandsSpec {}
 }
 
+pub fn zcode_commands_plugin_acronym(word: str) -> str {
+${Object.entries(pluginGrouping.canonicalNameAcronyms).sort(([left], [right]) => left.localeCompare(right)).map(([key, value]) => `    if word == ${JSON.stringify(key)} { return ${JSON.stringify(value)} }`).join('\n')}
+    ""
+}
+
 ${Object.entries(labels).map(([key, value]) => {
   const snake = key.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
   return `pub fn zcode_commands_${snake}_label() -> str {\n    ${bloodString(value)}.clone()\n}`;
 }).join('\n\n')}
 `;
-  return { spec, labels, blood: source, report, boundaries: adapterBoundaries(commandsPath, cardPath, formPath, scopePath, importPath, servicePath) };
+  return { spec, labels, pluginGrouping, blood: source, report, boundaries: adapterBoundaries(commandsPath, cardPath, formPath, scopePath, importPath, servicePath, groupingPath, capabilityPath) };
 }
 
 export function writeGeneratedCommands(zcodeRoot, outPath, upstream = {}) {

@@ -715,6 +715,7 @@ function extractCommands() {
     generatedBlood: path.relative(repoRoot, bloodOut),
     extractedSpec: generated.spec,
     labels: generated.labels,
+    pluginGrouping: generated.pluginGrouping,
     unsupported: generated.report,
     adapterBoundaries: portableBoundaries,
   });

@@ -55,6 +55,20 @@ return (() => {
     content: rect(document.querySelector('.max-w-4xl')),
     navItem: rect(document.querySelector('[data-settings-section-nav="commands"]')),
     allCards: cards.map(rect),
+    sections: Array.from(document.querySelectorAll('section')).filter((sec) => sec.querySelector(':scope > h3')).map((sec) => ({
+      header: rect(sec.querySelector(':scope > h3')),
+      list: rect(sec.querySelector(':scope > .overflow-hidden.rounded-xl.bg-surface')),
+      rows: Array.from(sec.querySelectorAll('div')).filter((el) => typeof el.className === 'string' && el.className.includes('grid-cols-[auto_minmax(0,1fr)_auto]')).map((row) => ({
+        row: rect(row),
+        iconBox: rect(row.children[0]),
+        iconImage: rect(row.children[0]?.querySelector('img')),
+        iconSvg: rect(row.children[0]?.querySelector('svg')),
+        title: rect(row.querySelector('span.truncate')),
+        hint: rect(Array.from(row.querySelectorAll('span')).find((el) => el !== row.querySelector('span.truncate') && (el.innerText || '').includes('['))),
+        description: rect(row.querySelector('p')),
+        actions: rect(row.children[2]),
+      })),
+    })),
   };
 })()
 ;})()"""

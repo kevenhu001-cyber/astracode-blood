@@ -1,0 +1,85 @@
+ZCode Commands plugin command grouping validation
+=================================================
+
+Scope
+-----
+- Converts plugin command grouping semantics from real ZCode source, not manual visual guessing:
+  * packages/ui/src/settings/pluginManagedResourceGroups.ts
+  * packages/ui/src/settings/CommandsSection.tsx
+  * packages/ui/src/settings/pluginCapabilityProjection.ts
+  * packages/shared/src/plugin-display-name.ts
+- Blood core now preserves the real plugin name and plugin scope for trusted plugin skills/commands.
+- The desktop adapter separates direct user/workspace commands from plugin commands, sorts plugin groups, renders extracted upstream group/list/row geometry, includes plugin names in search, and uses generated canonical acronym mappings.
+- No Electron/Chromium/WebView is used by the Astracode product UI. The ZCode desktop app was used only as a measurement oracle.
+
+Reference fixture
+-----------------
+- Real ZCode desktop measurement oracle, 1280x800 logical pixels.
+- A temporary measurement-only inline plugin named zcode-sites was created under the ZCode home config and populated with the eight real upstream zcode-site command markdown files from the pinned ZCode checkout.
+- The official cached zcode-site marketplace plugin was disabled during measurement so the oracle used the same no-listing Terminal fallback as Astracode.
+- No real credentials or API keys were used.
+- After measurement, the temporary ZCode config file was removed and both temporary upstream harness patches were restored byte-identically:
+  * packages/desktop/scripts/dev.mjs sha256 b1f82f275b71e9e26f5cf0366706a6b2d39b862efe7f73c0ca2a150b179652fc
+  * packages/desktop/package.json sha256 d5229dabb1426ed57c7613d7369e297cfbaff207c98919ed3e196fc463aa7898
+
+Visual measurement
+------------------
+- compare_commands_plugin_groups.py compares the real ZCode desktop DOM/capture with the real Blood X11 capture.
+- Result: 32/32 checks passed.
+- 27/32 checks are exactly equal; the largest remaining raster delta is 1 physical pixel, within the half-pixel browser raster tolerance.
+- Measured exactly or within tolerance:
+  * plugin list x=351 and width=832
+  * group header ink position
+  * 65 px rows and 66 px row pitch from one-pixel separators
+  * first six separator positions
+  * 36x36 fallback icon tile position and size
+  * Terminal fallback glyph position
+  * title/description ink positions
+  * empty right action cell exact surface color
+  * separator color required by the measurement is the browser-composited rgb(44,44,44), not Blood's incorrect linear-alpha rgb(72,72,72); this was fixed by browser-semantic sRGB compositing.
+- Raw data: reference-list-dom.json, reference-list.png, blood-list.png, compare.json.
+
+Real X11 behavior
+-----------------
+- probe_blood_commands.py --plugin-groups result: 3/3 checks passed.
+- Clicking a plugin command row does not open the direct-command edit form; plugin rows are read-only like upstream.
+- Searching zcode-sites matches all eight plugin commands through the real plugin-name field and hides the empty installed group.
+- The over-height grouped list scrolls natively in the Blood desktop window.
+- Captures: blood-plugin-row-clicked.png, blood-plugin-name-search.png, blood-plugin-groups-scrolled.png.
+
+Automated conversion evidence
+-----------------------------
+- commands-report.json serializes pluginGrouping extraction:
+  * local query fields: command.name, command.description, command.prompt
+  * plugin query fields: command.name, command.description, command.prompt, command.pluginName
+  * local/plugin separation, grouping by plugin+marketplace, localeCompare sorting and grouped section rendering all detected from upstream AST
+  * canonical acronyms aws/mcp/zcode and slug capitalization/join semantics detected from shared source
+- zcode_commands_generated.blood contains the generated zcode_commands_plugin_acronym mapping; desktop/main.blood consumes it instead of hardcoding those acronyms.
+- tools/zcode-ui-port tests pass.
+
+Remaining honest boundaries
+---------------------------
+- Astracode has no marketplace listing metadata service. Marketplace avatar artwork/listing display names are not fabricated; rows use the upstream no-listing Terminal fallback.
+- Upstream enabledPlugins marketplace projection/per-plugin disablement is not implemented yet; trusted local plugins are real but cannot yet be individually disabled from this projection.
+- Upstream prompt-body search is not implemented because SkillDef intentionally keeps markdown bodies on disk; metadata and plugin-name search are real. This is recorded in commands-report.json.
+- The reference grouping key includes marketplace identity. Astracode currently has no marketplace identity, so local grouping uses the real plugin name.
+
+Validation commands
+-------------------
+- node tools/zcode-ui-port/test/run-tests.mjs
+- BLOOD_CC="$HOME/wgpu-cc" blood test core/
+- BLOOD_CC="$HOME/wgpu-cc" blood test desktop/
+- BLOOD_CC="$HOME/wgpu-cc" blood check desktop
+- BLOOD_CC="$HOME/wgpu-cc" blood build (in desktop/)
+- python3 tools/zcode-ui-port/validation/probe_blood_commands.py --binary desktop/desktop --out /tmp/plugin-group-blood-releasecheck --plugin-groups
+- python3 tools/zcode-ui-port/validation/compare_commands_plugin_groups.py /tmp/plugin-group-reference/list.json /tmp/plugin-group-reference/list.png /tmp/plugin-group-blood-releasecheck/list.png /tmp/plugin-group-compare-releasecheck.json
+
+Result summary
+--------------
+- core tests: 132/132 passed
+- desktop tests: 177/177 passed
+- blood check desktop: passed
+- converter tests: passed
+- real visual comparison: 32/32 passed
+- real X11 behavior: 3/3 passed
+- blood lint: still exits nonzero because of pre-existing generated needless-clone warnings elsewhere in the repository; no lint-clean claim is made.

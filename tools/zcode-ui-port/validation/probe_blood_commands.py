@@ -72,6 +72,8 @@ def main():
     parser.add_argument('--functional', action='store_true')
     parser.add_argument('--scope-menu', action='store_true')
     parser.add_argument('--delete-dialog', action='store_true')
+    parser.add_argument('--plugin-groups', action='store_true')
+    parser.add_argument('--zcode', default='/home/ubuntu/repos/zcode')
     args = parser.parse_args()
 
     out = Path(args.out)
@@ -88,6 +90,22 @@ def main():
     user_command.write_text('---\nname: zvisual-review\ndescription: Measure command visuals\nargument-hint: "[path]"\n---\nMeasure the command visuals carefully.')
     workspace_command = repo / '.astra/commands/deploy.md'
     workspace_command.write_text('---\nname: deploy\ndescription: Deploy workspace\nargument-hint: "[env]"\n---\nDeploy carefully.')
+
+    if args.plugin_groups:
+        plugin_root = home / 'plugins/zcode-sites'
+        plugin_commands = plugin_root / 'commands'
+        plugin_commands.mkdir(parents=True)
+        (plugin_root / 'plugin.json').write_text(json.dumps({
+            'name': 'zcode-sites',
+            'version': '0.1.0',
+            'description': 'Measurement fixture plugin for grouped commands',
+            'commands': 'commands',
+        }))
+        source_commands = Path(args.zcode) / 'apps/zcode-cli/packages/zcode-site-plugin/commands'
+        if not source_commands.is_dir():
+            raise RuntimeError(f'upstream zcode-site command fixture missing: {source_commands}')
+        for source in sorted(source_commands.glob('*.md')):
+            shutil.copy2(source, plugin_commands / source.name)
 
     binary = Path('/tmp/astracode-commands')
     kill_old()
@@ -131,6 +149,33 @@ def main():
         time.sleep(1.0)
         capture(out / 'list.png')
         check('initial user command file exists', user_command.exists())
+
+        if args.plugin_groups:
+            before_img = Image.open(out / 'list.png').convert('RGB')
+            click(wx + 700, wy + 390)
+            time.sleep(0.45)
+            capture(out / 'plugin-row-clicked.png')
+            after_img = Image.open(out / 'plugin-row-clicked.png').convert('RGB')
+            crop = (351, 181, 1183, 343)
+            check('plugin command row is read-only and does not open the edit form', before_img.crop(crop) == after_img.crop(crop))
+            click(wx + 1000, wy + 139)
+            xdo('type', '--delay', '8', 'zcode-sites')
+            time.sleep(0.45)
+            capture(out / 'plugin-name-search.png')
+            xdo('key', 'ctrl+a')
+            xdo('key', 'BackSpace')
+            time.sleep(0.35)
+            capture(out / 'plugin-groups-restored.png')
+            before_scroll = Image.open(out / 'plugin-groups-restored.png').convert('RGB')
+            xdo('mousemove', str(wx + 700), str(wy + 500))
+            for _ in range(4):
+                xdo('click', '5')
+                time.sleep(0.06)
+            time.sleep(0.45)
+            capture(out / 'plugin-groups-scrolled.png')
+            after_scroll = Image.open(out / 'plugin-groups-scrolled.png').convert('RGB')
+            scroll_crop = (351, 181, 1183, 520)
+            check('plugin command groups scroll natively when taller than the viewport', before_scroll.crop(scroll_crop) != after_scroll.crop(scroll_crop))
 
         if args.scope_menu:
             click(wx + 452, wy + 139)

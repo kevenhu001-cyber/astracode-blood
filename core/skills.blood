@@ -13,6 +13,8 @@ pub struct SkillDef {
     pub model: str = "",
     pub effort: str = "",
     pub command_enabled: bool = true,
+    pub plugin_name: str = "",
+    pub plugin_scope: str = "",
 }
 
 fn skill_name_exists(skills: Vec<SkillDef>, name: str) -> bool {
@@ -213,10 +215,20 @@ pub fn discover_skills(workspace: str, config_root: str) -> Vec<SkillDef> needs 
     for plugin in discover_plugins(workspace, config_root) {
         if !plugin.trusted { continue }
         for dir in plugin.skill_dirs {
+            let before = out.len()
             scan_skills_root(mut out, dir, "plugin:${plugin.name}", config_root)
+            for i in before..out.len() {
+                out[i].plugin_name = plugin.name.clone()
+                out[i].plugin_scope = plugin.scope.clone()
+            }
         }
         for dir in plugin.command_dirs {
+            let before = out.len()
             scan_skills_root(mut out, dir, "plugin:${plugin.name}", config_root)
+            for i in before..out.len() {
+                out[i].plugin_name = plugin.name.clone()
+                out[i].plugin_scope = plugin.scope.clone()
+            }
         }
     }
     out
@@ -257,6 +269,8 @@ pub fn skills_json(workspace: str, config_root: str) -> str needs { std.sys.Fs }
         jput_bool(mut o, "command_enabled", skill.command_enabled)
         jput_str(mut o, "model", skill.model)
         jput_str(mut o, "effort", skill.effort)
+        jput_str(mut o, "plugin_name", skill.plugin_name)
+        jput_str(mut o, "plugin_scope", skill.plugin_scope)
         std.buf.push(mut items, jdone(move o))
     }
     jencode(jlist(move items))
@@ -291,6 +305,8 @@ Use plugin review steps.")?
         let skills = discover_skills("/repo", root)
         assert skills.len() == 1u64
         assert skills[0].scope == "plugin:review"
+        assert skills[0].plugin_name == "review"
+        assert skills[0].plugin_scope == "user"
         assert load_skill("/repo", root, "reviewer")?.contains("Use plugin review steps.")
     }
 }
