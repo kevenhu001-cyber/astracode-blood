@@ -45,7 +45,7 @@ function numericConstant(filePath, name) {
   const value = Number(text.match(new RegExp(`${escaped}\\s*=\\s*([0-9.]+)`))?.[1]);
   return Number.isFinite(value) ? value : 0;
 }
-function adapterBoundaries(summaryPath, layoutPath) {
+function adapterBoundaries(summaryPath, layoutPath, collapsiblePath) {
   return [
     {
       source: sourceLocation(summaryPath, 'QueuedSummaryContent'),
@@ -57,9 +57,9 @@ function adapterBoundaries(summaryPath, layoutPath) {
     {
       source: sourceLocation(layoutPath, 'TOOL_CONTENT_COLLAPSE_UNMOUNT_DELAY_MS'),
       reason: 'ZCode keeps children mounted through the Radix collapsible close animation before unmounting them',
-      currentHandling: 'Blood currently mounts and unmounts tool detail content immediately when expansion state changes',
-      impact: 'expansion geometry is correct at rest, but collapse lacks the exact height/fade exit animation',
-      futureSolution: 'add a delayed-unmount animated container primitive to the generated Blood UI layer',
+      currentHandling: 'the execute detail adapter keeps children mounted through a persistent Blood spring-size height/fade collapse and unmounts them after the extracted delay',
+      impact: 'execute-tool open/close motion is real and raster-validated, but Blood spring physics are not the exact CSS ease-in-out curve and non-shell detail types are not yet generalized',
+      futureSolution: 'generalize the persistent collapsible adapter to every detail type and add a native cubic-bezier/ease-in-out motion curve to pkg/ui',
     },
     {
       source: sourceLocation(summaryPath, 'rotate-90'),
@@ -85,15 +85,18 @@ export function generateBloodToolSummary(zcodeRoot, upstream = {}) {
     : zcodeRoot;
   const layoutPath = path.join(rootDir, 'packages/ui/src/ToolCallBlocks/ToolLayout.tsx');
   const executePath = path.join(rootDir, 'packages/ui/src/ToolCallBlocks/renderers/execute.tsx');
+  const collapsiblePath = path.join(rootDir, 'packages/ui/src/components/ui/collapsible.tsx');
   const stylesPath = path.join(rootDir, 'packages/ui/src/styles.css');
   const report = [];
   const rowClasses = findStringLiteral(summaryPath, 'inline-flex max-w-full cursor-pointer');
   const chevronClasses = findStringLiteral(summaryPath, 'size-4 text-foreground-subtlest opacity-0 transition-transform');
   const groupScrollClasses = findStringLiteral(summaryPath, 'max-h-[calc(16lh+30*var(--spacing))]');
   const groupContentClasses = findStringLiteral(summaryPath, 'relative ml-2 flex flex-col gap-2 pl-4');
+  const collapsibleClasses = fs.existsSync(collapsiblePath) ? findStringLiteral(collapsiblePath, 'animate-collapsible-down') : '';
   if (!rowClasses) report.push({ source: summaryPath, reason: 'tool summary row class literal missing', impact: 'summary row geometry cannot be generated faithfully' });
   if (!chevronClasses) report.push({ source: summaryPath, reason: 'tool summary chevron class literal missing', impact: 'chevron geometry cannot be generated faithfully' });
   if (!groupContentClasses) report.push({ source: summaryPath, reason: 'summary group nested content class literal missing', impact: 'nested tool indentation cannot be generated faithfully' });
+  if (!collapsibleClasses) report.push({ source: collapsiblePath, reason: 'collapsible animation class literal missing', impact: 'collapse duration cannot be generated faithfully' });
   const rowMapped = mapTailwindClasses(rowClasses);
   const chevronMapped = mapTailwindClasses(chevronClasses);
   const groupContentMapped = mapTailwindClasses(groupContentClasses);
@@ -121,6 +124,7 @@ export function generateBloodToolSummary(zcodeRoot, upstream = {}) {
       // Tailwind's default spacing scale is 4px per unit.
       return match ? Number(match[1]) * lineHeight + Number(match[2]) * 4 : 0;
     })(), 'summary group scroll max height', report, summaryPath),
+    collapseDurationMs: requiredNumber((() => Number(collapsibleClasses.match(/\bduration-(\d+(?:\.\d+)?)\b/)?.[1]))(), 'tool collapse duration', report, collapsiblePath),
     collapseUnmountDelayMs: requiredNumber(numericConstant(layoutPath, 'TOOL_CONTENT_COLLAPSE_UNMOUNT_DELAY_MS'), 'tool collapse unmount delay', report, layoutPath),
   };
   if (!groupScrollClasses) report.push({ source: summaryPath, reason: 'summary group scroll max-height literal missing', impact: 'group scroll height cannot be verified from source extraction' });
@@ -138,7 +142,7 @@ pub fn zcode_tool_summary_spec() -> ZCodeToolSummarySpec {
     ZCodeToolSummarySpec {}
 }
 `;
-  return { spec, blood: source, report, boundaries: adapterBoundaries(summaryPath, layoutPath) };
+  return { spec, blood: source, report, boundaries: adapterBoundaries(summaryPath, layoutPath, collapsiblePath) };
 }
 
 export function writeGeneratedToolSummary(zcodeRoot, outPath, upstream = {}) {

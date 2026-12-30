@@ -1,0 +1,65 @@
+# ZCode tool-collapsible validation
+
+Date: 2026-12-30
+Scope: generated ZCode execute-tool detail open/close motion in the real Linux Blood desktop client.
+Upstream: https://github.com/zai-org/zcode commit 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+Binary: /tmp/astracode-collapse
+Binary SHA256: 9c32f218741dd63a662ca929e8c24e2694645ef70257b3d85c642f3d38465b1b
+Command: BIN=/tmp/astracode-collapse OUT=/tmp/collapse-final-validation sh tools/zcode-ui-port/validation/validate-tool-execute-linux.sh
+
+## Source extraction
+
+- `packages/ui/src/components/ui/collapsible.tsx` duration-300 -> `collapse_duration_ms = 300.0`
+- `packages/ui/src/ToolCallBlocks/ToolLayout.tsx` `TOOL_CONTENT_COLLAPSE_UNMOUNT_DELAY_MS = 300` -> `collapse_unmount_delay_ms = 300.0`
+- Generated output was reproducible across repeated `node src/cli.mjs tool-summary --zcode /home/ubuntu/repos/zcode` runs.
+
+## Static geometry regression
+
+- Collapsed execute detail comparison: 21/21 checks passed.
+- Summary spacing: 2/2 checks passed.
+- Summary chevron rest/hover raster checks: 3/3 checks passed.
+- Expanded command measurement: 14/14 checks passed.
+- Command recollapse measurement: 2/2 checks passed.
+
+## Real open/close motion measurement
+
+Opening:
+- Full detail surface height: 230px.
+- Intermediate capture after clicking the summary row: 121px visible height.
+- Final capture: 230px visible height.
+- Result: 3/3 checks passed.
+
+Closing:
+- Full detail surface height before close: 230px.
+- Intermediate capture after clicking the summary row: 93px visible height.
+- Final capture after the extracted unmount delay: 0px visible height.
+- Result: 3/3 checks passed.
+
+The opening midframe screenshot also verifies that the following assistant text moves with the animated layout instead of overlapping the semi-transparent detail panel. This required removing automatic FLIP motion from assistant message rows so the collapsible height animation owns sibling movement.
+
+## Correctness coverage
+
+- Desktop tests: 149/149 passed.
+- Workspace `blood check`: passed.
+- Converter test suite: passed.
+- `git diff --check`: passed.
+- Validation shell syntax and Python syntax checks: passed.
+- Added a deterministic unit regression for close/reopen/close generation tokens so an older delayed-unmount timer cannot unmount a newer collapse early.
+
+## Evidence files
+
+- `detail-opening-mid.png` — real intermediate opening frame.
+- `detail-open-reference.png` — open detail at rest.
+- `detail-expanded-command.png` — expanded inner command state.
+- `detail-closing-mid.png` — real intermediate closing frame.
+- `detail-closed.png` — final closed state.
+- `detail-opening-motion.json` and `detail-closing-motion.json` — machine-readable raster measurements.
+- `measurement-summary.txt` — complete validation output.
+- `comparison.json`, `summary-spacing.json`, `summary-chevron.json`, `expanded-check.json`, `recollapse-check.json` — static geometry regression details.
+
+## Honest adapter boundaries
+
+- Blood uses a critically damped spring with the extracted 300ms duration. It is not yet the exact CSS `ease-in-out` cubic-bezier curve.
+- The collapsible adapter currently covers shell/execute details. Diff, generic, noop, reasoning, and grouped-tool detail containers are not yet generalized.
+- The validation proves real partial-height motion and final states. It does not yet compare the full time-varying curve frame-by-frame against Chrome/Radix.
+- No MP4 was produced for this incremental validation; the evidence is real X11 raster captures plus numeric measurements, not a mock or static substitution.

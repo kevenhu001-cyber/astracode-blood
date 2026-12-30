@@ -149,6 +149,8 @@ struct DesktopState {
     pending_plan_feedback: str = ""
     messages: Vec<str> = []
     expanded_tool_messages: Vec<str> = []
+    closing_tool_messages: Vec<str> = []
+    next_tool_detail_collapse_generation: u64 = 0u64
     expanded_user_messages: Vec<str> = []
     copied_user_message_id: str = ""
     running: bool = false
@@ -777,6 +779,8 @@ enum Msg {
     ImagePreviewDownload
     ToggleSessionChangeFile { path: str }
     ToggleToolMessage { id: str }
+    ToggleToolCommand { id: str }
+    FinishToolDetailCollapse { id: str, generation: u64 }
     ToggleUserMessageExpanded { id: str }
     CopyUserMessage { id: str, text: str }
     UserMessageCopyReset { id: str }
@@ -2357,6 +2361,56 @@ fn toggle_tool_message(mut s: DesktopState, id: str) {
     } else {
         s.expanded_tool_messages.push(id.clone())
     }
+}
+
+fn remove_string_vec_value(mut values: Vec<str>, needle: str) {
+    let found = false
+    let found_ix = 0u64
+    for i in 0..values.len() {
+        if values[i] == needle {
+            found = true
+            found_ix = i
+        }
+    }
+    if found {
+        let _ = values.remove(found_ix) catch { std.NotFound {} => "" }
+    }
+}
+
+fn tool_detail_closing_prefix(id: str) -> str {
+    "${id}@@collapse:"
+}
+
+fn tool_message_closing(s: DesktopState, id: str) -> bool {
+    let prefix = tool_detail_closing_prefix(id)
+    let found = false
+    for token in s.closing_tool_messages {
+        if token.starts_with(prefix) { found = true }
+    }
+    found
+}
+
+fn remove_tool_detail_closing(mut s: DesktopState, id: str) {
+    let prefix = tool_detail_closing_prefix(id)
+    let found = false
+    let found_ix = 0u64
+    for i in 0..s.closing_tool_messages.len() {
+        if s.closing_tool_messages[i].starts_with(prefix) {
+            found = true
+            found_ix = i
+        }
+    }
+    if found {
+        let _ = s.closing_tool_messages.remove(found_ix) catch { std.NotFound {} => "" }
+    }
+}
+
+fn begin_tool_detail_closing(mut s: DesktopState, id: str) -> u64 {
+    remove_tool_detail_closing(mut s, id)
+    s.next_tool_detail_collapse_generation += 1u64
+    let generation = s.next_tool_detail_collapse_generation
+    s.closing_tool_messages.push("${id}@@collapse:${generation}")
+    generation
 }
 
 fn user_message_expanded(s: DesktopState, id: str) -> bool {
@@ -3976,6 +4030,56 @@ fn tool_summary_chevron(mut v: ui.View<Msg>, key: str, s: DesktopState, expanded
     }
 }
 
+fn tool_shell_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState, expand_id: str) -> f32 {
+    let spec = zcode_tool_execute_spec()
+    let command = core.json_field_or_empty(info.arguments_json, "command")
+    let output = tool_output_display(info)
+    let mono = ui.Font.sized(spec.command_font_size, ui.FACE_MONO)
+    mono.line_height = spec.command_line_height
+    mono.trim_line_height = false
+    let output_mono = ui.Font.sized(spec.output_font_size, ui.FACE_MONO)
+    output_mono.line_height = spec.output_line_height
+    output_mono.trim_line_height = false
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let sidebar_w = desktop_sidebar_width(s)
+    let upper_w = viewport_w - sidebar_w
+    let review_auto_w = upper_w * 0.49
+    let review_panel_w = if s.side_pane_width > 0.0 { clamp_side_pane_width(s.side_pane_width, upper_w) } else if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
+    let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab == "review"
+    let review_w = if (show_review || s.side_pane_manual_open) && upper_w >= 760.0 { review_panel_w } else { 0.0 }
+    let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
+    let conversation_w = active_conversation_width(content_w)
+    let panel_outer_w = if conversation_w > 32.0 { conversation_w - 32.0 } else { conversation_w }
+    let panel_pad_x = spec.panel_padding_x + spec.panel_border_width
+    let panel_pad_y = spec.panel_padding_y + spec.panel_border_width
+    let output_text_w = if panel_outer_w > panel_pad_x * 2.0 { panel_outer_w - panel_pad_x * 2.0 } else { panel_outer_w }
+    let prompt_w = v.measure_text("0", mono)
+    let exact_command_text_w = if output_text_w > prompt_w + spec.command_gap_x { output_text_w - prompt_w - spec.command_gap_x } else { output_text_w }
+    let command_lines = if command.is_empty() { 0u64 } else { measured_visual_text_lines(mut v, command, exact_command_text_w, mono).len() }
+    let output_lines = if output.is_empty() { 0u64 } else { measured_visual_text_lines(mut v, output, output_text_w, output_mono).len() }
+    let command_key = "${expand_id}-command"
+    let command_expanded = tool_message_expanded(s, command_key)
+    let natural_command_h = command_lines.to_f32() * spec.command_line_height
+    let collapsed_command_h = if natural_command_h > spec.command_collapsed_max_height { spec.command_collapsed_max_height } else { natural_command_h }
+    let expanded_command_h = if natural_command_h > spec.command_expanded_max_height { spec.command_expanded_max_height } else { natural_command_h }
+    let command_h = if command_expanded { expanded_command_h } else { collapsed_command_h }
+    let command_grid_h = if command.is_empty() {
+        0.0
+    } else if command_lines > 3u64 || command_expanded {
+        command_h + spec.command_gap_y + spec.toggle_height
+    } else {
+        command_h
+    }
+    let output_h = if output.is_empty() {
+        0.0
+    } else {
+        let natural_output_h = output_lines.to_f32() * spec.output_line_height
+        if natural_output_h > spec.output_max_height { spec.output_max_height } else { natural_output_h }
+    }
+    let panel_content_h = if command_grid_h > 0.0 && output_h > 0.0 { command_grid_h + spec.panel_gap + output_h } else { command_grid_h + output_h }
+    spec.content_top_padding + panel_content_h + panel_pad_y * 2.0 + spec.panel_margin_bottom
+}
+
 fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState, expand_id: str) {
     let t = chrome_theme(theme)
     let spec = zcode_tool_execute_spec()
@@ -4019,7 +4123,9 @@ fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme
     for i in 0..command_visual_lines.len() {
         if i < command_visible_line_count { command_render_lines.push(command_visual_lines[i].clone()) }
     }
-    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: spec.content_top_padding, right: 0.0, bottom: spec.panel_margin_bottom }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: spec.content_top_padding, right: 0.0, bottom: spec.panel_margin_bottom }, style: v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+    }) }) { mut v =>
         v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: spec.panel_gap, pad: ui.Insets.xy(panel_pad_x, panel_pad_y), style: v.style(ui.Style { bg: .Some(hero_surface_secondary(theme)), radius: spec.panel_radius, border_w: spec.panel_border_width, border: .Some(zcode_border_over(theme, hero_surface_secondary(theme), false)) }) }) { mut v =>
             if !command.is_empty() {
                 let natural_command_h = command_lines.to_f32() * line_pitch
@@ -4051,9 +4157,9 @@ fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme
                             let command_click_id = command_key.clone()
                             v.on_input(|move e| match move e {
                                 ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Take,
-                                ui.InputEvent { kind: .Up { button: .Left }, x, y, rect, .. } => if x >= 0.0 && y >= 0.0 && x < rect.w && y < rect.h { .Send(Msg.ToggleToolMessage { id: command_click_id.clone() }) } else { .Take },
-                                ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.ToggleToolMessage { id: command_click_id.clone() }),
-                                ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => .Send(Msg.ToggleToolMessage { id: command_click_id.clone() }),
+                                ui.InputEvent { kind: .Up { button: .Left }, x, y, rect, .. } => if x >= 0.0 && y >= 0.0 && x < rect.w && y < rect.h { .Send(Msg.ToggleToolCommand { id: command_click_id.clone() }) } else { .Take },
+                                ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.ToggleToolCommand { id: command_click_id.clone() }),
+                                ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => .Send(Msg.ToggleToolCommand { id: command_click_id.clone() }),
                                 _ => .Pass,
                             })
                         }
@@ -4603,10 +4709,27 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
         } else if can_expand {
             v.on_click(.ToggleToolMessage { id: expand_id.clone() })
         }
-        if expanded {
-            if tool_is_shell_family(info.name) {
-                tool_shell_detail(mut v, "${key}-detail", info, theme, s, expand_id)
-            } else if !diff_text.is_empty() {
+        let detail_closing = can_expand && tool_message_closing(s, expand_id)
+        if tool_is_shell_family(info.name) && can_expand {
+            let natural_detail_h = tool_shell_detail_outer_height(mut v, info, s, expand_id)
+            let collapse_duration = zcode_tool_summary_spec().collapse_duration_ms / 1000.0
+            // A subpixel closed size keeps the persistent node in layout so spring_size can retarget it.
+            let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
+            let target_detail_opacity = if expanded { 1.0 } else { 0.0001 }
+            v.col("${key}-detail-collapse", ui.Box { w: .Fill, h: .Fixed(target_detail_h), pad: ui.Insets.zero(), style: v.style(ui.Style {
+                clip_children: true
+                bg: .Some(ui.Color.clear())
+                opacity: target_detail_opacity
+                transition: .Curve(motion.Spring { duration: collapse_duration, bounce: 0.0 })
+                animate: true
+            }) }) { mut v =>
+                if expanded || detail_closing {
+                    tool_shell_detail(mut v, "${key}-detail", info, theme, s, expand_id)
+                }
+            }
+            v.spring_size()
+        } else if expanded {
+            if !diff_text.is_empty() {
                 tool_diff_detail(mut v, "${key}-detail", diff_text, primary, theme)
             } else if tool_is_edit_family(info.name) && !failed {
                 tool_noop_detail(mut v, "${key}-detail", theme)
@@ -4921,7 +5044,6 @@ fn message_card(mut v: ui.View<Msg>, key: str, text: str, theme: ui.tokens.Theme
             border_w: 0.0
             border: .Some(if kind == "assistant" || kind == "system" { ui.Color.clear() } else { t.border })
             color: .Some(t.text)
-            animate: true
             fade_enter: true
             enter_dy: 5.0
             fade_exit: false
@@ -19867,8 +19989,21 @@ fn on(
             s.side_pane_tab = "agent".clone()
             s.side_pane_manual_open = true
         }
-        .ToggleToolMessage { id } => {
+        .ToggleToolCommand { id } => {
             toggle_tool_message(mut s, id)
+        }
+        .ToggleToolMessage { id } => {
+            let was_expanded = tool_message_expanded(s, id)
+            toggle_tool_message(mut s, id)
+            if was_expanded {
+                let generation = begin_tool_detail_closing(mut s, id)
+                cmds.after(std.time.millis(zcode_tool_summary_spec().collapse_unmount_delay_ms.to_i64()), .FinishToolDetailCollapse { id, generation })
+            } else {
+                remove_tool_detail_closing(mut s, id)
+            }
+        }
+        .FinishToolDetailCollapse { id, generation } => {
+            remove_string_vec_value(mut s.closing_tool_messages, "${id}@@collapse:${generation}")
         }
         .ToggleUserMessageExpanded { id } => {
             toggle_user_message_expanded(mut s, id)
@@ -22449,6 +22584,20 @@ test "zcode control hint spec carries compact shortcut geometry" {
     assert spec.border_box_height == 28.0
 }
 
+test "tool detail collapse generations ignore stale close timers" {
+    let s = DesktopState {}
+    let first = begin_tool_detail_closing(mut s, "tool-1")
+    assert tool_message_closing(s, "tool-1")
+    remove_tool_detail_closing(mut s, "tool-1")
+    assert !tool_message_closing(s, "tool-1")
+    let second = begin_tool_detail_closing(mut s, "tool-1")
+    assert first != second
+    remove_string_vec_value(mut s.closing_tool_messages, "tool-1@@collapse:${first}")
+    assert tool_message_closing(s, "tool-1")
+    remove_string_vec_value(mut s.closing_tool_messages, "tool-1@@collapse:${second}")
+    assert !tool_message_closing(s, "tool-1")
+}
+
 test "zcode tool summary spec carries exact row and group geometry" {
     let spec = zcode_tool_summary_spec()
     assert spec.summary_gap == 8.0
@@ -22463,6 +22612,7 @@ test "zcode tool summary spec carries exact row and group geometry" {
     assert spec.group_padding_left == 16.0
     assert spec.group_border_width == 1.0
     assert spec.group_scroll_max_height == 456.0
+    assert spec.collapse_duration_ms == 300.0
     assert spec.collapse_unmount_delay_ms == 300.0
 }
 

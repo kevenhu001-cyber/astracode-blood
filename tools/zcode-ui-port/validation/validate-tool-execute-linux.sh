@@ -98,8 +98,13 @@ sleep .35
 python3 "$ROOT/measure_tool_summary_chevron.py" "$OUT/summary-chevron-rest.png" "$OUT/summary-chevron-hover.png" >"$OUT/summary-chevron.json"
 chev_rc=$?
 click_exact $((WX + 330)) $((WY + 208))
-sleep .7
+move_mouse_away 20 20
+sleep .1
+"$ROOT/capture-linux-window.sh" "$OUT/detail-opening-mid.png" >/dev/null 2>&1
+sleep .6
 "$ROOT/capture-linux-window.sh" "$OUT/collapsed.png" >/dev/null 2>&1
+python3 "$ROOT/measure_tool_detail_motion.py" "$OUT/collapsed.png" "$OUT/detail-opening-mid.png" "$OUT/collapsed.png" opening >"$OUT/detail-opening-motion.json"
+open_motion_rc=$?
 "$NODE" "$ROOT/probe_browser_tool_execute.mjs" "$OUT/browser-probe.png" >"$OUT/browser-probe.json" 2>"$OUT/browser-probe.err" || {
   echo 'browser probe failed' >&2; cat "$OUT/browser-probe.err" >&2; kill_app; exit 1;
 }
@@ -180,6 +185,17 @@ else
   rec_rc=1
 fi
 
+# Close the whole execute detail through its summary row. The intermediate capture must
+# show a real partial height, then the delayed unmount must remove the surface.
+click_exact $((WX + 330)) $((WY + 208))
+move_mouse_away 20 20
+sleep .1
+"$ROOT/capture-linux-window.sh" "$OUT/detail-closing-mid.png" >/dev/null 2>&1
+sleep .6
+"$ROOT/capture-linux-window.sh" "$OUT/detail-closed.png" >/dev/null 2>&1
+python3 "$ROOT/measure_tool_detail_motion.py" "$OUT/recollapsed.png" "$OUT/detail-closing-mid.png" "$OUT/detail-closed.png" closing >"$OUT/detail-closing-motion.json"
+close_motion_rc=$?
+
 {
   echo "collapsed_comparison_rc=$cmp_rc"
   cat "$OUT/comparison.json"
@@ -187,13 +203,17 @@ fi
   cat "$OUT/summary-spacing.json"
   echo "summary_chevron_rc=$chev_rc"
   cat "$OUT/summary-chevron.json"
+  echo "detail_opening_motion_rc=$open_motion_rc"
+  cat "$OUT/detail-opening-motion.json"
   echo "expanded_check_rc=$exp_rc"
   cat "$OUT/expanded-check.json"
   echo "recollapse_check_rc=$rec_rc"
   cat "$OUT/recollapse-check.json"
+  echo "detail_closing_motion_rc=$close_motion_rc"
+  cat "$OUT/detail-closing-motion.json"
 } >"$OUT/measurement-summary.txt"
 kill_app
-if [ "$cmp_rc" -eq 0 ] && [ "$sum_rc" -eq 0 ] && [ "$chev_rc" -eq 0 ] && [ "$exp_rc" -eq 0 ] && [ "$rec_rc" -eq 0 ]; then
+if [ "$cmp_rc" -eq 0 ] && [ "$sum_rc" -eq 0 ] && [ "$chev_rc" -eq 0 ] && [ "$open_motion_rc" -eq 0 ] && [ "$exp_rc" -eq 0 ] && [ "$rec_rc" -eq 0 ] && [ "$close_motion_rc" -eq 0 ]; then
   echo 'tool execute validation passed'
   exit 0
 fi

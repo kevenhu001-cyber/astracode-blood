@@ -503,6 +503,7 @@ test('tool summary generation extracts row chevron and nested group geometry', (
   assert.equal(generated.spec.groupGap, 8);
   assert.equal(generated.spec.groupPaddingLeft, 16);
   assert.equal(generated.spec.groupScrollMaxHeight, 456);
+  assert.equal(generated.spec.collapseDurationMs, 300);
   assert.equal(generated.spec.collapseUnmountDelayMs, 300);
   assert.equal(generated.report.length, 0);
   assert.equal(generated.boundaries.length, 4);
