@@ -6051,9 +6051,13 @@ fn mark_permission_roll(mut s: DesktopState, next_mode: str) {
     s.ui_motion_ticks = 4u64
 }
 
+fn popover_duration_ticks(id: str) -> u64 {
+    if id == "tooltip" { 9u64 } else { 6u64 }
+}
+
 fn queue_popover_motion(mut s: DesktopState, id: str) {
     s.popover_motion_id = id.clone()
-    s.popover_motion_ticks = 6u64
+    s.popover_motion_ticks = popover_duration_ticks(id)
     s.popover_motion_pending = true
 }
 
@@ -6175,7 +6179,7 @@ fn update_typeahead_popover_motion(mut s: DesktopState) {
 
 fn popover_scale(s: DesktopState, id: str) -> f32 {
     if s.popover_motion_id != id || s.popover_motion_ticks == 0u64 { return 1.0 }
-    let total = 6.0
+    let total = popover_duration_ticks(id).to_f32()
     let raw = ui.clamp01((total - s.popover_motion_ticks.to_f32()) / total)
     let inv = 1.0 - raw
     let eased = 1.0 - inv * inv * inv
@@ -7046,7 +7050,10 @@ fn zai_tooltip_text(theme: ui.tokens.Theme) -> ui.Color {
 
 fn tooltip_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.tooltip_visible || s.tooltip_text.is_empty() { return }
-    let font = ui.Font.sized(12.0, FONT_MEDIUM)
+    let spec = zcode_tooltip_spec()
+    let font = ui.Font.sized(spec.font_size, ui.FACE_REGULAR)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
     let failure_copy = !s.tooltip_copy_text.is_empty()
     let failure_lines = if failure_copy { failure_tooltip_display_lines(s.tooltip_text) } else { Vec.new<str>() }
     let text_w = v.measure_text(s.tooltip_text, font)
@@ -7059,21 +7066,29 @@ fn tooltip_overlay(mut v: ui.View<Msg>, s: DesktopState) {
         }
     }
     let natural_failure_w = failure_text_w + 60.0
-    let bubble_w = if failure_copy { if natural_failure_w > 384.0 { 384.0 } else { natural_failure_w } } else { text_w + 24.0 }
+    let simple_w = text_w + (spec.padding_x + spec.border_width) * 2.0
+    let bubble_w = if failure_copy { if natural_failure_w > 384.0 { 384.0 } else { natural_failure_w } } else if simple_w > spec.max_width { spec.max_width } else { simple_w }
     let failure_col_w = bubble_w - 60.0
-    let bubble_h = if failure_copy { 12.0 + (failure_lines.len().to_f32() * 18.0) } else { 28.0 }
+    let bubble_h = if failure_copy { 12.0 + (failure_lines.len().to_f32() * 18.0) } else { spec.border_box_height }
     let viewport_w = v.width()
     let viewport_h = v.height()
+    let zoom = popover_scale(s, "tooltip")
+    let enter_opacity = ui.clamp01((zoom - spec.enter_scale) / (1.0 - spec.enter_scale))
     let ideal_x = if failure_copy { s.tooltip_x } else { s.tooltip_x + (s.tooltip_w * 0.5) - (bubble_w * 0.5) }
-    let x = if ideal_x < 8.0 { 8.0 } else if ideal_x + bubble_w > viewport_w - 8.0 { viewport_w - bubble_w - 8.0 } else { ideal_x }
-    let above_y = s.tooltip_y - bubble_h
-    let below_y = s.tooltip_y + s.tooltip_h
-    let y = if above_y >= 8.0 { above_y } else if below_y + bubble_h <= viewport_h - 8.0 { below_y } else { 8.0 }
+    let x = if ideal_x < 0.0 { 0.0 } else if ideal_x + bubble_w > viewport_w { viewport_w - bubble_w } else { ideal_x }
+    let above_y = s.tooltip_y - bubble_h - spec.side_offset
+    let below_y = s.tooltip_y + s.tooltip_h + spec.side_offset
+    let placed_above = above_y >= 0.0
+    let placed_below = !placed_above && below_y + bubble_h <= viewport_h
+    let y = if placed_above { above_y } else if placed_below { below_y } else { 0.0 }
+    let slide_sign = if placed_above { 1.0 } else { -1.0 }
+    y = y + (1.0 - enter_opacity) * spec.slide_distance * slide_sign
     v.col("zai-tooltip-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.spacer("tooltip-top-space", .Fixed(0.0), .Fixed(if y > 0.0 { y } else { 0.0 }))
         v.row("tooltip-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero() }) { mut v =>
             v.spacer("tooltip-left-space", .Fixed(if x > 0.0 { x } else { 0.0 }), .Fixed(1.0))
-            v.row("tooltip-bubble", ui.Box { w: .Fixed(bubble_w), h: .Fixed(bubble_h), align: if failure_copy { ui.Align.Start } else { ui.Align.Center }, justify: .Center, pad: ui.Insets.xy(12.0, 6.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(zai_tooltip_fill(s.theme)), border_w: 1.0, border: .Some(hero_separator(s.theme)), fade_enter: true, fade_exit: true, clip_children: true }) }) { mut v =>
+            let bubble_bg = zai_tooltip_fill(s.theme)
+            v.row("tooltip-bubble", ui.Box { w: .Fixed(bubble_w), h: .Fixed(bubble_h), align: if failure_copy { ui.Align.Start } else { ui.Align.Center }, justify: .Center, pad: ui.Insets.xy(spec.padding_x + spec.border_width, spec.padding_y + spec.border_width), style: v.style(ui.Style { radius: spec.radius, bg: .Some(bubble_bg), border_w: spec.border_width, border: .Some(zcode_border_over(s.theme, bubble_bg, false)), scale: zoom, opacity: enter_opacity, fade_exit: true, clip_children: true }) }) { mut v =>
                 if failure_copy {
                     v.row("tooltip-failure-row", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                         v.col("tooltip-failure-text", ui.Box { w: .Fixed(failure_col_w), h: .Fill, align: .Start, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -18880,6 +18895,7 @@ fn on(
         }
         .TooltipShow { text, copy_text, x, y, w, h } => {
             let changed = s.tooltip_text != text || s.tooltip_copy_text != copy_text
+            let was_visible = s.tooltip_visible
             s.tooltip_hide_serial += 1u64
             if changed {
                 s.tooltip_copy_copied = false
@@ -18892,6 +18908,7 @@ fn on(
             s.tooltip_y = y
             s.tooltip_w = w
             s.tooltip_h = h
+            if changed || !was_visible { start_popover_motion(mut s, mut cmds, "tooltip") }
         }
         .TooltipHide => {
             s.tooltip_hide_serial += 1u64
@@ -22182,4 +22199,33 @@ test "zcode user row actions spec carries copy geometry and feedback timing" {
     assert spec.action_icon_size == 14.0
     assert spec.copied_reset_ms == 1200.0
     assert spec.opacity_duration_ms == 150.0
+}
+
+test "zcode tooltip spec carries border-box typography and motion" {
+    let spec = zcode_tooltip_spec()
+    assert spec.padding_x == 12.0
+    assert spec.padding_y == 6.0
+    assert spec.radius == 8.0
+    assert spec.border_width == 1.0
+    assert spec.gap == 6.0
+    assert spec.max_width == 320.0
+    assert spec.font_size == 12.0
+    assert spec.line_height == 18.0
+    assert spec.side_offset == 0.0
+    assert spec.enter_scale == 0.95
+    assert spec.exit_scale == 0.95
+    assert spec.slide_distance == 8.0
+    assert spec.motion_duration_ms == 150.0
+    assert spec.border_box_height == 32.0
+}
+
+test "tooltip popover uses the generated 150ms motion budget" {
+    assert popover_duration_ticks("tooltip") == 9u64
+    assert popover_duration_ticks("model") == 6u64
+    let s = DesktopState {}
+    s.popover_motion_id = "tooltip"
+    s.popover_motion_ticks = 9u64
+    assert popover_scale(s, "tooltip") == 0.95
+    s.popover_motion_ticks = 0u64
+    assert popover_scale(s, "tooltip") == 1.0
 }

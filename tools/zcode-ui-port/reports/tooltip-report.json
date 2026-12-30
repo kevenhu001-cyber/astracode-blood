@@ -1,0 +1,86 @@
+{
+  "upstream": {
+    "repository": "https://github.com/zai-org/zcode",
+    "commit": "82a618d43999f50b22115cfba5d602ec2c6b9e8b",
+    "versionLabel": "ZCode v4.2.0 source sync",
+    "license": "Apache-2.0 for first-party ZCode source; third-party assets retain their own licenses",
+    "localCheckout": "<zcode-checkout>",
+    "capturedAt": "2026-12-29",
+    "notice": "ZCode NOTICE.md states first-party code is Apache-2.0 and third-party software, copied code, native binaries, fonts, icons, web assets and other resources may carry independent terms. Generated ports must preserve attribution and must not assume asset reuse without checking THIRD-PARTY-NOTICES.md."
+  },
+  "generatedBlood": "desktop/zcode_tooltip_generated.blood",
+  "extractedSpec": {
+    "paddingX": 12,
+    "paddingY": 6,
+    "radius": 8,
+    "borderWidth": 1,
+    "gap": 6,
+    "maxWidth": 320,
+    "fontSize": 12,
+    "lineHeight": 18,
+    "sideOffset": 0,
+    "enterScale": 0.95,
+    "exitScale": 0.95,
+    "slideDistance": 8,
+    "motionDurationMs": 150,
+    "borderBoxHeight": 32
+  },
+  "unsupported": [],
+  "adapterBoundaries": [
+    {
+      "source": {
+        "file": "packages/ui/src/components/ui/tooltip.tsx",
+        "line": 64,
+        "excerpt": "origin-(--radix-tooltip-content-transform-origin)"
+      },
+      "reason": "Radix computes a side-specific transform origin and collision-aware placement at runtime",
+      "currentHandling": "the adapter preserves the measured scale/opacity motion but uses Blood center scaling and the existing above/below placement fallback",
+      "impact": "resting geometry matches; entry motion can scale from the center rather than the exact side-specific origin, and advanced collision edges are simplified",
+      "futureSolution": "extend Blood overlay placement with side-aware transform origins and Radix-equivalent collision metadata"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/components/ui/tooltip.tsx",
+        "line": 64,
+        "excerpt": "animate-in"
+      },
+      "reason": "tw-animate-css uses a continuous 150ms CSS ease curve, while the Blood adapter quantizes motion into nine 16ms native frames with a cubic-out approximation",
+      "currentHandling": "the adapter preserves the generated 95% scale, fade, and 8px directional slide over approximately 144ms at the native frame quantum",
+      "impact": "motion has the same distance/scale contract and is within one native frame of the reference duration, but the exact CSS cubic-bezier curve is not frame-identical",
+      "futureSolution": "drive tooltip motion from wall-clock time and evaluate the exact CSS cubic-bezier curve instead of integer frame ticks"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/components/ui/tooltip.tsx",
+        "line": 64,
+        "excerpt": "data-closed:zoom-out-95"
+      },
+      "reason": "Astracode tooltips are currently unmounted immediately on pointer leave for ordinary labels",
+      "currentHandling": "the adapter implements the real enter zoom/fade but does not yet retain ordinary tooltips for a reverse exit animation",
+      "impact": "opening motion is close to ZCode; closing is shorter than the reference",
+      "futureSolution": "add a timed tooltip close lifecycle shared with the dialog close motion system"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/components/ui/tooltip.tsx",
+        "line": 64,
+        "excerpt": "max-w-xs"
+      },
+      "reason": "CSS inline-flex max-width uses rich text wrapping and intrinsic sizing rules",
+      "currentHandling": "the adapter clamps the measured single-line tooltip to the generated 320px maximum width and does not yet implement multi-line tooltip wrapping",
+      "impact": "ordinary short tooltips match exactly; very long tooltip text is truncated by the existing single-line text path rather than wrapped",
+      "futureSolution": "route tooltip text through the same deterministic wrapped text IR as markdown content"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/components/ui/tooltip.tsx",
+        "line": 64,
+        "excerpt": "has-data-[slot=kbd]"
+      },
+      "reason": "ZCode supports keyboard shortcut kbd chips inside tooltip content, and common ControlHintTooltip usages override the base padding/gap/max-width geometry",
+      "currentHandling": "the adapter currently ports the base plain-text TooltipContent contract used by Astracode controls",
+      "impact": "base tooltips match; rich control-hint tooltips with shortcut chips and their overridden 28px geometry are not rendered until shortcut metadata and that component variant exist",
+      "futureSolution": "model shortcut metadata in Astracode actions and add a generated kbd chip child renderer"
+    }
+  ]
+}

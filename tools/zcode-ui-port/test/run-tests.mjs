@@ -22,6 +22,7 @@ import { generateBloodProviderDetail } from '../src/providerDetailBloodgen.mjs';
 import { generateBloodUserMessage } from '../src/userMessageBloodgen.mjs';
 import { generateBloodUserInputBody } from '../src/userInputBodyBloodgen.mjs';
 import { generateBloodUserRowActions } from '../src/userRowActionsBloodgen.mjs';
+import { generateBloodTooltip } from '../src/tooltipBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -433,4 +434,26 @@ test('user row actions generation extracts copy geometry feedback timing and hov
   assert.equal(generated.report.length, 0);
   assert.equal(generated.boundaries.length, 5);
   assert.match(generated.blood, /copied_reset_ms: f32 = 1200\.0/);
+});
+
+
+test('tooltip generation extracts border-box typography and zoom contract', () => {
+  const generated = generateBloodTooltip(path.join(here, 'fixtures/tooltip'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.paddingX, 12);
+  assert.equal(generated.spec.paddingY, 6);
+  assert.equal(generated.spec.radius, 8);
+  assert.equal(generated.spec.borderWidth, 1);
+  assert.equal(generated.spec.gap, 6);
+  assert.equal(generated.spec.maxWidth, 320);
+  assert.equal(generated.spec.fontSize, 12);
+  assert.equal(generated.spec.lineHeight, 18);
+  assert.equal(generated.spec.sideOffset, 0);
+  assert.equal(generated.spec.enterScale, 0.95);
+  assert.equal(generated.spec.exitScale, 0.95);
+  assert.equal(generated.spec.slideDistance, 8);
+  assert.equal(generated.spec.motionDurationMs, 150);
+  assert.equal(generated.spec.borderBoxHeight, 32);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 5);
+  assert.match(generated.blood, /enter_scale: f32 = 0\.95/);
 });

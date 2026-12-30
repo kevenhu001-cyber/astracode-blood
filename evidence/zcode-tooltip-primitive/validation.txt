@@ -1,0 +1,47 @@
+ZCode tooltip primitive validation
+==================================
+
+Scope: TypeScript AST/Tailwind-generated ZCode TooltipContent geometry, color,
+typography, placement, and entrance motion integrated into the Blood native
+desktop tooltip adapter. Fixture trigger: the real "Close sidebar" control in a
+1280x800 dark Linux X11 window at scale 1.0.
+
+Automated extraction result:
+- padding x/y: 12/6 px
+- radius: 8 px, border: 1 px, max width: 320 px, content gap: 6 px
+- font: 12 px, explicit line box: 18 px
+- border-box height: 32 px
+- default side offset: 0 px
+- enter/exit zoom contract: 95%, directional slide: 8 px, reference duration: 150 ms
+
+Real Linux measurement (settled frame):
+- outer height: 32.0 logical px; browser contract 32 px; delta 0
+- outer width: 107.0 logical px; native FreeType expectation 107.015625 px; delta -0.015625
+- native text advance: 81.015625 px for "Close sidebar" at 12 px in the DejaVu Sans face used by Blood's Linux system-sans slot
+- final position: left 0, top 40 logical px, matching the measured trigger bottom with Radix's zero collision padding and zero side offset
+- fill sample: exact rgb(43,43,43)
+- visible light tooltip text pixels: 105
+- exact border pixels in the bounded validation region: 219
+- comparison gate: 7/7 checks passed (measurement-comparison.json)
+
+Motion evidence:
+- tooltip-entering.png was captured about 90 ms after hover and shows the translucent intermediate entrance state.
+- tooltip.png is the settled frame used for exact measurement.
+
+Font-measurement note:
+- The browser probe's system-ui width was 103.8828125 px, while Blood/Linux FreeType measures the same system-sans text as 107.015625 px including padding and border. ZCode's font stack is system-dependent (ui-sans-serif/system-ui/sans-serif), so the strict width gate compares against the native FreeType metrics of the actual Blood system-sans face rather than pretending Chromium and FreeType resolve system-ui identically. Font-independent browser geometry (32 px height, 12/6 padding, 1 px border, 18 px line box) matches exactly.
+
+Validated commands:
+- node src/cli.mjs tooltip --zcode /home/ubuntu/repos/zcode
+- node test/run-tests.mjs: pass
+- BLOOD_CC=$HOME/wgpu-cc blood check desktop: pass
+- BLOOD_CC=$HOME/wgpu-cc blood test desktop: 145/145 pass
+- BLOOD_CC=$HOME/wgpu-cc blood build desktop -o /tmp/astracode-tooltip: pass
+- tools/zcode-ui-port/validation/validate-tooltip-linux.sh: pass
+
+Explicit remaining adapter boundaries (also recorded in reports/tooltip-report.json):
+- Radix computes side-specific transform origins and full collision-aware placement; Blood currently uses center scaling with a vertical above/below fallback.
+- Ordinary tooltips are still unmounted immediately on pointer leave, so reverse zoom-out exit is not yet retained/measured.
+- The 150 ms CSS ease curve is approximated by nine 16 ms Blood native frames (about 144 ms) and a cubic-out curve.
+- Long tooltip text does not yet use multi-line rich wrapping inside the 320 px max width.
+- ZCode kbd shortcut chips and common ControlHintTooltip geometry overrides (notably 28px rich shortcut tooltips) are not yet modeled because Astracode does not yet expose that tooltip metadata.
