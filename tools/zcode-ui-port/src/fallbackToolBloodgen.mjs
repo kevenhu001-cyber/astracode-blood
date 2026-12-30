@@ -25,6 +25,19 @@ function visitNodes(filePath, visit) {
   };
   walk(source);
 }
+function normalizeNodeText(text) {
+  return text.replace(/\s+/g, ' ').trim();
+}
+function hasCompactNodeContaining(filePath, needle) {
+  const normalizedNeedle = normalizeNodeText(needle);
+  let found = false;
+  visitNodes(filePath, (node, source) => {
+    if (found) return;
+    const normalized = normalizeNodeText(node.getText(source));
+    if (normalized.length < 1000 && normalized.includes(normalizedNeedle)) found = true;
+  });
+  return found;
+}
 function findStringLiteral(filePath, needle) {
   let found = '';
   visitNodes(filePath, (node) => {
@@ -106,9 +119,9 @@ function adapterBoundaries(fallbackPath, sectionPath) {
     {
       source: sourceLocation(fallbackPath, 'toolCall.title ??'),
       reason: 'ZCode fallback summary separates kind label, tool title and status label from protocol metadata',
-      currentHandling: 'Astracode core currently persists only tool id/name/status/input/output, so the fallback row uses the existing generic kind/status projection and cannot synthesize missing kind/title metadata',
-      impact: 'expanded detail geometry and content match, but unknown-tool collapsed-row wording is not yet a lossless ZCode projection',
-      futureSolution: 'extend the core tool-call projection with optional kind/title/secondary-status metadata rather than inventing deterministic fake titles',
+      currentHandling: 'native Astracode tools project kind and title from the real tool name exactly as current ZCode streaming projection does; imported legacy records with distinct kind/title metadata remain outside the core session schema',
+      impact: 'native fallback rows match current ZCode wording, while imported legacy snapshots with custom titles or non-name kinds are not lossless',
+      futureSolution: 'extend the core tool-call projection with optional persisted kind/title metadata only when importing or producing records that truly carry it',
     },
     {
       source: sourceLocation(fallbackPath, '[overflow-wrap:anywhere]'),
@@ -165,6 +178,12 @@ export function generateBloodFallbackTool(zcodeRoot, upstream = {}) {
   if (!canToggleText.includes('true')) report.push({ source: fallbackPath, reason: 'fallback default canToggle=true missing', impact: 'expandable behavior cannot be verified' });
   const parameterRatioMatched = /grid-cols-\[minmax\(0,1fr\)_minmax\(0,2fr\)\]/.test(parameterGridClasses);
   if (!parameterRatioMatched) report.push({ source: fallbackPath, reason: 'primitive parameter grid is not the expected 1fr/2fr template', impact: 'parameter key/value proportions cannot be generated faithfully' });
+  const summaryKindCapitalizesFirst = hasCompactNodeContaining(fallbackPath, 'toolCall.kind[0]!.toUpperCase()');
+  const summaryUsesToolTitle = hasCompactNodeContaining(fallbackPath, 'toolCall.title ??');
+  const summaryUsesStatusSecondary = hasCompactNodeContaining(fallbackPath, 'secondaryText={context.summaryOnly || toolCall.status === "failed" ? undefined : statusLabel}');
+  for (const [name, present] of Object.entries({ summaryKindCapitalizesFirst, summaryUsesToolTitle, summaryUsesStatusSecondary })) {
+    if (!present) report.push({ source: fallbackPath, reason: `${name} semantic missing`, impact: 'fallback summary wording cannot be generated faithfully' });
+  }
   const labels = {
     copy: requiredString(localeValue(localePath, 'chat.message.copy'), 'copy label', report, localePath),
     copied: requiredString(localeValue(localePath, 'chat.message.copy.copied'), 'copied label', report, localePath),
@@ -175,6 +194,13 @@ export function generateBloodFallbackTool(zcodeRoot, upstream = {}) {
     copyFailed: requiredString(localeValue(localePath, 'chat.toolCall.fallback.copyFailed'), 'copy-failed label', report, localePath),
     result: requiredString(localeValue(localePath, 'chat.toolCall.result'), 'result label', report, localePath),
     parameters: requiredString(localeValue(localePath, 'chat.toolCall.mcp.parameters'), 'parameters label', report, localePath),
+    toolCall: requiredString(localeValue(localePath, 'chat.toolCall.toolCall'), 'tool-call fallback title', report, localePath),
+    statusPending: requiredString(localeValue(localePath, 'chat.toolCall.status.pending'), 'pending status label', report, localePath),
+    statusRunning: requiredString(localeValue(localePath, 'chat.toolCall.status.running'), 'running status label', report, localePath),
+    statusCompleted: requiredString(localeValue(localePath, 'chat.toolCall.status.completed'), 'completed status label', report, localePath),
+    statusFailed: requiredString(localeValue(localePath, 'chat.toolCall.status.failed'), 'failed status label', report, localePath),
+    statusDenied: requiredString(localeValue(localePath, 'chat.toolCall.status.denied'), 'denied status label', report, localePath),
+    statusStopped: requiredString(localeValue(localePath, 'chat.toolCall.status.stopped'), 'stopped status label', report, localePath),
   };
   const spec = {
     iconSize: requiredNumber(jsxIconSize(fallbackPath, 'WrenchIcon', report), 'fallback icon size', report, fallbackPath),
@@ -205,6 +231,9 @@ export function generateBloodFallbackTool(zcodeRoot, upstream = {}) {
     surfaceRgbDark: requiredNumber(surfaceDark?.r, 'fallback dark surface rgb channel', report, stylesPath),
     surfaceAlphaLight: requiredNumber((surfaceLight?.a ?? 0) * (surfaceClassAlpha ?? 0), 'fallback effective light surface alpha', report, stylesPath),
     surfaceRgbLight: requiredNumber(surfaceLight?.r, 'fallback light surface rgb channel', report, stylesPath),
+    summaryKindCapitalizesFirst: summaryKindCapitalizesFirst ? 1 : 0,
+    summaryUsesToolTitle: summaryUsesToolTitle ? 1 : 0,
+    summaryUsesStatusSecondary: summaryUsesStatusSecondary ? 1 : 0,
     resultStringUsesSans: 1,
     parameterPrimitiveGrid: 1,
   };
@@ -231,6 +260,13 @@ pub fn zcode_fallback_error_label() -> str { "${labels.error}" }
 pub fn zcode_fallback_copy_failed_label() -> str { "${labels.copyFailed}" }
 pub fn zcode_fallback_result_label() -> str { "${labels.result}" }
 pub fn zcode_fallback_parameters_label() -> str { "${labels.parameters}" }
+pub fn zcode_fallback_tool_call_label() -> str { "${labels.toolCall}" }
+pub fn zcode_fallback_status_pending_label() -> str { "${labels.statusPending}" }
+pub fn zcode_fallback_status_running_label() -> str { "${labels.statusRunning}" }
+pub fn zcode_fallback_status_completed_label() -> str { "${labels.statusCompleted}" }
+pub fn zcode_fallback_status_failed_label() -> str { "${labels.statusFailed}" }
+pub fn zcode_fallback_status_denied_label() -> str { "${labels.statusDenied}" }
+pub fn zcode_fallback_status_stopped_label() -> str { "${labels.statusStopped}" }
 `;
   return { spec, blood: source, report, boundaries: adapterBoundaries(fallbackPath, sectionPath) };
 }

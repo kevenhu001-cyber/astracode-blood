@@ -2593,6 +2593,36 @@ fn tool_group_id(messages: [str], index: u64) -> str {
     if info.id.is_empty() { "group-$index" } else { "group-${info.id}" }
 }
 
+fn fallback_capitalized_kind_label(name: str) -> str {
+    if name.is_empty() { return zcode_fallback_tool_call_label() }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(name.len())
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if i == 0u64 && b >= 97u8 && b <= 122u8 { out.push_byte(b - 32u8) } else { out.push_byte(b) }
+    }
+    out.into_str_lossy()
+}
+
+fn fallback_summary_title(info: ToolMessageInfo) -> str {
+    if info.name.is_empty() { zcode_fallback_tool_call_label() } else { info.name.clone() }
+}
+
+fn fallback_status_label(status: str) -> str {
+    if status == "running" {
+        zcode_fallback_status_running_label()
+    } else if status == "failed" {
+        zcode_fallback_status_failed_label()
+    } else if status == "denied" {
+        zcode_fallback_status_denied_label()
+    } else if status == "stopped" || status == "cancelled" {
+        zcode_fallback_status_stopped_label()
+    } else if status == "pending" {
+        zcode_fallback_status_pending_label()
+    } else {
+        zcode_fallback_status_completed_label()
+    }
+}
+
 fn tool_kind_label(name: str, running: bool) -> str {
     if tool_is_agent_family(name) {
         "SubAgent"
@@ -2610,6 +2640,8 @@ fn tool_kind_label(name: str, running: bool) -> str {
         if running { "Writing" } else { "Wrote" }
     } else if tool_is_edit_family(name) {
         if running { "Editing" } else { "Edited" }
+    } else if tool_is_fallback_family(name) {
+        fallback_capitalized_kind_label(name)
     } else {
         if running { "Running" } else { "Completed" }
     }
@@ -5228,7 +5260,8 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
     let agent_openable = is_agent && !agent_transcript_path(info).is_empty()
     let row_actionable = can_expand || agent_openable
     let is_file_tool = tool_is_edit_family(info.name) || info.name == "read_file"
-    let primary = tool_primary_text(info)
+    let projected_primary = tool_primary_text(info)
+    let primary = if tool_is_fallback_family(info.name) && projected_primary.is_empty() { fallback_summary_title(info) } else { projected_primary }
     let output_json = json_object_tail(info.output)
     let diff_text = core.json_field_or_empty(output_json, "diff")
     let stats = diff_stats(diff_text)
@@ -5285,6 +5318,9 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                     } else {
                         v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else if tool_is_shell_family(info.name) { t.subtle } else if tool_is_skill_family(info.name) { zcode_subtle_over(theme, ztheme(theme).background) } else { t.muted }), font: if tool_is_skill_family(info.name) { tool_skill_mono_font() } else { tool_summary_text_font() } }))
                     }
+                }
+                if tool_is_fallback_family(info.name) && !failed && zcode_fallback_tool_spec().summary_uses_status_secondary != 0.0 {
+                    v.text("${key}-secondary-status", fallback_status_label(info.status), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { t.muted }), font: tool_summary_text_font() }))
                 }
                 if stats.0 > 0u64 || stats.1 > 0u64 {
                     v.row("${key}-diff-count", ui.Box { w: .Hug, h: .Fixed(zcode_tool_summary_spec().summary_line_height), align: .Center, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -22745,6 +22781,14 @@ test "fallback tool detail uses generated zcode geometry and real json projectio
     assert tool_is_fallback_family("background_list")
     assert !tool_is_fallback_family("use_skill")
     assert tool_message_icon("background_list") == ICON_WRENCH
+    assert spec.summary_kind_capitalizes_first == 1.0
+    assert spec.summary_uses_tool_title == 1.0
+    assert spec.summary_uses_status_secondary == 1.0
+    assert fallback_capitalized_kind_label("background_list") == "Background_list"
+    assert fallback_summary_title(info) == "background_list"
+    assert fallback_status_label("completed") == "Completed"
+    assert fallback_status_label("running") == "Running"
+    assert tool_kind_label("background_list", false) == "Background_list"
     assert zcode_fallback_parameters_label() == "Parameters"
     assert zcode_fallback_result_label() == "Result"
     assert zcode_fallback_no_parameters_label() == "No parameters"

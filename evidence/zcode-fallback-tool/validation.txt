@@ -28,11 +28,48 @@ Source and generation
 Real application and fixture
 ----------------------------
 - Validation binary SHA256:
-  f8ea55e2f773e87f31fce1d46b6602b1dc03d78168a3756cf724d7ccb0347767
+  de525e145f879261bad5b6119c0180681293bf24ebbf6786f4302a1870345707
 - Linux GUI scale: 1.0
 - Provider: deterministic local mock OpenAI server at 127.0.0.1:18231
 - Tool exercised: real core `background_list` implementation, not static UI data
 - No real API keys were used or captured.
+
+Fallback summary semantics and font-alignment validation
+--------------------------------------------------------
+The summary probe was corrected to use ZCode's real font stack
+`ui-sans-serif, system-ui, sans-serif`, not bare generic `sans-serif`.
+
+Commands:
+  probe_browser_fallback_summary.mjs browser.png > browser.json
+  capture_fallback_tool_interaction.sh /tmp/fallbacksummary-final-validation /tmp/astracode-fallbacktool
+  validate_fallback_summary.py browser.png browser.json collapsed.png
+
+Result: 11/11 checks passed.
+
+Exact browser DOM facts for the fallback row:
+- row height exact 21; horizontal row/content gaps exact 8
+- row width 346.015625
+- kind text `Background_list` width 105.140625
+- primary text `background_list` width 104.6875
+- secondary status `Completed` width 72.1875
+- icon width/height exact 16
+
+Exact normalized Blood X11 raster facts:
+- first glyph x positions exact: kind 313, primary 426, secondary 538
+- kind-to-primary ink delta exact 113, identical to browser
+- primary-to-secondary ink delta exact 112, identical to browser
+- binary glyph bitmap agreement 0.849 after fixed-scene translation dx=264,
+  dy=9, validating glyph shape/order/vertical placement as well as layout
+- the visible row reads `Background_list background_list Completed`
+
+Font-selection measurement:
+- Chromium system-ui and bundled Inter-Regular at 14px agree within fractional
+  raster precision on the measured Latin UI strings; `Background_list` and
+  `Completed` are exactly equal at 105.140625 and 72.1875 CSS px.
+- Fontconfig generic sans resolves to DejaVu Sans on this Linux host and measures
+  111.09375 for `Background_list`, so replacing bundled Inter with fontconfig
+  sans was experimentally rejected. Liberation Sans measures 99.578125.
+- See summary-font-widths.txt for the full string set.
 
 Compact `{}` detail validation
 ------------------------------
@@ -70,8 +107,8 @@ Commands:
 
 Result: opening 3/3, closing 3/3.
 - full panel height 165
-- opening samples 86 -> 161 -> 165
-- closing samples 56 -> 1 -> 0
+- opening samples 0 -> 162 -> 165 (the 162px frame is the real intermediate)
+- closing samples 49 -> 1 -> 0
 These are real intermediate frames captured from the live Linux window, not a
 simulated animation.
 
@@ -141,21 +178,20 @@ Regression and quality gates
 - desktop `blood build`: pass
 - zcode-ui-port converter tests: pass, including fallback extraction
 - generated fallback output/report deterministic: pass
-- execute-tool regression on this final binary: pass on rerun
-  (21/21 collapsed, 14/14 expanded, 2/2 recollapsed, plus summary/collapse
-  motion checks). The first rerun only missed an opening intermediate frame
-  because screenshot cadence sampled 0,229,230; the second run passed the same
-  unmodified binary.
+- execute-tool regression on this final binary: pass
+  (21/21 collapsed, 14/14 expanded, 2/2 recollapsed, plus 3/3 opening motion,
+  3/3 closing motion, 3/3 summary chevron and 2/2 summary spacing checks).
 - `blood lint` still exits 1 because of pre-existing workspace warnings, mostly
   in CLI/TUI/core files. No fallback/wrench-specific lint diagnostic was added.
 
 Honest remaining adapter boundaries
 -----------------------------------
 These are recorded in the machine-readable conversion report and are not hidden:
-1. ZCode fallback summary separates kind/title/status protocol metadata.
-   Astracode core currently persists only id/name/status/input/output, so the
-   collapsed row uses the existing generic projection rather than a lossless
-   kind/title projection. Expanded detail geometry and content are validated.
+1. Native Astracode tools now project fallback kind/title from the real tool
+   name and render the status secondary label, matching current ZCode streaming
+   projection. Imported legacy records with distinct persisted kind/title
+   metadata remain outside the core session schema and are not losslessly
+   represented.
 2. CSS `overflow-wrap:anywhere` segmentation is approximated by Blood measured
    wrapping. Ordinary and validated long JSON payloads match; extremely long
    unbroken tokens can differ by one line until exact CSS segmentation exists.
@@ -168,6 +204,8 @@ These are recorded in the machine-readable conversion report and are not hidden:
 
 Evidence files
 --------------
+- summary-*.png/json/txt: fallback summary browser DOM, real-window raster,
+  glyph-width comparison, validation output, and opening/closing measurements
 - detail-*.png/json/txt: compact `{}` browser and Blood measurements, motion,
   clipboard, and collapse states
 - grid-*.png/json/txt: primitive parameter-grid browser/Blood evidence

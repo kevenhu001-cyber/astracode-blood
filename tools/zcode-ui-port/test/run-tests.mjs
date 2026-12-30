@@ -659,9 +659,14 @@ test('fallback tool generation extracts section and parameter geometry', () => {
   assert.equal(generated.spec.surfaceRgbDark, 255);
   assert.ok(Math.abs(generated.spec.surfaceAlphaLight - 0.012) < 0.000001);
   assert.equal(generated.spec.surfaceRgbLight, 13);
+  assert.equal(generated.spec.summaryKindCapitalizesFirst, 1);
+  assert.equal(generated.spec.summaryUsesToolTitle, 1);
+  assert.equal(generated.spec.summaryUsesStatusSecondary, 1);
   assert.equal(generated.report.length, 0);
   assert.equal(generated.boundaries.length, 5);
   assert.match(generated.blood, /copy_button_size: f32 = 28\.0/);
+  assert.match(generated.blood, /pub fn zcode_fallback_tool_call_label\(\) -> str \{ "Tool call" \}/);
+  assert.match(generated.blood, /pub fn zcode_fallback_status_completed_label\(\) -> str \{ "Completed" \}/);
   assert.match(generated.blood, /pub fn zcode_fallback_no_parameters_label\(\) -> str \{ "No parameters" \}/);
 });
 
