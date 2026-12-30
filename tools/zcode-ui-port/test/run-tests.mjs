@@ -31,6 +31,7 @@ import { generateBloodReadTool } from '../src/readToolBloodgen.mjs';
 import { generateBloodInlineDiff } from '../src/inlineDiffBloodgen.mjs';
 import { generateBloodWebTools } from '../src/webToolsBloodgen.mjs';
 import { generateBloodSkillTool } from '../src/skillToolBloodgen.mjs';
+import { generateBloodFallbackTool } from '../src/fallbackToolBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -627,6 +628,41 @@ test('skill tool generation extracts summary and detail geometry', () => {
   assert.equal(generated.boundaries.length, 3);
   assert.match(generated.blood, /output_max_height: f32 = 100\.0/);
   assert.match(generated.blood, /if running \{ "Running skill" \} else \{ "Skill" \}/);
+});
+
+test('fallback tool generation extracts section and parameter geometry', () => {
+  const generated = generateBloodFallbackTool(path.join(here, 'fixtures/tool-fallback'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.copyIconSize, 14);
+  assert.equal(generated.spec.canToggle, 1);
+  assert.equal(generated.spec.contentTopPadding, 8);
+  assert.equal(generated.spec.panelGapY, 12);
+  assert.equal(generated.spec.panelRadius, 12);
+  assert.equal(generated.spec.panelBorderWidth, 1);
+  assert.equal(generated.spec.panelPadding, 12);
+  assert.equal(generated.spec.sectionGapY, 8);
+  assert.equal(generated.spec.sectionSeparatorBorderWidth, 1);
+  assert.equal(generated.spec.sectionSeparatorPaddingTop, 12);
+  assert.equal(generated.spec.headerMinHeight, 24);
+  assert.equal(generated.spec.headerFontSize, 12);
+  assert.equal(generated.spec.headerLineHeight, 18);
+  assert.equal(generated.spec.copyButtonSize, 28);
+  assert.equal(generated.spec.copyButtonRadius, 8);
+  assert.equal(generated.spec.contentMaxHeight, 240);
+  assert.equal(generated.spec.fontSize, 14);
+  assert.equal(generated.spec.lineHeight, 21);
+  assert.equal(generated.spec.parameterGridGapX, 12);
+  assert.equal(generated.spec.parameterGridGapY, 6);
+  assert.ok(Math.abs(generated.spec.parameterKeyFraction - 1 / 3) < 0.000001);
+  assert.ok(Math.abs(generated.spec.parameterValueFraction - 2 / 3) < 0.000001);
+  assert.ok(Math.abs(generated.spec.surfaceAlphaDark - 0.02) < 0.000001);
+  assert.equal(generated.spec.surfaceRgbDark, 255);
+  assert.ok(Math.abs(generated.spec.surfaceAlphaLight - 0.012) < 0.000001);
+  assert.equal(generated.spec.surfaceRgbLight, 13);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 5);
+  assert.match(generated.blood, /copy_button_size: f32 = 28\.0/);
+  assert.match(generated.blood, /pub fn zcode_fallback_no_parameters_label\(\) -> str \{ "No parameters" \}/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

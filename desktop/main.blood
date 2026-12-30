@@ -153,6 +153,7 @@ struct DesktopState {
     next_tool_detail_collapse_generation: u64 = 0u64
     expanded_user_messages: Vec<str> = []
     copied_user_message_id: str = ""
+    copied_tool_detail_key: str = ""
     running: bool = false
     show_settings: bool = false
     settings_section: str = "providers"
@@ -783,6 +784,7 @@ enum Msg {
     FinishToolDetailCollapse { id: str, generation: u64 }
     ToggleUserMessageExpanded { id: str }
     CopyUserMessage { id: str, text: str }
+    CopyToolDetailValue { key: str, text: str }
     UserMessageCopyReset { id: str }
     OpenAgentDetail { path: str, title: str }
     ToolStarted { id: str, name: str, arguments_json: str }
@@ -955,7 +957,8 @@ priv const ICON_BLOCKS: u64 = 83u64
 priv const ICON_CALENDAR_CLOCK: u64 = 84u64
 priv const ICON_PACKAGE: u64 = 85u64
 priv const ICON_WAND_SPARKLES: u64 = 86u64
-priv const ICON_COUNT: u64 = 87u64
+priv const ICON_WRENCH: u64 = 87u64
+priv const ICON_COUNT: u64 = 88u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -2470,6 +2473,10 @@ fn tool_is_skill_family(name: str) -> bool {
     name == "use_skill"
 }
 
+fn tool_is_fallback_family(name: str) -> bool {
+    !(tool_is_shell_family(name) || tool_is_edit_family(name) || tool_is_read_family(name) || tool_is_agent_family(name) || tool_is_web_fetch_family(name) || tool_is_web_search_family(name) || tool_is_skill_family(name))
+}
+
 fn tool_is_explore_family(name: str) -> bool {
     tool_is_read_family(name)
         || (tool_is_web_fetch_family(name) && zcode_web_tools_spec().web_fetch_explore_group != 0.0)
@@ -2623,7 +2630,7 @@ fn tool_message_icon(name: str) -> u64 {
     else if tool_is_web_fetch_family(name) { ICON_GLOBE }
     else if tool_is_skill_family(name) { ICON_WAND_SPARKLES }
     else if tool_is_read_family(name) || tool_is_web_search_family(name) { ICON_SEARCH }
-    else { ICON_CHECK }
+    else { ICON_WRENCH }
 }
 
 fn tool_primary_text(info: ToolMessageInfo) -> str {
@@ -4490,6 +4497,366 @@ fn tool_skill_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme
     }
 }
 
+
+fn tool_fallback_mono_font() -> ui.Font {
+    let spec = zcode_fallback_tool_spec()
+    let font = ui.Font.sized(spec.font_size, ui.FACE_MONO)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    font
+}
+
+fn tool_fallback_sans_font() -> ui.Font {
+    let spec = zcode_fallback_tool_spec()
+    let font = ui.Font.sized(spec.font_size, FONT_REGULAR)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    font
+}
+
+fn tool_fallback_header_font() -> ui.Font {
+    let spec = zcode_fallback_tool_spec()
+    let font = ui.Font.sized(spec.header_font_size, FONT_REGULAR)
+    font.line_height = spec.header_line_height
+    font.trim_line_height = false
+    font
+}
+
+fn zcode_subtlest_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let base = if theme is .Dark { ui.Color.from_rgb(0xd4d4d4u32, 1.0) } else { ui.Color.from_rgb(0x171717u32, 1.0) }
+    ui.Color.over_srgb(bg, base, if theme is .Dark { 0.3 } else { 0.4 })
+}
+
+fn tool_fallback_surface_fill(theme: ui.tokens.Theme) -> ui.Color {
+    // Browser compositing keeps fractional intermediate values but floors the final encoded channel.
+    if theme is .Dark { ui.Color.from_rgb(0x1a1a1au32, 1.0) } else { ui.Color.from_rgb(0xf5f5f5u32, 1.0) }
+}
+
+fn tool_fallback_border_fill(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.from_rgb(0x313131u32, 1.0) } else { ui.Color.from_rgb(0xddddddu32, 1.0) }
+}
+
+fn tool_fallback_hover_fill(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    ui.Color.over_srgb(bg, ink, if theme is .Dark { 0.05 } else { 0.03 })
+}
+
+fn fallback_json_object_len(v: view std.json.Value) -> u64 {
+    match v {
+        std.json.Value.Object { keys, .. } => keys.len(),
+        _ => 0u64,
+    }
+}
+
+fn fallback_json_object_key_at(v: view std.json.Value, index: u64) -> str {
+    match v {
+        std.json.Value.Object { keys, .. } => keys[index].clone(),
+        _ => "",
+    }
+}
+
+fn fallback_json_object_value_at(v: view std.json.Value, index: u64) -> Option<view std.json.Value> {
+    match v {
+        std.json.Value.Object { values, .. } => {
+            if index < values.len() { .Some(values[index]) } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+fn fallback_json_value_nested(value: view std.json.Value) -> bool {
+    match value {
+        std.json.Value.Object { .. } => true,
+        std.json.Value.List { .. } => true,
+        _ => false,
+    }
+}
+
+fn fallback_json_display_value(value: view std.json.Value) -> str {
+    if value.as_str() is .Some(text) { return text.clone() }
+    core.jencode(value.to_owned())
+}
+
+fn fallback_input_is_object(arguments_json: str) -> bool {
+    let parsed = std.json.Value.parse(arguments_json) catch {
+        std.json.Bad { .. } => return false,
+    }
+    parsed is std.json.Value.Object { .. }
+}
+
+fn fallback_input_entries(arguments_json: str) -> Vec<(str, str)> {
+    let entries: Vec<(str, str)> = []
+    let parsed = std.json.Value.parse(arguments_json) catch {
+        std.json.Bad { .. } => return entries,
+    }
+    if !(parsed is std.json.Value.Object { .. }) { return entries }
+    let count = fallback_json_object_len(parsed)
+    let all_primitive = true
+    for i in 0..count {
+        if fallback_json_object_value_at(parsed, i) is .Some(value) && fallback_json_value_nested(value) {
+            all_primitive = false
+        }
+    }
+    if !all_primitive { return entries }
+    for i in 0..count {
+        if fallback_json_object_value_at(parsed, i) is .Some(value) {
+            entries.push((fallback_json_object_key_at(parsed, i), fallback_json_display_value(value)))
+        }
+    }
+    entries
+}
+
+fn fallback_input_uses_grid(arguments_json: str) -> bool {
+    if !fallback_input_is_object(arguments_json) { return false }
+    let parsed = std.json.Value.parse(arguments_json) catch {
+        std.json.Bad { .. } => return false,
+    }
+    let count = fallback_json_object_len(parsed)
+    if count == 0u64 { return true }
+    for i in 0..count {
+        if fallback_json_object_value_at(parsed, i) is .Some(value) && fallback_json_value_nested(value) { return false }
+    }
+    true
+}
+
+fn fallback_pretty_payload_text(text: str) -> str {
+    let parsed = std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => return text.clone(),
+    }
+    if parsed is std.json.Value.Str { .. } {
+        if parsed.as_str() is .Some(value) { return value.clone() }
+    }
+    std.json.format_pretty(text) catch {
+        std.json.Bad { .. } => text.clone(),
+    }
+}
+
+fn fallback_payload_is_structured(text: str) -> bool {
+    let parsed = std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => return false,
+    }
+    !(parsed is std.json.Value.Str { .. })
+}
+
+fn tool_fallback_panel_width(s: DesktopState) -> f32 {
+    let sidebar_w = if s.sidebar_width > 0.0 { s.sidebar_width } else { zcode_workspace_shell_spec().sidebar_default_width }
+    s.viewport_w - sidebar_w - 48.0
+}
+
+fn tool_fallback_content_width(s: DesktopState) -> f32 {
+    let spec = zcode_fallback_tool_spec()
+    ui.nonneg_f32(tool_fallback_panel_width(s) - ((spec.panel_padding + spec.panel_border_width) * 2.0))
+}
+
+fn fallback_result_defined(info: ToolMessageInfo) -> bool {
+    if info.status == "running" { return !info.output.trim().is_empty() }
+    true
+}
+
+fn fallback_result_display_text(info: ToolMessageInfo) -> str {
+    if !fallback_result_defined(info) { return "" }
+    fallback_pretty_payload_text(info.output)
+}
+
+fn fallback_header_height(has_copy: bool) -> f32 {
+    let spec = zcode_fallback_tool_spec()
+    if has_copy && spec.copy_button_size > spec.header_min_height { spec.copy_button_size } else { spec.header_min_height }
+}
+
+fn fallback_wrapped_line_count(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font) -> u64 {
+    estimated_visual_lines(mut v, text, width, font)
+}
+
+fn fallback_parameter_grid_widths(content_width: f32) -> (f32, f32) {
+    let spec = zcode_fallback_tool_spec()
+    let available = ui.nonneg_f32(content_width - spec.parameter_grid_gap_x)
+    let key_w = available * spec.parameter_key_fraction
+    (key_w, ui.nonneg_f32(available - key_w))
+}
+
+fn fallback_parameter_grid_height(mut v: ui.View<Msg>, entries: Vec<(str, str)>, content_width: f32) -> f32 {
+    let spec = zcode_fallback_tool_spec()
+    let font = tool_fallback_sans_font()
+    let widths = fallback_parameter_grid_widths(content_width)
+    let total = 0.0
+    for i in 0..entries.len() {
+        let key_lines = fallback_wrapped_line_count(mut v, entries[i].0, widths.0, font).to_f32()
+        let value_lines = fallback_wrapped_line_count(mut v, entries[i].1, widths.1, font).to_f32()
+        total += (if key_lines > value_lines { key_lines } else { value_lines }) * spec.line_height
+        if i + 1u64 < entries.len() { total += spec.parameter_grid_gap_y }
+    }
+    total
+}
+
+fn fallback_text_height(line_count: u64) -> f32 {
+    let spec = zcode_fallback_tool_spec()
+    let natural = line_count.to_f32() * spec.line_height
+    if natural > spec.content_max_height { spec.content_max_height } else { natural }
+}
+
+fn fallback_input_content_height(mut v: ui.View<Msg>, info: ToolMessageInfo, content_width: f32) -> f32 {
+    if fallback_input_uses_grid(info.arguments_json) {
+        let entries = fallback_input_entries(info.arguments_json)
+        if entries.len() == 0u64 { return zcode_fallback_tool_spec().line_height }
+        let natural = fallback_parameter_grid_height(mut v, entries, content_width)
+        return if natural > zcode_fallback_tool_spec().content_max_height { zcode_fallback_tool_spec().content_max_height } else { natural }
+    }
+    let text = fallback_pretty_payload_text(info.arguments_json)
+    fallback_text_height(fallback_wrapped_line_count(mut v, text, content_width, tool_fallback_mono_font()))
+}
+
+fn fallback_result_content_height(mut v: ui.View<Msg>, info: ToolMessageInfo, content_width: f32) -> f32 {
+    let spec = zcode_fallback_tool_spec()
+    if !fallback_result_defined(info) { return spec.line_height }
+    let text = fallback_result_display_text(info)
+    if text.is_empty() { return 0.0 }
+    let font = if fallback_payload_is_structured(info.output) { tool_fallback_mono_font() } else { tool_fallback_sans_font() }
+    fallback_text_height(fallback_wrapped_line_count(mut v, text, content_width, font))
+}
+
+fn fallback_section_total_height(header_h: f32, content_h: f32, separated: bool) -> f32 {
+    let spec = zcode_fallback_tool_spec()
+    (if separated { spec.section_separator_border_width + spec.section_separator_padding_top } else { 0.0 }) + header_h + spec.section_gap_y + content_h
+}
+
+fn tool_fallback_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState) -> f32 {
+    let spec = zcode_fallback_tool_spec()
+    let content_width = tool_fallback_content_width(s)
+    let has_input = !info.arguments_json.trim().is_empty()
+    let input_h = if has_input { fallback_section_total_height(fallback_header_height(true), fallback_input_content_height(mut v, info, content_width), false) } else { 0.0 }
+    let result_defined = fallback_result_defined(info)
+    let result_content_h = fallback_result_content_height(mut v, info, content_width)
+    let result_h = fallback_section_total_height(fallback_header_height(result_defined), result_content_h, has_input)
+    let gap = if has_input { spec.panel_gap_y } else { 0.0 }
+    spec.content_top_padding + (spec.panel_border_width * 2.0) + (spec.panel_padding * 2.0) + input_h + gap + result_h
+}
+
+fn fallback_text_lines_view(mut v: ui.View<Msg>, key: str, text: str, width: f32, font: ui.Font, color: ui.Color) {
+    let spec = zcode_fallback_tool_spec()
+    let lines = measured_visual_text_lines(mut v, text, width, font)
+    let natural = lines.len().to_f32() * spec.line_height
+    if natural > spec.content_max_height {
+        v.scroll("${key}-scroll", ui.Box { w: .Fill, h: .Fixed(spec.content_max_height), pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.col("${key}-lines", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                for i in 0..lines.len() {
+                    v.text("${key}-line-$i", if lines[i].is_empty() { " " } else { lines[i] }, v.style(ui.Style { color: .Some(color), font }))
+                }
+            }
+        }
+    } else {
+        v.col("${key}-lines", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            for i in 0..lines.len() {
+                v.text("${key}-line-$i", if lines[i].is_empty() { " " } else { lines[i] }, v.style(ui.Style { color: .Some(color), font }))
+            }
+        }
+    }
+}
+
+fn fallback_parameter_grid_rows(mut v: ui.View<Msg>, key: str, entries: Vec<(str, str)>, widths: (f32, f32), font: ui.Font, key_color: ui.Color, value_color: ui.Color) {
+    let spec = zcode_fallback_tool_spec()
+    v.col("${key}-grid", ui.Box { w: .Fill, h: .Hug, gap: spec.parameter_grid_gap_y, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        for i in 0..entries.len() {
+            let key_lines = measured_visual_text_lines(mut v, entries[i].0, widths.0, font)
+            let value_lines = measured_visual_text_lines(mut v, entries[i].1, widths.1, font)
+            let row_h = (if key_lines.len() > value_lines.len() { key_lines.len() } else { value_lines.len() }).to_f32() * spec.line_height
+            v.row("${key}-param-$i", ui.Box { w: .Fill, h: .Fixed(row_h), align: .Start, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.col("${key}-param-key-box-$i", ui.Box { w: .Fixed(widths.0), h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    for line_i in 0..key_lines.len() {
+                        v.text("${key}-param-key-$i-$line_i", if key_lines[line_i].is_empty() { " " } else { key_lines[line_i] }, v.style(ui.Style { color: .Some(key_color), font }))
+                    }
+                }
+                v.col("${key}-param-gap-$i", ui.Box { w: .Fixed(spec.parameter_grid_gap_x), h: .Fixed(spec.line_height), pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { _ => () }
+                v.col("${key}-param-value-box-$i", ui.Box { w: .Fixed(widths.1), h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    for line_i in 0..value_lines.len() {
+                        v.text("${key}-param-value-$i-$line_i", if value_lines[line_i].is_empty() { " " } else { value_lines[line_i] }, v.style(ui.Style { color: .Some(value_color), font }))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn fallback_parameter_grid_view(mut v: ui.View<Msg>, key: str, entries: Vec<(str, str)>, width: f32, key_color: ui.Color, value_color: ui.Color) {
+    let spec = zcode_fallback_tool_spec()
+    let font = tool_fallback_sans_font()
+    let widths = fallback_parameter_grid_widths(width)
+    let natural_h = fallback_parameter_grid_height(mut v, entries, width)
+    if natural_h > spec.content_max_height {
+        v.scroll("${key}-scroll", ui.Box { w: .Fill, h: .Fixed(spec.content_max_height), pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            fallback_parameter_grid_rows(mut v, key, entries, widths, font, key_color, value_color)
+        }
+    } else {
+        fallback_parameter_grid_rows(mut v, key, entries, widths, font, key_color, value_color)
+    }
+}
+
+fn tool_fallback_section_header(mut v: ui.View<Msg>, key: str, label: str, copy_data: (str, str), has_copy: bool, panel_bg: ui.Color, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_fallback_tool_spec()
+    let subtle = zcode_subtle_over(theme, panel_bg)
+    let header_h = fallback_header_height(has_copy)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(header_h), align: .Center, gap: spec.header_gap_x, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("${key}-label-box", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.text("${key}-label", label, v.style(ui.Style { color: .Some(subtle), font: tool_fallback_header_font() }))
+        }
+        if has_copy {
+            let copied = s.copied_tool_detail_key == copy_data.0
+            v.row("${key}-copy", ui.Box { w: .Fixed(spec.copy_button_size), h: .Fixed(spec.copy_button_size), align: .Center, justify: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(tool_fallback_hover_fill(theme, panel_bg)), radius: spec.copy_button_radius, transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                app_icon(mut v, "${key}-copy-icon", s, if copied { ICON_CHECK } else { ICON_COPY }, spec.copy_icon_size)
+            }
+            v.on_click(.CopyToolDetailValue { key: copy_data.0.clone(), text: copy_data.1.clone() })
+        }
+    }
+}
+
+fn tool_fallback_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_fallback_tool_spec()
+    let panel_bg = tool_fallback_surface_fill(theme)
+    let border = tool_fallback_border_fill(theme)
+    let subtle = zcode_subtle_over(theme, panel_bg)
+    let subtlest = zcode_subtlest_over(theme, panel_bg)
+    let content_width = tool_fallback_content_width(s)
+    let has_input = !info.arguments_json.trim().is_empty()
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: spec.content_top_padding, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: spec.panel_gap_y, pad: ui.Insets.xy(spec.panel_padding + spec.panel_border_width, spec.panel_padding + spec.panel_border_width), style: v.style(ui.Style { bg: .Some(panel_bg), radius: spec.panel_radius, border_w: spec.panel_border_width, border: .Some(border), clip_children: true }) }) { mut v =>
+            if has_input {
+                v.col("${key}-parameters", ui.Box { w: .Fill, h: .Hug, gap: spec.section_gap_y, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    let input_copy = fallback_pretty_payload_text(info.arguments_json)
+                    tool_fallback_section_header(mut v, "${key}-parameters-header", zcode_fallback_parameters_label(), ("${info.id}-parameters", input_copy), true, panel_bg, theme, s)
+                    if fallback_input_uses_grid(info.arguments_json) {
+                        let entries = fallback_input_entries(info.arguments_json)
+                        if entries.len() == 0u64 {
+                            fallback_text_lines_view(mut v, "${key}-parameters-empty", zcode_fallback_no_parameters_label(), content_width, tool_fallback_sans_font(), subtle)
+                        } else {
+                            fallback_parameter_grid_view(mut v, "${key}-parameters-grid", entries, content_width, subtlest, subtle)
+                        }
+                    } else {
+                        fallback_text_lines_view(mut v, "${key}-parameters-value", fallback_pretty_payload_text(info.arguments_json), content_width, tool_fallback_mono_font(), subtle)
+                    }
+                }
+            }
+            let result_defined = fallback_result_defined(info)
+            let result_label = if info.status == "failed" { zcode_fallback_error_label() } else { zcode_fallback_result_label() }
+            v.col("${key}-result", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                if has_input {
+                    v.row("${key}-result-separator", ui.Box { w: .Fill, h: .Fixed(spec.section_separator_border_width), pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(border) }) }) { _ => () }
+                    v.row("${key}-result-separator-pad", ui.Box { w: .Fill, h: .Fixed(spec.section_separator_padding_top), pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { _ => () }
+                }
+                v.col("${key}-result-body", ui.Box { w: .Fill, h: .Hug, gap: spec.section_gap_y, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    let result_text = fallback_result_display_text(info)
+                    tool_fallback_section_header(mut v, "${key}-result-header", result_label, ("${info.id}-result", result_text.clone()), result_defined, panel_bg, theme, s)
+                    if result_defined {
+                        let mono = fallback_payload_is_structured(info.output)
+                        fallback_text_lines_view(mut v, "${key}-result-value", result_text, content_width, if mono { tool_fallback_mono_font() } else { tool_fallback_sans_font() }, subtle)
+                    } else {
+                        let empty_label = if info.status == "running" { zcode_fallback_waiting_label() } else { zcode_fallback_no_result_label() }
+                        fallback_text_lines_view(mut v, "${key}-result-empty", empty_label, content_width, tool_fallback_sans_font(), subtlest)
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn tool_generic_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     let output = bounded_output_text(tool_output_display(info), 14u64)
@@ -4995,6 +5362,23 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             }) }) { mut v =>
                 if expanded || detail_closing {
                     tool_skill_detail(mut v, "${key}-detail", info, theme, s)
+                }
+            }
+            v.spring_size()
+        } else if tool_is_fallback_family(info.name) && can_expand {
+            let natural_detail_h = tool_fallback_detail_outer_height(mut v, info, s)
+            let collapse_duration = zcode_tool_summary_spec().collapse_duration_ms / 1000.0
+            let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
+            let target_detail_opacity = if expanded { 1.0 } else { 0.0001 }
+            v.col("${key}-detail-collapse", ui.Box { w: .Fill, h: .Fixed(target_detail_h), pad: ui.Insets.zero(), style: v.style(ui.Style {
+                clip_children: true
+                bg: .Some(ui.Color.clear())
+                opacity: target_detail_opacity
+                transition: .Curve(motion.Spring { duration: collapse_duration, bounce: 0.0 })
+                animate: true
+            }) }) { mut v =>
+                if expanded || detail_closing {
+                    tool_fallback_detail(mut v, "${key}-detail", info, theme, s)
                 }
             }
             v.spring_size()
@@ -20339,6 +20723,10 @@ fn on(
             s.copied_user_message_id = id.clone()
             cmds.after(std.time.millis(zcode_user_row_actions_spec().copied_reset_ms.to_i64()), .UserMessageCopyReset { id })
         }
+        .CopyToolDetailValue { key, text } => {
+            s.clipboard_write_request = move text
+            s.copied_tool_detail_key = key.clone()
+        }
         .UserMessageCopyReset { id } => {
             if s.copied_user_message_id == id { s.copied_user_message_id = "" }
         }
@@ -20810,6 +21198,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_CALENDAR_CLOCK => "calendar_clock",
         ICON_PACKAGE => "package",
         ICON_WAND_SPARKLES => "wand_sparkles",
+        ICON_WRENCH => "wrench",
         _ => "plus",
     }
 }
@@ -21559,7 +21948,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 87u64
+    assert ICON_COUNT == 88u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -22329,6 +22718,49 @@ test "skill tool summary uses generated zcode geometry labels and mono contract"
     assert tool_skill_args_text(info) == ""
     let running = ToolMessageInfo { valid: true, name: "use_skill", status: "running", arguments_json: "{\"name\":\"validation-skill\"}", output: "" }
     assert tool_detail_estimated_height(running) == 71.0
+}
+
+test "fallback tool detail uses generated zcode geometry and real json projection" {
+    let info = ToolMessageInfo { valid: true, id: "fallback1", name: "background_list", status: "completed", arguments_json: "{}", output: "[]" }
+    let spec = zcode_fallback_tool_spec()
+    assert spec.icon_size == 16.0
+    assert spec.copy_icon_size == 14.0
+    assert spec.can_toggle == 1.0
+    assert spec.content_top_padding == 8.0
+    assert spec.panel_gap_y == 12.0
+    assert spec.panel_radius == 12.0
+    assert spec.panel_border_width == 1.0
+    assert spec.panel_padding == 12.0
+    assert spec.section_gap_y == 8.0
+    assert spec.section_separator_border_width == 1.0
+    assert spec.section_separator_padding_top == 12.0
+    assert spec.header_min_height == 24.0
+    assert spec.copy_button_size == 28.0
+    assert spec.copy_button_radius == 8.0
+    assert spec.content_max_height == 240.0
+    assert spec.font_size == 14.0
+    assert spec.line_height == 21.0
+    assert spec.parameter_grid_gap_x == 12.0
+    assert spec.parameter_grid_gap_y == 6.0
+    assert tool_is_fallback_family("background_list")
+    assert !tool_is_fallback_family("use_skill")
+    assert tool_message_icon("background_list") == ICON_WRENCH
+    assert zcode_fallback_parameters_label() == "Parameters"
+    assert zcode_fallback_result_label() == "Result"
+    assert zcode_fallback_no_parameters_label() == "No parameters"
+    assert fallback_input_is_object(info.arguments_json)
+    assert fallback_input_uses_grid(info.arguments_json)
+    assert fallback_input_entries(info.arguments_json).len() == 0u64
+    assert fallback_result_display_text(info) == "[]"
+    assert fallback_payload_is_structured(info.output)
+    let primitive = fallback_input_entries("{\"text\":\"hello\",\"count\":2,\"flag\":true,\"none\":null}")
+    assert primitive.len() == 4u64
+    assert primitive[0u64].0 == "text"
+    assert primitive[0u64].1 == "hello"
+    assert primitive[1u64].1 == "2"
+    assert primitive[2u64].1 == "true"
+    assert primitive[3u64].1 == "null"
+    assert !fallback_input_uses_grid("{\"nested\":{\"x\":1}}")
 }
 
 test "web tool summaries use generated zcode labels and stay non expandable" {

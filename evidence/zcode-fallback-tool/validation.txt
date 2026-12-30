@@ -1,0 +1,174 @@
+ZCode fallback tool renderer validation
+=======================================
+
+Scope
+-----
+This evidence covers the automated ZCode -> Blood migration of the generic/fallback
+tool renderer, including its summary row integration, detail panel, primitive
+parameter grid, structured result projection, copy controls, collapse animation,
+and nested result scrolling.
+
+Source and generation
+---------------------
+- ZCode source pin: zai-org/zcode @ 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+- Converter: tools/zcode-ui-port/src/fallbackToolBloodgen.mjs
+- Generated output: desktop/zcode_fallback_tool_generated.blood
+- Conversion report: tools/zcode-ui-port/reports/fallback-tool-report.json
+- TypeScript/Tailwind extraction uses the real TSX AST and Tailwind mappings;
+  it is not hand-copied geometry or simple string substitution.
+- Generated extraction includes:
+  icon 16, copy icon 14, content top padding 8, panel gap/radius/border/padding
+  12/12/1/12, section gap 8, separator border/padding 1/12, header min-height
+  24, header font 12/18, copy button 28/radius 8, content max-height 240,
+  body font 14/21, primitive grid gaps 12/6, exact 1:2 column fractions, and
+  dark/light translucent surface ingredients.
+- Re-running `node src/cli.mjs fallback-tool` produced byte-identical generated
+  output and report in this validation run.
+
+Real application and fixture
+----------------------------
+- Validation binary SHA256:
+  f8ea55e2f773e87f31fce1d46b6602b1dc03d78168a3756cf724d7ccb0347767
+- Linux GUI scale: 1.0
+- Provider: deterministic local mock OpenAI server at 127.0.0.1:18231
+- Tool exercised: real core `background_list` implementation, not static UI data
+- No real API keys were used or captured.
+
+Compact `{}` detail validation
+------------------------------
+Command shape:
+  capture_fallback_tool_interaction.sh /tmp/fallbacktool-validation /tmp/astracode-fallbacktool
+  probe_browser_fallback_detail.mjs browser.png > browser.json
+  validate_fallback_tool.py /tmp/fallbacktool-validation
+
+Result: 19/19 checks passed.
+
+Exact browser CSS contract facts:
+- outer height 173
+- panel 968x165 at content offset y=8
+- parameters section x=13 y=21 width=942 height=57
+- copy button x=927 width=height=28
+- result section y=90 height=70, header y=103, content y=139
+
+Exact Blood X11 raster facts:
+- panel width 968 and height 165
+- browser-composited fill exact rgb(26,26,26)
+- browser-composited border exact rgb(49,49,49)
+- result separator offset exact 82
+- optical content groups measured at relative y 23, 54, 105, 135, matching
+  browser-derived positions 22/54/105/135 within glyph raster tolerance
+- clicking Parameters copy wrote the real X11 clipboard exactly `{}`
+- the copy icon changed persistently to copied feedback (89 changed pixels in
+  the measured button crop)
+- clicking the row again removed the detail panel
+
+Collapse motion validation
+--------------------------
+Commands:
+  measure_fallback_tool_motion.py expanded.png detail-opening-120.png,detail-opening-180.png,detail-opening-240.png expanded.png opening
+  measure_fallback_tool_motion.py expanded.png detail-closing-120.png,detail-closing-180.png,detail-closing-240.png recollapsed.png closing
+
+Result: opening 3/3, closing 3/3.
+- full panel height 165
+- opening samples 86 -> 161 -> 165
+- closing samples 56 -> 1 -> 0
+These are real intermediate frames captured from the live Linux window, not a
+simulated animation.
+
+Primitive parameter-grid validation
+-----------------------------------
+The mock provider sends a real primitive JSON object:
+  {"text":"hello","count":2,"flag":true,"none":null}
+
+Commands:
+  capture_fallback_tool_interaction.sh /tmp/fallbackgrid-validation /tmp/astracode-fallbacktool 'exercise fallback grid'
+  probe_browser_fallback_grid.mjs browser.png > browser.json
+  validate_fallback_grid.py /tmp/fallbackgrid-validation
+
+Result: 17/17 checks passed.
+
+Exact browser CSS contract facts:
+- outer height 254, panel 968x246
+- parameter grid x=13 y=57 width=942 height=102
+- key column x=13 width=310; value column x=335 width=620
+- grid row pitch exact 27 (21px line box + 6px row gap)
+- result section y=171 height=70
+
+Exact Blood X11 raster facts:
+- panel width 968 and height 246
+- separator offset exact 163
+- value-column first ink x exact 335 relative to the panel
+- header plus four primitive rows are present in increasing optical positions
+  23, 55, 82, 108, 138
+- Parameters copy wrote the real pretty JSON clipboard:
+  {
+    "text": "hello",
+    "count": 2,
+    "flag": true,
+    "none": null
+  }
+
+Long-result cap and nested scroll validation
+--------------------------------------------
+The fixture pre-populates real Astracode background-task metadata directories;
+`background_list` therefore returns real long JSON through the normal core tool
+path. The browser probe uses the same max-height CSS contract.
+
+Commands:
+  capture_fallback_tool_scroll.sh /tmp/fallbacklong-validation /tmp/astracode-fallbacktool
+  probe_browser_fallback_long.mjs browser.png > browser.json
+  validate_fallback_long.py /tmp/fallbacklong-validation
+
+Result: 13/13 checks passed.
+
+Exact browser CSS contract facts:
+- outer height 392, panel 968x384
+- result content viewport height exact 240
+- unclipped long result natural height 672
+
+Exact Blood X11 raster facts:
+- panel width 968 and height exact 384
+- result content remains inside the unchanged viewport after real wheel input
+- two real xdotool wheel-down events shifted content upward by 48px with a
+  strong raster translation match of 0.887
+- visible-line crop changed by 12,652 pixels while panel geometry remained
+  exactly 968x384
+
+Regression and quality gates
+----------------------------
+- desktop tests: 266/266 passed
+- workspace `blood check`: pass
+- desktop `blood build`: pass
+- zcode-ui-port converter tests: pass, including fallback extraction
+- generated fallback output/report deterministic: pass
+- execute-tool regression on this final binary: pass on rerun
+  (21/21 collapsed, 14/14 expanded, 2/2 recollapsed, plus summary/collapse
+  motion checks). The first rerun only missed an opening intermediate frame
+  because screenshot cadence sampled 0,229,230; the second run passed the same
+  unmodified binary.
+- `blood lint` still exits 1 because of pre-existing workspace warnings, mostly
+  in CLI/TUI/core files. No fallback/wrench-specific lint diagnostic was added.
+
+Honest remaining adapter boundaries
+-----------------------------------
+These are recorded in the machine-readable conversion report and are not hidden:
+1. ZCode fallback summary separates kind/title/status protocol metadata.
+   Astracode core currently persists only id/name/status/input/output, so the
+   collapsed row uses the existing generic projection rather than a lossless
+   kind/title projection. Expanded detail geometry and content are validated.
+2. CSS `overflow-wrap:anywhere` segmentation is approximated by Blood measured
+   wrapping. Ordinary and validated long JSON payloads match; extremely long
+   unbroken tokens can differ by one line until exact CSS segmentation exists.
+3. Copy buttons implement the real clipboard action and persistent check icon,
+   but not browser-native `title` tooltips or the exact keyboard focus ring.
+4. Snapshot-field lazy loading/notices are not synthesized because Astracode
+   session payloads are locally complete and no equivalent core semantics exist.
+5. Specialized previews remain owned by their dedicated migrated renderers;
+   fallback does not duplicate a second preview composition layer.
+
+Evidence files
+--------------
+- detail-*.png/json/txt: compact `{}` browser and Blood measurements, motion,
+  clipboard, and collapse states
+- grid-*.png/json/txt: primitive parameter-grid browser/Blood evidence
+- long-*.png/json: long result max-height and nested wheel-scroll evidence

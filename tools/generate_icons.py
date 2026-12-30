@@ -68,6 +68,7 @@ LUCIDE_ICONS = {
     'calendar_clock': 'calendar-clock.svg',
     'package': 'package.svg',
     'wand_sparkles': 'wand-sparkles.svg',
+    'wrench': 'wrench.svg',
 }
 
 VARIANTS = {
