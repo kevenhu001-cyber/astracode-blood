@@ -157,7 +157,10 @@ def main() -> None:
         source = LUCIDE_SRC / filename
         for variant, color in VARIANTS.items():
             write_icon(stem, variant, svg_from_lucide(source, color))
-    print(f'wrote {(len(ICONS) + len(LUCIDE_ICONS)) * len(VARIANTS)} icons to {OUT}')
+    trash_source = LUCIDE_SRC / LUCIDE_ICONS['lucide_trash_2']
+    write_icon('lucide_trash_2_destructive', 'dark', svg_from_lucide(trash_source, '#ff5c5c'))
+    write_icon('lucide_trash_2_destructive', 'light', svg_from_lucide(trash_source, '#e03131'))
+    print(f'wrote {(len(ICONS) + len(LUCIDE_ICONS)) * len(VARIANTS) + 2} icons to {OUT}')
 
 if __name__ == '__main__':
     main()

@@ -1,0 +1,49 @@
+ZCode Commands delete confirmation validation
+
+Upstream source pin: ZCode 82a618d43999f50b22115cfba5d602ec2c6b9e8b.
+Blood desktop binary measured: sha256 c2204929cdb085189b731c2b9d876bedfb3303075e2d798053849c7520466398.
+Reference raster sha256: 0e93c215ba36ffe5fc6fa3a0d5bbd1814cb917958ae2c3e62520e09c7fdf16e4.
+Blood dialog raster sha256: 908df311c82d17cf5ffc9be0a98742d549aefb6485070429f06f4e7454c1f7ee.
+Reference harness: real ZCode desktop dev app on Linux/X11 at scale 1.0, driving the real /zvisual-review command edit form.
+Blood harness: real Astracode desktop binary on Linux/X11 at scale 1.0, driven by xdotool. Captures are real raster windows, not mockups.
+
+Implemented scope
+- Automated extraction now reads the real upstream CommandForm.tsx, ConfirmDialog.tsx, dialog.tsx, button.tsx and locale source through the TypeScript AST/Tailwind pipeline. It emits the destructive delete link, Trash2 geometry, ConfirmDialog shell width/padding/gap/radius/surface alpha, title/description typography, footer and cancel/destructive button geometry plus the exact delete title/description template into desktop/zcode_commands_generated.blood.
+- Nested JSX inside the SettingsFormActions leadingAction prop expression is now extracted as AST structure rather than skipped or string-matched. This is what exposes the real upstream destructive delete Button and Trash2 icon.
+- The Blood desktop command edit form now opens a real native destructive confirmation dialog. Cancel, Escape and backdrop dismissal preserve the markdown file. Confirm is the only path that deletes the real command markdown and removes any enabled override for that path.
+- Cancel autofocus and cancellation/dismissal focus restoration are real: after Cancel, Escape or backdrop dismissal, pressing Enter activates the restored Delete link focus and reopens the confirmation. This is verified end to end below.
+- Exact Lucide Trash2 destructive variants are generated as native Blood rgba icon assets; no browser or web runtime is used in the final Astracode UI.
+- The dialog description uses measured CSS-like line boxes and hyphen-aware wrapping so the real /zvisual-review copy wraps at the same positions as Chromium.
+
+Real ZCode vs Blood measurement
+- pass 20/20 (compare.json), with no broad masked regions.
+- Dialog surface exact rgb(42,42,42). Main overlay flat sample exact rgb(8,8,8); sidebar overlay flat sample exact rgb(17,17,17).
+- Dialog raster horizontal extent exact x416..863 and DOM width 448px; vertical raster extent exact y310..489 and DOM height 180px.
+- Cancel vertical fill exact y435..468; confirm horizontal exact x717..842 and vertical exact y435..468; cancel horizontal differs by at most 1px at the antialiased left edge.
+- Description wraps to the same two lines, with line 1 browser/Blood bounds within 1px horizontally and exact vertical rhythm; line 2 likewise within 1px horizontally and exact vertical rhythm.
+- Backdrop visibility check passes with reference detail count 16035 and Blood detail count 17142 (ratio 1.069). This check would fail an opaque black/scrim regression, so translucency is not merely assumed.
+
+Real X11 behavior probe
+- delete-dialog setup probe pass 2/2 (probe-result.json): real user command exists and the dialog surface is visible.
+- functional probe pass 15/15 (functional-result.json): switch override regression, edit persistence regression, opening confirmation does not delete, autofocused Cancel Enter preserves the file, restored Delete-link focus Enter reopens the dialog, Escape dismissal preserves the file and restores focus, backdrop dismissal preserves the file and restores focus, only clicking Delete removes the markdown, and the original create-multiline-command regression still passes.
+- blood-delete-cancelled.png, blood-delete-reopened.png, blood-delete-escape-cancelled.png, blood-delete-reopened-after-escape.png, blood-delete-backdrop-cancelled.png and blood-delete-reopened-after-backdrop.png are the real raster evidence for those focus/dismissal transitions.
+- blood-after-confirmed-delete.png shows the real empty list after confirmation; blood-after-create.png confirms the unrelated create flow still works afterward.
+
+Repository validation at the time of measurement
+- blood check desktop: pass.
+- blood test desktop/: 177/177 pass.
+- blood test core/: 132/132 pass.
+- zcode-ui-port npm test: 42/42 test cases pass.
+- Commands generator repeat determinism: pass; repeated generation produced identical desktop/zcode_commands_generated.blood and commands-report.json hashes.
+- desktop build: pass.
+- git diff --check: pass.
+- .github/workflows/astracode2.yml now regenerates the Commands spec from pinned ZCode source and includes desktop/zcode_commands_generated.blood in the generated-artifact diff gate.
+- blood lint is not claimed clean because this repository still has broad pre-existing warnings/advice.
+
+Remaining boundaries (explicit, not hidden)
+- This is still a Commands-specific native dialog host, not a generalized Blood port of ZCode's shared confirmDialogStore with prepare/abort/one-pending-request semantics.
+- Focus restoration is verified when the invoking Delete control survives Cancel/Escape/backdrop dismissal. After successful deletion the invoking control disappears; upstream/browser fallback focus behavior in that case is not yet exactly ported.
+- Linux pkg/ui has no real backdrop-blur implementation. The adapter uses mathematically derived translucent black scrims that match the measured flat encoded colors and preserve visible backdrop detail, but it does not blur bright underlying content and cannot reproduce Chromium's encoded-sRGB compositing exactly for every luminance value.
+- Enter, Escape and mouse/backdrop behavior are verified, but full Radix focus-capture/typeahead/keyboard collection semantics are not implemented.
+- The dialog motion uses Blood native scale/fade/spring animation approximations rather than exactly reproducing every CSS cubic-bezier keyframe.
+- Light-theme rendering uses the generated semantic tokens, but this validation pass measured the real dark-theme Linux reference only; a separate light-theme browser/Blood comparison remains required.

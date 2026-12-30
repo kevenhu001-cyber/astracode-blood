@@ -214,7 +214,16 @@ test('commands settings generation extracts list form search scope and locale co
   assert.equal(generated.spec.scopeSubmenuWidth, 256);
   assert.equal(generated.spec.scopeProjectListMaxHeight, 288);
   assert.equal(generated.spec.scopeProjectSearchThreshold, 8);
+  assert.equal(generated.spec.confirmWidth, 448);
+  assert.equal(generated.spec.confirmPad, 20);
+  assert.equal(generated.spec.confirmGap, 20);
+  assert.equal(generated.spec.confirmButtonHeight, 36);
+  assert.equal(generated.spec.confirmCancelMinWidth, 112);
+  assert.equal(generated.spec.confirmActionMinWidth, 128);
+  assert.equal(generated.spec.deleteLinkIconSize, 14);
   assert.equal(generated.labels.addNew, 'New command');
+  assert.equal(generated.labels.deleteTitle, 'Delete command');
+  assert.equal(generated.labels.deleteDescriptionTemplate, 'Are you sure you want to delete the command "{name}"? This action cannot be undone.');
   assert.equal(generated.labels.localDevice, 'This computer');
   assert.equal(generated.labels.projects, 'Projects');
   assert.equal(generated.labels.searchProjects, 'Search projects');
@@ -223,6 +232,10 @@ test('commands settings generation extracts list form search scope and locale co
   assert.match(generated.blood, /prompt_min_height: f32 = 112\.0/);
   assert.match(generated.blood, /scope_menu_width: f32 = 256\.0/);
   assert.match(generated.blood, /scope_project_search_threshold: f32 = 8\.0/);
+  assert.match(generated.blood, /confirm_width: f32 = 448\.0/);
+  assert.match(generated.blood, /confirm_cancel_min_width: f32 = 112\.0/);
+  assert.match(generated.blood, /delete_link_icon_size: f32 = 14\.0/);
+  assert.match(generated.blood, /Delete command/);
   assert.equal(generated.report.filter((item) => item.reason.includes('required node/class missing')).length, 0);
   assert.ok(generated.boundaries.length >= 5);
 });

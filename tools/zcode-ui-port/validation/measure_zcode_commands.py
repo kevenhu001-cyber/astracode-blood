@@ -84,6 +84,36 @@ return (() => {
 ;})()"""
 
 
+DELETE_DIALOG_PROBE = "(() => {\n" + RECT_HELPERS + r"""
+return (() => {
+  const overlay = document.querySelector('[data-slot="dialog-overlay"]');
+  const content = document.querySelector('[data-slot="dialog-content"]');
+  if (!overlay || !content) return { open: false };
+  const header = content.querySelector('[data-slot="dialog-header"]');
+  const title = content.querySelector('[data-slot="dialog-title"]');
+  const description = content.querySelector('[data-slot="dialog-description"]');
+  const footer = content.querySelector('[data-slot="dialog-footer"]');
+  const buttons = Array.from(content.querySelectorAll('button'));
+  const cancel = buttons.find((b) => (b.innerText || '').includes('Cancel'));
+  const confirm = buttons.find((b) => (b.innerText || '').trim() === 'Delete');
+  return {
+    open: true,
+    viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
+    overlay: rect(overlay),
+    content: rect(content),
+    header: rect(header),
+    title: rect(title),
+    description: rect(description),
+    footer: rect(footer),
+    cancel: rect(cancel),
+    confirm: rect(confirm),
+    cancelText: rect(cancel?.querySelector('span')),
+    cancelHint: rect(cancel?.querySelectorAll('span')?.[1]),
+    confirmText: rect(confirm?.querySelector('span')),
+  };
+})()
+;})()"""
+
 SCOPE_MENU_PROBE = "(() => {\n" + RECT_HELPERS + r"""
 return (() => {
   const content = document.querySelector('[data-slot="dropdown-menu-content"]');
@@ -176,6 +206,29 @@ async def measure_async(args):
             if not await wait_for("""!!document.querySelector('form.rounded-xl.border textarea')""", 5.0):
                 raise SystemExit('commands reference form unavailable')
             await asyncio.sleep(0.4)
+        if args.mode == 'delete-dialog':
+            clicked = await eval_value("""(() => {
+              const row = Array.from(document.querySelectorAll('div.grid.cursor-default')).find((el) => (el.innerText || '').includes('/zvisual-review'));
+              if (!row) return false;
+              row.click();
+              return true;
+            })()""")
+            if not clicked:
+                raise SystemExit('commands reference zvisual-review row unavailable')
+            if not await wait_for("""!!document.querySelector('form.rounded-xl.border textarea')""", 5.0):
+                raise SystemExit('commands reference edit form unavailable')
+            await asyncio.sleep(0.35)
+            clicked = await eval_value("""(() => {
+              const button = Array.from(document.querySelectorAll('form.rounded-xl.border button')).find((b) => (b.innerText || '').trim() === 'Delete');
+              if (!button) return false;
+              button.click();
+              return true;
+            })()""")
+            if not clicked:
+                raise SystemExit('commands reference delete link unavailable')
+            if not await wait_for("""!!document.querySelector('[data-slot=dialog-content]')""", 5.0):
+                raise SystemExit('commands reference delete confirmation unavailable')
+            await asyncio.sleep(0.35)
         if args.mode in ('scope-menu', 'form-scope-menu'):
             pos = await eval_value("""(() => {
               const el = document.querySelector('[data-plugin-scope-trigger]');
@@ -194,7 +247,7 @@ async def measure_async(args):
             if not await wait_for("""!!document.querySelector('[data-slot="dropdown-menu-content"]')""", 4.0):
                 raise SystemExit('commands reference scope menu unavailable')
             await asyncio.sleep(0.4)
-        probe = FORM_PROBE if args.mode == 'form' else SCOPE_MENU_PROBE if args.mode in ('scope-menu', 'form-scope-menu') else LIST_PROBE
+        probe = FORM_PROBE if args.mode == 'form' else DELETE_DIALOG_PROBE if args.mode == 'delete-dialog' else SCOPE_MENU_PROBE if args.mode in ('scope-menu', 'form-scope-menu') else LIST_PROBE
         data = await eval_value(probe)
         if data is None:
             raise SystemExit('measurement probe returned no object')
@@ -222,7 +275,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('out_json')
     parser.add_argument('screenshot')
-    parser.add_argument('--mode', choices=['list', 'form', 'scope-menu', 'form-scope-menu'], default='list')
+    parser.add_argument('--mode', choices=['list', 'form', 'scope-menu', 'form-scope-menu', 'delete-dialog'], default='list')
     parser.add_argument('--cdp', default='http://localhost:9229')
     parser.add_argument('--url-substring', default='localhost:5174')
     parser.add_argument('--width', type=int, default=1280)

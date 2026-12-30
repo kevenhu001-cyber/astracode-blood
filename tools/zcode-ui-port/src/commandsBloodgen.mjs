@@ -9,9 +9,36 @@ function classOf(node) {
   return [prop?.kind === 'static-string' ? prop.value : prop?.staticClasses?.join(' ') ?? '', ...conditional].filter(Boolean).join(' ');
 }
 
+function confirmDefaultClassOf(node) {
+  const prop = node?.props?.find((p) => p.name === 'className');
+  const base = prop?.kind === 'static-string' ? prop.value : prop?.staticClasses?.join(' ') ?? '';
+  const parts = [base];
+  for (const conditional of prop?.conditionalClasses ?? []) {
+    const text = conditional.text ?? '';
+    if (text.includes('showKeyboardHints')) {
+      parts.push(...conditional.whenTrue);
+    } else if (
+      text.includes('isAutomationConfirmation') ||
+      text.includes('isUpdateConfirmation') ||
+      text.includes('displayedRequest?.compact') ||
+      text.includes('displayedRequest?.codeBlock') ||
+      text.includes('displayedRequest?.checkbox') ||
+      text.includes('displayedRequest.scrollableDescription')
+    ) {
+      parts.push(...conditional.whenFalse);
+    } else {
+      parts.push(...conditional.whenFalse, ...conditional.whenTrue);
+    }
+  }
+  return parts.filter(Boolean).join(' ');
+}
+
 function walk(node, visit) {
   if (!node) return;
   if (node.type === 'element') visit(node);
+  for (const prop of node.props ?? []) {
+    if (prop.jsx) walk(prop.jsx, visit);
+  }
   for (const child of node.children ?? []) walk(child, visit);
   for (const branch of [node.whenTrue, node.whenFalse]) {
     if (!branch) continue;
@@ -47,8 +74,8 @@ function componentRoot(parsed, name) {
   return component?.root ?? component?.returnRoots?.[0] ?? null;
 }
 
-function mapped(node, needle, report, source) {
-  const cls = classOf(node);
+function mapped(node, needle, report, source, classText = null) {
+  const cls = classText ?? classOf(node);
   if (!node || !cls.includes(needle)) {
     report.push({ source, reason: `required node/class missing: ${needle}`, impact: 'commands settings geometry cannot be generated faithfully' });
     return { style: {}, unsupported: [] };
@@ -93,10 +120,15 @@ function readLocaleString(localePath, key, report) {
   }
   const text = fs.readFileSync(localePath, 'utf8');
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = text.match(new RegExp(`"${escaped}"\\s*:\\s*\\n?\\s*"((?:\\\\.|[^"\\\\])*)"`));
+  const doubleQuoted = text.match(new RegExp(`"${escaped}"\\s*:\\s*\\n?\\s*"((?:\\\\.|[^"\\\\])*)"`));
+  const singleQuoted = doubleQuoted ? null : text.match(new RegExp(`"${escaped}"\\s*:\\s*\\n?\\s*'((?:\\\\.|[^'\\\\])*)'`));
+  const match = doubleQuoted ?? singleQuoted;
   if (!match) {
     report.push({ source: localePath, reason: `required locale string missing: ${key}`, impact: 'falling back would hide a conversion failure' });
     return '';
+  }
+  if (singleQuoted) {
+    return match[1].replace(/\\'/g, "'").replace(/\\n/g, '\n').replace(/\\\\/g, '\\');
   }
   try {
     return JSON.parse(`"${match[1]}"`);
@@ -146,9 +178,9 @@ function adapterBoundaries(commandsPath, cardPath, formPath, scopePath, importPa
     {
       source: sourceLocation(formPath, 'ConfirmDialog'),
       reason: 'ZCode command deletion uses a destructive confirmation dialog with keyboard focus and shortcut hints',
-      currentHandling: 'the current Astracode adaptation uses a real two-step destructive Delete control inside the edit form',
-      impact: 'deletion is real and cannot fire on the first click, but the dialog visual, focus restoration and keyboard shortcut presentation are not yet 1:1',
-      futureSolution: 'finish the shared ZCode ConfirmDialog port and route command deletion through it',
+      currentHandling: 'the Astracode adaptation routes deletion through a native destructive confirmation dialog generated from the extracted ZCode ConfirmDialog geometry and copy, including measured cancel autofocus and cancellation/dismissal focus restoration',
+      impact: 'cancel and confirm are real and only confirmation removes command markdown; remaining gaps are the shared confirmation store, focus-restoration fallback when the invoking control disappears, Linux backdrop blur and full Radix keyboard semantics',
+      futureSolution: 'generalize this command-specific dialog into a shared Blood ConfirmDialog host/store with complete focus and keyboard behavior',
     },
     {
       source: sourceLocation(servicePath, 'commands'),
@@ -190,6 +222,9 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
   const formActionsPath = path.join(rootDir, 'packages/ui/src/settings/SettingsFormActions.tsx');
   const inputPath = path.join(rootDir, 'packages/ui/src/components/ui/input.tsx');
   const dropdownPath = path.join(rootDir, 'packages/ui/src/components/ui/dropdown-menu.tsx');
+  const dialogPath = path.join(rootDir, 'packages/ui/src/components/ui/dialog.tsx');
+  const buttonPath = path.join(rootDir, 'packages/ui/src/components/ui/button.tsx');
+  const confirmDialogPath = path.join(rootDir, 'packages/ui/src/ConfirmDialog.tsx');
   const pluginsSectionPath = path.join(rootDir, 'packages/ui/src/settings/PluginsSection.tsx');
   const localePath = path.join(rootDir, 'packages/ui/src/i18n/locales/en-US.ts');
   const importPath = path.join(rootDir, 'packages/ui/src/settings/ExternalAgentImportDialog.tsx');
@@ -208,6 +243,9 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
   const formActionsParsed = parseTsxFile(formActionsPath);
   const inputParsed = parseTsxFile(inputPath);
   const dropdownParsed = parseTsxFile(dropdownPath);
+  const dialogParsed = parseTsxFile(dialogPath);
+  const buttonParsed = parseTsxFile(buttonPath);
+  const confirmDialogParsed = parseTsxFile(confirmDialogPath);
   const pluginsSectionParsed = parseTsxFile(pluginsSectionPath);
 
   const commandsComponent = commandsParsed.components.find((item) => item.name === 'CommandsSection');
@@ -289,6 +327,36 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
   const dropdownSubTriggerRoot = componentRoot(dropdownParsed, 'DropdownMenuSubTrigger');
   const dropdownSubTriggerMapped = mapped(dropdownSubTriggerRoot, 'min-h-7', report, dropdownPath);
 
+  const dialogOverlayRoot = componentRoot(dialogParsed, 'DialogOverlay');
+  const dialogOverlayNode = findNode(dialogOverlayRoot, (node) => node.tag === 'DialogPrimitive.Overlay');
+  const dialogOverlayMapped = mapped(dialogOverlayNode, 'bg-black/60', report, dialogPath);
+  const dialogContentBaseRoot = componentRoot(dialogParsed, 'DialogContent');
+  const dialogContentBaseNode = findNode(dialogContentBaseRoot, (node) => node.tag === 'DialogPrimitive.Content');
+  const dialogContentBaseMapped = mapped(dialogContentBaseNode, 'top-1/2 left-1/2', report, dialogPath);
+  const confirmRoot = componentRoot(confirmDialogParsed, 'ConfirmDialogHost');
+  const confirmContentNode = findNode(confirmRoot, (node, cls) => node.tag === 'DialogContent' && cls.includes('bg-popover/98') && cls.includes('sm:max-w-md'));
+  const confirmContentMapped = mapped(confirmContentNode, 'bg-popover/98', report, confirmDialogPath, confirmDefaultClassOf(confirmContentNode));
+  const confirmHeaderNode = findNode(confirmRoot, (node, cls) => node.tag === 'DialogHeader' && cls.includes('min-w-0 gap-2'));
+  const confirmHeaderMapped = mapped(confirmHeaderNode, 'min-w-0 gap-2', report, confirmDialogPath, confirmDefaultClassOf(confirmHeaderNode));
+  const confirmTitleNode = findNode(confirmRoot, (node, cls) => node.tag === 'DialogTitle' && cls.includes('text-ui-lg font-semibold'));
+  const confirmTitleMapped = mapped(confirmTitleNode, 'text-ui-lg font-semibold', report, confirmDialogPath, confirmDefaultClassOf(confirmTitleNode));
+  const confirmDescriptionNode = findNode(confirmRoot, (node, cls) => node.tag === 'DialogDescription' && cls.includes('whitespace-pre-line'));
+  const confirmDescriptionMapped = mapped(confirmDescriptionNode, 'whitespace-pre-line', report, confirmDialogPath, confirmDefaultClassOf(confirmDescriptionNode));
+  const confirmFooterNode = findNode(confirmRoot, (node, cls) => node.tag === 'DialogFooter' && cls.includes('gap-2 sm:justify-end'));
+  const confirmFooterMapped = mapped(confirmFooterNode, 'gap-2 sm:justify-end', report, confirmDialogPath, confirmDefaultClassOf(confirmFooterNode));
+  const confirmButtons = [];
+  walk(confirmRoot, (node) => {
+    const cls = classOf(node);
+    if (node.tag === 'Button' && cls.includes('h-9 gap-3 px-4') && cls.includes('sm:min-w-')) confirmButtons.push(node);
+  });
+  const confirmCancelButtonMapped = mapped(confirmButtons[0], 'h-9 gap-3 px-4', report, confirmDialogPath, confirmDefaultClassOf(confirmButtons[0]));
+  const confirmActionButtonMapped = mapped(confirmButtons[1], 'h-9 gap-3 px-4', report, confirmDialogPath, confirmDefaultClassOf(confirmButtons[1]));
+  const buttonCva = buttonParsed.cvaDefinitions.find((item) => item.name === 'buttonVariants');
+  const buttonLgClasses = buttonCva?.variants?.find((item) => item.group === 'size')?.values?.lg ?? '';
+  const buttonLgMapped = mapTailwindClasses(buttonLgClasses);
+  const buttonBaseMapped = mapTailwindClasses(buttonCva?.base ?? '');
+  if (!buttonLgClasses.includes('rounded-lg')) report.push({ source: buttonPath, reason: 'required node/class missing: button lg rounded-lg', impact: 'commands confirmation button radius cannot be generated faithfully' });
+
   const formMapped = mapped(formRoot, 'space-y-3 rounded-xl border border-border p-4', report, formPath);
   const formTopRowNode = findNode(formRoot, (_node, cls) => cls.includes('flex flex-wrap items-start justify-between gap-3'));
   const formTopRowMapped = mapped(formTopRowNode, 'gap-3', report, formPath);
@@ -309,6 +377,10 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
   const inputLgClasses = inputCva?.variants?.find((group) => group.group === 'size')?.values?.lg ?? '';
   const inputLg = mapTailwindClasses(inputLgClasses).style;
   if (!inputLg.height) report.push({ source: inputPath, reason: 'input lg cva dimensions missing', impact: 'command form input geometry cannot be generated faithfully' });
+  const deleteLinkButtonNode = findNode(formRoot, (node, cls) => node.tag === 'Button' && cls.includes('px-0 text-destructive'));
+  const deleteLinkButtonMapped = mapped(deleteLinkButtonNode, 'px-0 text-destructive', report, formPath);
+  const deleteLinkIconNode = findNode(formRoot, (node, cls) => node.tag === 'Trash2' && cls.includes('size-3.5'));
+  const deleteLinkIconMapped = mapped(deleteLinkIconNode, 'size-3.5', report, formPath);
 
   const labels = {
     title: readLocaleString(localePath, 'settings.commands.title', report),
@@ -346,6 +418,8 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
     projects: readLocaleString(localePath, 'settings.scope.projects', report),
     searchProjects: readLocaleString(localePath, 'settings.scope.searchProjects', report),
     noMatchingProjects: readLocaleString(localePath, 'settings.scope.noMatchingProjects', report),
+    deleteTitle: readLocaleString(localePath, 'settings.commands.delete.title', report),
+    deleteDescriptionTemplate: readLocaleString(localePath, 'settings.commands.delete.description', report),
     clearSearch: readLocaleString(localePath, 'settings.search.clear', report),
   };
 
@@ -409,6 +483,29 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
     scopeSubmenuWidth: requiredNumber(scopeSubContentMapped.style.width, 'scopeSubmenuWidth', report, scopePath),
     scopeProjectListMaxHeight: requiredNumber(scopeProjectListMapped.style.maxHeight, 'scopeProjectListMaxHeight', report, scopePath),
     scopeProjectSearchThreshold: requiredNumber(scopeParsed.constDeclarations?.PROJECT_SEARCH_THRESHOLD, 'scopeProjectSearchThreshold', report, scopePath),
+    confirmOverlayAlpha: requiredNumber(dialogOverlayMapped.style.background?.alpha, 'confirmOverlayAlpha', report, dialogPath),
+    confirmBaseRadius: requiredNumber(dialogContentBaseMapped.style.borderRadius, 'confirmBaseRadius', report, dialogPath),
+    confirmBasePad: requiredNumber(dialogContentBaseMapped.style.padding?.all, 'confirmBasePad', report, dialogPath),
+    confirmBaseGap: requiredNumber(dialogContentBaseMapped.style.gap, 'confirmBaseGap', report, dialogPath),
+    confirmWidth: requiredNumber(confirmContentMapped.style.states?.sm?.maxWidth, 'confirmWidth', report, confirmDialogPath),
+    confirmRadius: requiredNumber(confirmContentMapped.style.borderRadius, 'confirmRadius', report, confirmDialogPath),
+    confirmPad: requiredNumber(confirmContentMapped.style.padding?.all, 'confirmPad', report, confirmDialogPath),
+    confirmGap: requiredNumber(confirmContentMapped.style.gap, 'confirmGap', report, confirmDialogPath),
+    confirmSurfaceAlpha: requiredNumber(confirmContentMapped.style.background?.alpha, 'confirmSurfaceAlpha', report, confirmDialogPath),
+    confirmHeaderGap: requiredNumber(confirmHeaderMapped.style.gap, 'confirmHeaderGap', report, confirmDialogPath),
+    confirmTitleFont: fontTokenSize(confirmTitleMapped.style, report, confirmDialogPath),
+    confirmTitleWeight: requiredNumber(confirmTitleMapped.style.fontWeight, 'confirmTitleWeight', report, confirmDialogPath),
+    confirmDescriptionPadTop: requiredNumber(confirmDescriptionMapped.style.padding?.top, 'confirmDescriptionPadTop', report, confirmDialogPath),
+    confirmDescriptionFont: fontTokenSize(confirmDescriptionMapped.style, report, confirmDialogPath),
+    confirmDescriptionLineHeight: requiredNumber(confirmDescriptionMapped.style.lineHeight, 'confirmDescriptionLineHeight', report, confirmDialogPath),
+    confirmFooterGap: requiredNumber(confirmFooterMapped.style.gap, 'confirmFooterGap', report, confirmDialogPath),
+    confirmButtonHeight: requiredNumber(confirmCancelButtonMapped.style.height, 'confirmButtonHeight', report, confirmDialogPath),
+    confirmButtonGap: requiredNumber(confirmCancelButtonMapped.style.gap, 'confirmButtonGap', report, confirmDialogPath),
+    confirmButtonPadX: requiredNumber(confirmCancelButtonMapped.style.padding?.x, 'confirmButtonPadX', report, confirmDialogPath),
+    confirmCancelMinWidth: requiredNumber(confirmCancelButtonMapped.style.states?.sm?.minWidth, 'confirmCancelMinWidth', report, confirmDialogPath),
+    confirmActionMinWidth: requiredNumber(confirmActionButtonMapped.style.states?.sm?.minWidth, 'confirmActionMinWidth', report, confirmDialogPath),
+    confirmButtonRadius: requiredNumber(buttonLgMapped.style.borderRadius, 'confirmButtonRadius', report, buttonPath),
+    confirmButtonBorderWidth: requiredNumber(buttonBaseMapped.style.borderWidth, 'confirmButtonBorderWidth', report, buttonPath),
     formRadius: requiredNumber(formMapped.style.borderRadius, 'formRadius', report, formPath),
     formBorderWidth: requiredNumber(formMapped.style.borderWidth, 'formBorderWidth', report, formPath),
     formPad: requiredNumber(formMapped.style.padding?.all, 'formPad', report, formPath),
@@ -427,6 +524,10 @@ export function generateBloodCommands(zcodeRoot, upstream = {}) {
     textareaPadX: requiredNumber(formTextareaMapped.style.padding?.x, 'textareaPadX', report, formTextareaPath),
     textareaPadY: requiredNumber(formTextareaMapped.style.padding?.y, 'textareaPadY', report, formTextareaPath),
     textareaFont: fontTokenSize(formTextareaMapped.style, report, formTextareaPath),
+    deleteLinkPadX: requiredNumber(deleteLinkButtonMapped.style.padding?.x, 'deleteLinkPadX', report, formPath),
+    deleteLinkIconSize: requiredNumber(deleteLinkIconMapped.style.width, 'deleteLinkIconSize', report, formPath),
+    deleteLinkHeight: requiredNumber(buttonLgMapped.style.height, 'deleteLinkHeight', report, buttonPath),
+    deleteLinkGap: requiredNumber(buttonLgMapped.style.gap, 'deleteLinkGap', report, buttonPath),
     actionsGap: requiredNumber(formActionsMapped.style.gap, 'actionsGap', report, formActionsPath),
     actionsPadTop: requiredNumber(formActionsMapped.style.padding?.top, 'actionsPadTop', report, formActionsPath),
     actionButtonsGap: requiredNumber(formButtonsMapped.style.gap, 'actionButtonsGap', report, formActionsPath),

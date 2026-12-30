@@ -71,6 +71,7 @@ def main():
     parser.add_argument('--out', default='/tmp/commands-blood-probe')
     parser.add_argument('--functional', action='store_true')
     parser.add_argument('--scope-menu', action='store_true')
+    parser.add_argument('--delete-dialog', action='store_true')
     args = parser.parse_args()
 
     out = Path(args.out)
@@ -154,6 +155,17 @@ def main():
             time.sleep(0.45)
             capture(out / 'scope-menu-workspace-selected.png')
 
+        if args.delete_dialog and not args.functional:
+            click(wx + 700, wy + 258)
+            time.sleep(0.8)
+            click(wx + 390, wy + 542)
+            time.sleep(0.55)
+            capture(out / 'delete-dialog.png')
+            dialog_img = Image.open(out / 'delete-dialog.png').convert('RGB')
+            check('delete confirmation dialog surface is visible', dialog_img.getpixel((640, 350)) in ((42, 42, 42), (43, 43, 43)), str(dialog_img.getpixel((640, 350))))
+            xdo('key', 'Escape')
+            time.sleep(0.35)
+
         if args.functional:
             # Real switch persistence off/on.
             click(wx + 1151, wy + 258)
@@ -188,14 +200,48 @@ def main():
             edited = user_command.read_text() if user_command.exists() else ''
             check('edit save persists description', 'description: Edited command visuals' in edited, edited)
 
-            # Current adaptation uses a two-step destructive control rather than upstream modal dialog.
+            # ZCode delete opens a destructive confirmation dialog; cancel keeps the file,
+            # and only the dialog's Delete action removes it.
             click(wx + 700, wy + 258)
             time.sleep(0.8)
             click(wx + 390, wy + 542)
-            time.sleep(0.25)
-            click(wx + 390, wy + 542)
+            time.sleep(0.55)
+            capture(out / 'delete-dialog.png')
+            check('opening delete confirmation does not remove command markdown', user_command.exists())
+            dialog_img = Image.open(out / 'delete-dialog.png').convert('RGB')
+            check('delete confirmation dialog surface is visible', dialog_img.getpixel((640, 350)) in ((42, 42, 42), (43, 43, 43)), str(dialog_img.getpixel((640, 350))))
+            xdo('key', 'Return')
+            time.sleep(0.55)
+            capture(out / 'delete-dialog-cancelled.png')
+            check('autofocused cancel Enter keeps command markdown', user_command.exists())
+            xdo('key', 'Return')
+            time.sleep(0.45)
+            capture(out / 'delete-dialog-reopened.png')
+            reopened_img = Image.open(out / 'delete-dialog-reopened.png').convert('RGB')
+            check('restored delete-link focus Enter reopens confirmation', reopened_img.getpixel((640, 350)) in ((42, 42, 42), (43, 43, 43)), str(reopened_img.getpixel((640, 350))))
+            xdo('key', 'Escape')
+            time.sleep(0.45)
+            capture(out / 'delete-dialog-escape-cancelled.png')
+            escape_img = Image.open(out / 'delete-dialog-escape-cancelled.png').convert('RGB')
+            check('Escape dismisses confirmation without deleting', user_command.exists() and escape_img.getpixel((640, 350)) != (42, 42, 42), str(escape_img.getpixel((640, 350))))
+            xdo('key', 'Return')
+            time.sleep(0.45)
+            capture(out / 'delete-dialog-reopened-after-escape.png')
+            reopened_escape_img = Image.open(out / 'delete-dialog-reopened-after-escape.png').convert('RGB')
+            check('Escape-restored delete-link focus Enter reopens confirmation', reopened_escape_img.getpixel((640, 350)) in ((42, 42, 42), (43, 43, 43)), str(reopened_escape_img.getpixel((640, 350))))
+            click(wx + 300, wy + 600)
+            time.sleep(0.45)
+            capture(out / 'delete-dialog-backdrop-cancelled.png')
+            backdrop_img = Image.open(out / 'delete-dialog-backdrop-cancelled.png').convert('RGB')
+            check('backdrop click dismisses confirmation without deleting', user_command.exists() and backdrop_img.getpixel((640, 350)) != (42, 42, 42), str(backdrop_img.getpixel((640, 350))))
+            xdo('key', 'Return')
+            time.sleep(0.45)
+            capture(out / 'delete-dialog-reopened-after-backdrop.png')
+            reopened_backdrop_img = Image.open(out / 'delete-dialog-reopened-after-backdrop.png').convert('RGB')
+            check('backdrop-restored delete-link focus Enter reopens confirmation', reopened_backdrop_img.getpixel((640, 350)) in ((42, 42, 42), (43, 43, 43)), str(reopened_backdrop_img.getpixel((640, 350))))
+            click(wx + 780, wy + 452)
             time.sleep(0.9)
-            check('delete removes command markdown', not user_command.exists())
+            check('confirming delete removes command markdown', not user_command.exists())
             capture(out / 'empty.png')
 
             # Create through the real multiline form, choose workspace scope from the dropdown, save, inspect bytes.

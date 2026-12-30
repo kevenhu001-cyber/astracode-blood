@@ -388,6 +388,7 @@ struct DesktopState {
     command_edit_scope: str = "user"
     command_editing_path: str = ""
     command_confirm_delete_path: str = ""
+    command_delete_return_focus: ui.Id = ui.Id.none()
     command_status: str = ""
     command_search: ui.TextField = ui.TextField {}
     command_scope_filter: str = "user"
@@ -595,7 +596,9 @@ enum Msg {
     RefreshCommands
     SaveCommand
     EditCommand { path: str }
-    DeleteCommand { path: str }
+    DeleteCommand { path: str, return_focus: ui.Id }
+    ConfirmCommandDelete
+    CancelCommandDelete
     OpenCommandFile { path: str }
     ToggleCommandEnabled { path: str }
     ToggleWorkspaceHookTrust
@@ -1052,7 +1055,8 @@ priv const ICON_LUCIDE_X: u64 = 107u64
 priv const ICON_LUCIDE_CHEVRON_RIGHT: u64 = 108u64
 priv const ICON_LUCIDE_CHECK: u64 = 109u64
 priv const ICON_LUCIDE_FOLDERS: u64 = 110u64
-priv const ICON_COUNT: u64 = 111u64
+priv const ICON_LUCIDE_TRASH_2_DESTRUCTIVE: u64 = 111u64
+priv const ICON_COUNT: u64 = 112u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -2212,6 +2216,37 @@ fn zcode_border_over_input(theme: ui.tokens.Theme, hover: bool) -> ui.Color {
 
 fn zcode_input_half_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
     ui.Color.over_srgb(bg, ztheme(theme).input, 0.5)
+}
+
+fn blend_srgb_channel_floor(bg_lin: f32, fg_lin: f32, t: f32) -> u8 {
+    let inv = 1.0 - t
+    let mixed = ui.linear_to_srgb_u8(bg_lin).to_f32() * inv + ui.linear_to_srgb_u8(fg_lin).to_f32() * t
+    if mixed <= 0.0 { return 0u8 }
+    if mixed >= 255.0 { return 255u8 }
+    mixed.to_u8()
+}
+
+fn color_over_srgb_floor(bg: ui.Color, fg: ui.Color, alpha: f32) -> ui.Color {
+    let t = alpha
+    ui.Color {
+        r: color.from_srgb_u8(blend_srgb_channel_floor(bg.r, fg.r, t)),
+        g: color.from_srgb_u8(blend_srgb_channel_floor(bg.g, fg.g, t)),
+        b: color.from_srgb_u8(blend_srgb_channel_floor(bg.b, fg.b, t)),
+        a: bg.a,
+    }
+}
+
+fn srgb_encoded_to_linear01(v: u8) -> f32 {
+    let s = v.to_f32() / 255.0
+    if s <= 0.04045 { s / 12.92 } else { std.f32.pow((s + 0.055) / 1.055, 2.4) }
+}
+
+fn linear_alpha_for_srgb_black_over(bg: ui.Color, alpha: f32) -> f32 {
+    if !(bg.r > 0.0) { return alpha }
+    let encoded = ui.linear_to_srgb_u8(bg.r).to_f32()
+    let target = (encoded * (1.0 - alpha)).to_u8()
+    let target_linear = srgb_encoded_to_linear01(target)
+    ui.clamp01(1.0 - target_linear / bg.r)
 }
 
 fn zcode_button_with_spec(mut v: ui.View<Msg>, key: str, label: str, width: f32, spec: ZCodeButtonSpec, move msg: Msg) {
@@ -12807,6 +12842,81 @@ fn commands_css_font(size: f32, face: u8) -> ui.Font {
     font
 }
 
+fn commands_css_font_line_height(size: f32, face: u8, line_height: f32) -> ui.Font {
+    let font = ui.Font.sized(size, face)
+    font.line_height = line_height
+    font.trim_line_height = false
+    font
+}
+
+fn trim_ascii_line_end(text: str) -> str {
+    let end = text.len()
+    while end > 0u64 && text.byte(end - 1u64) == 32u8 {
+        end -= 1u64
+    }
+    text[0u64..end].clone()
+}
+
+fn cssish_break_pieces(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let current = ""
+    for c in text.chars() {
+        current.push_char(c)
+        if c == ' ' || c == '-' {
+            out.push(current.clone())
+            current = ""
+        }
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    out
+}
+
+fn wrap_cssish_text(mut v: ui.View<Msg>, text: str, avail_width: f32, font: ui.Font) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.measure_text(text, font) <= avail_width {
+        out.push(text.clone())
+        return out
+    }
+    let current = ""
+    for piece in cssish_break_pieces(text) {
+        if piece == " " {
+            if !current.is_empty() { current.push(" ") }
+            continue
+        }
+        let candidate = current.clone()
+        candidate.push(piece)
+        let candidate_end = trim_ascii_line_end(candidate)
+        if !trim_ascii_line_end(current).is_empty() && v.measure_text(candidate_end, font) > avail_width {
+            out.push(trim_ascii_line_end(current))
+            current = ""
+            if v.measure_text(piece, font) > avail_width {
+                let chunks = hard_wrap_measured_text(mut v, piece, avail_width, font)
+                if chunks.len() > 0u64 {
+                    for chunk_i in 0..chunks.len() - 1u64 {
+                        out.push(chunks[chunk_i].clone())
+                    }
+                    current = chunks[chunks.len() - 1u64].clone()
+                }
+            } else {
+                current = piece.clone()
+            }
+        } else {
+            current = move candidate
+        }
+    }
+    let tail = trim_ascii_line_end(current)
+    if !tail.is_empty() { out.push(tail) }
+    if out.len() == 0u64 { out.push("".clone()) }
+    out
+}
+
+fn command_delete_display_name(s: DesktopState, path: str) -> str {
+    for command in s.skill_defs {
+        if command.path == path { return "/${command.name}".clone() }
+    }
+    "/command".clone()
+}
+
 fn command_matches_query(command: core.SkillDef, query: str) -> bool {
     if query.is_empty() { return true }
     let haystack = ascii_lower("${command.name} ${command.description} ${command.argument_hint}")
@@ -13025,6 +13135,125 @@ fn command_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: 
     }
 }
 
+fn command_confirm_dialog_button(mut v: ui.View<Msg>, key: str, label: str, hint: str, destructive: bool, surface: ui.Color, s: DesktopState, move msg: Msg) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let bg = if destructive { z.destructive } else { z.secondary }
+    let hover_alpha = if destructive { 0.9 } else { 0.8 }
+    let fg = if destructive { z.destructive_foreground } else { z.foreground }
+    let label_font = commands_css_font_line_height(z.text_ui_base, FONT_REGULAR, z.text_ui_base * 1.625)
+    let hint_font = commands_css_font_line_height(z.text_ui_base, ui.FACE_MONO, z.text_ui_base * 1.625)
+    let min_w = if destructive { spec.confirm_action_min_width } else { spec.confirm_cancel_min_width }
+    let content_w = spec.confirm_button_pad_x * 2.0 + spec.confirm_button_border_width * 2.0 + v.measure_text(label, label_font) + if hint.is_empty() { 0.0 } else { spec.confirm_button_gap + v.measure_text(hint, hint_font) }
+    let button_w = if content_w < min_w { min_w } else { content_w }
+    let outer_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.all(spec.confirm_button_border_width) })
+    let fill_st = v.style(ui.Style {
+        radius: spec.confirm_button_radius - spec.confirm_button_border_width
+        bg: .Some(bg)
+        hover_bg: .Some(ui.Color.over_srgb(surface, bg, hover_alpha))
+        color: .Some(fg)
+        pad: ui.Insets.xy(spec.confirm_button_pad_x, 0.0)
+        transition: .Curve(motion.SNAP.enter)
+    })
+    v.row(key, ui.Box { w: .Fixed(button_w), h: .Fixed(spec.confirm_button_height), style: outer_st }) { mut v =>
+        v.row("$key-fill", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, gap: spec.confirm_button_gap, style: fill_st }) { mut v =>
+            v.text("$key-label", label, v.style(ui.Style { color: .Some(fg), font: label_font, text_trim: .Cap }))
+            if !hint.is_empty() {
+                v.text("$key-hint", hint, v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: hint_font, text_trim: .Cap }))
+            }
+        }
+    }
+    v.on_click(move msg)
+}
+
+fn command_delete_cancel_focus_id() -> ui.Id {
+    ui.Id.root()
+        .child("root-stack")
+        .child("command-delete-dialog-overlay")
+        .child("command-delete-dialog-center")
+        .child("command-delete-dialog-panel")
+        .child("command-delete-dialog-footer")
+        .child("command-delete-dialog-cancel")
+}
+
+fn command_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if s.command_confirm_delete_path.is_empty() { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let main_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.confirm_overlay_alpha))
+    let nav_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.popover, spec.confirm_overlay_alpha))
+    let scrim = color_over_srgb_floor(z.background, black, spec.confirm_overlay_alpha)
+    let surface = color_over_srgb_floor(scrim, z.popover, spec.confirm_surface_alpha)
+    let viewport_w = v.width()
+    let max_w = viewport_w - 32.0
+    let dialog_w = if max_w < spec.confirm_width { max_w } else { spec.confirm_width }
+    let command_name = command_delete_display_name(s, s.command_confirm_delete_path)
+    let description = std.text.replace(zcode_commands_delete_description_template_label(), "{name}", command_name)
+    v.stack("command-delete-dialog-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.row("command-delete-dialog-scrim-regions", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero() }) { mut v =>
+            v.rect("command-delete-dialog-nav-scrim", ui.Box { w: .Fixed(zcode_settings_frame_spec().sidebar_width), h: .Fill, style: v.style(ui.Style { bg: .Some(nav_scrim_tint), pad: ui.Insets.zero() }) })
+            v.rect("command-delete-dialog-main-scrim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_scrim_tint), pad: ui.Insets.zero() }) })
+        }
+        v.on_click(.CancelCommandDelete)
+        v.col("command-delete-dialog-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("command-delete-dialog-panel", ui.Box { w: .Fixed(dialog_w), h: .Hug, gap: spec.confirm_gap, style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(surface)
+                radius: spec.confirm_radius
+                pad: ui.Insets.all(spec.confirm_pad)
+                shadow_blur: 25.0
+                shadow_dy: 12.0
+                shadow_alpha: if s.theme is .Dark { 0.25 } else { 0.14 }
+                scale: dialog_motion_scale(s, "command-delete-dialog")
+                fade_enter: true
+                enter_dy: 0.0
+                fade_exit: true
+                clip_children: false
+            }) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .CancelCommandDelete)
+                v.col("command-delete-dialog-header", ui.Box { w: .Fill, gap: spec.confirm_header_gap }) { mut v =>
+                    v.text("command-delete-dialog-title", zcode_commands_delete_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(spec.confirm_title_font, FONT_SEMIBOLD, 26.0), text_trim: .Cap }))
+                    let description_font = commands_css_font_line_height(spec.confirm_description_font, FONT_REGULAR, spec.confirm_description_line_height)
+                    let description_lines = wrap_cssish_text(mut v, description, dialog_w - spec.confirm_pad * 2.0, description_font)
+                    v.col("command-delete-dialog-description-wrap", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets { top: spec.confirm_description_pad_top } }) { mut v =>
+                        for line_i in 0..description_lines.len() {
+                            v.row("command-delete-dialog-description-line-$line_i", ui.Box { w: .Fill, h: .Fixed(spec.confirm_description_line_height), align: .Center }) { mut v =>
+                                v.text("command-delete-dialog-description-text-$line_i", description_lines[line_i].clone(), v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: description_font }))
+                            }
+                        }
+                    }
+                }
+                v.row("command-delete-dialog-footer", ui.Box { w: .Fill, align: .Center, justify: .End, gap: spec.confirm_footer_gap }) { mut v =>
+                    command_confirm_dialog_button(mut v, "command-delete-dialog-cancel", zcode_commands_cancel_label(), "esc", false, surface, s, .CancelCommandDelete)
+                    command_confirm_dialog_button(mut v, "command-delete-dialog-confirm", zcode_commands_delete_label(), "", true, surface, s, .ConfirmCommandDelete)
+                }
+            }
+        }
+    }
+}
+
+fn command_delete_link_button(mut v: ui.View<Msg>, key: str, s: DesktopState, move path: str) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        color: .Some(z.destructive)
+        hover_color: .Some(z.destructive)
+        pad: ui.Insets.xy(spec.delete_link_pad_x, 0.0)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        transition: .Curve(motion.SNAP.enter)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(spec.delete_link_height), align: .Center, gap: spec.delete_link_gap, style: st }) { mut v =>
+        app_icon(mut v, "$key-icon", s, ICON_LUCIDE_TRASH_2_DESTRUCTIVE, spec.delete_link_icon_size)
+        v.text("$key-label", zcode_commands_delete_label(), v.style(ui.Style { color: .Some(z.destructive), font: commands_css_font_line_height(z.text_ui_base, FONT_REGULAR, z.text_ui_base * 1.625), text_trim: .Cap }))
+    }
+    v.on_click(.DeleteCommand { path, return_focus: id })
+}
+
 fn command_search_input(mut v: ui.View<Msg>, s: DesktopState) {
     let z = ztheme(s.theme)
     let spec = zcode_commands_spec()
@@ -13165,7 +13394,7 @@ fn command_form_content(mut v: ui.View<Msg>, s: DesktopState) {
             }
             v.row("commands-form-actions", ui.Box { w: .Fixed(content_w - (spec.form_pad + spec.form_border_width) * 2.0), align: .Center, gap: spec.actions_gap, pad: ui.Insets { top: spec.actions_pad_top } }) { mut v =>
                 if editing {
-                    danger_button(mut v, "commands-delete", zcode_commands_delete_label(), s.command_confirm_delete_path == s.command_editing_path, s.theme, .DeleteCommand { path: s.command_editing_path.clone() })
+                    command_delete_link_button(mut v, "commands-delete", s, s.command_editing_path.clone())
                 }
                 v.spacer("commands-form-actions-fill", .Fill, .Fixed(1.0))
                 v.row("commands-form-action-buttons", ui.Box { w: .Hug, align: .Center, justify: .End, gap: spec.action_buttons_gap }) { mut v =>
@@ -18105,6 +18334,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
     command_scope_menu_overlay(mut v, s, viewport_w, viewport_h)
+    command_delete_dialog(mut v, s)
     provider_model_dialog(mut v, s)
     settings_search_overlay(mut v, s)
     toast_overlay(mut v, s)
@@ -22763,10 +22993,23 @@ fn on(
                 }
             }
         }
-        .DeleteCommand { path } => {
-            if s.command_confirm_delete_path != path {
-                s.command_confirm_delete_path = path.clone()
-                s.command_status = "Click Delete again to remove this command".clone()
+        .DeleteCommand { path, return_focus } => {
+            s.command_confirm_delete_path = path.clone()
+            s.command_delete_return_focus = return_focus
+            s.command_status = ""
+            cmds.focus(command_delete_cancel_focus_id())
+        }
+        .CancelCommandDelete => {
+            s.command_confirm_delete_path = ""
+            if !s.command_delete_return_focus.is_none() {
+                cmds.focus(s.command_delete_return_focus)
+                s.command_delete_return_focus = ui.Id.none()
+            }
+        }
+        .ConfirmCommandDelete => {
+            let path = s.command_confirm_delete_path.clone()
+            if path.is_empty() {
+                s.command_status = ""
             } else {
                 let removed: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(path)?) } catch { err => .Err(err) }
                 if removed is .Err(err) {
@@ -24034,12 +24277,20 @@ fn on(
             s.file_preview_surface = "dialog"
         }
         .CloseOverlays => {
-            close_menu_overlays_with_dialogs(mut s, mut cmds)
-            if s.settings_search_open { s.settings_search_open = false; s.settings_search_query.set(""); s.settings_search_active = 0u64 }
-            if s.show_settings { s.show_settings = false }
-            if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
-            if s.commit_open { start_dialog_close(mut s, mut cmds, "commit-dialog") }
-            if s.branch_create_open { start_dialog_close(mut s, mut cmds, "branch-create-dialog") }
+            if !s.command_confirm_delete_path.is_empty() {
+                s.command_confirm_delete_path = ""
+                if !s.command_delete_return_focus.is_none() {
+                    cmds.focus(s.command_delete_return_focus)
+                    s.command_delete_return_focus = ui.Id.none()
+                }
+            } else {
+                close_menu_overlays_with_dialogs(mut s, mut cmds)
+                if s.settings_search_open { s.settings_search_open = false; s.settings_search_query.set(""); s.settings_search_active = 0u64 }
+                if s.show_settings { s.show_settings = false }
+                if s.file_preview_open { s.file_preview_open = false; s.file_preview_error = "" }
+                if s.commit_open { start_dialog_close(mut s, mut cmds, "commit-dialog") }
+                if s.branch_create_open { start_dialog_close(mut s, mut cmds, "branch-create-dialog") }
+            }
         }
         .CloseMenus => {
             close_menu_overlays_with_dialogs(mut s, mut cmds)
@@ -24416,6 +24667,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_CHEVRON_RIGHT => "lucide_chevron_right",
         ICON_LUCIDE_CHECK => "lucide_check",
         ICON_LUCIDE_FOLDERS => "lucide_folders",
+        ICON_LUCIDE_TRASH_2_DESTRUCTIVE => "lucide_trash_2_destructive",
         _ => "plus",
     }
 }
@@ -25165,7 +25417,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 111u64
+    assert ICON_COUNT == 112u64
     assert icon_stem(ICON_USER) == "user"
     assert icon_stem(ICON_SAVE) == "save"
     assert icon_stem(ICON_ROTATE_CCW) == "rotate_ccw"
@@ -25180,6 +25432,7 @@ test "command center rows include real commands and match case insensitively" {
     assert icon_stem(ICON_LUCIDE_CHEVRON_RIGHT) == "lucide_chevron_right"
     assert icon_stem(ICON_LUCIDE_CHECK) == "lucide_check"
     assert icon_stem(ICON_LUCIDE_FOLDERS) == "lucide_folders"
+    assert icon_stem(ICON_LUCIDE_TRASH_2_DESTRUCTIVE) == "lucide_trash_2_destructive"
     assert icon_stem(ICON_LUCIDE_MONITOR) == "lucide_monitor"
     assert icon_stem(ICON_LUCIDE_FOLDER) == "lucide_folder"
     assert icon_stem(ICON_LUCIDE_USER_ROUND) == "lucide_circle_user_round"

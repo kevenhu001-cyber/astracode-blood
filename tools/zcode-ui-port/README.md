@@ -56,7 +56,7 @@ Outputs:
 - `desktop/zcode_memory_settings_generated.blood` — generated memory-settings list, row, search and empty-state spec.
 - `desktop/zcode_personalization_generated.blood` — generated personalization editor, actions, byte-limit and locale-copy spec.
 - `desktop/zcode_workspace_file_search_generated.blood` — generated Workspace File Search section/card/editor/action geometry, typography, icon-size and adapted locale-copy spec.
-- `desktop/zcode_commands_generated.blood` — generated Commands list, row, search, scope-trigger, empty-state, form, input, textarea, action, validation and locale-copy spec.
+- `desktop/zcode_commands_generated.blood` — generated Commands list, row, search, scope-trigger/menu, empty-state, form, input, textarea, action, validation, destructive-delete-link, confirmation-dialog and locale-copy spec.
 - `desktop/zcode_provider_models_generated.blood` — generated provider-model table row, badge, list and empty-state spec.
 - `desktop/zcode_provider_model_dialog_generated.blood` — generated provider-model metadata dialog shell, body, feedback and footer spec.
 - `desktop/zcode_provider_detail_generated.blood` — generated provider detail header, connection input and API-key geometry spec.

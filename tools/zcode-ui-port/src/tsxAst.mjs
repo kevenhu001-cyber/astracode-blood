@@ -103,7 +103,7 @@ function classExtraction(node, source) {
   return out;
 }
 
-function propValue(prop, source) {
+function propValue(prop, source, file, unsupported) {
   if (!prop.initializer) return { kind: 'boolean-true', value: true };
   const init = prop.initializer;
   if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) return { kind: 'static-string', value: init.text };
@@ -121,7 +121,8 @@ function propValue(prop, source) {
     }
     if (expr && (ts.isConditionalExpression(expr) || ts.isBinaryExpression(expr))) {
       const extraction = classExtraction(expr, source);
-      return { kind: expressionKind(expr), text: expr.getText(source), staticClasses: extraction.staticClasses, conditionalClasses: extraction.conditionalClasses };
+      const jsx = expressionChild(expr, source, file, unsupported);
+      return { kind: expressionKind(expr), text: expr.getText(source), staticClasses: extraction.staticClasses, conditionalClasses: extraction.conditionalClasses, jsx };
     }
     return { kind: expressionKind(expr), text: expr?.getText(source) ?? '' };
   }
@@ -134,12 +135,12 @@ function jsxTagName(node) {
   return 'Fragment';
 }
 
-function jsxProps(opening, source) {
+function jsxProps(opening, source, file, unsupported) {
   const props = [];
   for (const prop of opening.attributes.properties) {
     if (ts.isJsxAttribute(prop)) {
       const name = prop.name.getText(source);
-      props.push({ name, ...propValue(prop, source), event: /^on[A-Z]/.test(name) });
+      props.push({ name, ...propValue(prop, source, file, unsupported), event: /^on[A-Z]/.test(name) });
     } else if (ts.isJsxSpreadAttribute(prop)) {
       props.push({ name: '...spread', kind: expressionKind(prop.expression), text: prop.expression.getText(source), event: false, spread: true });
     }
@@ -216,7 +217,7 @@ function jsxNode(node, source, file, unsupported) {
   }
   const opening = ts.isJsxElement(node) ? node.openingElement : node;
   const tag = jsxTagName(node);
-  const props = jsxProps(opening, source);
+  const props = jsxProps(opening, source, file, unsupported);
   for (const prop of props) {
     const staticClassesHandled = prop.name === 'className' && Array.isArray(prop.staticClasses) && prop.staticClasses.length > 0;
     if (!staticClassesHandled && prop.kind !== 'static-string' && prop.kind !== 'boolean-true') unsupported.push({ file, node: tag, prop: prop.name, kind: prop.kind, text: prop.text?.slice(0, 180) });

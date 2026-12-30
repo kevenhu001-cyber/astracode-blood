@@ -19,6 +19,8 @@ export default {
   "settings.commands.form.validation.nameLength": "Length must be between {min} and {max}",
   "settings.commands.form.validation.nameCharacters": "Only letters, numbers, hyphens, and underscores allowed",
   "settings.commands.form.validation.promptRequired": "Prompt is required",
+  "settings.commands.delete.title": "Delete command",
+  "settings.commands.delete.description": 'Are you sure you want to delete the command "{name}"? This action cannot be undone.',
   "settings.scope.label": "Scope",
   "settings.scope.localDevice": "This computer",
   "settings.plugin.scope.user": "User",
