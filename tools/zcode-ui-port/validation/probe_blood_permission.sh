@@ -5,10 +5,13 @@ ROOT=/home/ubuntu/repos/astracode-blood
 BIN=${1:-/tmp/astracode-permission}
 OUT=${2:-/tmp/permission-probe}
 FIX=${3:-/tmp/permission-fixture}
+PROMPT=${4:-permission measurement fixture}
+SUCCESS_TEXT=${5:-hello from integration}
+SUCCESS_FILE=${6:-hello.txt}
 REPO=$FIX/repo
 HOME_DIR=$FIX/home
 rm -rf "$FIX"; mkdir -p "$OUT" "$REPO" "$HOME_DIR"
-printf 'hello permission\n' > "$REPO/hello.txt"
+printf 'hello permission\n' > "$REPO/$SUCCESS_FILE"
 cat > "$HOME_DIR/config.json" <<EOC
 {"providers":[{"id":"mock","kind":"openai","base_url":"http://127.0.0.1:18231/v1","api_key_env":"","api_key":"mock-key","enabled":true}],"models":[{"id":"mock-model","provider_id":"mock","model":"mock-model","display_name":"Mock Model","context_window":128000,"input_cost_per_million":1.25,"output_cost_per_million":2.5,"reasoning":true,"enabled":true}],"default_model":"mock-model","theme":"dark","permission_mode":"default","permission_allow":[],"permission_deny":[],"reasoning_effort":"xhigh","terminal_inherit_profile":true,"side_pane_width":520.0,"sidebar_width":264.0,"sidebar_view":"projects","file_nav_width":240.0,"mcp_servers":[],"workspaces":["$REPO"]}
 EOC
@@ -27,7 +30,7 @@ geom=$(DISPLAY=:0 xdotool getwindowgeometry "$WID"); echo "$geom" | tee -a "$OUT
 WX=$(echo "$geom"|sed -n 's/.*Position: \([0-9-]*\),.*/\1/p'); WY=$(echo "$geom"|sed -n 's/.*Position: [0-9-]*,\([0-9-]*\).*/\1/p')
 echo "$WX,$WY" > "$OUT/xy"
 DISPLAY=:0 xdotool mousemove $((WX+625)) $((WY+375)); sleep .1; DISPLAY=:0 xdotool mousedown 1; sleep .08; DISPLAY=:0 xdotool mouseup 1; sleep .1
-DISPLAY=:0 xdotool type --delay 5 "permission measurement fixture"; sleep .1; DISPLAY=:0 xdotool key Return; sleep 3.0
+DISPLAY=:0 xdotool type --delay 5 "$PROMPT"; sleep .1; DISPLAY=:0 xdotool key Return; sleep 3.0
 DISPLAY=:0 xdotool mousemove 20 20; sleep .2
 $ROOT/tools/zcode-ui-port/validation/capture-linux-window.sh "$OUT/permission.png" >/dev/null 2>&1
 # Hovering an unselected row uses the exact browser-composited five-percent hover fill.
@@ -49,9 +52,9 @@ $ROOT/tools/zcode-ui-port/validation/capture-linux-window.sh "$OUT/keywrap.png" 
 # Enter submits the selected Allow option and the real write_file tool must run.
 DISPLAY=:0 xdotool key Return; sleep 3.0
 $ROOT/tools/zcode-ui-port/validation/capture-linux-window.sh "$OUT/after-enter.png" >/dev/null 2>&1
-if grep -q 'hello from integration' "$REPO/hello.txt" 2>/dev/null; then
-  echo "real permission approval wrote hello.txt" | tee "$OUT/real-write.txt"
+if grep -q "$SUCCESS_TEXT" "$REPO/$SUCCESS_FILE" 2>/dev/null; then
+  echo "real permission approval produced $SUCCESS_TEXT" | tee "$OUT/real-write.txt"
 else
-  echo "real permission approval did not write hello.txt" | tee "$OUT/real-write.txt"
+  echo "real permission approval did not produce $SUCCESS_TEXT" | tee "$OUT/real-write.txt"
   exit 1
 fi

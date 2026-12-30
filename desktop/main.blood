@@ -4273,7 +4273,7 @@ fn tool_file_chip(mut v: ui.View<Msg>, key: str, path: str, clickable: bool, ope
     let chip_hovered = v.hover_within(chip_id)
     let filename_hovered = v.hover_within(filename_id)
     let show_underline = clickable && (if open_edit { edit_spec.file_chip_hover_underline } else { read_spec.chip_hover_underline }) != 0.0 && chip_hovered
-    v.row(key, ui.Box { h: .Fixed(chip_line_height), align: .Center, gap: 0.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(chip_line_height), align: .Center, gap: 0.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) }) { mut v =>
         if filename_hovered {
             tool_file_chip_hover_tooltip(mut v, key, path, display, font, theme)
         }
@@ -4369,7 +4369,7 @@ fn tool_summary_chevron(mut v: ui.View<Msg>, key: str, s: DesktopState, expanded
     }
 }
 
-fn tool_shell_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState, expand_id: str) -> f32 {
+fn tool_shell_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState, expand_id: str, panel_outer_w_override: f32) -> f32 {
     let spec = zcode_tool_execute_spec()
     let command = core.json_field_or_empty(info.arguments_json, "command")
     let output = tool_output_display(info)
@@ -4388,7 +4388,8 @@ fn tool_shell_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s:
     let review_w = if (show_review || s.side_pane_manual_open) && upper_w >= 760.0 { review_panel_w } else { 0.0 }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
     let conversation_w = active_conversation_width(content_w)
-    let panel_outer_w = if conversation_w > 32.0 { conversation_w - 32.0 } else { conversation_w }
+    let measured_panel_outer_w = if conversation_w > 32.0 { conversation_w - 32.0 } else { conversation_w }
+    let panel_outer_w = if panel_outer_w_override > 1.0 { panel_outer_w_override } else { measured_panel_outer_w }
     let panel_pad_x = spec.panel_padding_x + spec.panel_border_width
     let panel_pad_y = spec.panel_padding_y + spec.panel_border_width
     let output_text_w = if panel_outer_w > panel_pad_x * 2.0 { panel_outer_w - panel_pad_x * 2.0 } else { panel_outer_w }
@@ -4419,7 +4420,7 @@ fn tool_shell_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s:
     spec.content_top_padding + panel_content_h + panel_pad_y * 2.0 + spec.panel_margin_bottom
 }
 
-fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState, expand_id: str) {
+fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState, expand_id: str, panel_outer_w_override: f32) {
     let t = chrome_theme(theme)
     let spec = zcode_tool_execute_spec()
     let command = core.json_field_or_empty(info.arguments_json, "command")
@@ -4440,7 +4441,8 @@ fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme
     let review_w = if (show_review || s.side_pane_manual_open) && upper_w >= 760.0 { review_panel_w } else { 0.0 }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
     let conversation_w = active_conversation_width(content_w)
-    let panel_outer_w = if conversation_w > 32.0 { conversation_w - 32.0 } else { conversation_w }
+    let measured_panel_outer_w = if conversation_w > 32.0 { conversation_w - 32.0 } else { conversation_w }
+    let panel_outer_w = if panel_outer_w_override > 1.0 { panel_outer_w_override } else { measured_panel_outer_w }
     let panel_pad_x = spec.panel_padding_x + spec.panel_border_width
     let panel_pad_y = spec.panel_padding_y + spec.panel_border_width
     let output_text_w = if panel_outer_w > panel_pad_x * 2.0 { panel_outer_w - panel_pad_x * 2.0 } else { panel_outer_w }
@@ -6198,7 +6200,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
         }
         let detail_closing = can_expand && tool_message_closing(s, expand_id)
         if tool_is_shell_family(info.name) && can_expand {
-            let natural_detail_h = tool_shell_detail_outer_height(mut v, info, s, expand_id)
+            let natural_detail_h = tool_shell_detail_outer_height(mut v, info, s, expand_id, 0.0)
             let collapse_duration = zcode_tool_summary_spec().collapse_duration_ms / 1000.0
             // A subpixel closed size keeps the persistent node in layout so spring_size can retarget it.
             let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
@@ -6211,7 +6213,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 animate: true
             }) }) { mut v =>
                 if expanded || detail_closing {
-                    tool_shell_detail(mut v, "${key}-detail", info, theme, s, expand_id)
+                    tool_shell_detail(mut v, "${key}-detail", info, theme, s, expand_id, 0.0)
                 }
             }
             v.spring_size()
@@ -6780,15 +6782,6 @@ fn plan_feedback_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.toke
     })
 }
 
-fn permission_card_target_height(s: DesktopState) -> f32 {
-    if s.pending_permissions.len() == 0u64 { return 0.0 }
-    if core.is_exit_plan_mode_tool_name(s.pending_permissions[0].call.name) {
-        246.0 + ((plan_feedback_visible_line_count(s) - 1u64).to_f32() * 22.0)
-    } else {
-        264.0
-    }
-}
-
 fn permission_font(size: f32, line_height: f32, face: u8) -> ui.Font {
     let font = ui.Font.sized(size, face)
     font.line_height = line_height
@@ -6816,13 +6809,109 @@ fn permission_request_scope(req: core.PermissionRequest) -> str {
 }
 
 fn permission_request_reason(req: core.PermissionRequest) -> str {
-    let command = core.json_field_or_empty(req.call.arguments_json, "command").trim()
-    if tool_is_shell_family(req.call.name) && !command.is_empty() { return "Run shell command: $command".clone() }
-    let path = core.json_field_or_empty(req.call.arguments_json, "path").trim()
-    if tool_is_edit_family(req.call.name) && !path.is_empty() { return "Modify file: $path".clone() }
-    if !command.is_empty() { return "Run: $command".clone() }
-    if !path.is_empty() { return "Access file: $path".clone() }
-    "Allow ${req.call.name}?".clone()
+    for field in ["description", "reason", "summary"] {
+        let value = core.json_field_or_empty(req.call.arguments_json, field).trim()
+        if !value.is_empty() { return value.clone() }
+    }
+    ""
+}
+
+fn permission_preview_kind(req: core.PermissionRequest) -> str {
+    if tool_is_edit_family(req.call.name) { return "edit" }
+    if tool_is_shell_family(req.call.name) { return "execute" }
+    if tool_is_mcp_family(req.call.name) { return "mcp" }
+    if tool_is_web_fetch_family(req.call.name) { return "web-fetch" }
+    if tool_is_web_search_family(req.call.name) { return "search" }
+    if tool_is_skill_family(req.call.name) { return "skill" }
+    "fallback"
+}
+
+fn permission_tool_info(req: core.PermissionRequest) -> ToolMessageInfo {
+    ToolMessageInfo { valid: true, id: req.call.id.clone(), name: req.call.name.clone(), status: "completed", arguments_json: req.call.arguments_json.clone(), output: "" }
+}
+
+fn permission_logical_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if text.is_empty() { return out }
+    let split = split_exact_lines(text)
+    let count = split.len()
+    if count > 0u64 && split[count - 1u64].is_empty() { count -= 1u64 }
+    for i in 0..count { out.push(split[i].clone()) }
+    out
+}
+
+fn permission_line_change_stat(before: str, after: str) -> (u64, u64) {
+    let before_lines = permission_logical_lines(before)
+    let after_lines = permission_logical_lines(after)
+    let before_count = before_lines.len()
+    let after_count = after_lines.len()
+    if before_count == 0u64 { return (after_count, 0u64) }
+    if after_count == 0u64 { return (0u64, before_count) }
+    if before_count * after_count > 400000u64 { return (after_count, before_count) }
+    let lcs: Vec<u64> = []
+    let fill = 0u64
+    while fill <= after_count {
+        lcs.push(0u64)
+        fill += 1u64
+    }
+    let before_i = 1u64
+    while before_i <= before_count {
+        let previous_diagonal = 0u64
+        let after_i = 1u64
+        while after_i <= after_count {
+            let previous_row = lcs[after_i]
+            if before_lines[before_i - 1u64] == after_lines[after_i - 1u64] {
+                lcs[after_i] = previous_diagonal + 1u64
+            } else if lcs[after_i - 1u64] > lcs[after_i] {
+                lcs[after_i] = lcs[after_i - 1u64]
+            }
+            previous_diagonal = previous_row
+            after_i += 1u64
+        }
+        before_i += 1u64
+    }
+    let unchanged = lcs[after_count]
+    (after_count - unchanged, before_count - unchanged)
+}
+
+fn permission_edit_change_stats(req: core.PermissionRequest) -> (u64, u64) {
+    let args = req.call.arguments_json
+    if req.call.name == "write_file" {
+        return permission_line_change_stat("", core.json_field_or_empty(args, "content"))
+    }
+    let old_text = core.json_field_or_empty(args, "old_string")
+    if old_text.is_empty() { old_text = core.json_field_or_empty(args, "oldText") }
+    let new_text = core.json_field_or_empty(args, "new_string")
+    if new_text.is_empty() { new_text = core.json_field_or_empty(args, "newText") }
+    if new_text.is_empty() { new_text = core.json_field_or_empty(args, "content") }
+    if old_text.is_empty() && new_text.is_empty() { (0u64, 0u64) } else { permission_line_change_stat(old_text, new_text) }
+}
+
+fn permission_execute_detail_height(mut v: ui.View<Msg>, req: core.PermissionRequest, s: DesktopState, content_width: f32) -> f32 {
+    tool_shell_detail_outer_height(mut v, permission_tool_info(req), s, "permission-preview-execute", content_width)
+}
+
+fn permission_preview_height(mut v: ui.View<Msg>, req: core.PermissionRequest, s: DesktopState, content_width: f32) -> f32 {
+    let spec = zcode_permission_spec()
+    let row_h = spec.label_line_height
+    if permission_preview_kind(req) == "execute" && spec.execute_force_open != 0.0 {
+        row_h + permission_execute_detail_height(mut v, req, s, content_width)
+    } else {
+        row_h
+    }
+}
+
+fn permission_card_target_height_view(mut v: ui.View<Msg>, s: DesktopState, outer_width: f32) -> f32 {
+    if s.pending_permissions.len() == 0u64 { return 0.0 }
+    let req = s.pending_permissions[0u64]
+    if core.is_exit_plan_mode_tool_name(req.call.name) {
+        return 246.0 + ((plan_feedback_visible_line_count(s) - 1u64).to_f32() * 22.0)
+    }
+    let spec = zcode_permission_spec()
+    let content_width = if outer_width > (spec.inner_padding + spec.outer_border_width) * 2.0 { outer_width - (spec.inner_padding + spec.outer_border_width) * 2.0 } else { outer_width }
+    let reason_h = if permission_request_reason(req).is_empty() { 0.0 } else { spec.reason_line_height + spec.content_gap }
+    let content_h = spec.title_line_height + spec.content_gap + reason_h + permission_preview_height(mut v, req, s, content_width)
+    content_h + (spec.inner_gap * 2.0) + 119.0 + 32.0 + ((spec.inner_padding + spec.outer_border_width) * 2.0)
 }
 
 fn permission_always_description(req: core.PermissionRequest) -> str {
@@ -6841,6 +6930,45 @@ fn permission_row_focus_id(s: DesktopState, index: u64) -> ui.Id {
     }
     let key = if index == 0u64 { "permission-option-allow" } else if index == 1u64 { "permission-option-always" } else { "permission-option-deny" }
     base.child("permission").child("permission-options").child(key)
+}
+
+fn permission_preview_block(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState, content_width: f32) {
+    let spec = zcode_permission_spec()
+    let z = ztheme(theme)
+    let info = permission_tool_info(req)
+    let kind = permission_preview_kind(req)
+    let primary = tool_primary_text(info)
+    let subtle = zcode_subtle_over(theme, z.popover)
+    let subtlest = zcode_subtlest_over(theme, z.popover)
+    v.col("permission-preview", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("permission-preview-row", ui.Box { w: .Fill, h: .Fixed(spec.label_line_height), align: .Center, gap: zcode_tool_summary_spec().summary_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            app_icon(mut v, "permission-preview-icon", s, if kind == "mcp" || kind == "fallback" { ICON_WRENCH } else { tool_message_icon(info.name) }, zcode_tool_summary_spec().icon_size)
+            v.text("permission-preview-kind", zcode_permission_awaiting_approval_label(), v.style(ui.Style { color: .Some(subtle), font: tool_summary_text_font() }))
+            if kind == "edit" {
+                let path = core.json_field_or_empty(req.call.arguments_json, "path")
+                if !path.is_empty() {
+                    tool_file_chip(mut v, "permission-preview-file", path, false, true, theme, s)
+                }
+                let stats = permission_edit_change_stats(req)
+                if stats.0 > 0u64 || stats.1 > 0u64 {
+                    let add_color = if theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
+                    let del_color = if theme is .Dark { ui.Color.from_rgb(0xff5c5cu32, 1.0) } else { ui.Color.from_rgb(0xe03131u32, 1.0) }
+                    v.row("permission-preview-diff-count", ui.Box { w: .Hug, h: .Fixed(spec.label_line_height), align: .Center, gap: zcode_edit_tool_spec().diff_count_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        if stats.0 > 0u64 { v.text("permission-preview-add", "+${stats.0}", v.style(ui.Style { color: .Some(add_color), font: edit_diff_count_font() })) }
+                        if stats.1 > 0u64 { v.text("permission-preview-del", "-${stats.1}", v.style(ui.Style { color: .Some(del_color), font: edit_diff_count_font() })) }
+                    }
+                }
+            } else {
+                let shown = if !primary.is_empty() { primary } else if kind == "fallback" { zcode_fallback_tool_call_label() } else { "" }
+                if !shown.is_empty() {
+                    v.text("permission-preview-primary", ui.tokens.fit(shown, 72u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if kind == "execute" { subtlest } else { subtle }), font: if kind == "skill" { tool_skill_mono_font() } else { tool_summary_text_font() } }))
+                }
+            }
+        }
+        if kind == "execute" && spec.execute_force_open != 0.0 {
+            tool_shell_detail(mut v, "permission-preview-execute-detail", info, theme, s, "permission-preview-execute", content_width)
+        }
+    }
 }
 
 fn permission_option_row(mut v: ui.View<Msg>, key: str, index: u64, label: str, description: str, selected: bool, theme: ui.tokens.Theme) {
@@ -6876,7 +7004,7 @@ fn permission_option_row(mut v: ui.View<Msg>, key: str, index: u64, label: str, 
     })
 }
 
-fn permission_standard_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
+fn permission_standard_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState, outer_width: f32) {
     let spec = zcode_permission_spec()
     let z = ztheme(theme)
     let outer_st = v.style(ui.Style {
@@ -6898,9 +7026,14 @@ fn permission_standard_card(mut v: ui.View<Msg>, req: core.PermissionRequest, th
             v.row("permission-heading", ui.Box { w: .Fill, h: .Fixed(spec.title_line_height), align: .Center, gap: spec.header_gap }) { mut v =>
                 v.text("permission-title", zcode_permission_title_label(), v.style(ui.Style { color: .Some(zcode_subtle_over(theme, z.popover)), font: permission_font(spec.title_font_size, spec.title_line_height, FONT_MEDIUM) }))
             }
-            v.row("permission-reason-row", ui.Box { w: .Fill, h: .Fixed(spec.reason_line_height), align: .Center }) { mut v =>
-                v.text("permission-reason", permission_request_reason(req), v.style(ui.Style { color: .Some(z.foreground), font: permission_font(spec.reason_font_size, spec.reason_line_height, FONT_REGULAR) }))
+            let reason = permission_request_reason(req)
+            if !reason.is_empty() {
+                v.row("permission-reason-row", ui.Box { w: .Fill, h: .Fixed(spec.reason_line_height), align: .Center }) { mut v =>
+                    v.text("permission-reason", reason, v.style(ui.Style { color: .Some(z.foreground), font: permission_font(spec.reason_font_size, spec.reason_line_height, FONT_REGULAR) }))
+                }
             }
+            let content_width = if outer_width > (spec.inner_padding + spec.outer_border_width) * 2.0 { outer_width - (spec.inner_padding + spec.outer_border_width) * 2.0 } else { outer_width }
+            permission_preview_block(mut v, req, theme, s, content_width)
         }
         v.col("permission-options", ui.Box { w: .Fill, h: .Hug, gap: spec.options_gap }) { mut v =>
             permission_option_row(mut v, "permission-option-allow", 1u64, zcode_permission_allow_label(), zcode_permission_allow_description_label(), s.permission_selected == 0u64, theme)
@@ -6931,10 +7064,10 @@ fn permission_standard_card(mut v: ui.View<Msg>, req: core.PermissionRequest, th
     }
 }
 
-fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState) {
+fn permission_card(mut v: ui.View<Msg>, req: core.PermissionRequest, theme: ui.tokens.Theme, s: DesktopState, outer_width: f32) {
     let is_exit_plan = core.is_exit_plan_mode_tool_name(req.call.name)
     if !is_exit_plan {
-        permission_standard_card(mut v, req, theme, s)
+        permission_standard_card(mut v, req, theme, s, outer_width)
         return
     }
     let t = chrome_theme(theme)
@@ -16456,11 +16589,11 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             suggestion_card(mut v, "suggest-test", s, ICON_CHECK, "Run checks", "Run the relevant tests or checks for this workspace and report the results.", waterfall_progress(s.draft_waterfall_start_ns, s.now_ns, 2u64))
                         }
                     }
-                    let empty_perm_h = v.spring("empty-permission-height", permission_card_target_height(s), motion.SETTLE)
+                    let empty_perm_h = v.spring("empty-permission-height", permission_card_target_height_view(mut v, s, empty_composer_w), motion.SETTLE)
                     if empty_perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                         v.spacer("empty-composer-permission-space", .Fixed(1.0), .Fixed(12.0))
                         v.col("empty-permission-shell", ui.Box { w: .Fill, h: .Fixed(empty_perm_h) }) { mut v =>
-                            permission_card(mut v, s.pending_permissions[0u64], s.theme, s)
+                            permission_card(mut v, s.pending_permissions[0u64], s.theme, s, empty_composer_w)
                         }
                     }
                     }
@@ -16515,12 +16648,12 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                         v.spacer("conversation-right", .Fill, .Fill)
                     }
                 }
-                let perm_h = v.spring("permission-height", permission_card_target_height(s), motion.SETTLE)
+                let perm_h = v.spring("permission-height", permission_card_target_height_view(mut v, s, active_dock_composer_width(active_composer_w)), motion.SETTLE)
                 if perm_h > 1.0 && s.pending_permissions.len() > 0u64 {
                     v.row("permission-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("permission-left", .Fill, .Fill)
                         v.col("permission-shell", ui.Box { w: .Fixed(active_dock_composer_width(active_composer_w)), h: .Fixed(perm_h), pad: ui.Insets.zero() }) { mut v =>
-                            permission_card(mut v, s.pending_permissions[0u64], s.theme, s)
+                            permission_card(mut v, s.pending_permissions[0u64], s.theme, s, active_dock_composer_width(active_composer_w))
                         }
                         v.spacer("permission-right", .Fill, .Fill)
                     }
@@ -25221,12 +25354,19 @@ test "zcode permission dialog generated geometry and real request scope" {
     assert zcode_permission_confirm_label() == "Confirm"
     let edit_req = core.PermissionRequest { call: core.ToolCall { id: "p1", name: "write_file", arguments_json: "{\"path\":\"hello.txt\"}" } }
     assert permission_request_scope(edit_req) == "file"
-    assert permission_request_reason(edit_req) == "Modify file: hello.txt"
+    assert permission_request_reason(edit_req) == ""
+    assert permission_preview_kind(edit_req) == "edit"
     assert permission_always_description(edit_req) == zcode_permission_allow_always_file_description_label()
+    let write_req = core.PermissionRequest { call: core.ToolCall { id: "pwrite", name: "write_file", arguments_json: "{\"path\":\"hello.txt\",\"content\":\"one\\ntwo\\n\"}" } }
+    let write_stats = permission_edit_change_stats(write_req)
+    assert write_stats.0 == 2u64
+    assert write_stats.1 == 0u64
     let shell_req = core.PermissionRequest { call: core.ToolCall { id: "p2", name: "shell", arguments_json: "{\"command\":\"echo hi\"}" } }
     assert permission_request_scope(shell_req) == "command"
-    assert permission_request_reason(shell_req) == "Run shell command: echo hi"
-    assert permission_card_target_height(DesktopState { pending_permissions: [edit_req] }) == 264.0
+    assert permission_request_reason(shell_req) == ""
+    assert permission_preview_kind(shell_req) == "execute"
+    assert spec.execute_force_open == 1.0
+    assert spec.edit_force_open == 0.0
 }
 
 test "zcode generated button cascade keeps large confirm radius at six px" {

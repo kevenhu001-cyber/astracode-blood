@@ -77,6 +77,9 @@ class H(BaseHTTPRequestHandler):
               {"id":"rr1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":reasoning_parts[0]},"finish_reason":None}]},
               {"id":"rr2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"reasoning_content":reasoning_parts[1]},"finish_reason":None}]},
             ]+final_events('reasoning measurement done')
+        elif not saw_tool and 'measure shell permission' in latest_user_text:
+            args=json.dumps({'command':'printf alpha > shell-proof.txt'},separators=(',',':'))
+            events=reasoning_events+[{"id":"shellperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"shellpermcall1","type":"function","function":{"name":"shell","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool and 'exercise long shell' in latest_user_text:
             shell_command='echo alpha\necho beta\necho gamma\necho delta\necho epsilon\necho zeta'
             shell_args=json.dumps({'command':shell_command},separators=(',',':'))

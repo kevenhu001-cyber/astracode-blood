@@ -50,14 +50,61 @@ function lineHeightPx(mapped, fontSize) {
   if (raw === 'none') return fontSize;
   return fontSize * 1.5;
 }
+
+function extractPermissionInteractions(filePath) {
+  const text = fs.readFileSync(filePath, 'utf8');
+  const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const interactions = {};
+  const cases = [];
+  const boolValue = (initializer) => {
+    if (!initializer) return null;
+    if (initializer.kind === ts.SyntaxKind.TrueKeyword) return 1;
+    if (initializer.kind === ts.SyntaxKind.FalseKeyword) return 0;
+    return null;
+  };
+  const objectBools = (expression) => {
+    if (!expression || !ts.isObjectLiteralExpression(expression)) return null;
+    const entry = {};
+    for (const prop of expression.properties) {
+      if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name)) continue;
+      const value = boolValue(prop.initializer);
+      if ((prop.name.text === 'canToggle' || prop.name.text === 'forceOpen') && value !== null) entry[prop.name.text] = value;
+    }
+    return 'canToggle' in entry || 'forceOpen' in entry ? entry : null;
+  };
+  const walk = (node) => {
+    if (ts.isCaseClause(node) && ts.isStringLiteral(node.expression)) {
+      let value = null;
+      for (const statement of node.statements) {
+        if (ts.isReturnStatement(statement)) value = objectBools(statement.expression) ?? value;
+      }
+      cases.push({ kind: node.expression.text, value });
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
+  const known = new Set(['edit', 'execute', 'mcp', 'web-fetch', 'search', 'skill', 'workflow', 'saveWorkflow', 'fallback']);
+  const pending = [];
+  for (const item of cases) {
+    if (!known.has(item.kind)) continue;
+    if (!item.value) {
+      pending.push(item.kind);
+      continue;
+    }
+    for (const kind of [...pending, item.kind]) interactions[kind] = item.value;
+    pending.length = 0;
+  }
+  return interactions;
+}
+
 function adapterBoundaries(permissionPath) {
   return [
     {
       source: sourceLocation(permissionPath, '<PermissionBlock {...blockContext} />'),
       reason: 'ZCode renders the real tool-specific edit/execute/mcp/search/skill preview block inside the permission dialog',
-      currentHandling: 'Astracode renders a real concise command/file reason derived from the pending core PermissionRequest; it does not fabricate unavailable output or diff previews',
-      impact: 'the approval frame, options, geometry, colors and decisions match, while the preview body is less detailed than ZCode for edit and MCP requests',
-      futureSolution: 'construct lossless pending ToolMessageInfo previews per tool family and reuse the already converted tool detail renderers inside the dialog',
+      currentHandling: 'Astracode renders source-derived edit and execute permission previews from the real pending PermissionRequest; MCP/search/skill render as real summary rows, and unsupported preview details remain adapter boundaries rather than fabricated output',
+      impact: 'ordinary write/edit and shell approvals match the upstream preview structure; exact fallback, workflow, saveWorkflow and provider-native edge cases remain narrower',
+      futureSolution: 'extend typed permission payloads and finish fallback/workflow/saveWorkflow preview conversion without inventing output or diffs',
     },
     {
       source: sourceLocation(permissionPath, 'modeSwitch !== undefined'),
@@ -103,6 +150,7 @@ export function generateBloodPermission(zcodeRoot, upstream = {}) {
   const labelLine = mappedFor(permissionPath, 'flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1');
   const infoIcon = mappedFor(permissionPath, 'text-foreground size-4 shrink-0');
   const optionWrap = mappedFor(permissionPath, 'shrink-0 space-y-1');
+  const interactions = extractPermissionInteractions(permissionPath);
   const font14 = 14;
   const spec = {
     outerRadius: requiredNumber(outer.mapped.style.borderRadius, 'permission outer radius', report, permissionPath),
@@ -139,6 +187,18 @@ export function generateBloodPermission(zcodeRoot, upstream = {}) {
     hintFontSize: font14,
     hintLineHeight: font14 * 1.5,
     infoIconSize: requiredNumber(infoIcon.mapped.style.width, 'permission info icon size', report, permissionPath),
+    editCanToggle: interactions.edit?.canToggle ?? 0,
+    editForceOpen: interactions.edit?.forceOpen ?? 0,
+    executeCanToggle: interactions.execute?.canToggle ?? 0,
+    executeForceOpen: interactions.execute?.forceOpen ?? 0,
+    mcpCanToggle: interactions.mcp?.canToggle ?? 0,
+    mcpForceOpen: interactions.mcp?.forceOpen ?? 0,
+    searchCanToggle: interactions.search?.canToggle ?? 0,
+    searchForceOpen: interactions.search?.forceOpen ?? 0,
+    skillCanToggle: interactions.skill?.canToggle ?? 0,
+    skillForceOpen: interactions.skill?.forceOpen ?? 0,
+    fallbackCanToggle: interactions.fallback?.canToggle ?? 0,
+    fallbackForceOpen: interactions.fallback?.forceOpen ?? 0,
     optionCount: 3.0,
     clickSelectedToSubmit: permissionPath && fs.readFileSync(permissionPath, 'utf8').includes('if (isSelected || switchRow)') ? 1 : 0,
     numericShortcutSubmit: fs.readFileSync(permissionPath, 'utf8').includes('respondWithOption(shortcutOption)') ? 1 : 0,
@@ -156,6 +216,7 @@ export function generateBloodPermission(zcodeRoot, upstream = {}) {
     allowAlwaysGenericDescription: localeValue(localePath, 'chat.permission.allowAlways.description.generic'),
     denyDescription: localeValue(localePath, 'chat.permission.denyOnce.description'),
     keyboardHint: localeValue(localePath, 'chat.permission.keyboardHint'),
+    awaitingApproval: localeValue(localePath, 'chat.permission.awaitingApproval'),
     confirm: localeValue(localePath, 'common.confirm'),
   };
   for (const [key, value] of Object.entries(labels)) {
