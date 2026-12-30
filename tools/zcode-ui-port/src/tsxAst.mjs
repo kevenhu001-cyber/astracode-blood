@@ -98,7 +98,13 @@ function classExtraction(node, source) {
     return out;
   }
   if (ts.isCallExpression(node)) {
-    for (const arg of node.arguments) mergeClassExtraction(out, classExtraction(arg, source));
+    const isJoin = ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'join';
+    if (isJoin) {
+      mergeClassExtraction(out, classExtraction(node.expression.expression, source));
+    }
+    for (const arg of node.arguments) {
+      if (!isJoin || !(ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg))) mergeClassExtraction(out, classExtraction(arg, source));
+    }
   }
   return out;
 }
@@ -342,6 +348,16 @@ function extractCva(node, source, file) {
     }
   }
   return { name: node.name.getText(source), base: staticText(base) ?? base?.getText(source) ?? '', variants, location: positionOf(source, node) };
+}
+
+
+export function parseJsxReturnedExpression(expr, source, file, unsupported = []) {
+  return jsxFromReturnedExpression(expr, source, file, unsupported);
+}
+
+export function createTsxSource(filePath) {
+  const text = fs.readFileSync(filePath, 'utf8');
+  return ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 }
 
 export function parseTsxFile(filePath) {

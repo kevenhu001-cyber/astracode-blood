@@ -41,6 +41,9 @@ import { writeGeneratedSwitchModeTool } from './switchModeBloodgen.mjs';
 import { writeGeneratedEditTool } from './editToolBloodgen.mjs';
 import { writeGeneratedPermission } from './permissionBloodgen.mjs';
 import { writeGeneratedCommands } from './commandsBloodgen.mjs';
+import { writeGeneratedSkills } from './skillsBloodgen.mjs';
+import { writeGeneratedSkillsImport } from './skillsImportBloodgen.mjs';
+import { writeGeneratedSkillCreator } from './generateSkillCreator.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolRoot = path.resolve(here, '..');
@@ -722,6 +725,47 @@ function extractCommands() {
   console.log(`commands: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
+
+function extractSkills() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_skills_generated.blood')));
+  const generated = writeGeneratedSkills(zcodeRoot, bloodOut, upstream);
+  const skillCreatorOut = path.resolve(argValue('--skill-creator-out', path.join(repoRoot, 'desktop/skill_creator_generated.blood')));
+  const skillCreator = writeGeneratedSkillCreator(zcodeRoot, skillCreatorOut);
+  const importOut = path.resolve(argValue('--skills-import-out', path.join(repoRoot, 'desktop/zcode_skills_import_generated.blood')));
+  const skillImport = writeGeneratedSkillsImport(zcodeRoot, importOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/skills-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    labels: generated.labels,
+    skillCreator: {
+      source: path.relative(zcodeRoot, skillCreator.sourcePath),
+      generatedBlood: path.relative(repoRoot, skillCreator.outputPath),
+      sourceLines: skillCreator.sourceLines,
+      sourceBytes: skillCreator.sourceBytes,
+    },
+    grouping: generated.grouping,
+    skillImport: {
+      generatedBlood: path.relative(repoRoot, importOut),
+      extractedSpec: skillImport.spec,
+      labels: skillImport.labels,
+      agents: skillImport.agents,
+      agentSources: skillImport.agentSources,
+      adapterBoundaries: skillImport.boundaries,
+      unsupported: skillImport.report,
+    },
+    unsupported: generated.report.concat(skillImport.report),
+    adapterBoundaries: portableBoundaries.concat(skillImport.boundaries),
+  });
+  console.log(`skills: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
 function extractSettingsFrame() {
   const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
   const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_settings_frame_generated.blood')));
@@ -778,6 +822,7 @@ if (command === 'all') {
   extractEditTool();
   extractPermissionDialog();
   extractCommands();
+  extractSkills();
   extractSettingsFrame();
 } else {
   if (command === 'tokens') extractTokens();
@@ -813,9 +858,10 @@ if (command === 'all') {
   if (command === 'edit-tool') extractEditTool();
   if (command === 'permission-dialog') extractPermissionDialog();
   if (command === 'commands') extractCommands();
+  if (command === 'skills') extractSkills();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'skills', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

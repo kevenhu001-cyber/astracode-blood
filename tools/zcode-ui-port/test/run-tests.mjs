@@ -42,6 +42,9 @@ import { generateBloodSwitchModeTool } from '../src/switchModeBloodgen.mjs';
 import { generateBloodEditTool } from '../src/editToolBloodgen.mjs';
 import { generateBloodPermission } from '../src/permissionBloodgen.mjs';
 import { generateBloodCommands } from '../src/commandsBloodgen.mjs';
+import { generateBloodSkills } from '../src/skillsBloodgen.mjs';
+import { writeGeneratedSkillsImport } from '../src/skillsImportBloodgen.mjs';
+import { adaptSkillCreatorMarkdown } from '../src/generateSkillCreator.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -258,6 +261,83 @@ test('commands settings generation extracts list form search scope and locale co
   assert.ok(generated.boundaries.length >= 5);
 });
 
+test('skills settings generation extracts rows dialog grouping and locale copy', () => {
+  const generated = generateBloodSkills(path.join(here, 'fixtures/skills-settings'), { repository: 'test', commit: 'fixture' });
+  assert.equal(generated.spec.rootGap, 16);
+  assert.equal(generated.spec.groupsGap, 24);
+  assert.equal(generated.spec.sectionGap, 16);
+  assert.equal(generated.spec.headerHeight, 28);
+  assert.equal(generated.spec.headerGap, 6);
+  assert.equal(generated.spec.rowPadX, 16);
+  assert.equal(generated.spec.rowPadY, 12);
+  assert.equal(generated.spec.rowIconBox, 36);
+  assert.equal(generated.spec.rowIconRadius, 12);
+  assert.equal(generated.spec.rowIconSize, 16);
+  assert.equal(generated.spec.rowPluginUsesStoreAvatar, 1);
+  assert.equal(generated.spec.rowPluginFallbackBlocks, 1);
+  assert.equal(generated.spec.emptyActionCount, 2);
+  assert.equal(generated.spec.emptyNewActionFirst, 1);
+  assert.equal(generated.spec.emptyImportActionSecond, 1);
+  assert.equal(generated.spec.emptyNewVariantDefault, 1);
+  assert.equal(generated.spec.emptyImportVariantOutline, 1);
+  assert.equal(generated.spec.emptyActionsSizeLg, 1);
+  assert.equal(generated.spec.emptyNewUsesPlusIcon, 1);
+  assert.equal(generated.spec.emptyImportUsesImportIcon, 1);
+  assert.equal(generated.spec.emptyActionIconsInlineStart, 1);
+  assert.equal(generated.spec.emptyImportDisabledWithoutUserScope, 1);
+  assert.equal(generated.spec.rowDescriptionGap, 2);
+  assert.equal(generated.spec.rowActionGap, 8);
+  assert.equal(generated.spec.emptyPadY, 40);
+  assert.equal(generated.spec.detailMaxWidth, 576);
+  assert.equal(generated.spec.detailMaxHeight, 640);
+  assert.equal(generated.spec.detailHeaderPadX, 16);
+  assert.equal(generated.spec.detailBodyPadY, 20);
+  assert.equal(generated.spec.detailGridGapX, 24);
+  assert.equal(generated.spec.detailGridGapY, 12);
+  assert.equal(generated.spec.detailRadius, 16);
+  assert.equal(generated.spec.detailBorderWidth, 1);
+  assert.equal(generated.spec.detailHeaderBorderWidth, 1);
+  assert.equal(generated.spec.detailTextLineHeightEm, 1.625);
+  assert.equal(generated.spec.detailTitleLineHeight, 26);
+  assert.equal(generated.spec.detailFieldLineHeight, 22.75);
+  assert.equal(generated.spec.detailPathIconSize, 12);
+  assert.equal(generated.spec.detailPathIconOffsetY, 1);
+  assert.equal(generated.spec.detailPathButtonHeight, 24.75);
+  assert.equal(generated.labels.skillsTab, 'Skills');
+  assert.equal(generated.labels.createAction, 'New');
+  assert.equal(generated.labels.searchPlaceholder, 'Search skills...');
+  assert.equal(generated.labels.deleteTitle, 'Delete skill');
+  assert.equal(generated.labels.deleteDescriptionTemplate, 'Delete "{name}"? This removes the skill folder from disk and cannot be undone.');
+  assert.equal(generated.labels.detailOpenPath, 'Open');
+  assert.equal(generated.labels.scopeWorkspaceFallback, 'Project');
+  assert.equal(generated.grouping.dedupesNormalizedLowercasePath, true);
+  assert.equal(generated.grouping.separatesLocalAndPlugin, true);
+  assert.equal(generated.grouping.pluginQueryIncludesPluginName, true);
+  assert.deepEqual(generated.grouping.pluginQueryFields, [
+    'skill.name',
+    'skill.description',
+    'skill.pluginName',
+  ]);
+  assert.equal(generated.grouping.filtersByEnabledPlugins, true);
+  assert.equal(generated.grouping.matchesPluginId, true);
+  assert.equal(generated.grouping.legacyUniqueNameFallback, true);
+  assert.match(generated.blood, /pub struct ZCodeSkillsSpec/);
+  assert.match(generated.blood, /detail_description_line_height_em: f32 = 1\.625/);
+  assert.match(generated.blood, /Delete skill/);
+  assert.equal(generated.report.filter((item) => item.reason.includes('required node/class missing')).length, 0);
+  assert.equal(generated.report.filter((item) => item.reason.includes('CSS viewport min()')).length, 1);
+  assert.equal(generated.report.filter((item) => item.reason.includes('dashed borders')).length, 1);
+  assert.ok(generated.boundaries.length >= 5);
+});
+
+
+test('skill creator source adaptation keeps upstream workflow and Astracode invocation roots', () => {
+  const adapted = adaptSkillCreatorMarkdown('ZCode discovers skills\n`<project>/.zcode/skills/<name>/SKILL.md`\nuse `/skill <name> <prompt>` to force-load it\n');
+  assert.ok(adapted.includes('Astracode discovers skills'));
+  assert.ok(adapted.includes('`<project>/.astra/skills/<name>/SKILL.md`'));
+  assert.ok(adapted.includes('mention `$<name>` to force-load it'));
+  assert.ok(!adapted.includes('.zcode/skills'));
+});
 test('tailwind mapper preserves data-state dimensions arbitrary sizes and transforms', () => {
   const mapped = mapTailwindClasses('data-[size=default]:h-[18px] data-[size=default]:w-[32px] data-checked:bg-primary group-data-[size=default]/switch:data-checked:translate-x-[calc(100%-2px)]');
   assert.equal(mapped.style.states['data-[size=default]'].height, 18);
@@ -1029,4 +1109,128 @@ test('tool execute generation extracts ZCode command output geometry', () => {
   assert.equal(generated.boundaries.length, 6);
   assert.match(generated.blood, /command_line_height: f32 = 20\.0/);
   assert.match(generated.blood, /output_max_height: f32 = 100\.0/);
+});
+
+
+test('skills import generation extracts upstream agent roots dialog geometry and locale copy', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zcode-skills-import-fixture-'));
+  const dialogDir = path.join(root, 'packages/ui/src/settings');
+  const serviceDir = path.join(root, 'packages/services/src/settings-sync');
+  const localeDir = path.join(root, 'packages/ui/src/i18n/locales');
+  const primitiveDir = path.join(root, 'packages/ui/src/components/ui');
+  fs.mkdirSync(dialogDir, { recursive: true });
+  fs.mkdirSync(serviceDir, { recursive: true });
+  fs.mkdirSync(localeDir, { recursive: true });
+  fs.mkdirSync(primitiveDir, { recursive: true });
+  fs.writeFileSync(path.join(dialogDir, 'ExternalAgentImportDialog.tsx'), `
+export function ExternalAgentImportDialog() {
+  return <Dialog><DialogContent className="h-[min(84vh,640px)] max-h-[calc(100vh-2rem)] max-w-2xl overflow-hidden rounded-2xl p-0"><div className="flex h-full min-h-0 min-w-0 flex-col"><div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-hidden p-4 sm:p-5"><div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-card" /></div></div></DialogContent></Dialog>;
+}
+export function ImportSelectionList() {
+  return <div><div className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors"><span className="flex size-4 items-center justify-center rounded-sm border border-border" /></div><div className="ml-9 border-l border-border pl-3" /></div>;
+}
+export function ResourceSelectionRow() {
+  return <button className="flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface-hover/50"><span className="flex min-w-0 items-center gap-2"><span className="flex size-4 shrink-0 items-center justify-center rounded-sm border border-border" /><Badge className="h-5 border-border bg-surface px-1.5 font-mono text-ui-xs font-normal text-foreground-subtle">v1</Badge></span></button>;
+}
+export function ImportTargetDropdownButton() {
+  return <DropdownMenuContent className="w-44" />;
+}
+`);
+  fs.writeFileSync(path.join(primitiveDir, 'select.tsx'), `
+const selectTriggerVariants = cva("flex w-fit items-center justify-between gap-1.5 border whitespace-nowrap transition-colors outline-none", {
+  variants: {
+    variant: { ghost: "border-transparent bg-transparent text-foreground hover:bg-hover" },
+    size: { sm: "h-6 rounded-md pl-2 pr-1 text-ui-base/relaxed" },
+  },
+});
+export function SelectContent() {
+  return <div className="relative min-w-32 rounded-lg border bg-menu p-1" />;
+}
+export function SelectItem() {
+  return <div className="relative flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-1" />;
+}
+`);
+  fs.writeFileSync(path.join(primitiveDir, 'badge.tsx'), `
+const badgeVariants = cva("group/badge inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-ui-xs font-medium whitespace-nowrap", {
+  variants: {
+    variant: { outline: "border-border bg-input/20 text-foreground dark:bg-input/30" },
+  },
+});
+`);
+  const sourceEntries = [
+    ['claudeCode', ['.claude', 'skills'], ['.claude', 'skills']],
+    ['codexCli', ['.codex', 'skills'], ['.codex', 'skills']],
+    ['openCode', ['.opencode', 'skills'], ['.config', 'opencode', 'skills']],
+    ['openClaw', ['skills'], ['.openclaw', 'skills']],
+    ['augment', ['.augment', 'skills'], ['.augment', 'skills']],
+    ['continue', ['.continue', 'skills'], ['.continue', 'skills']],
+    ['goose', ['.goose', 'skills'], ['.config', 'goose', 'skills']],
+    ['qwenCode', ['.qwen', 'skills'], ['.qwen', 'skills']],
+    ['qode', ['.qoder', 'skills'], ['.qoder', 'skills']],
+    ['qodeCn', ['.qoder', 'skills'], ['.qoder-cn', 'skills']],
+    ['windsurf', ['.windsurf', 'skills'], ['.codeium', 'windsurf', 'skills']],
+    ['trae', ['.trae', 'skills'], ['.trae', 'skills']],
+    ['traeCn', ['.trae', 'skills'], ['.trae-cn', 'skills']],
+    ['kiroCli', ['.kiro', 'skills'], ['.kiro', 'skills']],
+    ['roo', ['.roo', 'skills'], ['.roo', 'skills']],
+    ['codeBuddy', ['.codebuddy', 'skills'], ['.codebuddy', 'skills']],
+  ];
+  fs.writeFileSync(path.join(serviceDir, 'settingsSyncService.ts'), `const SUPPORTED_SKILL_AGENT_SOURCES = [
+${sourceEntries.map(([agent, projectPath, globalPath]) => `  { agent: "${agent}", projectPath: [${projectPath.map((x) => `"${x}"`).join(', ')}], globalPath: [${globalPath.map((x) => `"${x}"`).join(', ')}] },`).join('\n')}
+];
+`);
+  const keys = {
+    'settings.skills.import.open': 'Import skills from external agents',
+    'settings.skills.import.action': 'Import',
+    'settings.skills.import.title': 'Import external agent skills',
+    'settings.skills.import.scanning': 'Scanning importable skills...',
+    'settings.skills.import.summary': 'Found {count} importable skills',
+    'settings.skills.import.empty': 'No importable skills found.',
+    'settings.skills.import.scopeEmpty': 'No skills found in this scope.',
+    'settings.skills.import.selectAll': 'Select all',
+    'settings.skills.import.clearAll': 'Clear all',
+    'settings.skills.import.selectionCount': '{selected}/{total} selected',
+    'settings.skills.import.itemCount': '{count} skills',
+    'settings.skills.import.scope.global': 'Global',
+    'settings.skills.import.scope.project': 'Project',
+    'settings.skills.import.target.global': 'Import to Global',
+    'settings.skills.import.target.project': 'Import to Project',
+    'settings.skills.import.mode.copy': 'Copy',
+    'settings.skills.import.mode.symlink': 'Symlink',
+    'settings.skills.import.importing': 'Importing skills into ZCode',
+    'settings.skills.import.imported': 'Imported',
+    'settings.skills.import.skipped': 'Skipped',
+    'settings.skills.import.failed': 'Failed',
+    'settings.skills.import.resultList': 'Skill results',
+    'settings.skills.import.resultEmpty': 'No skill results were returned.',
+    'settings.skills.import.finish': 'Done',
+    'settingsSync.action.rescan': 'Scan again',
+    ...Object.fromEntries(sourceEntries.map(([agent]) => [`settingsSync.agent.${agent}`, agent])),
+  };
+  fs.writeFileSync(path.join(localeDir, 'en-US.ts'), `export default {\n${Object.entries(keys).map(([k, v]) => `  "${k}": "${v}",`).join('\n')}\n};\n`);
+  const out = path.join(root, 'zcode_skills_import_generated.blood');
+  const generated = writeGeneratedSkillsImport(root, out, { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.agentSources.length, 16);
+  assert.deepEqual(generated.agentSources.find((x) => x.agent === 'openClaw').projectPath, ['skills']);
+  assert.deepEqual(generated.agentSources.find((x) => x.agent === 'windsurf').globalPath, ['.codeium', 'windsurf', 'skills']);
+  assert.equal(generated.spec.dialogMaxWidth, 672);
+  assert.equal(generated.spec.dialogRadius, 16);
+  assert.equal(generated.spec.dialogPaddingDesktop, 20);
+  assert.equal(generated.spec.selectTrigger.height, 24);
+  assert.equal(generated.spec.selectTrigger.padding.left, 8);
+  assert.equal(generated.spec.menuMinWidth, 128);
+  assert.equal(generated.spec.menuItemMinHeight, 28);
+  assert.equal(generated.spec.targetMenuWidth, 176);
+  assert.equal(generated.spec.itemGap, 8);
+  assert.equal(generated.spec.itemBadge.height, 20);
+  assert.equal(generated.spec.itemBadge.borderRadius, 9999);
+  assert.equal(generated.spec.itemBadge.padding.left, 6);
+  assert.equal(generated.labels.title, 'Import external agent skills');
+  assert.ok(fs.readFileSync(out, 'utf8').includes('dialog_max_width: f32 = 672.0'));
+  assert.ok(generated.report.some((x) => x.className === 'h-[min(84vh,640px)]'));
+  const bloodCore = fs.readFileSync(path.resolve(here, '../../../core/skill_import.blood'), 'utf8');
+  for (const source of generated.agentSources) {
+    if (source.globalPath.length) assert.ok(bloodCore.includes(source.globalPath.join('/')), `missing global root for ${source.agent}`);
+    if (source.projectPath.length) assert.ok(bloodCore.includes(source.projectPath.join('/')), `missing project root for ${source.agent}`);
+  }
 });

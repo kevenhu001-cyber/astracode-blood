@@ -1,0 +1,215 @@
+namespace core
+
+pub struct ExternalSkillItem {
+    pub agent: str,
+    pub name: str,
+    pub version: str = "",
+    pub source_scope: str,
+    pub source_root: str,
+    pub source_path: str,
+    pub target_path: str,
+    pub importable: bool = true,
+    pub skip_reason: str = "",
+}
+
+pub struct ExternalSkillImportResult {
+    pub status: str,
+    pub name: str,
+    pub path: str,
+    pub skip_reason: str = "",
+    pub error: str = "",
+}
+
+fn external_skill_scan_excluded_dir(name: str) -> bool {
+    name == "node_modules" || name == "dist" || name == "build" || name == "out" || name == "target" || name == "vendor" || name == "coverage" || name == ".cache" || name == ".next" || name == ".turbo" || name == ".venv" || name == "__pycache__"
+}
+
+fn external_skill_should_walk_dir(name: str) -> bool {
+    if external_skill_scan_excluded_dir(name) { return false }
+    if !name.starts_with(".") { return true }
+    name == ".system"
+}
+
+fn sort_external_skill_paths(mut paths: Vec<str>) {
+    for i in 0..paths.len() {
+        let mut_j = i
+        while mut_j > 0u64 && paths[mut_j] < paths[mut_j - 1u64] {
+            let tmp = paths[mut_j].clone()
+            paths[mut_j] = paths[mut_j - 1u64].clone()
+            paths[mut_j - 1u64] = tmp
+            mut_j -= 1u64
+        }
+    }
+}
+
+/// Recursively collects SKILL.md files using ZCode's bounded scan policy:
+/// content directories and dot-directories (except .system) are skipped and
+/// depth is capped at eight levels. Symlink loops cannot escape the depth cap.
+pub fn collect_external_skill_markdown_paths(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let stack: Vec<(str, u64)> = []
+    stack.push((root.clone(), 0u64))
+    while stack.len() > 0u64 {
+        let current = stack.pop() catch { _ => break }
+        let entries = std.sys.Fs.list(current.0) catch { _ => continue }
+        let has_skill = false
+        for e in entries {
+            if e.name == "SKILL.md" && e.kind != std.sys.FileKind.Dir {
+                has_skill = true
+                continue
+            }
+            if !external_skill_should_walk_dir(e.name) || current.1 >= 8u64 { continue }
+            if e.kind == std.sys.FileKind.Dir || e.kind == std.sys.FileKind.Symlink {
+                stack.push((std.path.join(current.0, e.name), current.1 + 1u64))
+            }
+        }
+        if has_skill { out.push(std.path.join(current.0, "SKILL.md")) }
+    }
+    sort_external_skill_paths(mut out)
+    out
+}
+
+fn external_skill_target_root(config_root: str, workspace: str, target_scope: str) -> str {
+    if target_scope == "project" { std.path.join(workspace, ".astra/skills") } else { std.path.join(config_root, "skills") }
+}
+
+fn external_skill_target_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { _ => false }
+}
+
+fn external_skill_same_name_exists(target_root: str, name: str) -> bool needs { std.sys.Fs } {
+    for path in collect_external_skill_markdown_paths(target_root) {
+        if read_text_optional(path) is .Some(text) {
+            let fallback = std.path.parent(path) catch { _ => "" }
+            let fallback_name = std.path.file_name(fallback) catch { _ => "" }
+            if std.text.lower(parse_skill_markdown(text, fallback_name).name.trim()) == std.text.lower(name.trim()) { return true }
+        }
+    }
+    false
+}
+
+fn scan_external_skill_root(mut out: Vec<ExternalSkillItem>, mut seen_source_paths: Vec<str>, agent: str, root: str, scope: str, config_root: str, workspace: str) needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(root) catch { _ => false }) { return }
+    let target_root = if scope == "project" { std.path.join(workspace, ".astra/skills") } else { std.path.join(config_root, "skills") }
+    for skill_path in collect_external_skill_markdown_paths(root) {
+        let duplicate = false
+        for seen in seen_source_paths {
+            if seen == skill_path { duplicate = true }
+        }
+        if duplicate { continue }
+        seen_source_paths.push(skill_path.clone())
+        if read_text_optional(skill_path) is .Some(text) {
+            let dir = std.path.parent(skill_path) catch { _ => root.clone() }
+            let fallback_name = std.path.file_name(dir) catch { _ => "" }
+            let parsed = parse_skill_markdown(text, fallback_name)
+            let target_path = std.path.join(target_root, fallback_name)
+            let skip_reason = if external_skill_target_exists(target_path) { "targetExists".clone() } else if external_skill_same_name_exists(target_root, parsed.name) { "sameNameExists".clone() } else { "".clone() }
+            out.push(ExternalSkillItem { agent: agent.clone(), name: parsed.name.clone(), version: parsed.version.clone(), source_scope: scope.clone(), source_root: root.clone(), source_path: dir.clone(), target_path, importable: skip_reason.is_empty(), skip_reason })
+        }
+    }
+}
+
+fn scan_external_skill_agent(mut out: Vec<ExternalSkillItem>, mut seen_source_paths: Vec<str>, agent: str, global_parts: str, project_parts: str, workspace: str, user_home: str, config_root: str) needs { std.sys.Fs } {
+    if !global_parts.is_empty() { scan_external_skill_root(mut out, mut seen_source_paths, agent, std.path.join(user_home, global_parts), "global", config_root, workspace) }
+    if !project_parts.is_empty() && !workspace.is_empty() { scan_external_skill_root(mut out, mut seen_source_paths, agent, std.path.join(workspace, project_parts), "project", config_root, workspace) }
+}
+
+/// Discovers importable skills in the external-agent roots supported by ZCode.
+/// Paths mirror ZCode's `SUPPORTED_SKILL_AGENT_SOURCES`; Astracode adapts only
+/// the destination roots to `.astracode`/`.astra`.
+pub fn discover_external_skill_imports(workspace: str, user_home: str, config_root: str, target_scope: str) -> Vec<ExternalSkillItem> needs { std.sys.Fs } {
+    let _ = target_scope
+    let out: Vec<ExternalSkillItem> = []
+    let seen_source_paths: Vec<str> = []
+    scan_external_skill_agent(mut out, mut seen_source_paths, "claudeCode", ".claude/skills", ".claude/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "codexCli", ".codex/skills", ".codex/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "openCode", ".config/opencode/skills", ".opencode/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "openClaw", ".openclaw/skills", "skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "augment", ".augment/skills", ".augment/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "continue", ".continue/skills", ".continue/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "goose", ".config/goose/skills", ".goose/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "qwenCode", ".qwen/skills", ".qwen/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "qode", ".qoder/skills", ".qoder/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "qodeCn", ".qoder-cn/skills", ".qoder/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "windsurf", ".codeium/windsurf/skills", ".windsurf/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "trae", ".trae/skills", ".trae/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "traeCn", ".trae-cn/skills", ".trae/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "kiroCli", ".kiro/skills", ".kiro/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "roo", ".roo/skills", ".roo/skills", workspace, user_home, config_root)
+    scan_external_skill_agent(mut out, mut seen_source_paths, "codeBuddy", ".codebuddy/skills", ".codebuddy/skills", workspace, user_home, config_root)
+    out
+}
+
+fn copy_external_skill_tree(source: str, target: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(target)?
+    let entries = std.sys.Fs.list(source)?
+    for e in entries {
+        let from = std.path.join(source, e.name)
+        let to = std.path.join(target, e.name)
+        if e.kind == std.sys.FileKind.Dir {
+            copy_external_skill_tree(from, to)?
+        } else {
+            let _ = std.sys.Fs.copy_file(from, to)?
+        }
+    }
+    true
+}
+
+/// Imports one discovered skill using ZCode's default symlink semantics or
+/// copy mode. Existing targets are never overwritten.
+pub fn import_external_skill(item: ExternalSkillItem, workspace: str, config_root: str, target_scope: str, mode: str) -> ExternalSkillImportResult needs { std.sys.Fs } {
+    let target_root = external_skill_target_root(config_root, workspace, target_scope)
+    let source_leaf = std.path.file_name(item.source_path) catch { _ => item.name.clone() }
+    let target_path = std.path.join(target_root, source_leaf)
+    if external_skill_target_exists(target_path) {
+        return ExternalSkillImportResult { status: "skipped", name: item.name.clone(), path: item.source_path.clone(), skip_reason: "targetExists" }
+    }
+    if external_skill_same_name_exists(target_root, item.name) {
+        return ExternalSkillImportResult { status: "skipped", name: item.name.clone(), path: item.source_path.clone(), skip_reason: "sameNameExists" }
+    }
+    let source_dir = item.source_path.clone()
+    std.sys.Fs.make_dir_all(target_root) catch { err => return ExternalSkillImportResult { status: "failed", name: item.name.clone(), path: item.source_path.clone(), error: "import target write failed" } }
+    if mode == "copy" {
+        copy_external_skill_tree(source_dir, target_path) catch { err => return ExternalSkillImportResult { status: "failed", name: item.name.clone(), path: item.source_path.clone(), error: "skill copy failed" } }
+    } else {
+        std.sys.Fs.symlink(source_dir, target_path) catch { err => return ExternalSkillImportResult { status: "failed", name: item.name.clone(), path: item.source_path.clone(), error: "skill symlink failed" } }
+    }
+    ExternalSkillImportResult { status: "imported", name: item.name.clone(), path: item.source_path.clone() }
+}
+
+test "external skill discovery scans supported roots and reports upstream skip reasons" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/u/.claude/skills/review")?
+        std.sys.write_text("/home/u/.claude/skills/review/SKILL.md", "---\nname: review-helper\ndescription: External review\nversion: 1.2.3\n---\nBody\n")?
+        std.sys.Fs.make_dir_all("/cfg/skills/review")?
+        std.sys.write_text("/cfg/skills/review/SKILL.md", "---\nname: review-helper\n---\nExisting\n")?
+        let items = discover_external_skill_imports("/repo", "/home/u", "/cfg", "global")
+        assert items.len() == 1u64
+        assert items[0].agent == "claudeCode"
+        assert items[0].name == "review-helper"
+        assert items[0].version == "1.2.3"
+        assert !items[0].importable
+        assert items[0].skip_reason == "targetExists"
+    }
+}
+
+test "external skill import supports real copy and symlink modes without overwriting" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/u/.claude/skills/review/docs")?
+        std.sys.write_text("/home/u/.claude/skills/review/SKILL.md", "---\nname: review-copy\ndescription: External review\n---\nBody\n")?
+        std.sys.write_text("/home/u/.claude/skills/review/docs/guide.txt", "guide")?
+        let items = discover_external_skill_imports("/repo", "/home/u", "/cfg", "global")
+        assert items.len() == 1u64
+        assert items[0].importable
+        let copied = import_external_skill(items[0].clone(), "/repo", "/cfg", "global", "copy")
+        assert copied.status == "imported"
+        assert (std.sys.Fs.read_text("/cfg/skills/review/docs/guide.txt")?) == "guide"
+        std.sys.Fs.remove_tree("/cfg/skills/review")?
+        let linked = import_external_skill(items[0].clone(), "/repo", "/cfg", "global", "symlink")
+        assert linked.status == "imported"
+        assert (std.sys.Fs.read_link("/cfg/skills/review")?) == "/home/u/.claude/skills/review"
+        let second = import_external_skill(items[0].clone(), "/repo", "/cfg", "global", "copy")
+        assert second.status == "skipped"
+        assert second.skip_reason == "targetExists"
+    }
+}

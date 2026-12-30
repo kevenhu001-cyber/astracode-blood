@@ -92,6 +92,10 @@ LUCIDE_ICONS = {
     'lucide_folder': 'folder.svg',
     'lucide_circle_user_round': 'circle-user-round.svg',
     'lucide_x': 'x.svg',
+    'lucide_external_link': 'external-link.svg',
+    'lucide_ellipsis': 'ellipsis.svg',
+    'lucide_square_arrow_right_enter': 'square-arrow-right-enter.svg',
+    'lucide_import': 'import.svg',
 }
 
 VARIANTS = {

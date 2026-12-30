@@ -399,6 +399,43 @@ struct DesktopState {
     command_scope_menu_y: f32 = 0.0
     command_scope_menu_w: f32 = 0.0
     command_scope_menu_h: f32 = 0.0
+    skill_search: ui.TextField = ui.TextField {}
+    skill_scope_filter: str = "user"
+    skill_scope_menu_open: bool = false
+    skill_scope_projects_open: bool = false
+    skill_scope_menu_x: f32 = 0.0
+    skill_scope_menu_y: f32 = 0.0
+    skill_scope_menu_w: f32 = 0.0
+    skill_scope_menu_h: f32 = 0.0
+    skill_actions_menu_open: bool = false
+    skill_actions_menu_x: f32 = 0.0
+    skill_actions_menu_y: f32 = 0.0
+    skill_actions_menu_w: f32 = 0.0
+    skill_actions_menu_h: f32 = 0.0
+    skill_import_open: bool = false
+    skill_import_step: str = "selection"
+    skill_import_items: Vec<core.ExternalSkillItem> = []
+    skill_import_selected: Vec<bool> = []
+    skill_import_expanded: Vec<str> = []
+    skill_import_source_scope: str = "global"
+    skill_import_mode: str = "symlink"
+    skill_import_target_scope: str = "global"
+    skill_import_scope_menu_open: bool = false
+    skill_import_mode_menu_open: bool = false
+    skill_import_target_menu_open: bool = false
+    skill_import_menu_highlight: u64 = 0u64
+    skill_import_menu_x: f32 = 0.0
+    skill_import_menu_y: f32 = 0.0
+    skill_import_menu_w: f32 = 0.0
+    skill_import_menu_h: f32 = 0.0
+    skill_import_results: Vec<core.ExternalSkillImportResult> = []
+    skill_import_status: str = ""
+    skill_detail_path: str = ""
+    skill_confirm_delete_path: str = ""
+    skill_delete_return_focus: ui.Id = ui.Id.none()
+    skill_creator_prefill_pending: bool = false
+    skill_creator_prefill: str = ""
+    skill_status: str = ""
     command_form_open: bool = false
     command_show_validation: bool = false
     hook_defs: Vec<core.HookCommand> = []
@@ -591,6 +628,40 @@ enum Msg {
     CloseCommandScopeMenu
     OpenCommandScopeProjects
     SelectCommandScope { scope: str, form: bool }
+    SkillSearch { change: ui.FieldChange }
+    SkillSearchClear
+    ToggleSkillActionsMenu { x: f32, y: f32, w: f32, h: f32 }
+    CloseSkillActionsMenu
+    OpenSkillImport
+    CloseSkillImport
+    RescanSkillImport
+    ToggleSkillImportItem { index: u64 }
+    ToggleSkillImportSource { key: str, selected: bool }
+    ToggleSkillImportExpanded { key: str }
+    ToggleSkillImportScopeMenu { x: f32, y: f32, w: f32, h: f32 }
+    ToggleSkillImportModeMenu { x: f32, y: f32, w: f32, h: f32 }
+    ToggleSkillImportTargetMenu { x: f32, y: f32, w: f32, h: f32 }
+    CloseSkillImportMenus
+    MoveSkillImportMenu { forward: bool }
+    ActivateSkillImportMenu
+    SelectSkillImportSourceScope { scope: str }
+    SetSkillImportMode { mode: str }
+    SetSkillImportTargetScope { scope: str }
+    SelectAllSkillImports { selected: bool }
+    StartSkillImport
+    ToggleSkillScopeMenu { x: f32, y: f32, w: f32, h: f32 }
+    CloseSkillScopeMenu
+    OpenSkillScopeProjects
+    SelectSkillScope { scope: str }
+    RefreshSkills
+    OpenSkillDetail { path: str }
+    CloseSkillDetail
+    DeleteSkill { path: str, return_focus: ui.Id }
+    ConfirmSkillDelete
+    CancelSkillDelete
+    OpenSkillFile { path: str }
+    ToggleSkillEnabled { path: str }
+    NewSkill
     NewCommand
     CancelCommandForm
     RefreshCommands
@@ -1056,7 +1127,11 @@ priv const ICON_LUCIDE_CHEVRON_RIGHT: u64 = 108u64
 priv const ICON_LUCIDE_CHECK: u64 = 109u64
 priv const ICON_LUCIDE_FOLDERS: u64 = 110u64
 priv const ICON_LUCIDE_TRASH_2_DESTRUCTIVE: u64 = 111u64
-priv const ICON_COUNT: u64 = 112u64
+priv const ICON_LUCIDE_EXTERNAL_LINK: u64 = 112u64
+priv const ICON_LUCIDE_ELLIPSIS: u64 = 113u64
+priv const ICON_LUCIDE_SQUARE_ARROW_RIGHT_ENTER: u64 = 114u64
+priv const ICON_LUCIDE_IMPORT: u64 = 115u64
+priv const ICON_COUNT: u64 = 116u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1233,6 +1308,10 @@ fn command_prompt_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
 
 fn command_search_changed(move change: ui.FieldChange) -> Msg {
     .CommandSearch { change: move change }
+}
+
+fn skill_search_changed(move change: ui.FieldChange) -> Msg {
+    .SkillSearch { change: move change }
 }
 
 fn hook_edit_name_changed(move change: ui.FieldChange) -> Msg {
@@ -2205,6 +2284,16 @@ fn zcode_hover_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
     ui.Color.over_srgb(bg, ink, 0.05)
 }
 
+fn zcode_surface_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    ui.Color.over_srgb(bg, ink, if theme is .Dark { 0.05 } else { 0.03 })
+}
+
+fn zcode_surface_half_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    ui.Color.over_srgb(bg, ink, if theme is .Dark { 0.05 } else { 0.025 })
+}
+
 fn zcode_border_over(theme: ui.tokens.Theme, bg: ui.Color, hover: bool) -> ui.Color {
     let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
     ui.Color.over_srgb(bg, ink, if hover { 0.15 } else { 0.10 })
@@ -2311,6 +2400,8 @@ fn zcode_icon_label_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon:
 
 fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, radius_override: f32, move msg: Msg) {
     let spec = zcode_button_spec(ztheme(s.theme), variant, size)
+    spec.border = zcode_button_border_over_background(s.theme, spec.border)
+    spec.hover_border = zcode_button_border_over_background(s.theme, spec.hover_border)
     if radius_override > 0.0 { spec.radius = radius_override }
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
@@ -2352,14 +2443,24 @@ fn zcode_icon_label_button_enabled(mut v: ui.View<Msg>, key: str, s: DesktopStat
     }
 }
 
+fn zcode_button_border_over_background(theme: ui.tokens.Theme, border: ui.Color) -> ui.Color {
+    if border.a <= 0.0 { return border }
+    color_over_srgb_floor(ztheme(theme).background, border, border.a)
+}
+
 fn zcode_icon_only_button_sized(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, variant: str, size: str, icon_size: f32, move msg: Msg) {
     let spec = zcode_button_spec(ztheme(s.theme), variant, size)
+    spec.border = zcode_button_border_over_background(s.theme, spec.border)
+    spec.hover_border = zcode_button_border_over_background(s.theme, spec.hover_border)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         radius: spec.radius
         bg: .Some(spec.bg)
         hover_bg: .Some(spec.hover_bg)
         pressed_bg: .Some(spec.hover_bg)
+        border_w: spec.border_w
+        border: .Some(spec.border)
+        hover_border: .Some(spec.hover_border)
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
@@ -4155,8 +4256,11 @@ fn expand_file_mentions(prompt: str, workspace: str, candidates: Vec<str>, direc
 }
 
 fn composer_prompt_parent_id(empty: bool) -> ui.Id {
-    let _ = empty
-    ui.key("root-stack").child("root").child("workspace-area").child("workspace-upper").child("main-inset").child("main").child("conversation-motion-root").child("composer-area").child("composer-center").child("composer-stage").child("composer-shell").child("composer-input-row")
+    let base = ui.key("root-stack").child("root").child("workspace-area").child("workspace-upper").child("main-inset").child("main").child("conversation-motion-root")
+    if empty {
+        return base.child("draft-empty-visual-stack").child("draft-centered-layout").child("composer-area").child("composer-center").child("composer-stage").child("composer-shell").child("composer-input-shell").child("composer-input-row")
+    }
+    base.child("composer-area").child("composer-center").child("composer-stage").child("composer-shell").child("composer-input-shell").child("composer-input-row")
 }
 
 fn composer_prompt_id(empty: bool) -> ui.Id {
@@ -12834,7 +12938,7 @@ fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
             }
             secondary_button(mut v, "settings-hook-edit-$i", "Edit", false, s.theme, .EditHook { index: i })
             danger_button(mut v, "settings-hook-delete-$i", if s.hook_confirm_delete_source == hook.source { "Confirm" } else { "Delete" }, s.hook_confirm_delete_source == hook.source, s.theme, .DeleteHook { index: i })
-            secondary_button(mut v, "settings-hook-copy-$i", "Copy", false, s.theme, .CopyHookCommand { command: hook_target_text(hook) })
+            secondary_button(mut v, "settings-hook-copy-$i", zcode_skills_import_mode_copy_label(), false, s.theme, .CopyHookCommand { command: hook_target_text(hook) })
             secondary_button(mut v, "settings-hook-open-$i", "Open", false, s.theme, .OpenHookSource { source: hook.source.clone() })
         }
     }
@@ -13043,7 +13147,7 @@ fn command_scope_radio_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str
     v.on_click(move msg)
 }
 
-fn command_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, open: bool, s: DesktopState) {
+fn command_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, open: bool, skill: bool, s: DesktopState) {
     let z = ztheme(s.theme)
     let spec = zcode_commands_spec()
     let item_id = v.scope_id().child(key)
@@ -13066,23 +13170,23 @@ fn command_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: st
         app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_RIGHT, 16.0)
     }
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Move, .. } => .Send(Msg.OpenCommandScopeProjects),
-        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(Msg.OpenCommandScopeProjects),
+        ui.InputEvent { kind: .Move, .. } => .Send(if skill { Msg.OpenSkillScopeProjects } else { Msg.OpenCommandScopeProjects }),
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(if skill { Msg.OpenSkillScopeProjects } else { Msg.OpenCommandScopeProjects }),
         _ => .Pass,
     })
 }
 
-fn command_scope_submenu(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, form: bool, s: DesktopState) {
+fn command_scope_submenu(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, form: bool, skill: bool, s: DesktopState) {
     let z = ztheme(s.theme)
     let spec = zcode_commands_spec()
     let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
     let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + item_h
     v.col("${key}-submenu", ui.Box { w: .Fixed(spec.scope_submenu_width), h: .Fixed(menu_h), gap: spec.scope_menu_gap, pad: ui.Insets.all(spec.scope_menu_pad), style: v.style(ui.Style { radius: spec.scope_menu_radius, bg: .Some(z.menu), border_w: spec.scope_menu_border_width, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "command-scope"), fade_enter: true, enter_dy: -4.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
-        command_scope_radio_item(mut v, "${key}-workspace-option", ICON_LUCIDE_FOLDER, path_basename(workspace), selected_scope == "workspace", s, .SelectCommandScope { scope: "workspace".clone(), form })
+        command_scope_radio_item(mut v, "${key}-workspace-option", ICON_LUCIDE_FOLDER, path_basename(workspace), selected_scope == "workspace", s, if skill { .SelectSkillScope { scope: "workspace".clone() } } else { .SelectCommandScope { scope: "workspace".clone(), form } })
     }
 }
 
-fn command_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool, open: bool, s: DesktopState) {
+fn command_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool, open: bool, skill: bool, s: DesktopState) {
     let z = ztheme(s.theme)
     let spec = zcode_commands_spec()
     let wrap_key = "${key}-wrap"
@@ -13107,35 +13211,131 @@ fn command_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool, 
             app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 16.0)
         }
         v.on_input(|move e| match move e {
-            ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleCommandScopeMenu { form, x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+            ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(if skill { Msg.ToggleSkillScopeMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h } } else { Msg.ToggleCommandScopeMenu { form, x: rect.x, y: rect.y, w: rect.w, h: rect.h } }),
             _ => .Pass,
         })
     }
 }
 
-fn command_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
-    if !s.command_scope_menu_open { return }
+
+fn skill_import_source_key(item: core.ExternalSkillItem) -> str {
+    "${item.agent}|${item.source_scope}|${item.source_root}".clone()
+}
+
+fn scan_skill_import_items(mut s: DesktopState) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    s.skill_import_items = core.discover_external_skill_imports(s.workspace, home, s.config_root, s.skill_import_target_scope)
+    s.skill_import_selected.clear()
+    s.skill_import_expanded.clear()
+    s.skill_import_source_scope = "global"
+    s.skill_import_target_scope = "global"
+    for item in s.skill_import_items {
+        s.skill_import_selected.push(false)
+    }
+}
+
+fn skill_import_item_active(s: DesktopState, item: core.ExternalSkillItem) -> bool {
+    item.source_scope == s.skill_import_source_scope
+}
+
+fn skill_import_selected_count(s: DesktopState) -> u64 {
+    let count = 0u64
+    for i in 0..s.skill_import_selected.len() {
+        if s.skill_import_selected[i] && i < s.skill_import_items.len() && s.skill_import_items[i].importable { count += 1u64 }
+    }
+    count
+}
+
+fn skill_import_active_selected_count(s: DesktopState) -> u64 {
+    let count = 0u64
+    for i in 0..s.skill_import_selected.len() {
+        if i < s.skill_import_items.len() && skill_import_item_active(s, s.skill_import_items[i]) && s.skill_import_selected[i] && s.skill_import_items[i].importable { count += 1u64 }
+    }
+    count
+}
+
+fn skill_import_importable_count(s: DesktopState) -> u64 {
+    let count = 0u64
+    for item in s.skill_import_items {
+        if item.importable { count += 1u64 }
+    }
+    count
+}
+
+fn skill_import_active_importable_count(s: DesktopState) -> u64 {
+    let count = 0u64
+    for item in s.skill_import_items {
+        if item.importable && skill_import_item_active(s, item) { count += 1u64 }
+    }
+    count
+}
+
+fn close_skill_import_menus(mut s: DesktopState) {
+    s.skill_import_scope_menu_open = false
+    s.skill_import_mode_menu_open = false
+    s.skill_import_target_menu_open = false
+    s.skill_import_menu_highlight = 0u64
+}
+
+fn activate_skill_import_menu(mut s: DesktopState) {
+    let index = s.skill_import_menu_highlight
+    if s.skill_import_scope_menu_open {
+        let scope = if index == 1u64 { "project".clone() } else { "global".clone() }
+        if scope == "project" && s.workspace.is_empty() { return }
+        close_skill_import_menus(mut s)
+        s.skill_import_source_scope = scope.clone()
+        s.skill_import_target_scope = scope.clone()
+    } else if s.skill_import_mode_menu_open {
+        let mode = if index == 1u64 { "copy".clone() } else { "symlink".clone() }
+        close_skill_import_menus(mut s)
+        s.skill_import_mode = mode.clone()
+    } else if s.skill_import_target_menu_open {
+        let scope = if index == 1u64 { "project".clone() } else { "global".clone() }
+        if scope == "project" && s.workspace.is_empty() { return }
+        close_skill_import_menus(mut s)
+        s.skill_import_target_scope = scope.clone()
+    }
+}
+
+fn run_skill_import(mut s: DesktopState) needs { std.sys.Fs } {
+    s.skill_import_results.clear()
+    for i in 0..s.skill_import_items.len() {
+        if i < s.skill_import_selected.len() && s.skill_import_selected[i] {
+            s.skill_import_results.push(core.import_external_skill(s.skill_import_items[i].clone(), s.workspace, s.config_root, s.skill_import_target_scope, s.skill_import_mode))
+        }
+    }
+    s.skill_import_step = "complete"
+    refresh_command_skills(mut s)
+}
+
+fn command_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32, skill: bool) {
+    let menu_open = if skill { s.skill_scope_menu_open } else { s.command_scope_menu_open }
+    if !menu_open { return }
     let z = ztheme(s.theme)
     let spec = zcode_commands_spec()
-    let form = s.command_scope_menu_form
-    let selected_scope = if form { s.command_edit_scope.clone() } else { s.command_scope_filter.clone() }
+    let form = if skill { false } else { s.command_scope_menu_form }
+    let selected_scope = if skill { s.skill_scope_filter.clone() } else if form { s.command_edit_scope.clone() } else { s.command_scope_filter.clone() }
     let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
     let sub_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
     let label_h = spec.scope_menu_label_pad_y * 2.0 + z.text_ui_base * 1.5
     let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + label_h + spec.scope_menu_gap + item_h + spec.scope_menu_gap + sub_h
     let menu_w = spec.scope_menu_width
-    let raw_x = if form { s.command_scope_menu_x + s.command_scope_menu_w - menu_w } else { s.command_scope_menu_x }
-    let raw_y = s.command_scope_menu_y + s.command_scope_menu_h + 2.0
+    let anchor_x = if skill { s.skill_scope_menu_x } else { s.command_scope_menu_x }
+    let anchor_y = if skill { s.skill_scope_menu_y } else { s.command_scope_menu_y }
+    let anchor_w = if skill { s.skill_scope_menu_w } else { s.command_scope_menu_w }
+    let anchor_h = if skill { s.skill_scope_menu_h } else { s.command_scope_menu_h }
+    let raw_x = if form { anchor_x + anchor_w - menu_w } else { anchor_x }
+    let raw_y = anchor_y + anchor_h + 2.0
     let max_x = viewport_w - menu_w - 8.0
     let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
     let max_y = viewport_h - menu_h - 8.0
     let menu_y = raw_y
-    if menu_y > max_y { menu_y = s.command_scope_menu_y - menu_h - 2.0 }
+    if menu_y > max_y { menu_y = anchor_y - menu_h - 2.0 }
     if menu_y < 8.0 { menu_y = 8.0 }
     v.stack("command-scope-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         v.rect("command-scope-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
         v.on_input(|move e| match move e {
-            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseCommandScopeMenu),
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(if skill { Msg.CloseSkillScopeMenu } else { Msg.CloseCommandScopeMenu }),
             _ => .Pass,
         })
         v.col("command-scope-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
@@ -13146,12 +13346,13 @@ fn command_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: 
                     v.row("command-scope-device-label", ui.Box { w: .Fill, h: .Fixed(label_h), align: .Center, pad: ui.Insets.xy(spec.scope_menu_label_pad_x, spec.scope_menu_label_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                         v.text("command-scope-device-label-text", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
                     }
-                    command_scope_radio_item(mut v, "command-scope-user-option", ICON_LUCIDE_USER_ROUND, zcode_commands_user_scope_label(), selected_scope == "user", s, .SelectCommandScope { scope: "user".clone(), form })
-                    command_scope_projects_item(mut v, "command-scope-projects", selected_scope, s.workspace, s.command_scope_projects_open, s)
+                    command_scope_radio_item(mut v, "command-scope-user-option", ICON_LUCIDE_USER_ROUND, zcode_commands_user_scope_label(), selected_scope == "user", s, if skill { .SelectSkillScope { scope: "user".clone() } } else { .SelectCommandScope { scope: "user".clone(), form } })
+                    command_scope_projects_item(mut v, "command-scope-projects", selected_scope, s.workspace, if skill { s.skill_scope_projects_open } else { s.command_scope_projects_open }, skill, s)
                 }
             }
         }
-        if s.command_scope_projects_open {
+        let projects_open = if skill { s.skill_scope_projects_open } else { s.command_scope_projects_open }
+        if projects_open {
             let submenu_top = spec.scope_menu_pad + label_h + spec.scope_menu_gap + item_h + spec.scope_menu_gap - spec.scope_menu_pad
             let submenu_w = spec.scope_submenu_width
             let submenu_item_h = item_h
@@ -13166,7 +13367,7 @@ fn command_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: 
                 v.spacer("command-scope-submenu-top", .Fixed(1.0), .Fixed(submenu_y))
                 v.row("command-scope-submenu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                     v.spacer("command-scope-submenu-left", .Fixed(submenu_x), .Fixed(1.0))
-                    command_scope_submenu(mut v, "command-scope", selected_scope, s.workspace, form, s)
+                    command_scope_submenu(mut v, "command-scope", selected_scope, s.workspace, form, skill, s)
                 }
             }
         }
@@ -13348,16 +13549,916 @@ fn command_row(mut v: ui.View<Msg>, key: str, command: core.SkillDef, s: Desktop
 fn command_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str, show_create: bool, s: DesktopState) {
     let z = ztheme(s.theme)
     let spec = zcode_commands_spec()
-    v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x, spec.empty_pad_y), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.panel, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x + spec.empty_border_width, spec.empty_pad_y + spec.empty_border_width), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.col("${key}-copy", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
             v.text("${key}-title", title, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
             if !description.is_empty() {
-                v.text("${key}-description", description, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                v.text("${key}-description", description, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
             }
         }
         if show_create {
             v.row("${key}-actions", ui.Box { align: .Center, justify: .Center, gap: spec.empty_actions_gap }) { mut v =>
                 zcode_icon_label_button(mut v, "${key}-create", s, ICON_LUCIDE_PLUS, zcode_commands_create_label(), "default", "lg", .NewCommand)
+            }
+        }
+    }
+}
+
+
+fn skill_is_plugin(skill: core.SkillDef) -> bool {
+    skill.scope.starts_with("plugin:") || !skill.plugin_name.is_empty()
+}
+
+fn skill_matches_scope(skill: core.SkillDef, scope: str) -> bool {
+    let plugin = skill_is_plugin(skill)
+    if scope == "user" { return skill.scope == "user" || (plugin && (skill.plugin_scope == "user" || skill.plugin_scope.is_empty())) }
+    if scope == "workspace" { return skill.scope == "project" || plugin }
+    true
+}
+
+fn skill_matches_query(skill: core.SkillDef, query: str) -> bool {
+    if query.is_empty() { return true }
+    let haystack = ascii_lower("${skill.name} ${skill.description} ${skill.plugin_name}")
+    haystack.contains(query)
+}
+
+fn skill_normalized_path_key(path: str) -> str {
+    ascii_lower(std.text.replace(path, "\\", "/"))
+}
+
+fn skill_detail_display(s: DesktopState, path: str) -> Option<core.SkillDef> {
+    for skill in s.skill_defs {
+        if skill.path == path { return .Some(skill.clone()) }
+    }
+    .None
+}
+
+fn skill_scope_display_label(skill: core.SkillDef, workspace: str) -> str {
+    if skill_is_plugin(skill) {
+        if !skill.plugin_name.is_empty() { return command_plugin_display_name(skill.plugin_name) }
+        return zcode_skills_scope_plugin_label()
+    }
+    if skill.scope == "project" {
+        let base = path_basename(workspace)
+        if !base.is_empty() { return base }
+        return zcode_skills_scope_workspace_fallback_label()
+    }
+    zcode_skills_scope_personal_label()
+}
+
+fn skill_delete_display_name(s: DesktopState, path: str) -> str {
+    for skill in s.skill_defs {
+        if skill.path == path { return skill.name.clone() }
+    }
+    "skill".clone()
+}
+
+fn skill_search_input(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    v.row("skills-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        app_icon(mut v, "skills-search-icon", s, ICON_LUCIDE_SEARCH, 16.0)
+        let search_style = v.style(ui.Style {
+            pad: ui.Insets.xy(0.0, 1.0)
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            border: .Some(ui.Color.clear())
+            hover_border: .Some(ui.Color.clear())
+            pressed_border: .Some(ui.Color.clear())
+            color: .Some(if s.skill_search.value.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+            font: commands_css_font(z.text_ui_base, FONT_REGULAR)
+        })
+        v.text_field("skills-search-input", zcode_skills_search_placeholder_label(), s.skill_search, .{ h: .Fixed { pt: spec.search_height - 4.0 }, style: search_style }, |move c| skill_search_changed(move c))
+        if !s.skill_search.value.is_empty() {
+            zcode_icon_only_button_sized(mut v, "skills-search-clear", s, ICON_LUCIDE_X, "ghost", "icon-sm", 14.0, .SkillSearchClear)
+        }
+    }
+}
+
+fn skill_delete_icon_button(mut v: ui.View<Msg>, key: str, s: DesktopState, move path: str) {
+    let z = ztheme(s.theme)
+    let button = zcode_button_spec(z, "ghost", "icon-sm")
+    let id = v.scope_id().child(key)
+    let destructive_hover = ui.Color.over_srgb(z.surface_on_background, z.destructive, 0.1)
+    let st = v.style(ui.Style {
+        radius: button.radius
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(destructive_hover)
+        pressed_bg: .Some(destructive_hover)
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fixed(button.width), h: .Fixed(button.height), align: .Center, justify: .Center, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_LUCIDE_TRASH_2, zcode_skills_spec().row_delete_icon_size)
+    }
+    v.on_click(.DeleteSkill { path, return_focus: id })
+}
+
+fn skill_row(mut v: ui.View<Msg>, key: str, skill: core.SkillDef, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_spec()
+    let local = !skill_is_plugin(skill)
+    v.row(key, ui.Box { w: .Fill, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_pad_x, spec.row_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(z.hover_on_background), transition: .Curve(motion.SNAP.enter), pad: ui.Insets.zero() }) }) { mut v =>
+        let row_icon = if local || spec.row_plugin_uses_store_avatar != 1.0 || spec.row_plugin_fallback_blocks != 1.0 { ICON_WAND_SPARKLES } else { ICON_BLOCKS }
+        v.row("${key}-icon-box", ui.Box { w: .Fixed(spec.row_icon_box), h: .Fixed(spec.row_icon_box), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.row_icon_radius, bg: .Some(z.background), pad: ui.Insets.zero() }) }) { mut v =>
+            app_icon_tool_summary(mut v, "${key}-icon", s, row_icon, spec.row_icon_size)
+        }
+        let copy_id = v.scope_id().child("${key}-copy")
+        v.col("${key}-copy", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { radius: 6.0, focus_for: copy_id }) }) { mut v =>
+            v.row("${key}-title-line", ui.Box { w: .Fill, align: .Center, gap: spec.row_title_gap }) { mut v =>
+                v.text("${key}-name", skill.name.clone(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.row_title_font, FONT_MEDIUM), text_trim: .Cap }))
+            }
+            v.row("${key}-description-wrap", ui.Box { w: .Fill, pad: ui.Insets { top: spec.row_description_gap } }) { mut v =>
+                v.text("${key}-description", if skill.description.is_empty() { zcode_skills_no_description_label() } else { skill.description.clone() }, v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtle)), font: commands_css_font(spec.row_description_font, FONT_REGULAR), text_trim: .Cap }))
+            }
+        }
+        v.on_click(.OpenSkillDetail { path: skill.path.clone() })
+        if local {
+            v.row("${key}-actions", ui.Box { w: .Hug, align: .Center, gap: spec.row_action_gap }) { mut v =>
+                zcode_switch(mut v, "${key}-enabled", skill.enabled, s.theme, .ToggleSkillEnabled { path: skill.path.clone() })
+                skill_delete_icon_button(mut v, "${key}-delete", s, skill.path.clone())
+            }
+        }
+    }
+}
+
+fn skill_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str, show_actions: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_spec()
+    v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x + spec.empty_border_width, spec.empty_pad_y + spec.empty_border_width), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-copy", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
+            v.text("${key}-title", title, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+            if !description.is_empty() {
+                v.text("${key}-description", description, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+            }
+        }
+        if show_actions {
+            v.row("${key}-actions", ui.Box { align: .Center, justify: .Center, gap: spec.empty_actions_gap }) { mut v =>
+                zcode_icon_label_button(mut v, "${key}-new", s, ICON_LUCIDE_PLUS, zcode_skills_new_skill_label(), "default", "lg", .NewSkill)
+                zcode_icon_label_button(mut v, "${key}-import", s, ICON_LUCIDE_IMPORT, zcode_skills_import_action_label(), "outline", "lg", .OpenSkillImport)
+            }
+        }
+    }
+}
+
+fn skill_list_box(mut v: ui.View<Msg>, key: str, items: Vec<core.SkillDef>, content_w: f32, s: DesktopState, plugin: bool, group_index: u64) {
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_spec()
+    v.col(key, ui.Box { w: .Fixed(content_w), gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+        for row_i in 0..items.len() {
+            if row_i > 0u64 {
+                v.rect("${key}-separator-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.separator_height), style: v.style(ui.Style { bg: .Some(zcode_border_half_over(s.theme, z.surface_on_background)), pad: ui.Insets.zero() }) })
+            }
+            let row_key = if plugin { "${key}-row-$group_index-$row_i" } else { "${key}-row-$row_i" }
+            skill_row(mut v, row_key, items[row_i].clone(), s)
+        }
+    }
+}
+
+
+fn skills_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_spec()
+    let command_shell_spec = zcode_commands_spec()
+    let query = ascii_lower(s.skill_search.value.trim())
+    let direct_local_count = 0u64
+    let visible_local: Vec<core.SkillDef> = []
+    let visible_plugins: Vec<core.SkillDef> = []
+    let seen_paths: Vec<str> = []
+    for skill in s.skill_defs {
+        if is_command_skill(skill) || !skill_matches_scope(skill, s.skill_scope_filter) { continue }
+        let path_key = skill_normalized_path_key(skill.path)
+        let already_seen = false
+        for seen in seen_paths {
+            if seen == path_key { already_seen = true }
+        }
+        if already_seen { continue }
+        seen_paths.push(path_key)
+        let plugin = skill_is_plugin(skill)
+        if !plugin { direct_local_count += 1u64 }
+        if skill_matches_query(skill, query) {
+            if plugin {
+                visible_plugins.push(skill.clone())
+            } else {
+                visible_local.push(skill.clone())
+            }
+        }
+    }
+    let visible_count = visible_local.len() + visible_plugins.len()
+    let has_empty_search = !query.is_empty() && visible_count == 0u64
+    let hide_installed = !query.is_empty() && visible_local.len() == 0u64
+    let plugin_names: Vec<str> = []
+    for skill in visible_plugins {
+        let name = command_plugin_name(skill)
+        let exists = false
+        for existing in plugin_names {
+            if existing == name { exists = true }
+        }
+        if !exists { plugin_names.push(name) }
+    }
+    plugin_names.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    v.col("skills-settings-root", ui.Box { w: .Fixed(content_w), gap: spec.groups_gap, pad: ui.Insets { top: 1.0 } }) { mut v =>
+        v.row("skills-controls", ui.Box { w: .Fixed(content_w), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+            v.row("skills-scope-cluster", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                command_scope_trigger(mut v, "skills-list-scope", s.skill_scope_filter, false, s.skill_scope_menu_open, true, s)
+                v.rect("skills-scope-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.panel, false)), pad: ui.Insets.zero() }) })
+                v.row("skills-count", ui.Box { h: .Fixed(command_shell_spec.header_height), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    v.text("skills-count-label", zcode_skills_skills_tab_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                    v.text("skills-count-value", "$visible_count", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                }
+            }
+            skill_search_input(mut v, s)
+        }
+        if has_empty_search {
+            skill_empty_panel(mut v, "skills-search-empty", zcode_skills_search_empty_label(), "", false, s)
+        } else {
+            if !hide_installed {
+                v.col("skills-installed-section", ui.Box { w: .Fixed(content_w), gap: spec.section_gap }) { mut v =>
+                    v.row("skills-installed-header", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                        v.row("skills-installed-title", ui.Box { w: .Hug, h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
+                            v.text("skills-installed-label", zcode_skills_installed_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                            v.text("skills-installed-count", "${visible_local.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                        }
+                        v.row("skills-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
+                            skill_actions_trigger(mut v, "skills-actions", s)
+                            zcode_icon_only_button(mut v, "skills-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshSkills)
+                            zcode_icon_label_button_with_radius(mut v, "skills-new", s, ICON_LUCIDE_PLUS, zcode_skills_create_action_label(), "default", "default", 8.0, .NewSkill)
+                        }
+                    }
+                    if visible_local.len() > 0u64 {
+                        skill_list_box(mut v, "skills-list", visible_local.clone(), content_w, s, false, 0u64)
+                    } else if direct_local_count == 0u64 && query.is_empty() {
+                        skill_empty_panel(mut v, "skills-empty", zcode_skills_empty_installed_title_label(), zcode_skills_empty_installed_description_label(), true, s)
+                    }
+                }
+            }
+            for group_i in 0..plugin_names.len() {
+                let plugin_name = plugin_names[group_i].clone()
+                let group_items: Vec<core.SkillDef> = []
+                for skill in visible_plugins {
+                    if command_plugin_name(skill) == plugin_name {
+                        group_items.push(skill.clone())
+                    }
+                }
+                if group_items.len() > 0u64 {
+                    let display_name = command_plugin_display_name(plugin_name)
+                    v.col("skills-plugin-section-$group_i", ui.Box { w: .Fixed(content_w), gap: spec.section_gap }) { mut v =>
+                        v.row("skills-plugin-header-$group_i", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, gap: 12.0 }) { mut v =>
+                            v.row("skills-plugin-title-$group_i", ui.Box { w: .Hug, h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
+                                v.text("skills-plugin-label-$group_i", display_name, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                                v.text("skills-plugin-count-$group_i", "${group_items.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                            }
+                        }
+                        skill_list_box(mut v, "skills-plugin-list", group_items.clone(), content_w, s, true, group_i)
+                    }
+                }
+            }
+        }
+        if !s.skill_status.is_empty() {
+            v.text("skills-status", s.skill_status, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+}
+
+
+
+fn skill_actions_trigger(mut v: ui.View<Msg>, key: str, s: DesktopState) {
+    let spec = zcode_button_spec(ztheme(s.theme), "outline", "icon-md")
+    spec.border = zcode_button_border_over_background(s.theme, spec.border)
+    spec.hover_border = zcode_button_border_over_background(s.theme, spec.hover_border)
+    let id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fixed(spec.width), h: .Fixed(spec.height), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.radius, bg: .Some(if s.skill_actions_menu_open { spec.hover_bg } else { spec.bg }), hover_bg: .Some(spec.hover_bg), pressed_bg: .Some(spec.hover_bg), border_w: spec.border_w, border: .Some(spec.border), hover_border: .Some(spec.hover_border), transition: .Curve(motion.SNAP.enter), focus_for: id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_LUCIDE_ELLIPSIS, 16.0)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleSkillActionsMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        _ => .Pass,
+    })
+}
+
+fn skill_actions_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.skill_actions_menu_open { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_import_spec()
+    let font = commands_css_font(z.text_ui_base, FONT_REGULAR)
+    let item_h = spec.menu_item_height
+    let menu_w = spec.menu_min_width
+    let menu_h = 2.0 + 8.0 + item_h
+    let raw_x = s.skill_actions_menu_x + s.skill_actions_menu_w - menu_w
+    let raw_y = s.skill_actions_menu_y + s.skill_actions_menu_h + 2.0
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_y = if raw_y > max_y { if max_y < 8.0 { 8.0 } else { max_y } } else { raw_y }
+    v.stack("skill-actions-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("skill-actions-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseSkillActionsMenu)
+        v.col("skill-actions-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("skill-actions-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("skill-actions-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("skill-actions-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("skill-actions-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: 2.0, pad: ui.Insets.all(4.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(z.menu), border_w: 1.0, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "skill-actions"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    v.row("skill-actions-import-item", ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                        app_icon(mut v, "skill-actions-import-icon", s, ICON_LUCIDE_SQUARE_ARROW_RIGHT_ENTER, 16.0)
+                        v.text("skill-actions-import-label", "Import", v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+                    }
+                    v.on_click(.OpenSkillImport)
+                }
+            }
+        }
+    }
+}
+
+fn skill_import_agent_label(agent: str) -> str {
+    if agent == "claudeCode" { return zcode_skill_import_agent_claude_code_label() }
+    if agent == "codexCli" { return zcode_skill_import_agent_codex_cli_label() }
+    if agent == "openCode" { return zcode_skill_import_agent_open_code_label() }
+    if agent == "openClaw" { return zcode_skill_import_agent_open_claw_label() }
+    if agent == "augment" { return zcode_skill_import_agent_augment_label() }
+    if agent == "continue" { return zcode_skill_import_agent_continue_label() }
+    if agent == "goose" { return zcode_skill_import_agent_goose_label() }
+    if agent == "qwenCode" { return zcode_skill_import_agent_qwen_code_label() }
+    if agent == "qode" { return zcode_skill_import_agent_qode_label() }
+    if agent == "qodeCn" { return zcode_skill_import_agent_qode_cn_label() }
+    if agent == "windsurf" { return zcode_skill_import_agent_windsurf_label() }
+    if agent == "trae" { return zcode_skill_import_agent_trae_label() }
+    if agent == "traeCn" { return zcode_skill_import_agent_trae_cn_label() }
+    if agent == "kiroCli" { return zcode_skill_import_agent_kiro_cli_label() }
+    if agent == "roo" { return zcode_skill_import_agent_roo_label() }
+    if agent == "codeBuddy" { return zcode_skill_import_agent_code_buddy_label() }
+    agent.clone()
+}
+
+fn zcode_skill_import_count_text(template: str, count: u64) -> str {
+    std.text.replace(template, "{count}", "$count")
+}
+
+fn zcode_skill_import_selection_text(template: str, selected: u64, total: u64) -> str {
+    std.text.replace(std.text.replace(template, "{selected}", "$selected"), "{total}", "$total")
+}
+
+fn string_list_contains(items: Vec<str>, needle: str) -> bool {
+    for item in items {
+        if item == needle { return true }
+    }
+    false
+}
+
+fn skill_import_checkbox(mut v: ui.View<Msg>, key: str, checked: bool, partial: bool, enabled: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_import_spec()
+    let marked = (checked || partial) && enabled
+    let bg = if marked { z.primary } else { ui.Color.clear() }
+    let fg = if marked { z.primary_foreground } else { zcode_text_over(z.card, z.foreground_subtlest) }
+    v.row(key, ui.Box { w: .Fixed(spec.checkbox_size), h: .Fixed(spec.checkbox_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.checkbox_radius, bg: .Some(bg), border_w: spec.browser_border_width, border: .Some(if marked { z.primary } else { zcode_border_over(s.theme, z.card, false) }) }) }) { mut v =>
+        if checked && enabled {
+            v.text("${key}-check", "✓", v.style(ui.Style { color: .Some(fg), font: ui.Font.aligned(12.0, FONT_MEDIUM, .Center), text_trim: .Cap }))
+        } else if partial && enabled {
+            v.text("${key}-minus", "−", v.style(ui.Style { color: .Some(fg), font: ui.Font.aligned(12.0, FONT_MEDIUM, .Center), text_trim: .Cap }))
+        }
+    }
+}
+
+fn skill_import_result_counts(s: DesktopState) -> (u64, u64, u64) {
+    let imported = 0u64
+    let skipped = 0u64
+    let failed = 0u64
+    for result in s.skill_import_results {
+        if result.status == "imported" { imported += 1u64 } else if result.status == "skipped" { skipped += 1u64 } else { failed += 1u64 }
+    }
+    (imported, skipped, failed)
+}
+
+fn skill_import_select_trigger(mut v: ui.View<Msg>, key: str, label: str, filled: bool, medium: bool, surface: ui.Color, s: DesktopState, menu_kind: str) {
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_import_spec()
+    let open = (menu_kind == "scope" && s.skill_import_scope_menu_open) || (menu_kind == "mode" && s.skill_import_mode_menu_open)
+    let bg = if filled { zcode_surface_over(s.theme, surface) } else { ui.Color.clear() }
+    let hover_bg = if filled { zcode_surface_over(s.theme, surface) } else { zcode_surface_half_over(s.theme, surface) }
+    let st = v.style(ui.Style {
+        radius: spec.select_trigger_radius
+        bg: .Some(if open { zcode_surface_half_over(s.theme, surface) } else { bg })
+        hover_bg: .Some(hover_bg)
+        pressed_bg: .Some(hover_bg)
+        border_w: spec.browser_border_width
+        border: .Some(if filled { zcode_border_over(s.theme, surface, false) } else { ui.Color.clear() })
+        transition: .Curve(motion.SNAP.enter)
+    })
+    let trigger_w = if menu_kind == "scope" { spec.scope_trigger_width } else { spec.mode_trigger_width }
+    v.row(key, ui.Box { w: .Fixed(trigger_w), h: .Fixed(spec.select_trigger_height), align: .Center, justify: .SpaceBetween, gap: 6.0, pad: ui.Insets { left: spec.select_trigger_pad_left, right: spec.select_trigger_pad_right }, style: st }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if filled { z.foreground } else { zcode_text_over(surface, z.foreground_subtle) }), font: commands_css_font_line_height(z.text_ui_base, if medium { FONT_MEDIUM } else { FONT_REGULAR }, z.text_ui_base * 1.625), text_trim: .Cap }))
+        app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 14.0)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(if menu_kind == "scope" { Msg.ToggleSkillImportScopeMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h } } else { Msg.ToggleSkillImportModeMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h } }),
+        _ => .Pass,
+    })
+}
+
+fn skill_import_target_split_button(mut v: ui.View<Msg>, s: DesktopState, surface: ui.Color) {
+    let z = ztheme(s.theme)
+    let spec = zcode_button_spec(z, "default", "lg")
+    let enabled = skill_import_selected_count(s) > 0u64
+    let label = if s.skill_import_target_scope == "project" { zcode_skills_import_target_project_label() } else { zcode_skills_import_target_global_label() }
+    let disabled_bg = ui.Color.over_srgb(surface, z.primary, 0.5)
+    let fill_bg = if enabled { spec.bg } else { disabled_bg }
+    let label_fg = if enabled { spec.fg } else { ui.Color.over_srgb(disabled_bg, spec.fg, 0.5) }
+    let hover_bg = if enabled { ui.Color.over_srgb(surface, z.primary, 0.8) } else { disabled_bg }
+    let outer = v.style(ui.Style {
+        radius: spec.radius
+        bg: .Some(fill_bg)
+        clip_children: true
+        transition: .Curve(motion.SNAP.enter)
+    })
+    v.row("skill-import-target-split", ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, style: outer }) { mut v =>
+        v.row("skill-import-start", ui.Box { w: .Hug, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(spec.pad_x, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(hover_bg), pressed_bg: .Some(hover_bg), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+            v.text("skill-import-start-label", label, v.style(ui.Style { color: .Some(label_fg), font: ui.Font.sized(spec.font_size, FONT_REGULAR), text_trim: .Cap }))
+        }
+        if enabled { v.on_click(.StartSkillImport) }
+        v.row("skill-import-target-menu-trigger", ui.Box { w: .Fixed(31.0), h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(hover_bg), pressed_bg: .Some(hover_bg), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+            app_icon_inverted(mut v, "skill-import-target-menu-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 14.0)
+        }
+        if enabled {
+            v.on_input(|move e| match move e {
+                ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleSkillImportTargetMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+                _ => .Pass,
+            })
+        }
+    }
+}
+
+fn skill_import_menu_item(mut v: ui.View<Msg>, key: str, label: str, enabled: bool, selected: bool, index: u64, s: DesktopState, move msg: Msg) {
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_import_spec()
+    let font = commands_css_font_line_height(z.text_ui_base, FONT_REGULAR, spec.menu_item_line_height)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(spec.menu_item_height), align: .Center, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if s.skill_import_menu_highlight == index { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), opacity: if enabled { 1.0 } else { 0.5 } }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fixed(1.0))
+        if selected {
+            app_icon(mut v, "${key}-check", s, ICON_LUCIDE_CHECK, 16.0)
+        }
+    }
+    if enabled { v.on_click(move msg) }
+}
+
+fn snap_half_up(x: f32) -> f32 { std.f32.floor(x + 0.5) }
+
+fn skill_import_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    let kind = if s.skill_import_scope_menu_open { "scope" } else if s.skill_import_mode_menu_open { "mode" } else if s.skill_import_target_menu_open { "target" } else { "" }
+    if kind.is_empty() { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_import_spec()
+    let menu_w = if kind == "target" { spec.target_menu_width } else { spec.menu_min_width }
+    let item_h = spec.menu_item_height
+    let natural_menu_h = spec.browser_border_width * 2.0 + spec.menu_padding * 2.0 + item_h * 2.0 + spec.menu_gap
+    let selected_index = if kind == "scope" {
+        if s.skill_import_source_scope == "project" { 1.0 } else { 0.0 }
+    } else if kind == "mode" {
+        if s.skill_import_mode == "copy" { 1.0 } else { 0.0 }
+    } else {
+        0.0
+    }
+    let raw_x = if kind == "target" {
+        s.skill_import_menu_x + s.skill_import_menu_w - menu_w
+    } else {
+        s.skill_import_menu_x - spec.menu_padding
+    }
+    let raw_y = if kind == "target" {
+        s.skill_import_menu_y + s.skill_import_menu_h + 2.0
+    } else {
+        let trigger_center_y = s.skill_import_menu_y + s.skill_import_menu_h / 2.0
+        trigger_center_y - (spec.browser_border_width + spec.menu_padding + selected_index * (item_h + spec.menu_gap) + item_h / 2.0)
+    }
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let snapped_y = snap_half_up(raw_y)
+    let menu_h = snap_half_up(raw_y + natural_menu_h) - snapped_y
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_y = if snapped_y > max_y { if max_y < 8.0 { 8.0 } else { max_y } } else if snapped_y < 8.0 { 8.0 } else { snapped_y }
+    v.stack("skill-import-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseSkillImportMenus)
+        v.key(.Up, ui.Mods {}, .MoveSkillImportMenu { forward: false })
+        v.key(.Down, ui.Mods {}, .MoveSkillImportMenu { forward: true })
+        v.key(.Enter, ui.Mods {}, .ActivateSkillImportMenu)
+        v.key(.Space, ui.Mods {}, .ActivateSkillImportMenu)
+        v.rect("skill-import-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseSkillImportMenus),
+            _ => .Pass,
+        })
+        v.col("skill-import-menu-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("skill-import-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("skill-import-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("skill-import-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("skill-import-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: 0.0, pad: ui.Insets.all(spec.browser_border_width), style: v.style(ui.Style { radius: 8.0, bg: .Some(z.menu), border_w: spec.browser_border_width, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "skill-import-menu"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                v.col("skill-import-menu-viewport", ui.Box { w: .Fill, h: .Fill, gap: spec.menu_gap, pad: ui.Insets.all(spec.menu_padding) }) { mut v =>
+                    if kind == "scope" {
+                        skill_import_menu_item(mut v, "skill-import-scope-global", zcode_skills_import_scope_global_label(), true, s.skill_import_source_scope == "global", 0u64, s, .SelectSkillImportSourceScope { scope: "global".clone() })
+                        skill_import_menu_item(mut v, "skill-import-scope-project", zcode_skills_import_scope_project_label(), !s.workspace.is_empty(), s.skill_import_source_scope == "project", 1u64, s, .SelectSkillImportSourceScope { scope: "project".clone() })
+                    } else if kind == "mode" {
+                        skill_import_menu_item(mut v, "skill-import-mode-symlink", zcode_skills_import_mode_symlink_label(), true, s.skill_import_mode == "symlink", 0u64, s, .SetSkillImportMode { mode: "symlink".clone() })
+                        skill_import_menu_item(mut v, "skill-import-mode-copy", zcode_skills_import_mode_copy_label(), true, s.skill_import_mode == "copy", 1u64, s, .SetSkillImportMode { mode: "copy".clone() })
+                    } else {
+                        skill_import_menu_item(mut v, "skill-import-target-global-item", zcode_skills_import_target_global_label(), true, false, 0u64, s, .SetSkillImportTargetScope { scope: "global".clone() })
+                        skill_import_menu_item(mut v, "skill-import-target-project-item", zcode_skills_import_target_project_label(), !s.workspace.is_empty(), false, 1u64, s, .SetSkillImportTargetScope { scope: "project".clone() })
+                    }
+                }
+                }
+            }
+        }
+    }
+}
+
+fn skill_import_close_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32, dialog_w: f32, dialog_h: f32) {
+    let spec = zcode_skills_import_spec()
+    let panel_x = (viewport_w - dialog_w) / 2.0
+    let panel_y = (viewport_h - dialog_h) / 2.0
+    let close_size = 24.0
+    let close_x = panel_x + dialog_w - spec.dialog_padding_desktop + 3.0 - close_size
+    let close_y = panel_y + spec.dialog_padding_desktop - 3.0
+    v.col("skill-import-close-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+        v.spacer("skill-import-close-top", .Fixed(1.0), .Fixed(close_y))
+        v.row("skill-import-close-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.spacer("skill-import-close-left", .Fixed(close_x), .Fixed(1.0))
+            zcode_icon_only_button(mut v, "skill-import-close", s, ICON_CLOSE, "ghost", "icon-sm", .CloseSkillImport)
+        }
+    }
+}
+
+fn skill_import_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.skill_import_open { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_import_spec()
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let scrim = color_over_srgb_floor(z.background, black, 0.6)
+    let surface = color_over_srgb_floor(scrim, z.popover, 1.0)
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let viewport_h = if s.viewport_h > 1.0 { s.viewport_h } else { 800.0 }
+    let max_w = viewport_w - spec.dialog_viewport_margin
+    let dialog_w = if max_w < spec.dialog_max_width { max_w } else { spec.dialog_max_width }
+    let height_cap = viewport_h * spec.dialog_height_viewport_ratio
+    let dialog_h = if height_cap < spec.dialog_max_height { height_cap } else { spec.dialog_max_height }
+    let title_font = commands_css_font_line_height(16.0, FONT_MEDIUM, 26.0)
+    let base_font = commands_css_font_line_height(z.text_ui_base, FONT_REGULAR, z.text_ui_base * 1.625)
+    let medium_font = commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, z.text_ui_base * 1.625)
+    let mono_font = commands_css_font_line_height(z.text_ui_xs, ui.FACE_MONO, z.text_ui_xs * 1.5)
+    let browser_h = dialog_h - spec.dialog_browser_height_offset
+    v.stack("skill-import-dialog-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("skill-import-dialog-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(scrim), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseSkillImport)
+        v.col("skill-import-dialog-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("skill-import-dialog-panel", ui.Box { w: .Fixed(dialog_w), h: .Fixed(dialog_h), gap: spec.dialog_gap, pad: ui.Insets { left: spec.dialog_padding_desktop + spec.dialog_border_width, right: spec.dialog_padding_desktop + spec.dialog_border_width, top: spec.dialog_padding_desktop - spec.dialog_header_negative_margin + spec.dialog_border_width, bottom: spec.dialog_padding_desktop + spec.dialog_border_width }, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(surface), radius: spec.dialog_radius, border_w: spec.dialog_border_width, border: .Some(zcode_border_over(s.theme, surface, false)), shadow_blur: 25.0, shadow_dy: 12.0, shadow_alpha: if s.theme is .Dark { 0.25 } else { 0.14 }, scale: dialog_motion_scale(s, "skill-import-dialog"), fade_enter: true, fade_exit: true, clip_children: true }) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .CloseSkillImport)
+                v.row("skill-import-header", ui.Box { w: .Fill, h: .Fixed(spec.dialog_header_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                    v.text("skill-import-title", zcode_skills_import_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: title_font, text_trim: .Cap }))
+                    v.row("skill-import-header-actions", ui.Box { w: .Hug, h: .Fixed(spec.select_trigger_height), align: .Center, gap: 8.0 }) { mut v =>
+                        skill_import_select_trigger(mut v, "skill-import-scope-trigger", if s.skill_import_source_scope == "project" { zcode_skills_import_scope_project_label() } else { zcode_skills_import_scope_global_label() }, false, false, surface, s, "scope")
+                        zcode_icon_only_button(mut v, "skill-import-rescan", s, ICON_LUCIDE_REFRESH_CCW, "ghost", "icon-sm", .RescanSkillImport)
+                        v.spacer("skill-import-header-close-space", .Fixed(32.0), .Fixed(1.0))
+                    }
+                }
+                v.col("skill-import-browser", ui.Box { w: .Fill, h: .Fixed(browser_h), gap: 0.0, pad: ui.Insets.all(spec.browser_border_width), style: v.style(ui.Style { bg: .Some(z.card), radius: spec.browser_radius, border_w: spec.browser_border_width, border: .Some(zcode_border_over(s.theme, z.card, false)), clip_children: true }) }) { mut v =>
+                    v.scroll("skill-import-scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.all(spec.browser_padding) }) { mut v =>
+                        if s.skill_import_step == "complete" {
+                            let counts = skill_import_result_counts(s)
+                            v.row("skill-import-stats", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 16.0, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { bg: .Some(zcode_surface_over(s.theme, z.card)), radius: 8.0 }) }) { mut v =>
+                                v.text("skill-import-stat-imported", "${counts.0} Imported", v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: base_font, text_trim: .Cap }))
+                                v.text("skill-import-stat-skipped", "${counts.1} Skipped", v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: base_font, text_trim: .Cap }))
+                                v.text("skill-import-stat-failed", "${counts.2} Failed", v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: base_font, text_trim: .Cap }))
+                            }
+                            v.text("skill-import-result-list-title", zcode_skills_import_result_list_label(), v.style(ui.Style { color: .Some(z.foreground), font: medium_font, text_trim: .Cap }))
+                            for result_i in 0..s.skill_import_results.len() {
+                                let result = s.skill_import_results[result_i].clone()
+                                v.row("skill-import-result-$result_i", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+                                    let status_color = if result.status == "imported" { z.success } else if result.status == "skipped" { z.warning } else { z.destructive }
+                                    v.rect("skill-import-result-dot-$result_i", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(status_color), radius: 999.0, pad: ui.Insets.zero() }) })
+                                    v.text("skill-import-result-name-$result_i", result.name.clone(), v.style(ui.Style { color: .Some(z.foreground), font: medium_font, text_trim: .Cap }))
+                                    v.text("skill-import-result-status-$result_i", result.status.clone(), v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: base_font, text_trim: .Cap }))
+                                }
+                            }
+                        } else if s.skill_import_items.len() == 0u64 {
+                            v.col("skill-import-empty", ui.Box { w: .Fill, h: .Fixed(160.0), align: .Center, justify: .Center, pad: ui.Insets.xy(16.0, 40.0), style: v.style(ui.Style { bg: .Some(zcode_surface_over(s.theme, z.card)), radius: 8.0 }) }) { mut v =>
+                                v.text("skill-import-empty-text", zcode_skills_import_empty_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: base_font, text_trim: .Cap }))
+                            }
+                        } else {
+                            let importable_count = skill_import_active_importable_count(s)
+                            let selected_count = skill_import_active_selected_count(s)
+                            if importable_count > 0u64 {
+                                let all_selected = selected_count == importable_count
+                                v.col("skill-import-select-all-wrap", ui.Box { w: .Fill, h: .Fixed(spec.select_row_height + spec.select_row_margin_bottom) }) { mut v =>
+                                    v.row("skill-import-select-all", ui.Box { w: .Fill, h: .Fixed(spec.select_row_height), align: .Center, justify: .SpaceBetween, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+                                        v.row("skill-import-select-all-left", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets { right: 8.0 }, style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                                            v.col("skill-import-select-all-box-align", ui.Box { w: .Fixed(spec.checkbox_size), h: .Fill, pad: ui.Insets { top: 3.0 } }) { mut v =>
+                                                skill_import_checkbox(mut v, "skill-import-select-all-box", all_selected, selected_count > 0u64 && selected_count < importable_count, true, s)
+                                            }
+                                            v.text("skill-import-select-all-label", if all_selected { zcode_skills_import_clear_all_label() } else { zcode_skills_import_select_all_label() }, v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: base_font, text_trim: .Cap }))
+                                        }
+                                        v.on_click(.SelectAllSkillImports { selected: !all_selected })
+                                        v.text("skill-import-select-all-count", zcode_skill_import_selection_text(zcode_skills_import_selection_count_label(), selected_count, importable_count), v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtlest)), font: commands_css_font(z.text_ui_xs, FONT_REGULAR), text_trim: .Cap }))
+                                    }
+                                }
+                            }
+                            if importable_count == 0u64 {
+                                v.col("skill-import-scope-empty", ui.Box { w: .Fill, h: .Fixed(96.0), align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 24.0), style: v.style(ui.Style { bg: .Some(z.card), radius: 8.0, border_w: 1.0, border: .Some(zcode_border_over(s.theme, z.card, false)) }) }) { mut v =>
+                                    v.text("skill-import-scope-empty-text", zcode_skills_import_scope_empty_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: base_font, text_trim: .Cap }))
+                                }
+                            }
+                            let source_keys: Vec<str> = []
+                            for item in s.skill_import_items {
+                                if item.importable && skill_import_item_active(s, item) {
+                                    let key = skill_import_source_key(item)
+                                    if !string_list_contains(source_keys.clone(), key.clone()) { source_keys.push(key) }
+                                }
+                            }
+                            for source_i in 0..source_keys.len() {
+                                let source_key = source_keys[source_i].clone()
+                                let item_indexes: Vec<u64> = []
+                                for item_i in 0..s.skill_import_items.len() {
+                                    if s.skill_import_items[item_i].importable && skill_import_source_key(s.skill_import_items[item_i]) == source_key { item_indexes.push(item_i) }
+                                }
+                                if item_indexes.len() == 0u64 { continue }
+                                let first = s.skill_import_items[item_indexes[0]].clone()
+                                let expanded = string_list_contains(s.skill_import_expanded.clone(), source_key.clone())
+                                let source_importable = 0u64
+                                let source_selected = 0u64
+                                for item_i in item_indexes {
+                                    if s.skill_import_items[item_i].importable {
+                                        source_importable += 1u64
+                                        if item_i < s.skill_import_selected.len() && s.skill_import_selected[item_i] { source_selected += 1u64 }
+                                    }
+                                }
+                                let source_all_selected = source_importable > 0u64 && source_selected == source_importable
+                                v.col("skill-import-source-group-$source_i", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                                v.row("skill-import-source-$source_i", ui.Box { w: .Fill, h: .Fixed(spec.source_row_height), align: .Center, gap: spec.source_row_gap, pad: ui.Insets.xy(spec.source_row_pad_x, spec.source_row_pad_y), style: v.style(ui.Style { radius: spec.source_row_radius, bg: .Some(ui.Color.clear()), hover_bg: .Some(zcode_surface_half_over(s.theme, z.card)), pressed_bg: .Some(zcode_surface_half_over(s.theme, z.card)) }) }) { mut v =>
+                                    v.row("skill-import-source-box-hit-$source_i", ui.Box { w: .Fixed(spec.source_checkbox_hit), h: .Fixed(spec.source_checkbox_hit), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                                        v.col("skill-import-source-box-align-$source_i", ui.Box { w: .Fixed(spec.checkbox_size), h: .Fill, pad: ui.Insets { top: 2.25 } }) { mut v =>
+                                            skill_import_checkbox(mut v, "skill-import-source-box-$source_i", source_all_selected, source_selected > 0u64 && source_selected < source_importable, source_importable > 0u64, s)
+                                        }
+                                    }
+                                    v.on_click(.ToggleSkillImportSource { key: source_key.clone(), selected: !source_all_selected })
+                                    v.row("skill-import-source-main-$source_i", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 8.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                                        v.text("skill-import-source-agent-$source_i", skill_import_agent_label(first.agent), v.style(ui.Style { color: .Some(z.foreground), font: medium_font }))
+                                        v.text("skill-import-source-path-$source_i", first.source_root.clone(), v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: mono_font }))
+                                        v.spacer("skill-import-source-fill-$source_i", .Fill, .Fixed(1.0))
+                                        v.text("skill-import-source-count-$source_i", zcode_skill_import_count_text(zcode_skills_import_item_count_label(), item_indexes.len()), v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtlest)), font: commands_css_font(z.text_ui_xs, FONT_REGULAR), text_trim: .Cap }))
+                                    }
+                                    v.on_click(.ToggleSkillImportExpanded { key: source_key.clone() })
+                                    zcode_icon_only_button(mut v, "skill-import-source-chevron-button-$source_i", s, if expanded { ICON_LUCIDE_CHEVRON_DOWN } else { ICON_LUCIDE_CHEVRON_RIGHT }, "ghost", "icon-sm", .ToggleSkillImportExpanded { key: source_key.clone() })
+                                }
+                                if expanded {
+                                    v.row("skill-import-nested-$source_i", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets { left: spec.nested_indent } }) { mut v =>
+                                        v.rect("skill-import-nested-border-$source_i", ui.Box { w: .Fixed(spec.nested_border_width), h: .Fill, style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.card, false)), pad: ui.Insets.zero() }) })
+                                        v.col("skill-import-nested-list-$source_i", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets { left: spec.nested_pad_left } }) { mut v =>
+                                            for nested_i in 0..item_indexes.len() {
+                                                let item_i = item_indexes[nested_i]
+                                                let item = s.skill_import_items[item_i].clone()
+                                                let enabled = item.importable
+                                                let checked = item_i < s.skill_import_selected.len() && s.skill_import_selected[item_i]
+                                                v.row("skill-import-item-$item_i", ui.Box { w: .Fill, h: .Fixed(spec.item_row_height), align: .Center, gap: spec.item_row_gap, pad: ui.Insets.xy(spec.item_row_pad_x, spec.item_row_pad_y), style: v.style(ui.Style { radius: spec.item_row_radius, bg: .Some(ui.Color.clear()), hover_bg: .Some(zcode_surface_half_over(s.theme, z.card)) }) }) { mut v =>
+                                                    v.col("skill-import-item-box-align-$item_i", ui.Box { w: .Fixed(spec.checkbox_size), h: .Fill, pad: ui.Insets { top: 3.25 } }) { mut v =>
+                                                        skill_import_checkbox(mut v, "skill-import-item-box-$item_i", checked, false, enabled, s)
+                                                    }
+                                                    v.text("skill-import-item-name-$item_i", item.name.clone(), v.style(ui.Style { color: .Some(if enabled { z.foreground } else { zcode_text_over(z.card, z.foreground_subtlest) }), font: base_font, text_trim: .Cap }))
+                                                    if !item.version.is_empty() {
+                                                        v.row("skill-import-item-version-$item_i", ui.Box { w: .Hug, h: .Fixed(spec.version_badge_height), align: .Center, justify: .Center, pad: ui.Insets.xy(spec.version_badge_pad_x, 2.0), style: v.style(ui.Style { radius: spec.version_badge_radius, bg: .Some(ui.Color.over_srgb(z.card, z.input, 0.3)), border_w: spec.version_badge_border_width, border: .Some(zcode_border_over(s.theme, z.card, false)), clip_children: true }) }) { mut v =>
+                                                            v.text("skill-import-item-version-text-$item_i", if item.version.starts_with("v") { item.version.clone() } else { "v${item.version}".clone() }, v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: commands_css_font_line_height(z.text_ui_xs, ui.FACE_MONO, spec.version_badge_line_height), text_trim: .Cap }))
+                                                        }
+                                                    }
+                                                    if !enabled {
+                                                        v.text("skill-import-item-skip-$item_i", item.skip_reason.clone(), v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtlest)), font: commands_css_font(z.text_ui_xs, FONT_REGULAR), text_trim: .Cap }))
+                                                    }
+                                                }
+                                                v.on_click(.ToggleSkillImportItem { index: item_i })
+                                            }
+                                        }
+                                    }
+                                }
+                                }
+                            }
+                        }
+                    }
+                }
+                v.row("skill-import-footer", ui.Box { w: .Fill, h: .Fixed(spec.dialog_footer_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                    if s.skill_import_step == "complete" {
+                        v.spacer("skill-import-footer-fill", .Fill, .Fixed(1.0))
+                        zcode_button(mut v, "skill-import-done", zcode_skills_import_finish_label(), 0.0, "default", "lg", s.theme, .CloseSkillImport)
+                    } else {
+                        let importable_count = skill_import_importable_count(s)
+                        v.row("skill-import-footer-left", ui.Box { w: .Hug, align: .Center, gap: 12.0 }) { mut v =>
+                            v.text("skill-import-summary", zcode_skill_import_count_text(zcode_skills_import_summary_label(), importable_count), v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: base_font, text_trim: .Cap }))
+                            skill_import_select_trigger(mut v, "skill-import-mode-trigger", if s.skill_import_mode == "copy" { zcode_skills_import_mode_copy_label() } else { zcode_skills_import_mode_symlink_label() }, true, true, surface, s, "mode")
+                        }
+                        v.row("skill-import-footer-actions", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                            skill_import_target_split_button(mut v, s, surface)
+                        }
+                    }
+                }
+            }
+        }
+        skill_import_close_overlay(mut v, s, viewport_w, viewport_h, dialog_w, dialog_h)
+        skill_import_menu_overlay(mut v, s, viewport_w, viewport_h)
+    }
+}
+
+fn skill_detail_field(mut v: ui.View<Msg>, key: str, label: str, value: str, mono: bool, width: f32, s: DesktopState) {
+    if value.is_empty() { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_spec()
+    v.col(key, ui.Box { w: .Fixed(width), gap: 0.0 }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(spec.detail_field_label_font, FONT_MEDIUM, spec.detail_field_line_height), text_trim: .Cap }))
+        v.row("${key}-value-wrap", ui.Box { w: .Fill, pad: ui.Insets { top: spec.detail_field_value_gap } }) { mut v =>
+            v.text("${key}-value", value, v.style(ui.Style { color: .Some(zcode_text_over(z.popover, z.foreground_subtle)), font: commands_css_font_line_height(spec.detail_field_value_font, if mono { ui.FACE_MONO } else { FONT_REGULAR }, spec.detail_field_line_height), text_trim: .Cap }))
+        }
+    }
+}
+
+fn skill_detail_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if s.skill_detail_path.is_empty() { return }
+    let selected = skill_detail_display(s, s.skill_detail_path)
+    if selected is .None { return }
+    let .Some(skill) = selected else { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_skills_spec()
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let scrim = color_over_srgb_floor(z.background, black, 0.6)
+    let surface = color_over_srgb_floor(scrim, z.popover, 1.0)
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let max_w = viewport_w - 32.0
+    let dialog_w = if max_w < spec.detail_max_width { max_w } else { spec.detail_max_width }
+    let inner_w = dialog_w - spec.detail_border_width * 2.0 - spec.detail_body_pad_x * 2.0
+    let column_w = (inner_w - spec.detail_grid_gap_x) / 2.0
+    let detail_text_line_h = z.text_ui_base * spec.detail_text_line_height_em
+    let description = if skill.description.is_empty() { zcode_skills_no_description_label() } else { skill.description.clone() }
+    let description_font = commands_css_font_line_height(z.text_ui_base, FONT_REGULAR, z.text_ui_base * spec.detail_description_line_height_em)
+    let description_lines = wrap_cssish_text(mut v, description, inner_w, description_font)
+    let path_font = commands_css_font_line_height(spec.detail_field_value_font, ui.FACE_MONO, spec.detail_field_line_height)
+    let path_icon_reserve = spec.detail_path_gap + spec.detail_path_icon_size + 2.0
+    let path_lines = wrap_cssish_text(mut v, skill.path.clone(), inner_w - path_icon_reserve, path_font)
+    let raw_description_content_h = description_lines.len().to_f32() * detail_text_line_h
+    let description_content_h = if raw_description_content_h < spec.detail_description_max_height { raw_description_content_h } else { spec.detail_description_max_height }
+    let description_block_h = detail_text_line_h + spec.detail_description_block_gap + description_content_h
+    let detail_field_row_h = spec.detail_field_line_height + spec.detail_field_value_gap + spec.detail_field_line_height
+    let detail_path_button_h = path_lines.len().to_f32() * spec.detail_field_line_height + spec.detail_border_width * 2.0
+    let detail_path_field_h = spec.detail_field_line_height + spec.detail_field_value_gap + detail_path_button_h
+    let detail_grid_h = detail_field_row_h + spec.detail_grid_gap_y + detail_path_field_h
+    let detail_body_h = spec.detail_body_pad_y * 2.0 + description_block_h + spec.detail_body_gap + detail_grid_h
+    let detail_header_h = spec.detail_header_pad_top + spec.detail_title_line_height + spec.detail_header_pad_bottom
+    let detail_panel_h = detail_header_h + spec.detail_header_border_width + detail_body_h + spec.detail_border_width * 2.0
+    v.stack("skill-detail-dialog-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("skill-detail-dialog-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(scrim), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseSkillDetail)
+        v.col("skill-detail-dialog-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("skill-detail-dialog-panel", ui.Box { w: .Fixed(dialog_w), h: .Fixed(detail_panel_h), gap: 0.0, style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(surface)
+                radius: spec.detail_radius
+                border_w: spec.detail_border_width
+                border: .Some(zcode_border_over(s.theme, surface, false))
+                pad: ui.Insets.all(spec.detail_border_width)
+                shadow_blur: 25.0
+                shadow_dy: 12.0
+                shadow_alpha: if s.theme is .Dark { 0.25 } else { 0.14 }
+                scale: dialog_motion_scale(s, "skill-detail-dialog")
+                fade_enter: true
+                fade_exit: true
+                clip_children: true
+            }) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .CloseSkillDetail)
+                v.stack("skill-detail-dialog-header", ui.Box { w: .Fill, h: .Fixed(detail_header_h), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.row("skill-detail-dialog-title-wrap", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: spec.detail_header_pad_x, right: spec.detail_header_pad_x + spec.detail_title_pad_right, top: spec.detail_header_pad_top, bottom: spec.detail_header_pad_bottom } }) { mut v =>
+                        v.text("skill-detail-dialog-title", skill.name.clone(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(spec.detail_title_font, FONT_MEDIUM, spec.detail_title_line_height), text_trim: .Cap }))
+                    }
+                    v.row("skill-detail-dialog-close-layer", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .End, pad: ui.Insets { right: spec.detail_close_inset, top: spec.detail_close_inset } }) { mut v =>
+                        zcode_icon_only_button(mut v, "skill-detail-dialog-close", s, ICON_LUCIDE_X, "ghost", "icon-sm", .CloseSkillDetail)
+                    }
+                }
+                v.rect("skill-detail-dialog-header-border", ui.Box { w: .Fill, h: .Fixed(spec.detail_header_border_width), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, surface, false)), pad: ui.Insets.zero() }) })
+                v.col("skill-detail-dialog-body", ui.Box { w: .Fill, gap: spec.detail_body_gap, pad: ui.Insets.xy(spec.detail_body_pad_x, spec.detail_body_pad_y) }) { mut v =>
+                    v.col("skill-detail-description-block", ui.Box { w: .Fill, gap: spec.detail_description_block_gap }) { mut v =>
+                        v.text("skill-detail-description-label", zcode_skills_detail_description_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, z.text_ui_base * spec.detail_text_line_height_em), text_trim: .Cap }))
+                        v.col("skill-detail-description-lines", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                            for line_i in 0..description_lines.len() {
+                                v.row("skill-detail-description-line-$line_i", ui.Box { w: .Fill, h: .Fixed(z.text_ui_base * spec.detail_description_line_height_em), align: .Center }) { mut v =>
+                                    v.text("skill-detail-description-text-$line_i", description_lines[line_i].clone(), v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: description_font, text_trim: .Cap }))
+                                }
+                            }
+                        }
+                    }
+                    v.col("skill-detail-grid", ui.Box { w: .Fill, gap: spec.detail_grid_gap_y }) { mut v =>
+                        v.row("skill-detail-grid-top", ui.Box { w: .Fill, align: .Start, gap: spec.detail_grid_gap_x }) { mut v =>
+                            skill_detail_field(mut v, "skill-detail-scope", zcode_skills_detail_scope_label(), skill_scope_display_label(skill.clone(), s.workspace), false, column_w, s)
+                            skill_detail_field(mut v, "skill-detail-status", zcode_skills_detail_status_label(), if skill.enabled { zcode_skills_detail_enabled_label() } else { zcode_skills_detail_disabled_label() }, false, column_w, s)
+                        }
+                        v.col("skill-detail-path-field", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                            v.text("skill-detail-path-label", zcode_skills_detail_path_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(spec.detail_field_label_font, FONT_MEDIUM, spec.detail_field_line_height), text_trim: .Cap }))
+                            v.col("skill-detail-path-value", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets { top: spec.detail_field_value_gap + spec.detail_border_width, bottom: spec.detail_border_width } }) { mut v =>
+                                for line_i in 0..path_lines.len() {
+                                    v.row("skill-detail-path-line-$line_i", ui.Box { w: .Fill, h: .Fixed(spec.detail_field_line_height), align: .Center, gap: spec.detail_path_gap }) { mut v =>
+                                        v.text("skill-detail-path-text-$line_i", path_lines[line_i].clone(), v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: path_font, text_trim: .Cap }))
+                                        if line_i + 1u64 == path_lines.len() {
+                                            v.row("skill-detail-path-open-icon-wrap", ui.Box { pad: ui.Insets { top: spec.detail_path_icon_offset_y } }) { mut v =>
+                                                app_icon(mut v, "skill-detail-path-open-icon", s, ICON_LUCIDE_EXTERNAL_LINK, spec.detail_path_icon_size)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            v.on_click(.OpenSkillFile { path: skill.path.clone() })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn skill_creator_plugin_root(config_root: str) -> str {
+    std.path.join(config_root, "plugins/skill-creator")
+}
+
+fn skill_creator_install_path(config_root: str) -> str {
+    std.path.join(skill_creator_plugin_root(config_root), "skills/skill-creator/SKILL.md")
+}
+
+fn ensure_skill_creator_installed(config_root: str) -> bool needs { std.sys.Fs } {
+    let target = skill_creator_install_path(config_root)
+    if std.sys.Fs.exists(target) catch { _ => false } { return true }
+    let dir = std.path.parent(target) catch { _ => return false }
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    let manifest = "{\"name\":\"skill-creator\",\"version\":\"0.1.0\",\"description\":\"Create, edit, and iterate local Astracode skills.\",\"skills\":\"skills\"}\n"
+    std.sys.write_text(std.path.join(skill_creator_plugin_root(config_root), "plugin.json"), manifest) catch { _ => return false }
+    std.sys.write_text(target, zcode_skill_creator_markdown()) catch { _ => return false }
+    true
+}
+
+fn skill_delete_cancel_focus_id() -> ui.Id {
+    ui.Id.root()
+        .child("root-stack")
+        .child("skill-delete-dialog-overlay")
+        .child("skill-delete-dialog-center")
+        .child("skill-delete-dialog-panel")
+        .child("skill-delete-dialog-footer")
+        .child("skill-delete-dialog-cancel")
+}
+
+fn skill_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if s.skill_confirm_delete_path.is_empty() { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let main_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.confirm_overlay_alpha))
+    let nav_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.popover, spec.confirm_overlay_alpha))
+    let scrim = color_over_srgb_floor(z.background, black, spec.confirm_overlay_alpha)
+    let surface = color_over_srgb_floor(scrim, z.popover, spec.confirm_surface_alpha)
+    let viewport_w = v.width()
+    let max_w = viewport_w - 32.0
+    let dialog_w = if max_w < spec.confirm_width { max_w } else { spec.confirm_width }
+    let skill_name = skill_delete_display_name(s, s.skill_confirm_delete_path)
+    let description = std.text.replace(zcode_skills_delete_description_template_label(), "{name}", skill_name)
+    v.stack("skill-delete-dialog-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.row("skill-delete-dialog-scrim-regions", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero() }) { mut v =>
+            v.rect("skill-delete-dialog-nav-scrim", ui.Box { w: .Fixed(zcode_settings_frame_spec().sidebar_width), h: .Fill, style: v.style(ui.Style { bg: .Some(nav_scrim_tint), pad: ui.Insets.zero() }) })
+            v.rect("skill-delete-dialog-main-scrim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_scrim_tint), pad: ui.Insets.zero() }) })
+        }
+        v.on_click(.CancelSkillDelete)
+        v.col("skill-delete-dialog-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("skill-delete-dialog-panel", ui.Box { w: .Fixed(dialog_w), h: .Hug, gap: spec.confirm_gap, style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(surface)
+                radius: spec.confirm_radius
+                pad: ui.Insets.all(spec.confirm_pad)
+                shadow_blur: 25.0
+                shadow_dy: 12.0
+                shadow_alpha: if s.theme is .Dark { 0.25 } else { 0.14 }
+                scale: dialog_motion_scale(s, "skill-delete-dialog")
+                fade_enter: true
+                fade_exit: true
+                clip_children: false
+            }) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .CancelSkillDelete)
+                v.col("skill-delete-dialog-header", ui.Box { w: .Fill, gap: spec.confirm_header_gap }) { mut v =>
+                    v.text("skill-delete-dialog-title", zcode_skills_delete_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(spec.confirm_title_font, FONT_SEMIBOLD, 26.0), text_trim: .Cap }))
+                    let description_font = commands_css_font_line_height(spec.confirm_description_font, FONT_REGULAR, spec.confirm_description_line_height)
+                    let description_lines = wrap_cssish_text(mut v, description, dialog_w - spec.confirm_pad * 2.0, description_font)
+                    v.col("skill-delete-dialog-description-wrap", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets { top: spec.confirm_description_pad_top } }) { mut v =>
+                        for line_i in 0..description_lines.len() {
+                            v.row("skill-delete-dialog-description-line-$line_i", ui.Box { w: .Fill, h: .Fixed(spec.confirm_description_line_height), align: .Center }) { mut v =>
+                                v.text("skill-delete-dialog-description-text-$line_i", description_lines[line_i].clone(), v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: description_font }))
+                            }
+                        }
+                    }
+                }
+                v.row("skill-delete-dialog-footer", ui.Box { w: .Fill, align: .Center, justify: .End, gap: spec.confirm_footer_gap }) { mut v =>
+                    command_confirm_dialog_button(mut v, "skill-delete-dialog-cancel", zcode_skills_cancel_label(), "esc", false, surface, s, .CancelSkillDelete)
+                    command_confirm_dialog_button(mut v, "skill-delete-dialog-confirm", zcode_skills_delete_label(), "", true, surface, s, .ConfirmSkillDelete)
+                }
             }
         }
     }
@@ -13409,7 +14510,7 @@ fn command_form_content(mut v: ui.View<Msg>, s: DesktopState) {
                 }
                 v.row("commands-form-scope-row", ui.Box { align: .Center, justify: .End, gap: 8.0 }) { mut v =>
                     v.text("commands-form-scope-label", zcode_commands_scope_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
-                    command_scope_trigger(mut v, "commands-form-scope", s.command_edit_scope, true, s.command_scope_menu_open && s.command_scope_menu_form, s)
+                    command_scope_trigger(mut v, "commands-form-scope", s.command_edit_scope, true, s.command_scope_menu_open && s.command_scope_menu_form, false, s)
                 }
             }
             if s.command_show_validation && !editing && !command_name_valid(s.command_edit_name.value) {
@@ -13442,7 +14543,7 @@ fn command_form_content(mut v: ui.View<Msg>, s: DesktopState) {
             }
         }
         if !s.command_status.is_empty() {
-            v.text("commands-status", s.command_status, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+            v.text("commands-status", s.command_status, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
         }
     }
 }
@@ -13497,11 +14598,11 @@ fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     v.col("commands-settings-root", ui.Box { w: .Fixed(content_w), gap: spec.root_gap, pad: ui.Insets { top: 1.0 } }) { mut v =>
         v.row("commands-controls", ui.Box { w: .Fixed(content_w), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
             v.row("commands-scope-cluster", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-                command_scope_trigger(mut v, "commands-list-scope", s.command_scope_filter, false, s.command_scope_menu_open && !s.command_scope_menu_form, s)
+                command_scope_trigger(mut v, "commands-list-scope", s.command_scope_filter, false, s.command_scope_menu_open && !s.command_scope_menu_form, false, s)
                 v.rect("commands-scope-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.panel, false)), pad: ui.Insets.zero() }) })
                 v.row("commands-count", ui.Box { h: .Fixed(spec.header_height), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                     v.text("commands-count-label", zcode_commands_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
-                    v.text("commands-count-value", "$visible_count", v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                    v.text("commands-count-value", "$visible_count", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
                 }
             }
             command_search_input(mut v, s)
@@ -13514,7 +14615,7 @@ fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                     v.row("commands-installed-header", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
                         v.row("commands-installed-title", ui.Box { w: .Hug, h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
                             v.text("commands-installed-label", zcode_commands_installed_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
-                            v.text("commands-installed-count", "${visible_local.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                            v.text("commands-installed-count", "${visible_local.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
                         }
                         v.row("commands-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
                             zcode_icon_only_button(mut v, "commands-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshCommands)
@@ -13549,7 +14650,7 @@ fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                         v.row("commands-plugin-header-$group_i", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, gap: 12.0 }) { mut v =>
                             v.row("commands-plugin-title-$group_i", ui.Box { w: .Hug, h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
                                 v.text("commands-plugin-label-$group_i", display_name, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
-                                v.text("commands-plugin-count-$group_i", "${group_items.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                                v.text("commands-plugin-count-$group_i", "${group_items.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
                             }
                         }
                         v.col("commands-plugin-list-$group_i", ui.Box { w: .Fixed(content_w), gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
@@ -13565,7 +14666,7 @@ fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
             }
         }
         if !s.command_status.is_empty() {
-            v.text("commands-status", s.command_status, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+            v.text("commands-status", s.command_status, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
         }
     }
 }
@@ -14492,11 +15593,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     }
                     if s.settings_section == "skills" {
-                    section_label(mut v, "settings-skills-label", "Skills", s.theme)
-                    v.col("settings-skills-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
-                        v.text("settings-skills-note", "${s.skill_defs.len()} discovered for this workspace", small_st)
-                        skills_management_content(mut v, s, "settings-skills", true)
-                    }
+                    section_label(mut v, "settings-skills-label", zcode_skills_skills_tab_label(), s.theme)
+                    skills_settings_content(mut v, s)
                     }
                     if s.settings_section == "automations" {
                     section_label(mut v, "settings-automations-label", "Automations", s.theme)
@@ -16344,7 +17442,7 @@ fn image_preview_fit_size(path: str, w: u32, h: u32, max_w: f32, max_h: f32) -> 
 }
 
 fn icon_asset_upload_needed(variant: u64, icon: u64) -> bool {
-    variant < ICON_VARIANT_ON_LIGHT || icon == ICON_SEND || icon == ICON_STOP || icon == ICON_CHECK || icon == ICON_ARROW_RIGHT || icon == ICON_SAVE || icon == ICON_PLUS || icon == ICON_SETTINGS || icon == ICON_LUCIDE_PLUS
+    variant < ICON_VARIANT_ON_LIGHT || icon == ICON_SEND || icon == ICON_STOP || icon == ICON_CHECK || icon == ICON_ARROW_RIGHT || icon == ICON_SAVE || icon == ICON_PLUS || icon == ICON_SETTINGS || icon == ICON_LUCIDE_PLUS || icon == ICON_LUCIDE_CHEVRON_DOWN
 }
 
 fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
@@ -18418,8 +19516,13 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     branch_create_dialog(mut v, s)
     file_preview_dialog(mut v, s)
     settings_dialog(mut v, s)
-    command_scope_menu_overlay(mut v, s, viewport_w, viewport_h)
+    command_scope_menu_overlay(mut v, s, viewport_w, viewport_h, false)
+    command_scope_menu_overlay(mut v, s, viewport_w, viewport_h, true)
+    skill_actions_menu_overlay(mut v, s, viewport_w, viewport_h)
     command_delete_dialog(mut v, s)
+    skill_detail_dialog(mut v, s)
+    skill_import_dialog(mut v, s)
+    skill_delete_dialog(mut v, s)
     provider_model_dialog(mut v, s)
     settings_search_overlay(mut v, s)
     toast_overlay(mut v, s)
@@ -19671,10 +20774,16 @@ fn close_menu_overlays(mut s: DesktopState) {
     if s.sidebar_view_menu_open { s.sidebar_view_menu_open = false }
     if s.search_open { s.search_open = false; s.session_search.set("") }
     if s.command_center_open { s.command_center_open = false; s.command_center_query.set(""); s.command_center_active = 0u64; s.command_center_expanded.clear() }
+    s.command_scope_menu_open = false
+    s.command_scope_projects_open = false
+    s.skill_scope_menu_open = false
+    s.skill_scope_projects_open = false
 }
 
 fn close_menu_overlays_with_dialogs(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) {
     close_menu_overlays(mut s)
+    s.skill_actions_menu_open = false
+    if s.skill_import_open { s.skill_import_open = false }
     if s.plugins_open { start_dialog_close(mut s, mut cmds, "plugins-dialog") }
     if s.skills_open { start_dialog_close(mut s, mut cmds, "skills-dialog") }
     if s.automations_open { start_dialog_close(mut s, mut cmds, "automations-dialog") }
@@ -21139,7 +22248,7 @@ fn on(
             move_composer_caret_end(mut s)
             s.prompt_open = false
             if s.messages.len() == 0u64 {
-                cmds.focus(ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt"))
+                cmds.focus(composer_prompt_id(true))
             }
         }
         .TogglePromptMenu => {
@@ -22992,6 +24101,8 @@ fn on(
                 s.command_scope_menu_w = w
                 s.command_scope_menu_h = h
                 s.command_scope_projects_open = false
+                s.skill_scope_menu_open = false
+                s.skill_scope_projects_open = false
                 start_popover_motion(mut s, mut cmds, "command-scope")
             }
         }
@@ -23006,6 +24117,242 @@ fn on(
             if form { s.command_edit_scope = scope.clone() } else { s.command_scope_filter = scope.clone() }
             s.command_scope_menu_open = false
             s.command_scope_projects_open = false
+        }
+        .SkillSearch { change } => { let _ = s.skill_search.apply_change(change) }
+        .SkillSearchClear => { s.skill_search.set("") }
+        .ToggleSkillActionsMenu { x, y, w, h } => {
+            if s.skill_actions_menu_open {
+                s.skill_actions_menu_open = false
+            } else {
+                s.skill_actions_menu_open = true
+                s.skill_actions_menu_x = x
+                s.skill_actions_menu_y = y
+                s.skill_actions_menu_w = w
+                s.skill_actions_menu_h = h
+                s.skill_scope_menu_open = false
+                s.skill_scope_projects_open = false
+                start_popover_motion(mut s, mut cmds, "skill-actions")
+            }
+        }
+        .CloseSkillActionsMenu => { s.skill_actions_menu_open = false }
+        .OpenSkillImport => {
+            s.skill_actions_menu_open = false
+            s.skill_import_open = true
+            s.skill_import_step = "selection"
+            s.skill_import_status = ""
+            scan_skill_import_items(mut s)
+            start_popover_motion(mut s, mut cmds, "skill-import-dialog")
+        }
+        .CloseSkillImport => {
+            close_skill_import_menus(mut s)
+            s.skill_import_open = false
+            s.skill_import_status = ""
+        }
+        .RescanSkillImport => {
+            close_skill_import_menus(mut s)
+            scan_skill_import_items(mut s)
+            s.skill_import_step = "selection"
+        }
+        .ToggleSkillImportItem { index } => {
+            if index < s.skill_import_selected.len() && index < s.skill_import_items.len() && s.skill_import_items[index].importable {
+                s.skill_import_selected[index] = !s.skill_import_selected[index]
+            }
+        }
+        .ToggleSkillImportSource { key, selected } => {
+            for i in 0..s.skill_import_items.len() {
+                if skill_import_source_key(s.skill_import_items[i]) == key && i < s.skill_import_selected.len() && s.skill_import_items[i].importable {
+                    s.skill_import_selected[i] = selected
+                }
+            }
+        }
+        .ToggleSkillImportExpanded { key } => {
+            let kept: Vec<str> = []
+            let found = false
+            for existing in s.skill_import_expanded {
+                if existing == key { found = true } else { kept.push(existing.clone()) }
+            }
+            if !found { kept.push(key.clone()) }
+            s.skill_import_expanded = kept
+        }
+        .ToggleSkillImportScopeMenu { x, y, w, h } => {
+            if s.skill_import_scope_menu_open {
+                s.skill_import_scope_menu_open = false
+            } else {
+                close_skill_import_menus(mut s)
+                s.skill_import_scope_menu_open = true
+                s.skill_import_menu_highlight = if s.skill_import_source_scope == "project" { 1u64 } else { 0u64 }
+                s.skill_import_menu_x = x
+                s.skill_import_menu_y = y
+                s.skill_import_menu_w = w
+                s.skill_import_menu_h = h
+                start_popover_motion(mut s, mut cmds, "skill-import-menu")
+            }
+        }
+        .ToggleSkillImportModeMenu { x, y, w, h } => {
+            if s.skill_import_mode_menu_open {
+                s.skill_import_mode_menu_open = false
+            } else {
+                close_skill_import_menus(mut s)
+                s.skill_import_mode_menu_open = true
+                s.skill_import_menu_highlight = if s.skill_import_mode == "copy" { 1u64 } else { 0u64 }
+                s.skill_import_menu_x = x
+                s.skill_import_menu_y = y
+                s.skill_import_menu_w = w
+                s.skill_import_menu_h = h
+                start_popover_motion(mut s, mut cmds, "skill-import-menu")
+            }
+        }
+        .ToggleSkillImportTargetMenu { x, y, w, h } => {
+            if s.skill_import_target_menu_open {
+                s.skill_import_target_menu_open = false
+            } else {
+                close_skill_import_menus(mut s)
+                s.skill_import_target_menu_open = true
+                s.skill_import_menu_highlight = if s.skill_import_target_scope == "project" { 1u64 } else { 0u64 }
+                s.skill_import_menu_x = x
+                s.skill_import_menu_y = y
+                s.skill_import_menu_w = w
+                s.skill_import_menu_h = h
+                start_popover_motion(mut s, mut cmds, "skill-import-menu")
+            }
+        }
+        .CloseSkillImportMenus => { close_skill_import_menus(mut s) }
+        .MoveSkillImportMenu { forward: _ } => {
+            let other = if s.skill_import_menu_highlight == 0u64 { 1u64 } else { 0u64 }
+            if other == 0u64 || !s.workspace.is_empty() { s.skill_import_menu_highlight = other }
+        }
+        .ActivateSkillImportMenu => { activate_skill_import_menu(mut s) }
+        .SelectSkillImportSourceScope { scope } => {
+            close_skill_import_menus(mut s)
+            s.skill_import_source_scope = scope.clone()
+            s.skill_import_target_scope = scope.clone()
+        }
+        .SetSkillImportMode { mode } => {
+            close_skill_import_menus(mut s)
+            s.skill_import_mode = mode.clone()
+        }
+        .SetSkillImportTargetScope { scope } => {
+            close_skill_import_menus(mut s)
+            s.skill_import_target_scope = scope.clone()
+        }
+        .SelectAllSkillImports { selected } => {
+            for i in 0..s.skill_import_selected.len() {
+                if i < s.skill_import_items.len() && skill_import_item_active(s, s.skill_import_items[i]) && s.skill_import_items[i].importable { s.skill_import_selected[i] = selected }
+            }
+        }
+        .StartSkillImport => {
+            close_skill_import_menus(mut s)
+            if skill_import_selected_count(s) > 0u64 {
+                s.skill_import_step = "importing"
+                run_skill_import(mut s)
+            }
+        }
+        .ToggleSkillScopeMenu { x, y, w, h } => {
+            if s.skill_scope_menu_open {
+                s.skill_scope_menu_open = false
+                s.skill_scope_projects_open = false
+            } else {
+                s.skill_scope_menu_open = true
+                s.skill_scope_menu_x = x
+                s.skill_scope_menu_y = y
+                s.skill_scope_menu_w = w
+                s.skill_scope_menu_h = h
+                s.skill_scope_projects_open = false
+                s.command_scope_menu_open = false
+                s.command_scope_projects_open = false
+                s.skill_actions_menu_open = false
+                start_popover_motion(mut s, mut cmds, "command-scope")
+            }
+        }
+        .CloseSkillScopeMenu => {
+            s.skill_scope_menu_open = false
+            s.skill_scope_projects_open = false
+        }
+        .OpenSkillScopeProjects => {
+            if !s.skill_scope_projects_open { s.skill_scope_projects_open = true }
+        }
+        .SelectSkillScope { scope } => {
+            s.skill_scope_filter = scope.clone()
+            s.skill_scope_menu_open = false
+            s.skill_scope_projects_open = false
+        }
+        .RefreshSkills => {
+            refresh_command_skills(mut s)
+            s.skill_status = "Skills refreshed".clone()
+        }
+        .OpenSkillDetail { path } => {
+            s.skill_detail_path = path.clone()
+            s.skill_status = ""
+            start_popover_motion(mut s, mut cmds, "skill-detail-dialog")
+        }
+        .CloseSkillDetail => {
+            s.skill_detail_path = ""
+        }
+        .DeleteSkill { path, return_focus } => {
+            s.skill_confirm_delete_path = path.clone()
+            s.skill_delete_return_focus = return_focus
+            s.skill_status = ""
+            cmds.focus(skill_delete_cancel_focus_id())
+        }
+        .CancelSkillDelete => {
+            s.skill_confirm_delete_path = ""
+            if !s.skill_delete_return_focus.is_none() {
+                cmds.focus(s.skill_delete_return_focus)
+                s.skill_delete_return_focus = ui.Id.none()
+            }
+        }
+        .ConfirmSkillDelete => {
+            let path = s.skill_confirm_delete_path.clone()
+            if path.is_empty() {
+                s.skill_status = ""
+            } else {
+                let removed: std.Result<bool, core.ToolError> = try { .Ok(core.delete_skill_at(s.workspace, s.config_root, path)?) } catch { err => .Err(err) }
+                if removed is .Err(err) {
+                    s.skill_status = "Could not delete skill: ${err.message}".clone()
+                } else {
+                    refresh_command_skills(mut s)
+                    if s.skill_detail_path == path { s.skill_detail_path = "" }
+                    s.skill_confirm_delete_path = ""
+                    s.skill_delete_return_focus = ui.Id.none()
+                    s.skill_status = "Skill deleted".clone()
+                }
+            }
+        }
+        .OpenSkillFile { path } => {
+            if spawn_system_opener(path) {
+                s.skill_status = "Opened skill file".clone()
+            } else {
+                s.skill_status = "Could not open skill file".clone()
+            }
+        }
+        .ToggleSkillEnabled { path } => {
+            for skill in s.skill_defs {
+                if skill.path == path {
+                    let enabled = !skill.enabled
+                    let saved: std.Result<bool, core.StoreError> = try { .Ok(core.set_skill_enabled(s.config_root, path, enabled)?) } catch { err => .Err(err) }
+                    if saved is .Err(err) {
+                        s.skill_status = "Could not update skill state: ${err.message}".clone()
+                    } else {
+                        refresh_command_skills(mut s)
+                        s.skill_status = if enabled { "Skill enabled" } else { "Skill disabled" }
+                    }
+                    break
+                }
+            }
+        }
+        .NewSkill => {
+            if ensure_skill_creator_installed(s.config_root) {
+                refresh_command_skills(mut s)
+                let skill_path = skill_creator_install_path(s.config_root)
+                s.skill_creator_prefill = skill_mention_markdown("skill-creator", skill_path)
+                s.skill_creator_prefill.push(" ")
+                s.skill_creator_prefill_pending = true
+                s.skill_status = ""
+                s.show_settings = false
+                cmds.send(.NewSession)
+            } else {
+                s.skill_status = "Could not install skill-creator".clone()
+            }
         }
         .NewCommand => {
             s.command_edit_name.set("")
@@ -23392,9 +24739,9 @@ fn on(
                 s.skills_open = false
                 if s.show_settings { s.show_settings = false }
                 let prompt_id = if s.messages.len() == 0u64 {
-                    ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("empty-center").child("empty-content").child("composer-shell").child("composer-input-row").child("prompt")
+                    composer_prompt_id(true)
                 } else {
-                    ui.key("root-stack").child("root").child("workspace-upper").child("main-inset").child("main").child("composer-area").child("composer-center").child("composer-shell").child("composer-input-row").child("prompt")
+                    composer_prompt_id(false)
                 }
                 cmds.focus(prompt_id)
             }
@@ -24408,6 +25755,13 @@ fn on(
             s.session_id = "${s.session_id}-${s.session_seq}".clone()
             s.session_hook_context = core.session_start_hook_context(s.session_id.clone(), "clear", s.permission_mode.clone(), s.workspace, s.config_root)
             refresh_workspace_review(mut s)
+            if s.skill_creator_prefill_pending {
+                set_composer_text(mut s, s.skill_creator_prefill.clone())
+                s.skill_creator_prefill_pending = false
+                s.skill_creator_prefill = ""
+                move_composer_caret_end(mut s)
+                cmds.focus(composer_focus_id(s))
+            }
         }
         .Quit => {
             if s.running { let _ = cancel_sink.try_send(s.current_run_id) }
@@ -24753,6 +26107,10 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_CHECK => "lucide_check",
         ICON_LUCIDE_FOLDERS => "lucide_folders",
         ICON_LUCIDE_TRASH_2_DESTRUCTIVE => "lucide_trash_2_destructive",
+        ICON_LUCIDE_EXTERNAL_LINK => "lucide_external_link",
+        ICON_LUCIDE_ELLIPSIS => "lucide_ellipsis",
+        ICON_LUCIDE_SQUARE_ARROW_RIGHT_ENTER => "lucide_square_arrow_right_enter",
+        ICON_LUCIDE_IMPORT => "lucide_import",
         _ => "plus",
     }
 }
@@ -25364,8 +26722,10 @@ test "linux system theme probes recognize dark preference" {
 ")
 }
 
-test "desktop composer prompt identity is stable across draft and active modes" {
-    assert composer_prompt_id(true) == composer_prompt_id(false)
+test "desktop composer prompt identities match draft and active layout hierarchies" {
+    let root = ui.key("root-stack").child("root").child("workspace-area").child("workspace-upper").child("main-inset").child("main").child("conversation-motion-root")
+    assert composer_prompt_id(true) == root.child("draft-empty-visual-stack").child("draft-centered-layout").child("composer-area").child("composer-center").child("composer-stage").child("composer-shell").child("composer-input-shell").child("composer-input-row").child("prompt")
+    assert composer_prompt_id(false) == root.child("composer-area").child("composer-center").child("composer-stage").child("composer-shell").child("composer-input-shell").child("composer-input-row").child("prompt")
 }
 
 test "desktop theme command persists selected theme" {
@@ -25502,7 +26862,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 112u64
+    assert ICON_COUNT == 116u64
     assert icon_stem(ICON_USER) == "user"
     assert icon_stem(ICON_SAVE) == "save"
     assert icon_stem(ICON_ROTATE_CCW) == "rotate_ccw"
@@ -26917,6 +28277,74 @@ test "zcode commands settings spec validation filtering and multiline state are 
     assert state.command_edit_prompt_text == "one\n\ntwo"
 }
 
+test "zcode skills settings spec filtering and grouping semantics are deterministic" {
+    let spec = zcode_skills_spec()
+    assert spec.root_gap == 16.0
+    assert spec.groups_gap == 24.0
+    assert spec.section_gap == 16.0
+    assert spec.header_height == 28.0
+    assert spec.row_pad_x == 16.0
+    assert spec.row_pad_y == 12.0
+    assert spec.row_icon_box == 36.0
+    assert spec.row_plugin_uses_store_avatar == 1.0
+    assert spec.row_plugin_fallback_blocks == 1.0
+    assert spec.empty_actions_gap == 8.0
+    assert spec.empty_action_count == 2.0
+    assert spec.empty_new_action_first == 1.0
+    assert spec.empty_import_action_second == 1.0
+    assert spec.empty_new_variant_default == 1.0
+    assert spec.empty_import_variant_outline == 1.0
+    assert spec.empty_actions_size_lg == 1.0
+    assert spec.empty_new_uses_plus_icon == 1.0
+    assert spec.empty_import_uses_import_icon == 1.0
+    assert spec.empty_action_icons_inline_start == 1.0
+    assert spec.empty_import_disabled_without_user_scope == 1.0
+    assert spec.detail_max_width == 576.0
+    assert spec.detail_max_height == 640.0
+    assert spec.detail_grid_gap_x == 24.0
+    assert spec.detail_grid_gap_y == 12.0
+    assert zcode_skills_search_placeholder_label() == "Search skills..."
+    assert zcode_skills_delete_title_label() == "Delete skill"
+    assert zcode_skills_delete_description_template_label().contains("cannot be undone")
+    let command = core.SkillDef { name: "deploy", path: "/repo/.astra/commands/deploy.md", scope: "project" }
+    let project = core.SkillDef { name: "workspace-review", description: "Review project", path: "/repo/.astra/skills/review/SKILL.md", scope: "project" }
+    let user = core.SkillDef { name: "review-helper", description: "Measure skill visuals", path: "/home/.astracode/skills/review-helper/SKILL.md", scope: "user", enabled: false }
+    let plugin = core.SkillDef { name: "fixture-reviewer", description: "Plugin fixture review skill", path: "/home/plugins/fixture/skills/reviewer/SKILL.md", scope: "plugin:zcode-skills-fixture", plugin_name: "zcode-skills-fixture", plugin_scope: "user" }
+    assert is_command_skill(command)
+    assert !is_command_skill(project)
+    assert skill_matches_scope(project, "workspace")
+    assert !skill_matches_scope(project, "user")
+    assert skill_matches_scope(user, "user")
+    assert !skill_matches_scope(user, "workspace")
+    assert skill_matches_scope(plugin, "user")
+    assert skill_matches_scope(plugin, "workspace")
+    assert skill_matches_query(plugin, "zcode-skills-fixture")
+    assert skill_matches_query(plugin, "fixture review")
+    assert !skill_matches_query(plugin, "workflow body")
+    assert skill_normalized_path_key("C:\\Repo\\SKILL.md") == ascii_lower("C:/Repo/SKILL.md")
+    assert skill_scope_display_label(plugin, "/repo") == "ZCode Skills Fixture"
+    assert skill_scope_display_label(project, "/repo/project-alpha") == "project-alpha"
+    assert skill_scope_display_label(user, "/repo") == "Personal"
+}
+
+test "skill creator install writes a trusted plugin skill from generated upstream source" {
+    provide { std.sys.MemFs } {
+        assert ensure_skill_creator_installed("/homeastra")
+        let path = skill_creator_install_path("/homeastra")
+        assert path == "/homeastra/plugins/skill-creator/skills/skill-creator/SKILL.md"
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("# Skill Creator")
+        assert text.contains(".astra/skills")
+        let manifest = std.sys.Fs.read_text("/homeastra/plugins/skill-creator/plugin.json")?
+        assert manifest.contains("\"name\":\"skill-creator\"")
+        let skills = core.discover_skills("/repo", "/homeastra")
+        assert skills.len() == 1u64
+        assert skills[0].name == "skill-creator"
+        assert skills[0].plugin_name == "skill-creator"
+        assert skills[0].plugin_scope == "user"
+    }
+}
+
 test "agent markdown helper writes executable frontmatter" {
     let markdown = agent_markdown("security-review", "Review security", "read_file search_files", "mock-model", "high", "Inspect auth and secrets.")
     assert markdown.contains("name: security-review")
@@ -27566,4 +28994,51 @@ test "workspace ignore settings load save and dirty preservation use real worksp
         assert workspace_ignore_dirty(s)
         assert std.sys.Fs.read_text("/repo/.astracodeignore")? == "dist/\ncustom-rule/\n"
     }
+}
+
+test "skills import scope filtering and selection counts use active upstream scope" {
+    let s = DesktopState { skill_import_source_scope: "project" }
+    s.skill_import_items.push(core.ExternalSkillItem { agent: "claudeCode", name: "global-review", source_scope: "global", source_root: "/home/u/.claude/skills", source_path: "/home/u/.claude/skills/global-review", target_path: "/cfg/skills/global-review", importable: true })
+    s.skill_import_items.push(core.ExternalSkillItem { agent: "claudeCode", name: "project-review", source_scope: "project", source_root: "/repo/.claude/skills", source_path: "/repo/.claude/skills/project-review", target_path: "/repo/.astra/skills/project-review", importable: true })
+    s.skill_import_items.push(core.ExternalSkillItem { agent: "claudeCode", name: "blocked-review", source_scope: "project", source_root: "/repo/.claude/skills", source_path: "/repo/.claude/skills/blocked-review", target_path: "/repo/.astra/skills/blocked-review", importable: false, skip_reason: "targetExists" })
+    s.skill_import_selected = [true, true, true]
+    assert !skill_import_item_active(s, s.skill_import_items[0u64])
+    assert skill_import_item_active(s, s.skill_import_items[1u64])
+    assert skill_import_active_importable_count(s) == 1u64
+    assert skill_import_active_selected_count(s) == 1u64
+    s.skill_import_source_scope = "global"
+    assert skill_import_active_importable_count(s) == 1u64
+    assert skill_import_active_selected_count(s) == 1u64
+}
+
+test "skills import generated menu metrics preserve Radix geometry" {
+    let spec = zcode_skills_import_spec()
+    assert spec.checkbox_radius == 4.0
+    assert spec.item_row_gap == 8.0
+    assert spec.version_badge_height == 20.0
+    assert spec.version_badge_radius == 9999.0
+    assert spec.version_badge_pad_x == 6.0
+    assert spec.menu_item_height == 30.75
+    assert spec.menu_item_line_height == 22.75
+    assert spec.menu_min_width == 128.0
+    assert spec.target_menu_width == 176.0
+}
+
+
+test "skills import menu keyboard activation applies real scope mode and target" {
+    let s = DesktopState { workspace: "/repo" }
+    s.skill_import_scope_menu_open = true
+    s.skill_import_menu_highlight = 1u64
+    activate_skill_import_menu(mut s)
+    assert !s.skill_import_scope_menu_open
+    assert s.skill_import_source_scope == "project"
+    assert s.skill_import_target_scope == "project"
+    s.skill_import_mode_menu_open = true
+    s.skill_import_menu_highlight = 1u64
+    activate_skill_import_menu(mut s)
+    assert s.skill_import_mode == "copy"
+    s.skill_import_target_menu_open = true
+    s.skill_import_menu_highlight = 0u64
+    activate_skill_import_menu(mut s)
+    assert s.skill_import_target_scope == "global"
 }
