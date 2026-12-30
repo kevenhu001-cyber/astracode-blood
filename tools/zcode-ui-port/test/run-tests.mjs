@@ -36,6 +36,7 @@ import { generateBloodMcpTool } from '../src/mcpToolBloodgen.mjs';
 import { generateBloodAgentTool } from '../src/agentToolBloodgen.mjs';
 import { generateBloodTaskOutputTool } from '../src/taskOutputBloodgen.mjs';
 import { generateBloodTaskStopTool } from '../src/taskStopBloodgen.mjs';
+import { generateBloodSwitchModeTool } from '../src/switchModeBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -760,6 +761,51 @@ test('TaskStop generation extracts summary detail geometry and semantics', () =>
   assert.equal(generated.boundaries.length, 6);
   assert.match(generated.blood, /result_line_height: f32 = 20\.0/);
   assert.match(generated.blood, /pub fn zcode_task_stop_kind_label\(\) -> str \{ "Stop task" \}/);
+});
+
+test('switch-mode generation extracts ZCode plan card geometry and semantics', () => {
+  const generated = generateBloodSwitchModeTool(path.join(here, 'fixtures/tool-switch-mode'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.cardRadius, 12);
+  assert.equal(generated.spec.cardBorderWidth, 1);
+  assert.equal(generated.spec.headerHeight, 40);
+  assert.equal(generated.spec.headerPaddingX, 16);
+  assert.equal(generated.spec.headerPaddingTop, 16);
+  assert.equal(generated.spec.headerGap, 8);
+  assert.equal(generated.spec.copyButtonSize, 24);
+  assert.equal(generated.spec.copyIconSize, 14);
+  assert.equal(generated.spec.bodyFontSize, 14);
+  assert.equal(generated.spec.inheritedLineHeight, 21);
+  assert.equal(generated.spec.contentMaxHeight, 256);
+  assert.equal(generated.spec.contentPaddingX, 16);
+  assert.equal(generated.spec.contentPaddingTop, 8);
+  assert.equal(generated.spec.contentPaddingBottom, 48);
+  assert.equal(generated.spec.maskFadeStartPercent, 30);
+  assert.equal(generated.spec.maskFadeEndPercent, 100);
+  assert.equal(generated.spec.viewButtonHeight, 40);
+  assert.equal(generated.spec.viewButtonBottom, 24);
+  assert.equal(generated.spec.viewButtonPaddingLeft, 24);
+  assert.equal(generated.spec.viewButtonPaddingRight, 18);
+  assert.equal(generated.spec.viewButtonGap, 4);
+  assert.equal(generated.spec.viewButtonIconSize, 16);
+  assert.equal(generated.spec.inputFirstExtraction, 1);
+  assert.equal(generated.spec.copyIconSwap, 1);
+  assert.equal(generated.spec.markdownLineHeight, 24.5);
+  assert.ok(Math.abs(generated.spec.markdownLetterSpacing - 0.35) < 0.0001);
+  assert.equal(generated.spec.markdownHeadingMarginTop, 24);
+  assert.equal(generated.spec.markdownHeadingMarginBottom, 16);
+  assert.equal(generated.spec.markdownHeading2FontSize, 16);
+  assert.equal(generated.spec.markdownListMarginY, 12);
+  assert.equal(generated.spec.markdownListItemGap, 6);
+  assert.equal(generated.spec.markdownListItemPaddingLeft, 4);
+  assert.equal(generated.spec.markdownFirstLastMarginReset, 1);
+  assert.equal(generated.spec.markdownListInside, 1);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 6);
+  assert.match(generated.blood, /content_max_height: f32 = 256\.0/);
+  assert.match(generated.blood, /pub fn zcode_switch_mode_view_full_label\(\) -> str \{ "View full plan" \}/);
+  assert.match(generated.blood, /markdown_line_height: f32 = 24\.5/);
+  assert.match(generated.blood, /markdown_list_item_gap: f32 = 6\.0/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

@@ -963,7 +963,9 @@ priv const ICON_WRENCH: u64 = 87u64
 priv const ICON_PLUG: u64 = 88u64
 priv const ICON_FILE_OUTPUT: u64 = 89u64
 priv const ICON_CIRCLE_STOP: u64 = 90u64
-priv const ICON_COUNT: u64 = 91u64
+priv const ICON_NOTEPAD_TEXT: u64 = 91u64
+priv const ICON_ARROW_RIGHT: u64 = 92u64
+priv const ICON_COUNT: u64 = 93u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -5599,6 +5601,424 @@ fn tool_failed_status(mut v: ui.View<Msg>, key: str, error_text: str, theme: ui.
     attach_failure_tooltip(mut v, error_text)
 }
 
+
+fn switch_mode_output_field(info: ToolMessageInfo, key: str) -> str {
+    core.json_field_or_empty(info.output, key).trim().clone()
+}
+
+fn switch_mode_plan_markdown(info: ToolMessageInfo) -> str {
+    let args = info.arguments_json
+    let plan = core.json_field_or_empty(args, "plan").trim()
+    if !plan.is_empty() { return plan.clone() }
+    let text = core.json_field_or_empty(args, "text").trim()
+    if !text.is_empty() { return text.clone() }
+    let content = core.json_field_or_empty(args, "content").trim()
+    if !content.is_empty() { return content.clone() }
+    let output_plan = switch_mode_output_field(info, "plan")
+    if !output_plan.is_empty() { return output_plan }
+    let output_text = switch_mode_output_field(info, "text")
+    if !output_text.is_empty() { return output_text }
+    let output_content = switch_mode_output_field(info, "content")
+    if !output_content.is_empty() { return output_content }
+    let plain_output = info.output.trim()
+    if !plain_output.is_empty() && !plain_output.starts_with("{") && !plain_output.starts_with("[") { plain_output.clone() } else { "" }
+}
+
+fn switch_mode_plan_file_path(info: ToolMessageInfo) -> str {
+    let input_path = core.json_field_or_empty(info.arguments_json, "planFilePath").trim()
+    if !input_path.is_empty() { return input_path.clone() }
+    switch_mode_output_field(info, "planFilePath")
+}
+
+fn desktop_transcript_content_width(s: DesktopState) -> f32 {
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let sidebar_w = desktop_sidebar_width(s)
+    let upper_w = viewport_w - sidebar_w
+    let review_auto_w = upper_w * 0.49
+    let review_panel_w = if s.side_pane_width > 0.0 { clamp_side_pane_width(s.side_pane_width, upper_w) } else if review_auto_w < 340.0 { 340.0 } else if review_auto_w > 620.0 { 620.0 } else { review_auto_w }
+    let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab == "review"
+    let review_w = if (show_review || s.side_pane_manual_open) && upper_w >= 760.0 { review_panel_w } else { 0.0 }
+    let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
+    active_dock_composer_width(active_conversation_width(content_w))
+}
+
+fn switch_mode_card_width(s: DesktopState) -> f32 {
+    desktop_transcript_content_width(s)
+}
+
+fn switch_mode_content_width(s: DesktopState) -> f32 {
+    let spec = zcode_switch_mode_spec()
+    ui.nonneg_f32(switch_mode_card_width(s) - (spec.card_border_width * 2.0) - (spec.content_padding_x * 2.0))
+}
+
+fn switch_system_face(face: u8) -> u8 {
+    face
+}
+
+fn switch_mode_body_font() -> ui.Font {
+    let spec = zcode_switch_mode_spec()
+    let font = ui.Font.sized(spec.body_font_size, switch_system_face(FONT_REGULAR))
+    font.line_height = spec.inherited_line_height
+    font.trim_line_height = false
+    font
+}
+
+fn switch_mode_title_font() -> ui.Font {
+    let spec = zcode_switch_mode_spec()
+    let font = ui.Font.sized(spec.body_font_size, switch_system_face(FONT_MEDIUM))
+    font.line_height = spec.inherited_line_height
+    font.trim_line_height = false
+    font
+}
+
+fn switch_mode_file_font() -> ui.Font {
+    let spec = zcode_switch_mode_spec()
+    let font = ui.Font.sized(spec.file_font_size, switch_system_face(FONT_REGULAR))
+    font.line_height = spec.file_font_size * 1.5
+    font.trim_line_height = false
+    font
+}
+
+fn switch_markdown_leading_factor() -> f32 {
+    let spec = zcode_switch_mode_spec()
+    spec.markdown_line_height / spec.body_font_size
+}
+
+fn switch_markdown_font(size: f32, face: u8) -> ui.Font {
+    let spec = zcode_switch_mode_spec()
+    let font = ui.Font.sized(size, switch_system_face(face))
+    font.line_height = size * switch_markdown_leading_factor()
+    font.trim_line_height = false
+    font.letter_spacing = spec.markdown_letter_spacing
+    font
+}
+
+fn switch_markdown_unit_font(kind: str) -> ui.Font {
+    let spec = zcode_switch_mode_spec()
+    if kind == "code" {
+        switch_markdown_font(spec.body_font_size - 2.0, ui.FACE_MONO)
+    } else if kind == "bold" {
+        switch_markdown_font(spec.body_font_size, FONT_MEDIUM)
+    } else if kind == "link" {
+        switch_markdown_font(spec.body_font_size, FONT_MEDIUM)
+    } else {
+        switch_markdown_font(spec.body_font_size, FONT_REGULAR)
+    }
+}
+
+fn switch_tracked_text_width(mut v: ui.View<Msg>, text: str, font: ui.Font) -> f32 {
+    let spec = zcode_switch_mode_spec()
+    let width = 0.0
+    let i = 0u64
+    while i < text.len() {
+        let end = i + 1u64
+        while end < text.len() && (text.byte(end) & 0xc0u8) == 0x80u8 { end += 1u64 }
+        width += v.measure_text(text[i..end].clone(), font) + spec.markdown_letter_spacing
+        i = end
+    }
+    width
+}
+
+fn switch_markdown_unit_width(mut v: ui.View<Msg>, unit: InlineMarkdownToken) -> f32 {
+    switch_tracked_text_width(mut v, unit.text, switch_markdown_unit_font(unit.kind))
+}
+
+fn switch_markdown_wrap_units(mut v: ui.View<Msg>, units: Vec<InlineMarkdownToken>, max_width: f32) -> Vec<Vec<InlineMarkdownToken>> {
+    let lines: Vec<Vec<InlineMarkdownToken>> = []
+    let current: Vec<InlineMarkdownToken> = []
+    let current_w: f32 = 0.0
+    for unit in units {
+        if unit.kind == "newline" {
+            lines.push(current.clone())
+            current.clear()
+            current_w = 0.0
+            continue
+        }
+        let unit_w = switch_markdown_unit_width(mut v, unit)
+        let leading_space = current.len() == 0u64 && markdown_unit_is_space(unit)
+        if !leading_space && current.len() > 0u64 && current_w + unit_w > max_width {
+            lines.push(current.clone())
+            current.clear()
+            current_w = 0.0
+        }
+        if !(current.len() == 0u64 && markdown_unit_is_space(unit)) {
+            current.push(unit.clone())
+            current_w += unit_w
+        }
+    }
+    if current.len() > 0u64 { lines.push(move current) }
+    if lines.len() == 0u64 { lines.push([]) }
+    lines
+}
+
+fn switch_markdown_visual_line_count(mut v: ui.View<Msg>, units: Vec<InlineMarkdownToken>, max_width: f32) -> u64 {
+    switch_markdown_wrap_units(mut v, units, max_width).len()
+}
+
+fn switch_markdown_unit(mut v: ui.View<Msg>, key: str, token: InlineMarkdownToken, theme: ui.tokens.Theme) {
+    let z = ztheme(theme)
+    let spec = zcode_switch_mode_spec()
+    let color = if token.kind == "marker" { zcode_subtlest_over(theme, z.card) } else { zcode_subtle_over(theme, z.card) }
+    let font = switch_markdown_unit_font(token.kind)
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        let i = 0u64
+        while i < token.text.len() {
+            let end = i + 1u64
+            while end < token.text.len() && (token.text.byte(end) & 0xc0u8) == 0x80u8 { end += 1u64 }
+            let ch = token.text[i..end].clone()
+            let ch_w = v.measure_text(ch.clone(), font)
+            if ch == " " || ch == "\t" {
+                v.spacer("${key}-space$i", .Fixed(ch_w + spec.markdown_letter_spacing), .Fixed(1.0))
+            } else {
+                v.text("${key}-char$i", ch, v.style(ui.Style { color: .Some(color), font }))
+                v.spacer("${key}-track$i", .Fixed(spec.markdown_letter_spacing), .Fixed(1.0))
+            }
+            i = end
+        }
+    }
+}
+
+fn switch_markdown_units_render(mut v: ui.View<Msg>, key: str, units: Vec<InlineMarkdownToken>, max_width: f32, theme: ui.tokens.Theme) {
+    let spec = zcode_switch_mode_spec()
+    let lines = switch_markdown_wrap_units(mut v, units, max_width)
+    v.col(key, ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        for li in 0..lines.len() {
+            if lines[li].len() == 0u64 {
+                v.spacer("line$li", .Fill, .Fixed(spec.markdown_line_height))
+            } else {
+                v.row("line$li", ui.Box { w: .Fill, align: .Center, gap: 0.0, min_h: spec.markdown_line_height, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    for ti in 0..lines[li].len() {
+                        switch_markdown_unit(mut v, "part$ti", lines[li][ti], theme)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn switch_markdown_units_with_marker(marker: str, text: str) -> Vec<InlineMarkdownToken> {
+    let units: Vec<InlineMarkdownToken> = []
+    units.push(InlineMarkdownToken { text: "$marker ", kind: "marker".clone(), target: "".clone() })
+    for token in parse_inline_markdown(text) {
+        for unit in split_inline_markdown_unit(token) {
+            units.push(unit.clone())
+        }
+    }
+    units
+}
+
+fn switch_markdown_plain_units(text: str) -> Vec<InlineMarkdownToken> {
+    let units: Vec<InlineMarkdownToken> = []
+    for token in parse_inline_markdown(text) {
+        for unit in split_inline_markdown_unit(token) {
+            units.push(unit.clone())
+        }
+    }
+    units
+}
+
+fn switch_mode_markdown_natural_height(mut v: ui.View<Msg>, markdown: str, width: f32) -> f32 {
+    let spec = zcode_switch_mode_spec()
+    let lines = std.text.split(markdown, "
+")
+    let height = 0.0
+    let first_block = true
+    let in_list = false
+    let previous_heading = false
+    let list_item_index = 0u64
+    for bi in 0..lines.len() {
+        let line = lines[bi].trim()
+        if line.is_empty() { continue }
+        let ordered = markdown_ordered_prefix(line)
+        if line.starts_with("## ") || line.starts_with("# ") || line.starts_with("### ") {
+            if !first_block { height += spec.markdown_heading_margin_top }
+            let level_size = if line.starts_with("# ") && !line.starts_with("## ") { spec.body_font_size + 4.0 } else if line.starts_with("### ") { spec.body_font_size } else { spec.markdown_heading2_font_size }
+            height += level_size * switch_markdown_leading_factor() + spec.markdown_heading_margin_bottom
+            first_block = false
+            in_list = false
+            previous_heading = true
+        } else if !ordered.is_empty() || line.starts_with("- ") || line.starts_with("* ") {
+            if !in_list {
+                if !first_block && !previous_heading { height += spec.markdown_list_margin_y }
+                list_item_index = 0u64
+            } else if list_item_index > 0u64 {
+                height += spec.markdown_list_item_gap
+            }
+            let body = if !ordered.is_empty() { line[3u64..line.len()].clone() } else { line[2u64..line.len()].clone() }
+            let marker = if !ordered.is_empty() { ordered } else { "•" }
+            let units = switch_markdown_units_with_marker(marker, body)
+            height += switch_markdown_visual_line_count(mut v, units, width - spec.markdown_list_item_padding_left).to_f32() * spec.markdown_line_height
+            list_item_index += 1u64
+            first_block = false
+            in_list = true
+            previous_heading = false
+        } else {
+            if in_list { height += spec.markdown_list_margin_y }
+            let units = switch_markdown_plain_units(line)
+            height += switch_markdown_visual_line_count(mut v, units, width).to_f32() * spec.markdown_line_height
+            first_block = false
+            in_list = false
+            previous_heading = false
+        }
+    }
+    height
+}
+
+fn switch_mode_markdown_blocks(mut v: ui.View<Msg>, markdown: str, theme: ui.tokens.Theme, max_width: f32) {
+    let spec = zcode_switch_mode_spec()
+    let z = ztheme(theme)
+    let lines = std.text.split(markdown, "
+")
+    let first_block = true
+    let in_list = false
+    let previous_heading = false
+    let list_item_index = 0u64
+    for bi in 0..lines.len() {
+        let line = lines[bi].trim()
+        if line.is_empty() { continue }
+        let ordered = markdown_ordered_prefix(line)
+        if line.starts_with("## ") || line.starts_with("# ") || line.starts_with("### ") {
+            if !first_block { v.spacer("md-heading-top$bi", .Fixed(1.0), .Fixed(spec.markdown_heading_margin_top)) }
+            let level_size = if line.starts_with("# ") && !line.starts_with("## ") { spec.body_font_size + 4.0 } else if line.starts_with("### ") { spec.body_font_size } else { spec.markdown_heading2_font_size }
+            let prefix_len = if line.starts_with("### ") { 4u64 } else if line.starts_with("## ") { 3u64 } else { 2u64 }
+            v.text("md-heading$bi", markdown_plain_text(line[prefix_len..line.len()].clone()), v.style(ui.Style { color: .Some(z.foreground), font: switch_markdown_font(level_size, FONT_SEMIBOLD) }))
+            v.spacer("md-heading-bottom$bi", .Fixed(1.0), .Fixed(spec.markdown_heading_margin_bottom))
+            first_block = false
+            in_list = false
+            previous_heading = true
+        } else if !ordered.is_empty() || line.starts_with("- ") || line.starts_with("* ") {
+            if !in_list {
+                if !first_block && !previous_heading { v.spacer("md-list-top$bi", .Fixed(1.0), .Fixed(spec.markdown_list_margin_y)) }
+                list_item_index = 0u64
+            } else if list_item_index > 0u64 {
+                v.spacer("md-list-gap$bi", .Fixed(1.0), .Fixed(spec.markdown_list_item_gap))
+            }
+            let body = if !ordered.is_empty() { line[3u64..line.len()].clone() } else { line[2u64..line.len()].clone() }
+            let marker = if !ordered.is_empty() { ordered } else { "•" }
+            let units = switch_markdown_units_with_marker(marker, body)
+            v.col("md-list-item$bi", ui.Box { w: .Fill, pad: ui.Insets { left: spec.markdown_list_item_padding_left, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                switch_markdown_units_render(mut v, "content", units, max_width - spec.markdown_list_item_padding_left, theme)
+            }
+            list_item_index += 1u64
+            first_block = false
+            in_list = true
+            previous_heading = false
+        } else {
+            if in_list { v.spacer("md-list-bottom$bi", .Fixed(1.0), .Fixed(spec.markdown_list_margin_y)) }
+            switch_markdown_units_render(mut v, "md-p$bi", switch_markdown_plain_units(line), max_width, theme)
+            first_block = false
+            in_list = false
+            previous_heading = false
+        }
+    }
+}
+
+fn switch_mode_copy_button(mut v: ui.View<Msg>, key: str, copy_key: str, markdown: str, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_switch_mode_spec()
+    let z = ztheme(theme)
+    let copied = s.copied_tool_detail_key == copy_key
+    let target_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fixed(spec.copy_button_size), h: .Fixed(spec.copy_button_size), align: .Center, justify: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(zcode_hover_over(theme, z.card))
+        pressed_bg: .Some(zcode_hover_over(theme, z.card))
+        radius: 6.0
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: target_id
+    }) }) { mut v =>
+        if copied {
+            user_message_success_check_icon(mut v, "${key}-copied-icon", spec.copy_icon_size, z.success)
+        } else {
+            app_icon(mut v, "${key}-copy-icon", s, ICON_COPY, spec.copy_icon_size)
+        }
+    }
+    v.on_click(.CopyToolDetailValue { key: copy_key.clone(), text: markdown.clone() })
+}
+
+fn switch_mode_view_full_button(mut v: ui.View<Msg>, key: str, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_switch_mode_spec()
+    let z = ztheme(theme)
+    let label = zcode_switch_mode_view_full_label()
+    let font = ui.Font.sized(spec.body_font_size, switch_system_face(FONT_REGULAR))
+    font.line_height = spec.inherited_line_height * 1.08333
+    font.trim_line_height = false
+    let target_id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(spec.view_button_height), align: .Center, justify: .Center, gap: spec.view_button_gap, pad: ui.Insets { left: spec.view_button_padding_left, top: 0.0, right: spec.view_button_padding_right, bottom: 0.0 }, style: v.style(ui.Style {
+        bg: .Some(z.primary)
+        hover_bg: .Some(ui.Color.over_srgb(z.card, z.primary, 0.8))
+        pressed_bg: .Some(ui.Color.over_srgb(z.card, z.primary, 0.8))
+        color: .Some(z.primary_foreground)
+        radius: spec.view_button_radius
+        shadow_blur: 2.0
+        shadow_dy: 1.0
+        shadow_alpha: 0.08
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: target_id
+    }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.primary_foreground), font }))
+        app_icon_inverted(mut v, "${key}-arrow", s, ICON_ARROW_RIGHT, spec.view_button_icon_size)
+    }
+}
+
+fn switch_mode_plan_card(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_switch_mode_spec()
+    let z = ztheme(theme)
+    let markdown = switch_mode_plan_markdown(info)
+    if markdown.is_empty() { return }
+    let content_width = switch_mode_content_width(s)
+    let natural_markdown_h = switch_mode_markdown_natural_height(mut v, markdown, content_width)
+    let natural_inner_h = natural_markdown_h + spec.content_padding_top + spec.content_padding_bottom
+    let viewport_h = if natural_inner_h > spec.content_max_height { spec.content_max_height } else { natural_inner_h }
+    let card_border = zcode_border_over(theme, z.card, false)
+    let card_hover_border = zcode_border_over(theme, z.card, true)
+    let card_id = v.scope_id().child(key)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style {
+        bg: .Some(z.card)
+        radius: spec.card_radius
+        border_w: spec.card_border_width
+        border: .Some(card_border)
+        hover_border: .Some(card_hover_border)
+        clip_children: true
+        shadow_blur: 2.0
+        shadow_dy: 1.0
+        shadow_alpha: 0.05
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: card_id
+    }) }) { mut v =>
+        v.row("${key}-header", ui.Box { w: .Fill, h: .Fixed(spec.header_height), align: .Start, gap: spec.header_gap, pad: ui.Insets { left: spec.header_padding_x + spec.card_border_width, top: spec.header_padding_top + spec.card_border_width, right: spec.header_padding_x + spec.card_border_width, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.row("${key}-title-row", ui.Box { w: .Hug, h: .Fixed(spec.inherited_line_height), align: .Center, gap: spec.title_row_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                app_icon_tool_summary(mut v, "${key}-icon", s, ICON_NOTEPAD_TEXT, spec.icon_size)
+                v.text("${key}-title", zcode_switch_mode_plan_label(), v.style(ui.Style { color: .Some(zcode_subtle_over(theme, z.card)), font: switch_mode_title_font() }))
+            }
+            let plan_file = switch_mode_plan_file_path(info)
+            if !plan_file.is_empty() {
+                v.text("${key}-file", path_leaf_display(plan_file), v.style(ui.Style { color: .Some(zcode_subtlest_over(theme, z.card)), font: switch_mode_file_font() }))
+            }
+            v.spacer("${key}-header-fill", .Fill, .Fixed(1.0))
+            let copy_key = "plan-copy-${info.id}"
+            switch_mode_copy_button(mut v, "${key}-copy", copy_key, markdown, theme, s)
+        }
+        v.stack("${key}-content-shell", ui.Box { w: .Fill, h: .Fixed(viewport_h), pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), clip_children: true }) }) { mut v =>
+            v.scroll("${key}-content-viewport", ui.Box { w: .Fill, h: .Fixed(viewport_h), gap: 0.0, pad: ui.Insets { left: spec.content_padding_x + spec.card_border_width, top: spec.content_padding_top, right: spec.content_padding_x + spec.card_border_width, bottom: spec.content_padding_bottom }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), clip_children: true }) }) { mut v =>
+                switch_mode_markdown_blocks(mut v, markdown, theme, content_width)
+            }
+            let fade_h = viewport_h * (spec.mask_fade_end_percent - spec.mask_fade_start_percent) / 100.0
+            v.col("${key}-fade-layer", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), blocks_input: false }) }) { mut v =>
+                v.rect("${key}-mask-fade", ui.Box { w: .Fill, h: .Fixed(fade_h), style: v.style(ui.Style {
+                    gradient: .Some(ui.Gradient { from: z.card.with_alpha(0.0), to: z.card, vertical: true })
+                    blocks_input: false
+                    pad: ui.Insets.zero()
+                }) })
+            }
+            v.row("${key}-button-layer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: spec.view_button_bottom }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), blocks_input: false }) }) { mut v =>
+                switch_mode_view_full_button(mut v, "${key}-view-full", theme, s)
+            }
+        }
+        v.spacer("${key}-border-bottom-space", .Fill, .Fixed(spec.card_border_width * 2.0))
+    }
+    v.on_click(.PickSidePaneTab { tab: "plan" })
+}
+
 fn tool_noop_detail(mut v: ui.View<Msg>, key: str, theme: ui.tokens.Theme) {
     let t = chrome_theme(theme)
     v.row(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(subtle_surface_fill(theme)), radius: 12.0, border_w: 0.5, border: .Some(hero_separator(theme)) }) }) { mut v =>
@@ -5609,7 +6029,11 @@ fn tool_noop_detail(mut v: ui.View<Msg>, key: str, theme: ui.tokens.Theme) {
 fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.tokens.Theme, s: DesktopState) {
     let info = decode_tool_message(encoded)
     if !info.valid { return }
-    if core.is_enter_plan_mode_tool_name(info.name) || core.is_exit_plan_mode_tool_name(info.name) { return }
+    if core.is_enter_plan_mode_tool_name(info.name) { return }
+    if core.is_exit_plan_mode_tool_name(info.name) && !switch_mode_plan_markdown(info).is_empty() {
+        switch_mode_plan_card(mut v, key, info, theme, s)
+        return
+    }
     let t = chrome_theme(theme)
     let running = info.status == "running"
     let failed = info.status == "failed"
@@ -14087,7 +14511,7 @@ fn image_preview_fit_size(path: str, w: u32, h: u32, max_w: f32, max_h: f32) -> 
 }
 
 fn icon_asset_upload_needed(variant: u64, icon: u64) -> bool {
-    variant < ICON_VARIANT_ON_LIGHT || icon == ICON_SEND || icon == ICON_STOP || icon == ICON_CHECK
+    variant < ICON_VARIANT_ON_LIGHT || icon == ICON_SEND || icon == ICON_STOP || icon == ICON_CHECK || icon == ICON_ARROW_RIGHT
 }
 
 fn file_preview_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
@@ -21981,6 +22405,8 @@ fn icon_stem(icon: u64) -> str {
         ICON_PLUG => "plug",
         ICON_FILE_OUTPUT => "file_output",
         ICON_CIRCLE_STOP => "circle_stop",
+        ICON_NOTEPAD_TEXT => "notepad_text",
+        ICON_ARROW_RIGHT => "arrow_right",
         _ => "plus",
     }
 }
@@ -22730,7 +23156,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 91u64
+    assert ICON_COUNT == 93u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -24452,6 +24878,64 @@ test "zcode task stop adapter projects real background cancel schema" {
     let agent = info.clone()
     agent.output = "{\"task_id\":\"agent1\",\"task_type\":\"local_agent\",\"command\":\"full prompt\",\"message\":\"Successfully stopped task: agent1\"}"
     assert task_stop_task_detail(agent).is_empty()
+}
+
+test "zcode switch mode adapter extracts plan input before output" {
+    let spec = zcode_switch_mode_spec()
+    assert spec.icon_size == 16.0
+    assert spec.card_radius == 12.0
+    assert spec.card_border_width == 1.0
+    assert spec.header_height == 40.0
+    assert spec.content_max_height == 256.0
+    assert spec.content_padding_bottom == 48.0
+    assert spec.view_button_bottom == 24.0
+    assert spec.input_first_extraction == 1.0
+    assert spec.copy_icon_swap == 1.0
+    let info = ToolMessageInfo {
+        valid: true,
+        id: "exit1",
+        name: "ExitPlanMode",
+        status: "completed",
+        arguments_json: "{\"plan\":\"input plan\"}",
+        output: "{\"plan\":\"output plan\"}",
+    }
+    assert switch_mode_plan_markdown(info) == "input plan"
+    assert zcode_switch_mode_plan_label() == "Plan"
+    assert zcode_switch_mode_view_full_label() == "View full plan"
+}
+
+test "zcode switch mode adapter follows output and plain fallbacks" {
+    let from_output = ToolMessageInfo {
+        valid: true,
+        id: "exit2",
+        name: "ExitPlanMode",
+        status: "completed",
+        output: "{\"content\":\"output content\"}",
+    }
+    assert switch_mode_plan_markdown(from_output) == "output content"
+    let plain = ToolMessageInfo {
+        valid: true,
+        id: "exit3",
+        name: "ExitPlanMode",
+        status: "completed",
+        output: "plain approved plan",
+    }
+    assert switch_mode_plan_markdown(plain) == "plain approved plan"
+    let json_object = ToolMessageInfo {
+        valid: true,
+        id: "exit4",
+        name: "ExitPlanMode",
+        status: "completed",
+        output: "{\"other\":true}",
+    }
+    assert switch_mode_plan_markdown(json_object).is_empty()
+}
+
+test "zcode switch mode width follows the live transcript column with side panes" {
+    let no_pane = DesktopState { viewport_w: 1280.0, sidebar_width: 264.0 }
+    assert desktop_transcript_content_width(no_pane) == 968.0
+    let with_pane = DesktopState { viewport_w: 1280.0, sidebar_width: 264.0, side_pane_width: 520.0, side_pane_manual_open: true, side_pane_tab: "plan" }
+    assert desktop_transcript_content_width(with_pane) == 448.0
 }
 
 test "tooltip popover uses the generated 150ms motion budget" {

@@ -157,13 +157,13 @@ class H(BaseHTTPRequestHandler):
             out_args=json.dumps({'id':task_id,'max_chars':1200},separators=(',',':'))
             events=reasoning_events+[{"id":"bgout1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"bgoutputtool1","type":"function","function":{"name":"background_output","arguments":out_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":16,"completion_tokens":7}}]
         elif saw_tool and latest_tool_name in ('enter_plan_mode','EnterPlanMode'):
-            plan_text='## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.'
+            plan_text='Here is the implementation plan.'
             events=reasoning_events+[
               {"id":"p","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":plan_text},"finish_reason":None}]},
               {"id":"p2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"exitplan1","type":"function","function":{"name":"ExitPlanMode","arguments":"{\"plan\":\"## Implementation plan\\n\\n1. Inspect the current workspace and identify the smallest safe change.\\n2. Patch the implementation behind the existing architecture.\\n3. Run focused tests, then broader regression checks.\\n4. Review the diff before committing.\",\"allowedPrompts\":[{\"tool\":\"Bash\",\"prompt\":\"run tests\"}]}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":18,"completion_tokens":9}},
             ]
         elif not saw_tool and 'draft implementation plan' in latest_user_text:
-            plan_text='## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.'
+            plan_text='Here is the implementation plan.'
             events=reasoning_events+[
               {"id":"p","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":plan_text},"finish_reason":None}]},
               {"id":"p2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"exitplan1","type":"function","function":{"name":"ExitPlanMode","arguments":"{\"plan\":\"## Implementation plan\\n\\n1. Inspect the current workspace and identify the smallest safe change.\\n2. Patch the implementation behind the existing architecture.\\n3. Run focused tests, then broader regression checks.\\n4. Review the diff before committing.\",\"allowedPrompts\":[{\"tool\":\"Bash\",\"prompt\":\"run tests\"}]}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":18,"completion_tokens":9}},
