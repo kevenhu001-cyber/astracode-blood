@@ -70,6 +70,7 @@ LUCIDE_ICONS = {
     'wand_sparkles': 'wand-sparkles.svg',
     'wrench': 'wrench.svg',
     'plug': 'plug.svg',
+    'file_output': 'file-output.svg',
 }
 
 VARIANTS = {

@@ -961,7 +961,8 @@ priv const ICON_PACKAGE: u64 = 85u64
 priv const ICON_WAND_SPARKLES: u64 = 86u64
 priv const ICON_WRENCH: u64 = 87u64
 priv const ICON_PLUG: u64 = 88u64
-priv const ICON_COUNT: u64 = 89u64
+priv const ICON_FILE_OUTPUT: u64 = 89u64
+priv const ICON_COUNT: u64 = 90u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -2492,8 +2493,12 @@ fn tool_is_skill_family(name: str) -> bool {
     name == "use_skill"
 }
 
+fn tool_is_task_output_family(name: str) -> bool {
+    name == "background_output"
+}
+
 fn tool_is_fallback_family(name: str) -> bool {
-    !(tool_is_shell_family(name) || tool_is_edit_family(name) || tool_is_read_family(name) || tool_is_agent_family(name) || tool_is_web_fetch_family(name) || tool_is_web_search_family(name) || tool_is_skill_family(name) || tool_is_mcp_family(name))
+    !(tool_is_shell_family(name) || tool_is_edit_family(name) || tool_is_read_family(name) || tool_is_agent_family(name) || tool_is_web_fetch_family(name) || tool_is_web_search_family(name) || tool_is_skill_family(name) || tool_is_mcp_family(name) || tool_is_task_output_family(name))
 }
 
 fn tool_is_explore_family(name: str) -> bool {
@@ -2791,6 +2796,8 @@ fn tool_kind_label(name: str, running: bool) -> str {
         if running { "Editing" } else { "Edited" }
     } else if tool_is_mcp_family(name) {
         "MCP"
+    } else if tool_is_task_output_family(name) {
+        if running { zcode_task_output_fetching_label() } else { zcode_task_output_kind_label() }
     } else if tool_is_fallback_family(name) {
         fallback_capitalized_kind_label(name)
     } else {
@@ -2813,6 +2820,7 @@ fn tool_message_icon(name: str) -> u64 {
     else if tool_is_web_fetch_family(name) { ICON_GLOBE }
     else if tool_is_skill_family(name) { ICON_WAND_SPARKLES }
     else if tool_is_mcp_family(name) { ICON_PLUG }
+    else if tool_is_task_output_family(name) { ICON_FILE_OUTPUT }
     else if tool_is_read_family(name) || tool_is_web_search_family(name) { ICON_SEARCH }
     else { ICON_WRENCH }
 }
@@ -2839,6 +2847,9 @@ fn tool_primary_text(info: ToolMessageInfo) -> str {
         core.json_field_or_empty(args, "name")
     } else if tool_is_mcp_family(info.name) {
         mcp_summary_tool_label(info)
+    } else if tool_is_task_output_family(info.name) {
+        let id = core.json_field_or_empty(args, "id")
+        if id.is_empty() { zcode_task_output_fallback_primary_label() } else { id }
     } else if tool_is_agent_family(info.name) {
         core.json_field_or_empty(args, "prompt")
     } else {
@@ -2852,6 +2863,7 @@ fn tool_message_can_expand(info: ToolMessageInfo) -> bool {
     if tool_is_read_family(info.name) || tool_is_agent_family(info.name) { return false }
     if tool_is_web_fetch_family(info.name) { return zcode_web_tools_spec().web_fetch_can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
     if tool_is_web_search_family(info.name) { return zcode_web_tools_spec().search_can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
+    if tool_is_task_output_family(info.name) { return zcode_task_output_spec().has_output_toggle != 0.0 && task_output_has_output(info) }
     !info.output.is_empty() || !info.arguments_json.is_empty()
 }
 
@@ -5603,7 +5615,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
     let stats = diff_stats(diff_text)
     let add_color = if theme is .Dark { ui.Color.from_rgb(0x46bf72u32, 1.0) } else { ui.Color.from_rgb(0x1e8a3eu32, 1.0) }
     let del_color = if theme is .Dark { ui.Color.from_rgb(0xff5c5cu32, 1.0) } else { ui.Color.from_rgb(0xe03131u32, 1.0) }
-    let label_color = if running { interactive_accent(theme) } else { t.muted }
+    let label_color = if running { interactive_accent(theme) } else { zcode_subtle_over(theme, ztheme(theme).background) }
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
         let row_id = v.scope_id().child("${key}-summary")
         let row_hovered = row_actionable && v.hovered() == row_id
@@ -5617,7 +5629,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             if is_agent {
                 tool_agent_face(mut v, "${key}-agent-face", info, theme)
             } else {
-                app_icon(mut v, "${key}-icon", s, tool_message_icon(info.name), zcode_tool_summary_spec().icon_size)
+                app_icon_tool_summary(mut v, "${key}-icon", s, tool_message_icon(info.name), zcode_tool_summary_spec().icon_size)
             }
             if !is_agent {
                 let kind_label = tool_kind_label_info(info)
@@ -5670,15 +5682,23 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 if !primary.is_empty() && !(expanded && tool_is_shell_family(info.name)) {
                     if is_file_tool {
                         tool_file_chip(mut v, "${key}-file", primary, info.name != "list_dir", theme, s)
+                    } else if tool_is_task_output_family(info.name) {
+                        v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_task_output_mono_font() }))
                     } else {
-                        v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else if tool_is_shell_family(info.name) { t.subtle } else if tool_is_skill_family(info.name) { zcode_subtle_over(theme, ztheme(theme).background) } else { t.muted }), font: if tool_is_skill_family(info.name) { tool_skill_mono_font() } else { tool_summary_text_font() } }))
+                        v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: if tool_is_skill_family(info.name) { tool_skill_mono_font() } else { tool_summary_text_font() } }))
+                    }
+                }
+                if tool_is_task_output_family(info.name) {
+                    let outcome = task_output_outcome_label(info)
+                    if !outcome.is_empty() {
+                        v.text("${key}-task-output-status", outcome, v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_summary_text_font() }))
                     }
                 }
                 if tool_is_mcp_family(info.name) && (info.status == "stopped" || info.status == "cancelled") {
-                    v.text("${key}-secondary-status", zcode_fallback_status_stopped_label(), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { t.muted }), font: tool_summary_text_font() }))
+                    v.text("${key}-secondary-status", zcode_fallback_status_stopped_label(), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_summary_text_font() }))
                 }
                 if tool_is_fallback_family(info.name) && !failed && zcode_fallback_tool_spec().summary_uses_status_secondary != 0.0 {
-                    v.text("${key}-secondary-status", fallback_status_label(info.status), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { t.muted }), font: tool_summary_text_font() }))
+                    v.text("${key}-secondary-status", fallback_status_label(info.status), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_summary_text_font() }))
                 }
                 if stats.0 > 0u64 || stats.1 > 0u64 {
                     v.row("${key}-diff-count", ui.Box { w: .Hug, h: .Fixed(zcode_tool_summary_spec().summary_line_height), align: .Center, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -5773,6 +5793,23 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             }) }) { mut v =>
                 if expanded || detail_closing {
                     tool_skill_detail(mut v, "${key}-detail", info, theme, s)
+                }
+            }
+            v.spring_size()
+        } else if tool_is_task_output_family(info.name) && can_expand {
+            let natural_detail_h = tool_task_output_detail_outer_height(mut v, info, s)
+            let collapse_duration = zcode_tool_summary_spec().collapse_duration_ms / 1000.0
+            let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
+            let target_detail_opacity = if expanded { 1.0 } else { 0.0001 }
+            v.col("${key}-detail-collapse", ui.Box { w: .Fill, h: .Fixed(target_detail_h), pad: ui.Insets.zero(), style: v.style(ui.Style {
+                clip_children: true
+                bg: .Some(ui.Color.clear())
+                opacity: target_detail_opacity
+                transition: .Curve(motion.Spring { duration: collapse_duration, bounce: 0.0 })
+                animate: true
+            }) }) { mut v =>
+                if expanded || detail_closing {
+                    tool_task_output_detail(mut v, "${key}-detail", info, theme, s)
                 }
             }
             v.spring_size()
@@ -6709,6 +6746,18 @@ fn app_icon(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32
     }
 }
 
+fn app_icon_tool_summary(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32) {
+    let image = themed_icon_id(s, icon)
+    if !image.is_none() {
+        // Browser uses neutral-300 at 60% opacity; Blood composites in linear space,
+        // so the same perceptual core color needs a smaller source opacity.
+        let alpha = if s.theme is .Dark { 0.28 } else { 0.697 }
+        v.image_styled(key, ui.Size { w: size, h: size }, image, v.style(ui.Style { opacity: alpha }))
+    } else {
+        v.text(key, icon_fallback(icon), v.style(ui.Style { color: .Some(zcode_subtle_over(s.theme, ztheme(s.theme).background)), font: ui.Font.aligned(size, FONT_REGULAR, .Center) }))
+    }
+}
+
 fn app_icon_inverted(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32) {
     let image = inverted_icon_id(s, icon)
     if !image.is_none() {
@@ -6928,6 +6977,116 @@ fn parse_hunk_starts(line: str) -> (u64, u64) {
         }
     }
     (old_start, new_start)
+}
+
+fn json_nested_field_or_empty(text: str, outer: str, inner: str) -> str {
+    let parsed = std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => return "",
+    }
+    if parsed.get_view(outer) is .Some(object) {
+        if object.get_view(inner) is .Some(value) {
+            if value.as_str() is .Some(text) { return text.clone() }
+        }
+    }
+    ""
+}
+
+fn task_output_has_output(info: ToolMessageInfo) -> bool {
+    let parsed = std.json.Value.parse(info.output) catch {
+        std.json.Bad { .. } => return false,
+    }
+    parsed.get_view("stdout") is .Some(_) || parsed.get_view("stderr") is .Some(_)
+}
+
+fn task_output_text(info: ToolMessageInfo) -> str {
+    let stdout = core.json_field_or_empty(info.output, "stdout")
+    let stderr = core.json_field_or_empty(info.output, "stderr")
+    let combined = if !stdout.is_empty() && !stderr.is_empty() {
+        if stdout.ends_with("\n") { "$stdout$stderr" } else { "$stdout\n$stderr" }
+    } else if !stdout.is_empty() {
+        stdout
+    } else {
+        stderr
+    }
+    combined.trim().clone()
+}
+
+fn task_output_state(info: ToolMessageInfo) -> str {
+    ascii_lower_text(json_nested_field_or_empty(info.output, "task", "state").trim().clone())
+}
+
+fn task_output_outcome_label(info: ToolMessageInfo) -> str {
+    if info.status == "failed" { return zcode_task_output_failed_label() }
+    if info.status == "denied" { return zcode_fallback_status_denied_label() }
+    if info.status == "stopped" || info.status == "cancelled" { return zcode_fallback_status_stopped_label() }
+    let state = task_output_state(info)
+    if state == "failed" || state == "lost" { return zcode_task_output_task_failed_label() }
+    if state == "cancelled" || state == "killed" || state == "stopped" { return zcode_task_output_task_stopped_label() }
+    if state == "pending" || state == "running" { return zcode_task_output_running_label() }
+    if !state.is_empty() && state != "completed" { return state }
+    if !task_output_text(info).is_empty() { zcode_task_output_retrieved_label() } else { "" }
+}
+
+fn tool_task_output_mono_font() -> ui.Font {
+    let spec = zcode_task_output_spec()
+    let font = ui.Font.sized(spec.body_font_size, ui.FACE_MONO)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    font
+}
+
+fn tool_task_output_available_width(s: DesktopState) -> f32 {
+    let spec = zcode_task_output_spec()
+    let sidebar_w = if s.sidebar_width > 0.0 { s.sidebar_width } else { zcode_workspace_shell_spec().sidebar_default_width }
+    let panel_w = s.viewport_w - sidebar_w - 48.0
+    ui.nonneg_f32(panel_w - (spec.panel_padding_x * 2.0) - (spec.panel_border_width * 2.0))
+}
+
+fn tool_task_output_lines(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState) -> Vec<str> {
+    let output = task_output_text(info)
+    if output.is_empty() { return [] }
+    measured_visual_text_lines(mut v, output, tool_task_output_available_width(s), tool_task_output_mono_font())
+}
+
+fn tool_task_output_view_height(line_count: u64) -> f32 {
+    let spec = zcode_task_output_spec()
+    let natural = line_count.to_f32() * spec.line_height
+    if natural > spec.output_max_height { spec.output_max_height } else { natural }
+}
+
+fn tool_task_output_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState) -> f32 {
+    let spec = zcode_task_output_spec()
+    let output_h = tool_task_output_view_height(tool_task_output_lines(mut v, info, s).len())
+    8.0 + (spec.panel_border_width * 2.0) + (spec.panel_padding_y * 2.0) + output_h
+}
+
+fn tool_task_output_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_task_output_spec()
+    let z = ztheme(theme)
+    let panel_border = zcode_border_over(theme, z.panel, false)
+    let subtle_panel = zcode_subtle_over(theme, z.panel)
+    let mono = tool_task_output_mono_font()
+    let output_lines = tool_task_output_lines(mut v, info, s)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.xy(spec.panel_padding_x + spec.panel_border_width, spec.panel_padding_y + spec.panel_border_width), style: v.style(ui.Style { bg: .Some(z.panel), radius: spec.panel_radius, border_w: spec.panel_border_width, border: .Some(panel_border), clip_children: true }) }) { mut v =>
+            let output_h = tool_task_output_view_height(output_lines.len())
+            if output_lines.len().to_f32() * spec.line_height > spec.output_max_height {
+                v.scroll("${key}-output-scroll", ui.Box { w: .Fill, h: .Fixed(output_h), pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.col("${key}-output-lines", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        for i in 0..output_lines.len() {
+                            v.text("${key}-output-$i", if output_lines[i].is_empty() { " " } else { output_lines[i] }, v.style(ui.Style { color: .Some(subtle_panel), font: mono }))
+                        }
+                    }
+                }
+            } else {
+                v.col("${key}-output-lines", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    for i in 0..output_lines.len() {
+                        v.text("${key}-output-$i", if output_lines[i].is_empty() { " " } else { output_lines[i] }, v.style(ui.Style { color: .Some(subtle_panel), font: mono }))
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn json_object_tail(text: str) -> str {
@@ -21614,6 +21773,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_WAND_SPARKLES => "wand_sparkles",
         ICON_WRENCH => "wrench",
         ICON_PLUG => "plug",
+        ICON_FILE_OUTPUT => "file_output",
         _ => "plus",
     }
 }
@@ -22363,7 +22523,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 89u64
+    assert ICON_COUNT == 90u64
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -23998,6 +24158,46 @@ test "mcp labels and output projection follow zcode semantics" {
     let stopped = info.clone()
     stopped.status = "stopped"
     assert !tool_message_can_expand(stopped)
+}
+
+test "zcode task output adapter projects real background output schema" {
+    let spec = zcode_task_output_spec()
+    assert spec.icon_size == 16.0
+    assert spec.panel_radius == 8.0
+    assert spec.panel_padding_x == 16.0
+    assert spec.panel_padding_y == 12.0
+    assert spec.output_max_height == 100.0
+    assert spec.mono_output == 1.0
+    assert spec.mono_primary == 1.0
+    assert spec.has_output_toggle == 1.0
+    let info = ToolMessageInfo {
+        valid: true,
+        id: "bgout1",
+        name: "background_output",
+        status: "completed",
+        arguments_json: "{\"id\":\"abc123\",\"max_chars\":1000}",
+        output: "{\"task\":{\"id\":\"abc123\",\"state\":\"running\"},\"stdout\":\"ready\\n\",\"stderr\":\"\"}",
+    }
+    assert tool_is_task_output_family(info.name)
+    assert !tool_is_fallback_family(info.name)
+    assert tool_kind_label(info.name, false) == zcode_task_output_kind_label()
+    assert tool_message_icon(info.name) == ICON_FILE_OUTPUT
+    assert tool_primary_text(info) == "abc123"
+    assert task_output_text(info) == "ready"
+    assert task_output_state(info) == "running"
+    assert task_output_outcome_label(info) == zcode_task_output_running_label()
+    assert tool_message_can_expand(info)
+    let empty = info.clone()
+    empty.output = "{\"task\":{\"id\":\"abc123\",\"state\":\"running\"},\"stdout\":\"\",\"stderr\":\"\"}"
+    assert task_output_has_output(empty)
+    assert tool_message_can_expand(empty)
+    let missing = info.clone()
+    missing.output = "{}"
+    assert !task_output_has_output(missing)
+    assert !tool_message_can_expand(missing)
+    let both = info.clone()
+    both.output = "{\"task\":{\"id\":\"abc123\",\"state\":\"completed\"},\"stdout\":\"out\\n\",\"stderr\":\"err\\n\"}"
+    assert task_output_text(both) == "out\nerr"
 }
 
 test "tooltip popover uses the generated 150ms motion budget" {

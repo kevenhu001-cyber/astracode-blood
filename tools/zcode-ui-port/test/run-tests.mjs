@@ -34,6 +34,7 @@ import { generateBloodSkillTool } from '../src/skillToolBloodgen.mjs';
 import { generateBloodFallbackTool } from '../src/fallbackToolBloodgen.mjs';
 import { generateBloodMcpTool } from '../src/mcpToolBloodgen.mjs';
 import { generateBloodAgentTool } from '../src/agentToolBloodgen.mjs';
+import { generateBloodTaskOutputTool } from '../src/taskOutputBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -717,6 +718,26 @@ test('Agent tool generation extracts row and face semantics', () => {
   assert.match(generated.blood, /name_max_width: f32 = 144\.0/);
   assert.match(generated.blood, /0x54b9a6u32/);
   assert.match(generated.blood, /pub fn zcode_agent_open_side_pane_label\(\) -> str \{ "Open in side pane" \}/);
+});
+
+test('TaskOutput generation extracts summary detail geometry and semantics', () => {
+  const generated = generateBloodTaskOutputTool(path.join(here, 'fixtures/tool-task-output'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.panelRadius, 8);
+  assert.equal(generated.spec.panelBorderWidth, 1);
+  assert.equal(generated.spec.panelPaddingX, 16);
+  assert.equal(generated.spec.panelPaddingY, 12);
+  assert.equal(generated.spec.outputMaxHeight, 100);
+  assert.equal(generated.spec.truncatedMarginTop, 12);
+  assert.equal(generated.spec.lineHeight, 21);
+  assert.equal(generated.spec.hasOutputToggle, 1);
+  assert.equal(generated.spec.taskStatusLogic, 1);
+  assert.equal(generated.spec.monoOutput, 1);
+  assert.equal(generated.spec.monoPrimary, 1);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 5);
+  assert.match(generated.blood, /output_max_height: f32 = 100\.0/);
+  assert.match(generated.blood, /pub fn zcode_task_output_kind_label\(\) -> str \{ "Task output" \}/);
 });
 
 test('tool execute generation extracts ZCode command output geometry', () => {

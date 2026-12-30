@@ -112,6 +112,10 @@ class H(BaseHTTPRequestHandler):
             read_args=json.dumps({'path':'hello.txt','max_chars':200},separators=(',',':'))
             calls=[{"index":i,"id":f"manyread{i}","type":"function","function":{"name":"read_file","arguments":read_args}} for i in range(20)]
             events=reasoning_events+[{"id":"manyreads","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":calls},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":30,"completion_tokens":12}}]
+        elif not saw_tool and 'measure long task output start long background task' in latest_user_text:
+            lines=''.join(f'b{line}\n' for line in range(1,13))
+            args=json.dumps({"command":"printf '"+lines+"'; sleep 300"},separators=(',',':'))
+            events=reasoning_events+[{"id":"bglongmany","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"bgcalllongmany","type":"function","function":{"name":"background_start","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool and 'start long background task' in latest_user_text:
             args=json.dumps({"command":"printf 'bg-long-ready\\n'; sleep 300"},separators=(',',':'))
             events=reasoning_events+[{"id":"bglong","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"bgcalllong","type":"function","function":{"name":"background_start","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
@@ -127,6 +131,17 @@ class H(BaseHTTPRequestHandler):
               {"id":"rp","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":plan_text},"finish_reason":None}]},
               {"id":"rp2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"exitrevise1","type":"function","function":{"name":"ExitPlanMode","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":22,"completion_tokens":9}},
             ]
+        elif saw_tool and latest_tool_name in ('background_start',) and ('measure task output' in user_text or 'measure long task output' in user_text):
+            task_id='missing-task'
+            try:
+                content=tool_messages[-1].get('content','')
+                if isinstance(content,list):
+                    content=''.join(part.get('text','') for part in content if isinstance(part,dict))
+                task_id=json.loads(content).get('id','missing-task')
+            except Exception:
+                pass
+            out_args=json.dumps({'id':task_id,'max_chars':1200},separators=(',',':'))
+            events=reasoning_events+[{"id":"bgout1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"bgoutputtool1","type":"function","function":{"name":"background_output","arguments":out_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":16,"completion_tokens":7}}]
         elif saw_tool and latest_tool_name in ('enter_plan_mode','EnterPlanMode'):
             plan_text='## Implementation plan\n\n1. Inspect the current workspace and identify the smallest safe change.\n2. Patch the implementation behind the existing architecture.\n3. Run focused tests, then broader regression checks.\n4. Review the diff before committing.'
             events=reasoning_events+[
