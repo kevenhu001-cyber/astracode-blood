@@ -2590,6 +2590,91 @@ fn tool_output_display(info: ToolMessageInfo) -> str {
     }
 }
 
+fn hard_wrap_measured_text(mut v: ui.View<Msg>, text: str, avail_width: f32, font: ui.Font) -> Vec<str> {
+    let out: Vec<str> = []
+    let current = ""
+    for c in text.chars() {
+        let candidate = current.clone()
+        candidate.push_char(c)
+        if !current.is_empty() && v.measure_text(candidate, font) > avail_width {
+            out.push(current.clone())
+            current = ""
+            current.push_char(c)
+        } else {
+            current = move candidate
+        }
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    if out.len() == 0u64 { out.push(" ".clone()) }
+    out
+}
+
+fn wrap_measured_visual_line(mut v: ui.View<Msg>, line: str, avail_width: f32, font: ui.Font) -> Vec<str> {
+    let out: Vec<str> = []
+    if line.is_empty() {
+        out.push(" ".clone())
+        return out
+    }
+    if v.measure_text(line, font) <= avail_width {
+        out.push(line.clone())
+        return out
+    }
+    let current = ""
+    let i = 0u64
+    while i < line.len() {
+        let whitespace = failure_space_byte(line.byte(i))
+        let j = i
+        while j < line.len() && failure_space_byte(line.byte(j)) == whitespace {
+            j += 1u64
+        }
+        let token = line[i..j].clone()
+        let token_w = v.measure_text(token, font)
+        if token_w > avail_width {
+            if !current.is_empty() {
+                out.push(current.clone())
+                current = ""
+            }
+            let chunks = hard_wrap_measured_text(mut v, token, avail_width, font)
+            if chunks.len() > 0u64 {
+                for chunk_i in 0..chunks.len() - 1u64 {
+                    out.push(chunks[chunk_i].clone())
+                }
+                current = chunks[chunks.len() - 1u64].clone()
+            }
+        } else {
+            let candidate = current.clone()
+            candidate.push(token)
+            if !current.is_empty() && v.measure_text(candidate, font) > avail_width {
+                out.push(current.clone())
+                current = token.clone()
+            } else {
+                current = move candidate
+            }
+        }
+        i = j
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    if out.len() == 0u64 { out.push(" ".clone()) }
+    out
+}
+
+fn measured_visual_text_lines(mut v: ui.View<Msg>, text: str, avail_width: f32, font: ui.Font) -> Vec<str> {
+    let out: Vec<str> = []
+    if avail_width <= 1.0 {
+        let raw = split_exact_lines(text)
+        if raw.len() == 0u64 { out.push(" ".clone()) } else { out = move raw }
+        return out
+    }
+    for line in split_exact_lines(text) {
+        for wrapped in wrap_measured_visual_line(mut v, line, avail_width, font) {
+            out.push(wrapped.clone())
+        }
+        if out.len() >= 240u64 { return out }
+    }
+    if out.len() == 0u64 { out.push(" ".clone()) }
+    out
+}
+
 fn estimated_visual_lines(mut v: ui.View<Msg>, text: str, avail_width: f32, font: ui.Font) -> u64 {
     if avail_width <= 1.0 { return 1u64 }
     let lines = split_exact_lines(text)
@@ -3842,12 +3927,45 @@ fn tool_file_chip(mut v: ui.View<Msg>, key: str, path: str, clickable: bool, the
     }
 }
 
+fn tool_execute_command_visual_lines(mut v: ui.View<Msg>, key: str, lines: [str], mono: ui.Font, text_color: ui.Color, subtle_color: ui.Color, prompt_w: f32, gap: f32, line_pitch: f32) {
+    v.col("${key}-lines", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        for i in 0..lines.len() {
+            v.row("${key}-line-$i", ui.Box { w: .Fill, h: .Fixed(line_pitch), align: .Center, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                let line_text = if lines[i].is_empty() { " ".clone() } else { lines[i].clone() }
+                if i == 0u64 {
+                    v.text("${key}-prompt", "$", v.style(ui.Style { color: .Some(subtle_color), font: mono }))
+                    v.spacer("${key}-prompt-gap", .Fixed(gap), .Fixed(1.0))
+                } else {
+                    v.spacer("${key}-indent-$i", .Fixed(prompt_w + gap), .Fixed(1.0))
+                }
+                v.text("${key}-text-$i", line_text, v.style(ui.Style { color: .Some(text_color), font: mono }))
+            }
+        }
+    }
+}
+
+fn tool_execute_output_visual_lines(mut v: ui.View<Msg>, key: str, lines: [str], font: ui.Font, color: ui.Color, line_pitch: f32) {
+    v.col("${key}-lines", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        for i in 0..lines.len() {
+            v.row("${key}-line-$i", ui.Box { w: .Fill, h: .Fixed(line_pitch), align: .Center, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.text("${key}-text-$i", if lines[i].is_empty() { " ".clone() } else { lines[i].clone() }, v.style(ui.Style { color: .Some(color), font }))
+            }
+        }
+    }
+}
+
 fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState, expand_id: str) {
     let t = chrome_theme(theme)
+    let spec = zcode_tool_execute_spec()
     let command = core.json_field_or_empty(info.arguments_json, "command")
     let output = tool_output_display(info)
-    let mono = ui.Font.sized(14.0, ui.FACE_MONO)
-    let line_pitch = 17.0
+    let mono = ui.Font.sized(spec.command_font_size, ui.FACE_MONO)
+    mono.line_height = spec.command_line_height
+    mono.trim_line_height = false
+    let output_mono = ui.Font.sized(spec.output_font_size, ui.FACE_MONO)
+    output_mono.line_height = spec.output_line_height
+    output_mono.trim_line_height = false
+    let line_pitch = spec.command_line_height
     let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
     let sidebar_w = desktop_sidebar_width(s)
     let upper_w = viewport_w - sidebar_w
@@ -3856,47 +3974,77 @@ fn tool_shell_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme
     let show_review = any_review_diff(s) && s.review_visible && s.side_pane_tab == "review"
     let review_w = if (show_review || s.side_pane_manual_open) && upper_w >= 760.0 { review_panel_w } else { 0.0 }
     let content_w = clamp_content_width(viewport_w - sidebar_w - review_w - 16.0)
-    let output_text_w = if content_w > 120.0 { content_w - 34.0 } else { content_w }
-    let command_text_w = if content_w > 136.0 { content_w - 50.0 } else { content_w }
+    let conversation_w = active_conversation_width(content_w)
+    let panel_outer_w = if conversation_w > 32.0 { conversation_w - 32.0 } else { conversation_w }
+    let panel_pad_x = spec.panel_padding_x + spec.panel_border_width
+    let panel_pad_y = spec.panel_padding_y + spec.panel_border_width
+    let output_text_w = if panel_outer_w > panel_pad_x * 2.0 { panel_outer_w - panel_pad_x * 2.0 } else { panel_outer_w }
+    let prompt_w = v.measure_text("0", mono)
+    let exact_command_text_w = if output_text_w > prompt_w + spec.command_gap_x { output_text_w - prompt_w - spec.command_gap_x } else { output_text_w }
+    let command_visual_lines: Vec<str> = []
+    if !command.is_empty() { command_visual_lines = measured_visual_text_lines(mut v, command, exact_command_text_w, mono) }
+    let output_visual_lines: Vec<str> = []
+    if !output.is_empty() { output_visual_lines = measured_visual_text_lines(mut v, output, output_text_w, output_mono) }
     let command_key = "${expand_id}-command"
     let command_expanded = tool_message_expanded(s, command_key)
-    let command_lines = if command.is_empty() { 0u64 } else { estimated_visual_lines(mut v, command, command_text_w, mono) }
-    let output_lines = if output.is_empty() { 0u64 } else { estimated_visual_lines(mut v, output, output_text_w, mono) }
-    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(0.0, 8.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: 12.0, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { bg: .Some(hero_surface_secondary(theme)), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(theme)) }) }) { mut v =>
+    let command_lines = command_visual_lines.len()
+    let output_lines = output_visual_lines.len()
+    let output_max_lines = (spec.output_max_height / spec.output_line_height).to_u64()
+    let command_visible_line_count = if command_expanded {
+        command_lines
+    } else if command_lines > 3u64 { 3u64 } else { command_lines }
+    let command_render_lines: Vec<str> = []
+    for i in 0..command_visual_lines.len() {
+        if i < command_visible_line_count { command_render_lines.push(command_visual_lines[i].clone()) }
+    }
+    v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: spec.content_top_padding, right: 0.0, bottom: spec.panel_margin_bottom }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, gap: spec.panel_gap, pad: ui.Insets.xy(panel_pad_x, panel_pad_y), style: v.style(ui.Style { bg: .Some(hero_surface_secondary(theme)), radius: spec.panel_radius, border_w: spec.panel_border_width, border: .Some(zcode_border_over(theme, hero_surface_secondary(theme), false)) }) }) { mut v =>
             if !command.is_empty() {
-                let shown_lines = if command_expanded { if command_lines > 10u64 { 10u64 } else { command_lines } } else if command_lines > 3u64 { 3u64 } else { command_lines }
-                let command_h = shown_lines.to_f32() * line_pitch
-                if command_expanded && command_lines > 10u64 {
-                    v.scroll("${key}-command-scroll", ui.Box { w: .Fill, h: .Fixed(command_h) }) { mut v =>
-                        v.row("${key}-command-row", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0 }) { mut v =>
-                            v.text("${key}-prompt", "$", v.style(ui.Style { color: .Some(t.subtle), font: mono }))
-                            v.text("${key}-command", command, v.style(ui.Style { color: .Some(t.text), font: mono }))
+                let natural_command_h = command_lines.to_f32() * line_pitch
+                let collapsed_h = if natural_command_h > spec.command_collapsed_max_height { spec.command_collapsed_max_height } else { natural_command_h }
+                let expanded_h = if natural_command_h > spec.command_expanded_max_height { spec.command_expanded_max_height } else { natural_command_h }
+                let command_h = if command_expanded { expanded_h } else { collapsed_h }
+                v.col("${key}-command-grid", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    if command_expanded && natural_command_h > spec.command_expanded_max_height {
+                        v.scroll("${key}-command-scroll", ui.Box { w: .Fill, h: .Fixed(command_h) }) { mut v =>
+                            tool_execute_command_visual_lines(mut v, "${key}-command-rows", command_render_lines.clone(), mono, t.text, t.subtle, prompt_w, spec.command_row_gap, line_pitch)
+                        }
+                    } else {
+                        v.col("${key}-command-clip", ui.Box { w: .Fill, h: .Fixed(command_h), pad: ui.Insets.zero(), style: v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            tool_execute_command_visual_lines(mut v, "${key}-command-rows", command_render_lines.clone(), mono, t.text, t.subtle, prompt_w, spec.command_row_gap, line_pitch)
                         }
                     }
-                } else {
-                    v.col("${key}-command-clip", ui.Box { w: .Fill, h: .Fixed(command_h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                        v.row("${key}-command-row", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0 }) { mut v =>
-                            v.text("${key}-prompt", "$", v.style(ui.Style { color: .Some(t.subtle), font: mono }))
-                            v.text("${key}-command", command, v.style(ui.Style { color: .Some(t.text), font: mono }))
+                    if command_lines > 3u64 || command_expanded {
+                        v.spacer("${key}-command-toggle-gap", .Fixed(1.0), .Fixed(spec.command_gap_y))
+                        v.row("${key}-command-toggle-grid-row", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            v.spacer("${key}-command-toggle-indent", .Fixed(prompt_w + spec.command_gap_x), .Fixed(1.0))
+                            let toggle_id = v.scope_id().child("${key}-command-toggle")
+                            v.row("${key}-command-toggle", ui.Box { w: .Hug, h: .Fixed(spec.toggle_height), align: .Center, gap: spec.toggle_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), focus_for: toggle_id }) }) { mut v =>
+                                let toggle_font = ui.Font.sized(spec.toggle_font_size, FONT_REGULAR)
+                                toggle_font.line_height = spec.toggle_font_size * 1.5
+                                toggle_font.trim_line_height = false
+                                v.text("${key}-command-toggle-label", if command_expanded { "Collapse" } else { "Show full command" }, v.style(ui.Style { color: .Some(t.subtle), font: toggle_font, text_trim: .Cap }))
+                                app_icon(mut v, "${key}-command-toggle-icon", s, if command_expanded { ICON_CHEVRON_UP } else { ICON_CHEVRON_DOWN }, spec.toggle_icon_size)
+                            }
+                            let command_click_id = command_key.clone()
+                            v.on_input(|move e| match move e {
+                                ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Take,
+                                ui.InputEvent { kind: .Up { button: .Left }, x, y, rect, .. } => if x >= 0.0 && y >= 0.0 && x < rect.w && y < rect.h { .Send(Msg.ToggleToolMessage { id: command_click_id.clone() }) } else { .Take },
+                                ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.ToggleToolMessage { id: command_click_id.clone() }),
+                                ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => .Send(Msg.ToggleToolMessage { id: command_click_id.clone() }),
+                                _ => .Pass,
+                            })
                         }
                     }
-                }
-                if command_lines > 3u64 || command_expanded {
-                    v.row("${key}-command-toggle", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, gap: 3.0, style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }) }) { mut v =>
-                        v.text("${key}-command-toggle-label", if command_expanded { "Collapse" } else { "Show full command" }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(13.0, FONT_REGULAR) }))
-                        app_icon(mut v, "${key}-command-toggle-icon", s, if command_expanded { ICON_CHEVRON_UP } else { ICON_CHEVRON_DOWN }, 12.0)
-                    }
-                    v.on_click(.ToggleToolMessage { id: command_key.clone() })
                 }
             }
             if !output.is_empty() {
-                if output_lines > 5u64 {
-                    v.scroll("${key}-output-scroll", ui.Box { w: .Fill, h: .Fixed(line_pitch * 5.0) }) { mut v =>
-                        v.text("${key}-output", output, v.style(ui.Style { color: .Some(t.subtle), font: mono }))
+                if output_lines > output_max_lines {
+                    v.scroll("${key}-output-scroll", ui.Box { w: .Fill, h: .Fixed(spec.output_max_height) }) { mut v =>
+                        tool_execute_output_visual_lines(mut v, "${key}-output-rows", output_visual_lines.clone(), output_mono, t.subtle, spec.output_line_height)
                     }
                 } else {
-                    v.text("${key}-output", output, v.style(ui.Style { color: .Some(t.subtle), font: mono }))
+                    tool_execute_output_visual_lines(mut v, "${key}-output-rows", output_visual_lines.clone(), output_mono, t.subtle, spec.output_line_height)
                 }
             }
         }
@@ -22288,6 +22436,32 @@ test "zcode control hint spec carries compact shortcut geometry" {
     assert spec.badge_line_height == 15.0
     assert spec.badge_uses_mono == 1.0
     assert spec.border_box_height == 28.0
+}
+
+test "zcode tool execute spec carries exact command output geometry" {
+    let spec = zcode_tool_execute_spec()
+    assert spec.content_top_padding == 8.0
+    assert spec.panel_margin_bottom == 8.0
+    assert spec.panel_gap == 12.0
+    assert spec.panel_radius == 12.0
+    assert spec.panel_border_width == 1.0
+    assert spec.panel_padding_x == 16.0
+    assert spec.panel_padding_y == 12.0
+    assert spec.command_gap_x == 8.0
+    assert spec.command_gap_y == 4.0
+    assert spec.command_row_gap == 8.0
+    assert spec.command_font_size == 14.0
+    assert spec.command_line_height == 20.0
+    assert spec.command_collapsed_max_height == 60.0
+    assert spec.command_expanded_max_height == 200.0
+    assert spec.output_font_size == 14.0
+    assert spec.output_line_height == 20.0
+    assert spec.output_max_height == 100.0
+    assert spec.toggle_height == 28.0
+    assert spec.toggle_gap == 4.0
+    assert spec.toggle_font_size == 12.0
+    assert spec.toggle_icon_size == 12.0
+    assert spec.toggle_expanded_rotation == 180.0
 }
 
 test "tooltip popover uses the generated 150ms motion budget" {

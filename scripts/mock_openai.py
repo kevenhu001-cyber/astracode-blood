@@ -67,6 +67,10 @@ class H(BaseHTTPRequestHandler):
         elif not saw_tool and 'read missing file' in latest_user_text:
             args='{"path":"missing-hook-target.txt"}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'exercise long shell' in latest_user_text:
+            shell_command='echo alpha\necho beta\necho gamma\necho delta\necho epsilon\necho zeta'
+            shell_args=json.dumps({'command':shell_command},separators=(',',':'))
+            events=reasoning_events+[{"id":"longshell","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"longshelltool1","type":"function","function":{"name":"shell","arguments":shell_args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":14,"completion_tokens":7}}]
         elif not saw_tool and 'exercise tools' in latest_user_text:
             read_args=json.dumps({'path':'hello.txt','max_chars':200},separators=(',',':'))
             shell_args=json.dumps({'command':'sleep 1; printf "tool-shell-ok\\n"'},separators=(',',':'))

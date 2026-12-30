@@ -24,6 +24,7 @@ import { generateBloodUserInputBody } from '../src/userInputBodyBloodgen.mjs';
 import { generateBloodUserRowActions } from '../src/userRowActionsBloodgen.mjs';
 import { generateBloodTooltip } from '../src/tooltipBloodgen.mjs';
 import { generateBloodControlHint } from '../src/controlHintBloodgen.mjs';
+import { generateBloodToolExecute } from '../src/toolExecuteBloodgen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -484,4 +485,35 @@ test('control hint generation extracts compact shortcut tooltip and badge contra
   assert.equal(generated.boundaries.length, 5);
   assert.match(generated.blood, /badge_uses_mono: f32 = 1\.0/);
   assert.match(generated.blood, /ui\.Color\.srgb\(54u8, 54u8, 54u8, 1\.0\)/);
+});
+
+
+test('tool execute generation extracts ZCode command output geometry', () => {
+  const generated = generateBloodToolExecute(path.join(here, 'fixtures/tool-execute'), { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.contentTopPadding, 8);
+  assert.equal(generated.spec.panelMarginBottom, 8);
+  assert.equal(generated.spec.panelGap, 12);
+  assert.equal(generated.spec.panelRadius, 12);
+  assert.equal(generated.spec.panelBorderWidth, 1);
+  assert.equal(generated.spec.panelPaddingX, 16);
+  assert.equal(generated.spec.panelPaddingY, 12);
+  assert.equal(generated.spec.commandGapX, 8);
+  assert.equal(generated.spec.commandGapY, 4);
+  assert.equal(generated.spec.commandRowGap, 8);
+  assert.equal(generated.spec.commandFontSize, 14);
+  assert.equal(generated.spec.commandLineHeight, 20);
+  assert.equal(generated.spec.commandCollapsedMaxHeight, 60);
+  assert.equal(generated.spec.commandExpandedMaxHeight, 200);
+  assert.equal(generated.spec.outputFontSize, 14);
+  assert.equal(generated.spec.outputLineHeight, 20);
+  assert.equal(generated.spec.outputMaxHeight, 100);
+  assert.equal(generated.spec.toggleHeight, 28);
+  assert.equal(generated.spec.toggleGap, 4);
+  assert.equal(generated.spec.toggleFontSize, 12);
+  assert.equal(generated.spec.toggleIconSize, 12);
+  assert.equal(generated.spec.toggleExpandedRotation, 180);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 6);
+  assert.match(generated.blood, /command_line_height: f32 = 20\.0/);
+  assert.match(generated.blood, /output_max_height: f32 = 100\.0/);
 });

@@ -1,0 +1,106 @@
+{
+  "upstream": {
+    "repository": "https://github.com/zai-org/zcode",
+    "commit": "82a618d43999f50b22115cfba5d602ec2c6b9e8b",
+    "versionLabel": "ZCode v4.2.0 source sync",
+    "license": "Apache-2.0 for first-party ZCode source; third-party assets retain their own licenses",
+    "localCheckout": "<zcode-checkout>",
+    "capturedAt": "2026-12-29",
+    "notice": "ZCode NOTICE.md states first-party code is Apache-2.0 and third-party software, copied code, native binaries, fonts, icons, web assets and other resources may carry independent terms. Generated ports must preserve attribution and must not assume asset reuse without checking THIRD-PARTY-NOTICES.md."
+  },
+  "generatedBlood": "desktop/zcode_tool_execute_generated.blood",
+  "extractedSpec": {
+    "contentTopPadding": 8,
+    "panelMarginBottom": 8,
+    "panelGap": 12,
+    "panelRadius": 12,
+    "panelBorderWidth": 1,
+    "panelPaddingX": 16,
+    "panelPaddingY": 12,
+    "commandGapX": 8,
+    "commandGapY": 4,
+    "commandRowGap": 8,
+    "commandFontSize": 14,
+    "commandLineHeight": 20,
+    "commandCollapsedMaxHeight": 60,
+    "commandExpandedMaxHeight": 200,
+    "outputFontSize": 14,
+    "outputLineHeight": 20,
+    "outputMaxHeight": 100,
+    "toggleHeight": 28,
+    "toggleGap": 4,
+    "toggleFontSize": 12,
+    "toggleIconSize": 12,
+    "toggleExpandedRotation": 180,
+    "toggleBorderWidth": 0
+  },
+  "unsupported": [],
+  "adapterBoundaries": [
+    {
+      "source": {
+        "file": "packages/ui/src/ToolCallBlocks/renderers/ExecuteOutput.tsx",
+        "line": 33,
+        "excerpt": "setFrozen(display)"
+      },
+      "reason": "ZCode ExecuteOutput preserves a user-scroll reading position by freezing streamed output until the user returns to the bottom",
+      "currentHandling": "Blood uses ordinary bounded scrolling and does not yet model follow/frozen streaming state",
+      "impact": "completed output geometry matches; live-stream scrollback semantics can differ while output is streaming",
+      "futureSolution": "add scroll-position state to Blood tool output and implement the same bottom-following transition rules"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/ToolCallBlocks/renderers/ExecuteCommand.tsx",
+        "line": 20,
+        "excerpt": "ResizeObserver"
+      },
+      "reason": "ZCode measures the command DOM with ResizeObserver to decide whether the expand control is needed",
+      "currentHandling": "the Blood adapter estimates visual lines from text metrics and available width",
+      "impact": "ordinary deterministic monospaced commands match; font fallback or complex Unicode wrapping can change toggle visibility by a line",
+      "futureSolution": "expose measured laid-out height from the Blood text/layout engine or reuse a deterministic wrapped-line layout node"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/ToolCallBlocks/renderers/ExecuteCommand.tsx",
+        "line": 26,
+        "excerpt": "grid-cols-[1ch_minmax(0,1fr)]"
+      },
+      "reason": "CSS grid uses the live font-dependent width of one zero digit for the prompt column",
+      "currentHandling": "the adapter measures the zero digit with Blood text metrics at runtime",
+      "impact": "normal monospace fonts match closely; exact fractional grid positioning can differ by font resolution",
+      "futureSolution": "support font-unit-aware grid tracks in the generated Blood layout IR"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/ToolCallBlocks/renderers/execute.tsx",
+        "line": 10,
+        "excerpt": "ToolSnapshotFieldNotice"
+      },
+      "reason": "ZCode can load omitted tool-call snapshot fields on demand",
+      "currentHandling": "Astracode already stores full local tool output for supported tools and does not implement snapshot placeholder hydration",
+      "impact": "normal local shell output is complete; future large/snapshotted tool payloads need their own real hydration path",
+      "futureSolution": "add snapshot references to the core tool-event schema before rendering hydration controls"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/ToolCallBlocks/renderers/ExecuteOutput.tsx",
+        "line": 27,
+        "excerpt": "leading-5"
+      },
+      "reason": "ZCode relies on CSS line boxes at exactly 20px, while the current Blood Linux multiline wrapped-run path advances glyphs at the natural host font pitch",
+      "currentHandling": "the adapter deterministically wraps text with measured font widths and emits one fixed-height row per visual line",
+      "impact": "measured monochrome command/output geometry matches exactly; complex Unicode, bidirectional text, and whitespace-edge wrapping remain approximations of CSS pre-wrap behavior",
+      "futureSolution": "correct explicit multiline line-height handling in Blood text layout and retire the manual row adapter"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/ToolCallBlocks/renderers/ExecuteCommand.tsx",
+        "line": 66,
+        "excerpt": "rotate-180"
+      },
+      "reason": "ZCode rotates the collapsed chevron 180 degrees with a CSS transform, while Blood Linux rotation runs are not yet enabled outside the Android host",
+      "currentHandling": "the adapter uses the visually equivalent native chevron-up vector asset for the expanded state",
+      "impact": "the measured expanded end state matches; no transform interpolation is needed because ZCode does not transition this rotation",
+      "futureSolution": "enable Linux rotation runs in pkg/ui and switch back to the generated rotate-180 transform semantics"
+    }
+  ]
+}

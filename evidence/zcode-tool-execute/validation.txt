@@ -1,0 +1,56 @@
+# ZCode execute-tool UI validation
+
+Date: 2026-12-30
+ZCode source commit used by the pinned local reference checkout: 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+Blood desktop validation binary: /tmp/astracode-execute built from the current worktree
+Window: real Linux X11 Astracode window, 1280x800 logical pixels, ASTRACODE_UI_SCALE=1.0
+Provider/tool path: real OpenAI-compatible mock server plus real shell tool execution; no static tool transcript.
+
+## Result
+
+- Collapsed browser-vs-Blood measurement: 21/21 checks passed.
+- Expanded interaction measurement: 14/14 checks passed.
+- Recollapse interaction measurement: 2/2 checks passed.
+- Validation command exited 0: `tools/zcode-ui-port/validation/validate-tool-execute-linux.sh`.
+
+## Measured highlights
+
+- Collapsed panel outer size: 968x230, exactly matching the browser CSS contract in this desktop width fixture.
+- Expanded panel outer height: 290, exactly matching six 20px command rows plus the 28px toggle and output section.
+- Recollapsed panel outer height: 230 exactly.
+- Panel fill exact rgb(32,32,32); panel border exact browser-composited rgb(54,54,54).
+- Command rows use the measured 20px CSS line box; visible output rows use the measured 20px CSS line box.
+- The interaction test clicked the measured real toggle coordinate, not a hard-coded application-control test hook.
+- The pointer is moved outside the captured window before measurement captures so the cursor cannot contaminate glyph statistics.
+
+## Artifacts
+
+- `collapsed.png`: real collapsed Blood window capture.
+- `expanded-command.png`: real expanded Blood window capture after clicking the command toggle.
+- `recollapsed.png`: real recollapsed capture after clicking the same control again.
+- `browser-probe.png/json`: browser CSS-contract reference render and DOM measurements.
+- `browser-measurement.json`: weighted raster text-line measurements from the browser probe.
+- `blood-collapsed-measurement.json`, `blood-expanded-measurement.json`, `blood-recollapsed-measurement.json`: real Blood window raster measurements.
+- `comparison.json`, `expanded-check.json`, `recollapse-check.json`: machine-readable acceptance checks.
+- `measurement-summary.txt`: complete validation output.
+- `interaction.log`: live window geometry and measured click coordinates.
+
+## Measurement method and tolerances
+
+The browser probe renders the extracted CSS contract in Chromium. The Blood capture is measured at scale 1.0 in the live X11 window. Exact integer geometry and exact fill/border colors must match. Glyph-center comparisons allow subpixel/rasterization tolerance because Chromium/FreeType and Blood text rasterization are independent pipelines. The comparison does not mask large areas and does not compare against static mock screenshots.
+
+## Adapter boundaries recorded in the generated report
+
+- `packages/ui/src/ToolCallBlocks/renderers/ExecuteOutput.tsx:33`: ZCode ExecuteOutput preserves a user-scroll reading position by freezing streamed output until the user returns to the bottom Current handling: Blood uses ordinary bounded scrolling and does not yet model follow/frozen streaming state Impact: completed output geometry matches; live-stream scrollback semantics can differ while output is streaming Future: add scroll-position state to Blood tool output and implement the same bottom-following transition rules
+- `packages/ui/src/ToolCallBlocks/renderers/ExecuteCommand.tsx:20`: ZCode measures the command DOM with ResizeObserver to decide whether the expand control is needed Current handling: the Blood adapter estimates visual lines from text metrics and available width Impact: ordinary deterministic monospaced commands match; font fallback or complex Unicode wrapping can change toggle visibility by a line Future: expose measured laid-out height from the Blood text/layout engine or reuse a deterministic wrapped-line layout node
+- `packages/ui/src/ToolCallBlocks/renderers/ExecuteCommand.tsx:26`: CSS grid uses the live font-dependent width of one zero digit for the prompt column Current handling: the adapter measures the zero digit with Blood text metrics at runtime Impact: normal monospace fonts match closely; exact fractional grid positioning can differ by font resolution Future: support font-unit-aware grid tracks in the generated Blood layout IR
+- `packages/ui/src/ToolCallBlocks/renderers/execute.tsx:10`: ZCode can load omitted tool-call snapshot fields on demand Current handling: Astracode already stores full local tool output for supported tools and does not implement snapshot placeholder hydration Impact: normal local shell output is complete; future large/snapshotted tool payloads need their own real hydration path Future: add snapshot references to the core tool-event schema before rendering hydration controls
+- `packages/ui/src/ToolCallBlocks/renderers/ExecuteOutput.tsx:27`: ZCode relies on CSS line boxes at exactly 20px, while the current Blood Linux multiline wrapped-run path advances glyphs at the natural host font pitch Current handling: the adapter deterministically wraps text with measured font widths and emits one fixed-height row per visual line Impact: measured monochrome command/output geometry matches exactly; complex Unicode, bidirectional text, and whitespace-edge wrapping remain approximations of CSS pre-wrap behavior Future: correct explicit multiline line-height handling in Blood text layout and retire the manual row adapter
+- `packages/ui/src/ToolCallBlocks/renderers/ExecuteCommand.tsx:66`: ZCode rotates the collapsed chevron 180 degrees with a CSS transform, while Blood Linux rotation runs are not yet enabled outside the Android host Current handling: the adapter uses the visually equivalent native chevron-up vector asset for the expanded state Impact: the measured expanded end state matches; no transform interpolation is needed because ZCode does not transition this rotation Future: enable Linux rotation runs in pkg/ui and switch back to the generated rotate-180 transform semantics
+
+## Honest limitations
+
+- This validates the six-line fixture and its collapsed/expanded/recollapsed states, including five visible output rows. It does not yet raster-test scrolling beyond the 10-line command viewport or beyond the 5-line output viewport.
+- The fixture uses the deterministic mock model server, but the shell command is genuinely executed by Astracode Core. It is not a static transcript.
+- Rotation is visually substituted with the native chevron-up asset on Linux because Blood Linux does not currently enable rotation rendering; the expanded end state is equivalent to ZCode's non-animated rotate-180 presentation.
+- Teardown job-control messages may print `Terminated` because validation intentionally stops the real GUI process after capturing evidence; the validation assertions completed before teardown.

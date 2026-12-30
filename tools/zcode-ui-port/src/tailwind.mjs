@@ -40,7 +40,7 @@ function assignSize(style, axis, value) {
 function parseSpacingClass(cls, style) {
   const negative = cls.startsWith('-');
   const body = negative ? cls.slice(1) : cls;
-  const m = body.match(/^(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap|gap-x|gap-y)-(.+)$/);
+  const m = body.match(/^(p|px|py|pt|pr|pb|pl|m|mx|my|mt|mr|mb|ml|gap-x|gap-y|gap)-(.+)$/);
   if (!m) return false;
   const [, prop, raw] = m;
   const parsed = pxValue(raw);
