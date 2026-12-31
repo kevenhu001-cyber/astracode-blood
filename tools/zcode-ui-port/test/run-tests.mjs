@@ -1572,3 +1572,21 @@ test('appearance generated artifact preserves source-extracted bounds themes and
   assert.equal(report.themeOptions.length, 10);
   assert.ok(!report.unsupported.some((item) => item.reason.includes('required')));
 });
+
+test('terminal generated artifact preserves General settings row extraction', () => {
+  const artifact = fs.readFileSync(path.join(here, '../../../desktop/zcode_terminal_settings_generated.blood'), 'utf8');
+  const report = JSON.parse(fs.readFileSync(path.join(here, '../reports/terminal-settings-report.json'), 'utf8'));
+  assert.match(artifact, /pub row_padding_x: f32 = 16\.0/);
+  assert.match(artifact, /pub control_width: f32 = 192\.0/);
+  assert.match(artifact, /pub input_max_width: f32 = 520\.0/);
+  assert.match(artifact, /pub input_height: f32 = 32\.0/);
+  assert.match(artifact, /pub input_radius: f32 = 8\.0/);
+  assert.match(artifact, /pub terminal_row_count: f32 = 2\.0/);
+  assert.equal(report.rowOrder.length, 2);
+  assert.deepEqual(report.rowOrder, ['settings.terminalProfile', 'settings.terminalFontFamily']);
+  assert.equal(report.semantics.inputFontFamily, 'mono');
+  assert.equal(report.semantics.buttonDisabled, '!isTerminalFontFamilyDirty');
+  assert.ok(report.semantics.inputEnterHandler.includes('event.key === "Enter"'));
+  assert.ok(report.semantics.inputEnterHandler.includes('isTerminalFontFamilyDirty'));
+  assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('General')));
+});

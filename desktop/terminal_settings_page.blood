@@ -1,0 +1,75 @@
+namespace desktop
+
+fn terminal_copy_height(spec: ZCodeTerminalSettingsSpec, lines: [str]) -> f32 {
+    spec.label_line_height + spec.description_gap + behavior_line_count(lines).to_f32() * spec.description_line_height
+}
+
+fn terminal_separator(mut v: ui.View<Msg>, key: str, first: bool, s: DesktopState) {
+    if !first {
+        let z = ztheme_ui(s)
+        let spec = zcode_terminal_settings_spec()
+        v.rect("${key}-separator", ui.Box { w: .Fill, h: .Fixed(spec.row_border_width), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.card, false)), pad: ui.Insets.zero() }) })
+    }
+}
+
+fn terminal_profile_row(mut v: ui.View<Msg>, s: DesktopState) {
+    let spec = zcode_terminal_settings_spec()
+    terminal_separator(mut v, "terminal-profile", true, s)
+    let copy_height = terminal_copy_height(spec, s.terminal_profile_lines.view_of())
+    v.row("terminal-profile-row", ui.Box { w: .Fill, h: .Fixed(copy_height + spec.row_padding_y * 2.0), align: .Center, gap: spec.row_grid_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        behavior_settings_text_column(mut v, "terminal-profile", zcode_terminal_profile_label(), zcode_terminal_profile_description_label(), s.terminal_profile_lines.view_of(), s)
+        v.row("terminal-profile-control", ui.Box { w: .Fixed(spec.control_width), h: .Hug, align: .Center, justify: .End, gap: spec.control_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            zcode_switch(mut v, "terminal-profile-switch", s.terminal_inherit_profile, s.theme, .ToggleTerminalProfileInherit)
+        }
+    }
+}
+
+fn terminal_font_row(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_terminal_settings_spec()
+    terminal_separator(mut v, "terminal-font", false, s)
+    let copy_height = terminal_copy_height(spec, s.terminal_font_lines.view_of())
+    let row_height = copy_height + spec.detail_gap + spec.input_height + spec.row_padding_y * 2.0
+    let dirty = terminal_font_dirty(s.terminal_font_family, s.terminal_font_family_edit.value)
+    v.col("terminal-font-row", ui.Box { w: .Fill, h: .Fixed(row_height), gap: 0.0, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("terminal-font-grid", ui.Box { w: .Fill, h: .Fixed(copy_height), align: .Center, gap: spec.row_grid_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            behavior_settings_text_column(mut v, "terminal-font", zcode_terminal_font_family_label(), zcode_terminal_font_family_description_label(), s.terminal_font_lines.view_of(), s)
+            v.row("terminal-font-control", ui.Box { w: .Fixed(spec.control_width), h: .Hug, align: .Center, justify: .End, gap: spec.control_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                zcode_button_enabled_on(mut v, "terminal-font-save", zcode_terminal_save_label(), 0.0, "default", "lg", s.theme, z.card, dirty, .CommitTerminalFontFamily)
+            }
+        }
+        v.rect("terminal-font-detail-gap", ui.Box { w: .Fixed(1.0), h: .Fixed(spec.detail_gap), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        let input_font = commands_css_font_line_height(spec.input_font, ui.FACE_MONO, spec.input_line_height)
+        let st = v.style(ui.Style {
+            color: .Some(if s.terminal_font_family_edit.value.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+            font: input_font
+            bg: .Some(z.input)
+            radius: spec.input_radius
+            border_w: 1.0
+            border: .Some(zcode_border_over_input(s.theme, false))
+            hover_border: .Some(zcode_border_over_input(s.theme, true))
+            pad: ui.Insets.xy(spec.input_pad_x, spec.input_pad_y)
+            transition: .Curve(motion.SNAP.enter)
+        })
+        v.text_field("terminal-font-input", zcode_terminal_font_family_placeholder_label(), s.terminal_font_family_edit, .{ w: .Fixed(terminal_input_width(s)), h: .Fixed(spec.input_height), style: st }, |move c| terminal_font_family_changed(move c))
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if dirty { .Send(Msg.CommitTerminalFontFamily) } else { .Pass },
+            _ => .Pass,
+        })
+    }
+}
+
+fn terminal_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_terminal_settings_spec()
+    v.col("terminal-settings-card", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.all(spec.card_border_width), style: v.style(ui.Style {
+        radius: spec.card_radius
+        bg: .Some(z.card)
+        border_w: spec.card_border_width
+        border: .Some(zcode_border_over(s.theme, z.card, false))
+        clip_children: true
+    }) }) { mut v =>
+        terminal_profile_row(mut v, s)
+        terminal_font_row(mut v, s)
+    }
+}

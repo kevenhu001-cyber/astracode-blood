@@ -623,6 +623,15 @@ struct DesktopState {
     clipboard_composer_line: u64 = 0
     terminal_link_request: str = ""
     terminal_inherit_profile: bool = true
+    terminal_font_family: str = ""
+    terminal_font_family_edit: ui.TextField = ui.TextField {}
+    terminal_font_registered_family: str = ""
+    terminal_font_registered_inherit: bool = true
+    terminal_font_service_ready: bool = false
+    terminal_custom_font_active: bool = false
+    terminal_profile_lines: Vec<str> = []
+    terminal_font_lines: Vec<str> = []
+    terminal_copy_measured_width: f32 = 0.0
     terminal_file_request: str = ""
     terminal_file_line: u64 = 0
     terminal_file_col: u64 = 0
@@ -1062,6 +1071,8 @@ enum Msg {
     StageAllAndCommit
     ToggleTerminal
     ToggleTerminalProfileInherit
+    TerminalFontFamily { change: ui.FieldChange }
+    CommitTerminalFontFamily
     NewTerminalTab
     ActivateTerminalTab { id: u64 }
     CloseTerminalTab { id: u64 }
@@ -1232,6 +1243,10 @@ priv const FONT_REGULAR: u8 = ui.FACE_USER
 priv const FONT_MEDIUM: u8 = ui.FACE_USER + 1u8
 priv const FONT_SEMIBOLD: u8 = ui.FACE_USER + 2u8
 priv const FONT_BOLD: u8 = ui.FACE_USER + 3u8
+priv const TERMINAL_FACE_REGULAR: u8 = ui.FACE_USER + 4u8
+priv const TERMINAL_FACE_BOLD: u8 = ui.FACE_USER + 5u8
+priv const TERMINAL_FACE_ITALIC: u8 = ui.FACE_USER + 6u8
+priv const TERMINAL_FACE_BOLD_ITALIC: u8 = ui.FACE_USER + 7u8
 
 priv const ICON_PLUS: u64 = 0u64
 priv const ICON_SEARCH: u64 = 1u64
@@ -1442,6 +1457,18 @@ fn workspace_path_changed(move change: ui.FieldChange) -> Msg {
 
 fn behavior_reply_language_changed(move change: ui.FieldChange) -> Msg {
     .BehaviorReplyLanguage { change: move change }
+}
+
+fn terminal_font_normalized(text: str) -> str {
+    text.trim()
+}
+
+fn terminal_font_dirty(saved: str, draft: str) -> bool {
+    terminal_font_normalized(draft) != saved
+}
+
+fn terminal_font_family_changed(move change: ui.FieldChange) -> Msg {
+    .TerminalFontFamily { change: move change }
 }
 
 fn appearance_ui_font_size_changed(move change: ui.FieldChange) -> Msg {
@@ -10258,6 +10285,341 @@ fn finish_dialog_close(mut s: DesktopState) {
     s.dialog_close_ticks = 0
 }
 
+fn terminal_copy_width(s: DesktopState) -> f32 {
+    let spec = zcode_terminal_settings_spec()
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    let width = content_w - spec.card_border_width * 2.0 - spec.row_padding_x * 2.0 - spec.row_grid_gap - spec.control_width
+    if width < 120.0 { 120.0 } else { width }
+}
+
+fn terminal_input_width(s: DesktopState) -> f32 {
+    let spec = zcode_terminal_settings_spec()
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    let available = content_w - spec.card_border_width * 2.0 - spec.row_padding_x * 2.0
+    let width = if available < spec.input_max_width { available } else { spec.input_max_width }
+    if width < 120.0 { 120.0 } else { width }
+}
+
+fn terminal_wrap_text_direct(sh: ui.Window, text: str, width: f32) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    for line in split_exact_lines(text) {
+        for wrapped in behavior_wrap_line_direct(sh, line, width) {
+            out.push(trim_ascii_line_end(wrapped))
+        }
+    }
+    if out.len() == 0u64 { out.push(" ".clone()) }
+    out
+}
+
+fn terminal_strip_outer_quotes(text: str) -> str {
+    let value = text.trim()
+    if value.len() >= 2u64 && value.byte(0u64) == 34u8 && value.byte(value.len() - 1u64) == 34u8 {
+        return value[1u64..value.len() - 1u64].clone()
+    }
+    value.clone()
+}
+
+fn terminal_strip_trailing_commas(text: str) -> str {
+    let value = text.trim()
+    while value.len() > 0u64 && value.ends_with(",") {
+        value = value[0u64..value.len() - 1u64].trim().clone()
+    }
+    value.clone()
+}
+
+fn terminal_value_after(text: str, needle: str) -> str {
+    let ix = text.find(needle) ?? text.len()
+    if ix >= text.len() { return "" }
+    text[ix + needle.len()..text.len()].trim().clone()
+}
+
+fn terminal_home_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.is_empty() { return home }
+    std.sys.Env.var("USERPROFILE") ?? ""
+}
+
+fn terminal_xdg_config_home() -> str needs { std.sys.Env } {
+    let xdg = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+    if !xdg.trim().is_empty() { return xdg.trim() }
+    let home = terminal_home_dir()
+    if home.is_empty() { return "" }
+    std.path.join(home, ".config")
+}
+
+fn terminal_detect_vscode_font_family() -> str needs { std.sys.Fs, std.sys.Env } {
+    let home = terminal_home_dir()
+    let xdg = terminal_xdg_config_home()
+    let candidates: Vec<str> = []
+    if !xdg.is_empty() {
+        candidates.push(std.path.join(xdg.clone(), "Code/User/settings.json"))
+        candidates.push(std.path.join(xdg, "Code - Insiders/User/settings.json"))
+    }
+    if !home.is_empty() {
+        candidates.push(std.path.join(home.clone(), ".config/Code/User/settings.json"))
+        candidates.push(std.path.join(home.clone(), ".config/Code - Insiders/User/settings.json"))
+        candidates.push(std.path.join(home.clone(), "Library/Application Support/Code/User/settings.json"))
+        candidates.push(std.path.join(home, "Library/Application Support/Code - Insiders/User/settings.json"))
+    }
+    for path in candidates {
+        if read_text_optional_desktop(path) is .Some(text) {
+            for line in split_exact_lines(text) {
+                if !line.contains("\"terminal.integrated.fontFamily\"") { continue }
+                let raw = terminal_value_after(line, ":")
+                let value = terminal_strip_outer_quotes(terminal_strip_trailing_commas(raw))
+                if !value.is_empty() { return value }
+            }
+        }
+    }
+    ""
+}
+
+fn terminal_detect_kitty_font_family() -> str needs { std.sys.Fs, std.sys.Env } {
+    let home = terminal_home_dir()
+    let xdg = terminal_xdg_config_home()
+    let candidates: Vec<str> = []
+    if !xdg.is_empty() { candidates.push(std.path.join(xdg, "kitty/kitty.conf")) }
+    if !home.is_empty() { candidates.push(std.path.join(home, "Library/Application Support/kitty/kitty.conf")) }
+    for path in candidates {
+        if read_text_optional_desktop(path) is .Some(text) {
+            for line in split_exact_lines(text) {
+                let trimmed = line.trim()
+                if !trimmed.starts_with("font_family ") && !trimmed.starts_with("font_family\t") { continue }
+                let value = terminal_strip_outer_quotes(terminal_value_after(trimmed, "font_family"))
+                if !value.is_empty() { return value }
+            }
+        }
+    }
+    ""
+}
+
+fn terminal_detect_alacritty_toml_font_family(text: str) -> str {
+    let in_font_normal = false
+    for line in split_exact_lines(text) {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        if trimmed.starts_with("[") {
+            in_font_normal = trimmed == "[font.normal]"
+            continue
+        }
+        if in_font_normal && trimmed.starts_with("family") {
+            let value = terminal_strip_outer_quotes(terminal_value_after(trimmed, "="))
+            if !value.is_empty() { return value }
+        }
+    }
+    ""
+}
+
+fn terminal_indent_width(line: str) -> u64 {
+    let count = 0u64
+    while count < line.len() && line.byte(count) == 32u8 { count += 1u64 }
+    count
+}
+
+fn terminal_detect_alacritty_yaml_font_family(text: str) -> str {
+    let font_indent = 999999u64
+    let normal_indent = 999999u64
+    for line in split_exact_lines(text) {
+        let trimmed = line.trim()
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        let indent = terminal_indent_width(line)
+        if font_indent < 999999u64 && indent <= font_indent && trimmed != "font:" {
+            font_indent = 999999u64
+            normal_indent = 999999u64
+        }
+        if trimmed == "font:" {
+            font_indent = indent
+            normal_indent = 999999u64
+            continue
+        }
+        if font_indent < 999999u64 && trimmed == "normal:" && indent > font_indent {
+            normal_indent = indent
+            continue
+        }
+        if normal_indent < 999999u64 {
+            if indent <= normal_indent { continue }
+            if trimmed.starts_with("family:") {
+                let value = terminal_strip_outer_quotes(terminal_value_after(trimmed, ":"))
+                if !value.is_empty() { return value }
+            }
+        }
+    }
+    ""
+}
+
+fn terminal_detect_alacritty_font_family() -> str needs { std.sys.Fs, std.sys.Env } {
+    let home = terminal_home_dir()
+    let xdg = terminal_xdg_config_home()
+    let toml_candidates: Vec<str> = []
+    if !xdg.is_empty() { toml_candidates.push(std.path.join(xdg, "alacritty/alacritty.toml")) }
+    if !home.is_empty() { toml_candidates.push(std.path.join(home, ".alacritty.toml")) }
+    for path in toml_candidates {
+        if read_text_optional_desktop(path) is .Some(text) {
+            let value = terminal_detect_alacritty_toml_font_family(text)
+            if !value.is_empty() { return value }
+        }
+    }
+    let yaml_candidates: Vec<str> = []
+    if !xdg.is_empty() {
+        yaml_candidates.push(std.path.join(xdg.clone(), "alacritty/alacritty.yml"))
+        yaml_candidates.push(std.path.join(xdg, "alacritty/alacritty.yaml"))
+    }
+    for path in yaml_candidates {
+        if read_text_optional_desktop(path) is .Some(text) {
+            let value = terminal_detect_alacritty_yaml_font_family(text)
+            if !value.is_empty() { return value }
+        }
+    }
+    ""
+}
+
+fn terminal_detect_system_font_family() -> str needs { std.sys.Fs, std.sys.Env } {
+    let vscode = terminal_detect_vscode_font_family()
+    if !vscode.is_empty() { return vscode }
+    let kitty = terminal_detect_kitty_font_family()
+    if !kitty.is_empty() { return kitty }
+    terminal_detect_alacritty_font_family()
+}
+
+fn terminal_fallback_font_stack() -> str {
+    "ui-monospace, SFMono-Regular, SF Mono, Menlo, Monaco, Consolas, Cascadia Mono, JetBrains Mono, MesloLGS NF, Hack Nerd Font, Noto Sans Mono CJK SC, monospace"
+}
+
+fn terminal_font_candidates(stack: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in stack.split(",") {
+        let family = raw.trim()
+        if family.is_empty() || string_vec_contains(out.clone(), family) { continue }
+        out.push(family.clone())
+    }
+    out
+}
+
+fn terminal_font_stack(primary: str) -> str {
+    if primary.trim().is_empty() { return terminal_fallback_font_stack() }
+    "${primary}, ${terminal_fallback_font_stack()}"
+}
+
+fn terminal_fc_query_family(family: str) -> str {
+    if ascii_lower(family.trim()) == "ui-monospace" { return "monospace".clone() }
+    family.trim().clone()
+}
+
+fn terminal_exact_font_file(family: str, style: str) -> str needs { std.sys.Process } {
+    let query_family = terminal_fc_query_family(family)
+    if query_family.is_empty() { return "" }
+    let pattern = if style.is_empty() { query_family.clone() } else { "$query_family:style=$style" }
+    let args: Vec<str> = ["-f".clone(), "%{family}|%{file}".clone(), pattern]
+    let result = run_picker_command("fc-match", args)
+    if result.0 != 0i64 { return "" }
+    let record = result.1.trim()
+    let bar = record.find("|") ?? record.len()
+    if bar >= record.len() { return "" }
+    let matched_all = record[0u64..bar].clone()
+    let comma = matched_all.find(",") ?? matched_all.len()
+    let matched = matched_all[0u64..comma].trim()
+    let file = record[bar + 1u64..record.len()].trim()
+    if file.is_empty() { return "" }
+    let query_lower = ascii_lower(query_family)
+    if query_lower == "monospace" || ascii_lower(matched) == query_lower { return file.clone() }
+    ""
+}
+
+struct TerminalFontResolution {
+    family: str = "",
+    regular: str = "",
+    bold: str = "",
+    italic: str = "",
+    bold_italic: str = "",
+}
+
+fn terminal_resolve_font_stack(stack: str) -> TerminalFontResolution needs { std.sys.Process } {
+    for family in terminal_font_candidates(stack) {
+        let regular = terminal_exact_font_file(family.clone(), "")
+        if regular.is_empty() { continue }
+        return TerminalFontResolution {
+            family: family.clone()
+            regular: regular
+            bold: terminal_exact_font_file(family.clone(), "Bold")
+            italic: terminal_exact_font_file(family.clone(), "Italic")
+            bold_italic: terminal_exact_font_file(family, "Bold Italic")
+        }
+    }
+    TerminalFontResolution {}
+}
+
+fn terminal_font_match_file(family: str, style: str) -> str needs { std.sys.Process } {
+    if family.trim().is_empty() { return "" }
+    let pattern = if style.is_empty() { family.clone() } else { "$family:style=$style" }
+    let args: Vec<str> = ["-f".clone(), "%{file}".clone(), pattern]
+    let result = run_picker_command("fc-match", args)
+    if result.0 != 0i64 { return "" }
+    result.1.trim()
+}
+
+fn terminal_register_font(mut sh: ui.Window, face: u8, path: str, family: str, fallback: str, weight: u8) -> bool needs { ui.WindowHost } {
+    if !path.is_empty() && sh.font(face, path, weight) { return true }
+    if !family.is_empty() && sh.font(face, family, weight) { return true }
+    if !fallback.is_empty() { return sh.font(face, fallback, weight) }
+    false
+}
+
+fn service_terminal_font(mut sh: ui.Window, mut s: DesktopState) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let family = s.terminal_font_family.trim()
+    if s.terminal_font_service_ready && s.terminal_font_registered_family == family && s.terminal_font_registered_inherit == s.terminal_inherit_profile { return false }
+    let detected = if family.is_empty() && s.terminal_inherit_profile { terminal_detect_system_font_family() } else { "" }
+    let primary = if !family.is_empty() { family.clone() } else { detected }
+    let stack = terminal_font_stack(primary)
+    let resolved = terminal_resolve_font_stack(stack)
+    let resolved_family = resolved.family.clone()
+    let resolved_regular = resolved.regular.clone()
+    let resolved_bold = resolved.bold.clone()
+    let resolved_italic = resolved.italic.clone()
+    let resolved_bold_italic = resolved.bold_italic.clone()
+    let chosen_family = resolved_family.clone()
+    let active = false
+    if !resolved_regular.is_empty() {
+        active = terminal_register_font(mut sh, TERMINAL_FACE_REGULAR, resolved_regular.clone(), resolved_family.clone(), "", 0u8)
+    }
+    if !active {
+        for candidate in terminal_font_candidates(stack) {
+            if sh.font(TERMINAL_FACE_REGULAR, candidate.clone(), 0u8) {
+                chosen_family = candidate.clone()
+                active = true
+                break
+            }
+        }
+    }
+    if active {
+        let using_resolved_family = chosen_family == resolved_family
+        let bold = if using_resolved_family { resolved_bold } else { "" }
+        let italic = if using_resolved_family { resolved_italic } else { "" }
+        let bold_italic = if using_resolved_family { resolved_bold_italic } else { "" }
+        let fallback_regular = if using_resolved_family { resolved_regular } else { "" }
+        let _ = terminal_register_font(mut sh, TERMINAL_FACE_BOLD, bold, chosen_family.clone(), fallback_regular.clone(), 3u8)
+        let _ = terminal_register_font(mut sh, TERMINAL_FACE_ITALIC, italic, chosen_family.clone(), fallback_regular.clone(), 0u8)
+        let _ = terminal_register_font(mut sh, TERMINAL_FACE_BOLD_ITALIC, bold_italic, chosen_family, fallback_regular, 3u8)
+    }
+    s.terminal_font_registered_family = family
+    s.terminal_font_registered_inherit = s.terminal_inherit_profile
+    s.terminal_font_service_ready = true
+    s.terminal_custom_font_active = active
+    for i in 0..s.terminal_tabs.len() {
+        if active {
+            s.terminal_tabs[i].pane.mono_face = TERMINAL_FACE_REGULAR
+            s.terminal_tabs[i].pane.bold_face = TERMINAL_FACE_BOLD
+            s.terminal_tabs[i].pane.italic_face = TERMINAL_FACE_ITALIC
+            s.terminal_tabs[i].pane.bold_italic_face = TERMINAL_FACE_BOLD_ITALIC
+        } else {
+            s.terminal_tabs[i].pane.mono_face = ui.FACE_MONO
+            s.terminal_tabs[i].pane.bold_face = ui.FACE_MONO
+            s.terminal_tabs[i].pane.italic_face = ui.FACE_MONO
+            s.terminal_tabs[i].pane.bold_italic_face = ui.FACE_MONO
+        }
+    }
+    true
+}
+
 fn service_behavior_text_measurement(sh: ui.Window, mut s: DesktopState) -> bool needs { ui.WindowHost } {
     let changed = false
     if s.behavior_token_lines.len() == 0u64 {
@@ -10274,6 +10636,13 @@ fn service_behavior_text_measurement(sh: ui.Window, mut s: DesktopState) -> bool
     }
     if s.behavior_todos_lines.len() == 0u64 {
         s.behavior_todos_lines = behavior_wrap_text_direct(sh, zcode_behavior_show_todos_description_label(), false)
+        changed = true
+    }
+    let terminal_width = terminal_copy_width(s)
+    if s.terminal_profile_lines.len() == 0u64 || s.terminal_copy_measured_width != terminal_width {
+        s.terminal_profile_lines = terminal_wrap_text_direct(sh, zcode_terminal_profile_description_label(), terminal_width)
+        s.terminal_font_lines = terminal_wrap_text_direct(sh, zcode_terminal_font_family_description_label(), terminal_width)
+        s.terminal_copy_measured_width = terminal_width
         changed = true
     }
     changed
@@ -13511,6 +13880,7 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Enable or remove MCP server", section: "mcp", section_label: "MCP Servers", keywords: "edit enable disable remove mcp server" })
     entries.push(SettingsSearchEntry { title: "Terminal", section: "terminal", section_label: "Terminal", keywords: "terminal shell profile environment", is_section: true })
     entries.push(SettingsSearchEntry { title: "Inherit system terminal profile", section: "terminal", section_label: "Terminal", keywords: "inherit system terminal profile path proxy kubeconfig locale login shell" })
+    entries.push(SettingsSearchEntry { title: "Terminal font", section: "terminal", section_label: "Terminal", keywords: "terminal font family monospace inherit save" })
     entries.push(SettingsSearchEntry { title: "Workspace Search Scope", section: "workspace-search", section_label: "Workspace Search Scope", keywords: "workspace search scope ignore rules gitignore file search mention command center", is_section: true })
     entries.push(SettingsSearchEntry { title: "Sync from .gitignore", section: "workspace-search", section_label: "Workspace Search Scope", keywords: "sync gitignore restore default rules reveal ignore editor" })
     entries.push(SettingsSearchEntry { title: "Appearance", section: "appearance", section_label: "Appearance", keywords: "appearance interface code preview theme font", is_section: true })
@@ -19495,15 +19865,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     if s.settings_section == "terminal" {
                     section_label(mut v, "settings-terminal-label", "Terminal", s.theme)
-                    v.row("settings-terminal-profile-row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
-                        v.col("settings-terminal-profile-copy", ui.Box { gap: 2.0 }) { mut v =>
-                            v.text("settings-terminal-profile-title", "Inherit system terminal profile", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
-                            v.text("settings-terminal-profile-note", "Capture PATH, proxy, KUBECONFIG and locale variables from the login shell for new terminal tabs", small_st)
-                        }
-                        v.spacer("settings-terminal-profile-fill", .Fill, .Fill)
-                        secondary_button(mut v, "toggle-terminal-profile", if s.terminal_inherit_profile { "Enabled" } else { "Disabled" }, s.terminal_inherit_profile, s.theme, .ToggleTerminalProfileInherit)
-                    }
-                    v.text("settings-terminal-profile-boundary", "Font family and terminal palette inheritance are not available in Blood terminal yet; app theme colors remain authoritative.", small_st)
+                    terminal_settings_content(mut v, s)
                     }
                     if s.settings_section == "appearance" {
                     appearance_settings_content(mut v, s)
@@ -24350,6 +24712,13 @@ fn create_terminal_tab(mut s: DesktopState, terminal_req_sink: std.sync.Sink<Ter
         pane: new_terminal_pane(s.theme),
         running: true,
     })
+    if s.terminal_custom_font_active {
+        let ix = s.terminal_tabs.len() - 1u64
+        s.terminal_tabs[ix].pane.mono_face = TERMINAL_FACE_REGULAR
+        s.terminal_tabs[ix].pane.bold_face = TERMINAL_FACE_BOLD
+        s.terminal_tabs[ix].pane.italic_face = TERMINAL_FACE_ITALIC
+        s.terminal_tabs[ix].pane.bold_italic_face = TERMINAL_FACE_BOLD_ITALIC
+    }
     s.active_terminal_tab = id
     sync_active_terminal_state(mut s)
     true
@@ -25852,6 +26221,23 @@ fn on(
             updated.terminal_inherit_profile = s.terminal_inherit_profile
             core.save_config_at(s.config_root, updated) catch { err =>
                 s.messages.push("Astracode error: could not save terminal profile setting: ${err.message}".clone())
+            }
+        }
+        .TerminalFontFamily { change } => {
+            let _ = s.terminal_font_family_edit.apply_change(change)
+        }
+        .CommitTerminalFontFamily => {
+            let next = terminal_font_normalized(s.terminal_font_family_edit.value)
+            if next != s.terminal_font_family {
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                updated.terminal_font_family = next.clone()
+                let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_config_at(s.config_root, updated)?) } catch { err => .Err(err) }
+                if saved is .Err(err) {
+                    s.messages.push("Astracode error: could not save terminal font setting: ${err.message}".clone())
+                } else {
+                    s.terminal_font_family = next.clone()
+                    s.terminal_font_family_edit.set(next)
+                }
             }
         }
         .ToggleTerminal => {
@@ -30919,10 +31305,11 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, terminal_font_family: config.terminal_font_family.clone(), terminal_font_family_edit: ui.TextField {}, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
     state.reply_language_edit.set(config.reply_language)
     state.appearance_ui_font_size_edit.set("${state.ui_font_size_px}")
     state.appearance_code_font_size_edit.set("${state.code_font_size_px}")
+    state.terminal_font_family_edit.set(config.terminal_font_family)
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
@@ -31258,6 +31645,7 @@ fn run_window(
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
         if service_file_preview_image_upload(mut sh, mut state) { scene.invalidate() }
         if service_terminal_file_preview(mut state) { scene.invalidate() }
+        if service_terminal_font(mut sh, mut state) { scene.invalidate() }
         if service_behavior_text_measurement(sh, mut state) { scene.invalidate() }
         state.now_ns = std.sys.Clock.wall().ns.to_u64()
         if service_automations(mut state) { scene.invalidate() }
@@ -34172,4 +34560,22 @@ test "mcp generated css metrics and button icon geometry match browser contract"
     assert mcp_spec.select_icon_size == 14.0
     assert mcp_select_value_max_width(mcp_spec) == 150.0
     assert zcode_mcp_name_placeholder_label() == "my-mcp-server"
+}
+
+test "terminal font dirty state matches upstream trimming semantics" {
+    assert !terminal_font_dirty("monospace", "monospace")
+    assert !terminal_font_dirty("monospace", "  monospace  ")
+    assert terminal_font_dirty("monospace", "Liberation Mono")
+    assert terminal_font_normalized("  Liberation Mono, monospace  ") == "Liberation Mono, monospace"
+}
+
+
+test "terminal font stack parsing and profile detection fixtures" {
+    let families = terminal_font_candidates("JetBrains Mono, monospace, JetBrains Mono")
+    assert families.len() == 2u64
+    assert families[0] == "JetBrains Mono"
+    assert families[1] == "monospace"
+    assert terminal_detect_alacritty_toml_font_family("[font.normal]\nfamily = \"Demo Mono\"\n") == "Demo Mono"
+    assert terminal_detect_alacritty_yaml_font_family("font:\n  normal:\n    family: Demo Mono\n") == "Demo Mono"
+    assert terminal_strip_outer_quotes("\"Quoted Mono\"") == "Quoted Mono"
 }

@@ -1,0 +1,36 @@
+ZCode Terminal settings migration validation
+=============================================
+
+Source and conversion
+- ZCode checkout: /home/ubuntu/repos/zcode @ 82a618d43999f50b22115cfba5d602ec2c6b9e8b (Apache-2.0).
+- ZCode has no standalone Terminal settings page: the measured rows are settings.terminalProfile and settings.terminalFontFamily inside General settings. Astracode keeps its existing Terminal deep-link, so component geometry is validated, not global page y-position.
+- `node src/cli.mjs terminal-settings` uses TypeScript AST, upstream SettingsRow/SettingsGroupCard primitives, Tailwind/cva extraction, input/button lg variants, locale strings, dirty-only Save extraction, and dirty-only Enter extraction. It writes `desktop/zcode_terminal_settings_generated.blood` and `tools/zcode-ui-port/reports/terminal-settings-report.json`.
+- Extracted key geometry: row padding 16x12, control column 192, grid gap 16, detail gap 12, mono input max width 520, input 32 high/radius 8/padding 12x6, Save button 32 high/radius 8/padding-x 10.
+
+Static real-ZCode vs Blood X11 measurement: 26/26
+- Command: `python3 tools/zcode-ui-port/validation/validate_terminal_static.py /tmp/terminal-zcode-full.png /tmp/terminal-behavior/settings-before-font-edit.png`
+- Compared real upstream Electron DOM/screenshot evidence with the real Blood X11 screenshot.
+- Card/separator/input geometry, fill/border pixels, switch semantics, disabled Save pixels, Save bbox, and six text ink bands all passed.
+- Fractional horizontal borders rasterize as adjacent rgb55/rgb48 device rows in Blood versus Chromium's snapped rgb64 row; validator uses border-aware geometry detection there and records this as a rasterization boundary rather than claiming bit-identical Chromium stroke rasterization.
+- Switch antialias edge pixels are not required to be bit-identical; track center, thumb center, and outside-card pixels are strict.
+
+Real Linux X11 behavior validation: 19/19
+- Command: `python3 tools/zcode-ui-port/validation/probe_blood_terminal_behavior.py`
+- Uses a real Blood desktop process, real shell pane, real X11 input, isolated HOME/config fixture, and a real kitty `font_family Courier` fixture. No mock UI or static substitution.
+- Validated: real shell opens; card position; Save initially disabled; enabling profile inheritance detects the kitty font; dirty draft enables Save; Enter trims and persists `JetBrains Mono`; comma fallback list persists through Save click; inherit switch persists false and true; live rebinding changes rendered glyphs (3286 pixels); blank draft enables Save; blank save restores the empty inherited value; a fresh inherited pane differs from fallback monospace (3071 pixels for the initial detection and 2459 pixels for the fresh-pane comparison); blank restore exactly matches fresh inherited rendering (0 differing pixels in the measured text crop); settled detected rendering also exactly matches fresh inherited rendering (0 differing pixels).
+- The first transition capture is intentionally not the strict reference: reopening the pane can catch an unsettled animation/raster frame. The strict tests use settled and fresh steady-state captures; both are exact matches. `restore_diff` remains recorded in behavior-result.json as informational, not hidden.
+
+Runtime semantics implemented
+- `terminal_font_family` is a real persisted core config field with legacy-default empty string.
+- Dirty state is `trim(draft) != saved`, matching ZCode. Save is disabled when clean. Enter commits only when dirty. Save click and Enter both use the real persistence path.
+- Empty after trimming is the upstream inherit value. Custom values are prepended to the upstream fallback stack `ui-monospace, SFMono-Regular, SF Mono, Menlo, Monaco, Consolas, Cascadia Mono, JetBrains Mono, MesloLGS NF, Hack Nerd Font, Noto Sans Mono CJK SC, monospace`; comma lists are consumed in order rather than passed as one fontconfig family.
+- Linux fontconfig resolution validates the matched family before accepting a file, avoiding silent fallback for unknown named families. Regular/bold/italic/bold-italic files are resolved independently and rebound live into terminal panes. Direct family registration remains as a fallback path for Windows/macOS where fc-match may be absent; italic fidelity there is limited by the current weight-only native registration API.
+- When no custom family is set and inheritance is enabled, the desktop probes VSCode settings, kitty.conf, and Alacritty TOML/YAML font-family locations. The behavior fixture proves the kitty path end-to-end. Windows Terminal and macOS Terminal/iTerm profile detection, inherited font size/theme, and full xterm typography/theme options remain adapter boundaries and are documented in terminal-settings-report.json.
+- The shell selector row is hidden in the measured Linux ZCode instance and is not faked.
+
+Artifacts
+- zcode-general-terminal-rows.png / zcode-dom.json: real upstream reference capture.
+- blood-settings.png: Blood Terminal row screenshot used for static comparison.
+- blood-font-dirty.png, blood-font-saved-enter.png, blood-font-blank-dirty.png: interaction states.
+- blood-terminal-fallback.png, blood-terminal-detected-settled.png, blood-terminal-custom.png, blood-terminal-restored.png, blood-terminal-fresh-inherit.png plus crops: font behavior evidence.
+- static-result.json and behavior-result.json: complete machine-readable checks.
