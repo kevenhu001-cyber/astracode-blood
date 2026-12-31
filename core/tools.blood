@@ -483,7 +483,7 @@ fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str,
                 workspace,
                 model,
                 [ChatMessage.user(prompt)],
-                AgentRunOptions { tools: tools_for_agent(host_tool_specs(), agent_profile), max_turns, system_prompt, hook_config_root: config_root.clone(), session_id: "subagent-$call_id" },
+                AgentRunOptions { tools: tools_for_agent(host_tool_specs(), agent_profile), max_turns, system_prompt, reasoning_effort: agent_profile.effort.clone(), hook_config_root: config_root.clone(), session_id: "subagent-$call_id" },
                 sink,
             )?)
         } catch {
@@ -1075,16 +1075,26 @@ test "configured host tools can spawn a bounded subagent" {
 }
 
 
-pub layer PlanSubagentTestProvider: ModelProvider {
+pub layer ExploreSubagentTestProvider: ModelProvider {
     fn complete(request: CompletionRequest, _sink: std.sync.Sink<AgentEvent>) -> CompletionResult fails { ProviderError } {
         let has_write = false
+        let has_read = false
+        let has_search = false
+        let has_shell = false
+        let has_web_fetch = false
+        let has_todo = false
         for tool in request.tools {
             if tool.name == "write_file" { has_write = true }
+            if tool.name == "read_file" { has_read = true }
+            if tool.name == "search_files" { has_search = true }
+            if tool.name == "shell" { has_shell = true }
+            if tool.name == "web_fetch" { has_web_fetch = true }
+            if tool.name == "todo_write" { has_todo = true }
         }
-        let text = if request.system_prompt.contains("Agent profile: plan") && !has_write {
-            "plan profile applied read-only"
+        let text = if request.system_prompt.contains("Agent profile: Explore") && !has_write && has_read && has_search && has_shell && has_web_fetch && has_todo {
+            "Explore canonical profile applied read-only"
         } else {
-            "plan profile missing"
+            "Explore canonical profile missing"
         }
         CompletionResult {
             message: ChatMessage.assistant(text, []),
@@ -1094,12 +1104,34 @@ pub layer PlanSubagentTestProvider: ModelProvider {
     }
 }
 
-test "typed builtin plan subagent uses profile prompt and read-only tools" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), PlanSubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+test "typed builtin Explore subagent maps canonical read-only tools" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ExploreSubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
         std.sys.Fs.make_dir_all("/homeastra")?
         save_config_at("/homeastra", AstraConfig { default_model: "test-model" })?
-        let output = ToolExecutor.execute(ToolCall { id: "subplan", name: "spawn_agent", arguments_json: "{\"type\":\"plan\",\"prompt\":\"plan the work\",\"max_turns\":1}" }, "/repo")?
-        assert output.contains("plan profile applied read-only")
+        let output = ToolExecutor.execute(ToolCall { id: "subexplore", name: "spawn_agent", arguments_json: "{\"type\":\"Explore\",\"prompt\":\"explore the work\",\"max_turns\":1}" }, "/repo")?
+        assert output.contains("Explore canonical profile applied read-only")
+    }
+}
+
+
+pub layer EffortSubagentTestProvider: ModelProvider {
+    fn complete(request: CompletionRequest, _sink: std.sync.Sink<AgentEvent>) -> CompletionResult fails { ProviderError } {
+        let text = if request.system_prompt.contains("Agent profile: effort-agent") && request.reasoning_effort == "high" { "thought level applied" } else { "thought level missing" }
+        CompletionResult {
+            message: ChatMessage.assistant(text, []),
+            usage: Usage { input_tokens: 2, output_tokens: 1 },
+            finish_reason: "stop",
+        }
+    }
+}
+
+test "subagent thoughtLevel frontmatter reaches provider request" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), EffortSubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+        std.sys.Fs.make_dir_all("/homeastra/agents")?
+        save_config_at("/homeastra", AstraConfig { default_model: "test-model" })?
+        std.sys.write_text("/homeastra/agents/effort-agent.md", "---\nname: effort-agent\ndescription: effort test\nthoughtLevel: high\n---\nUse careful reasoning.")?
+        let output = ToolExecutor.execute(ToolCall { id: "subeffort", name: "spawn_agent", arguments_json: "{\"type\":\"effort-agent\",\"prompt\":\"inspect\",\"max_turns\":1}" }, "/repo")?
+        assert output.contains("thought level applied")
     }
 }
 

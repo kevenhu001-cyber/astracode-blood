@@ -122,6 +122,8 @@ Commands 插件命令分组当前状态：`pluginManagedResourceGroups.ts`、`Co
 
 Behavior and tools 当前状态：`settingsPageHelpers.tsx`、`SettingsRow/SettingsGroupCard`、`input` lg variant 与 locale copy 已进入 AST/Tailwind 生成管线，生成 `zcode_behavior_settings_generated.blood` 和 `behavior-settings-report.json`。真实回复语言、固定 15000000 token budget reminder、message-stream reasoning/todo 过滤已接入核心和桌面配置；Enter/blur 提交、Escape 还原、trim/长度校验和开关持久化均有 Linux X11 实机证据。当前视觉验证为 84/84 通过；token 行 27/24/24px pitch、第一卡片 x351..1182/宽832、输入边缘 x886/x1165、开关 x1134..1165 与 Browser 参考一致。未具备真实 runtime 能力的上游行仍省略并记录在 adapterBoundaries，不渲染 no-op 控件；主动会话 sticky 语义、provider-neutral reminder attachment、完整 token reanchor/compaction 算法和完整 turn-item reasoning 模型仍是显式边界。
 
+Subagents 当前状态：`SubagentsSection.tsx`、ZCode select/input/button/textarea primitives、canonical agent markdown/frontmatter、tool/color/order/validation 语义和 workflow-agent-face 几何均由 TypeScript AST/Tailwind 提取进入 `subagentsBloodgen.mjs`，生成 `zcode_subagents_generated.blood` 与 `subagents-report.json`。核心内置 subagents 与 canonical tool mapping、enabled state、model/effort 配置传递已接入真实 spawn 路径。桌面端实现真实 user/workspace scope 切换、搜索、启停、创建/编辑/删除、模型/tools 选择、多行 system prompt 持久化和 canonical `v2/agents-state.json`。Linux 实机验证中行为探针 16/16 通过，真实 ZCode DOM/截图与 Blood X11 测量 122/122 通过（92 项完全相等，最大差 1 物理像素）。转换器额外生成 Linux fontconfig/system-ui 的 DejaVu Sans printable-ASCII 字宽表，用于复现浏览器分数像素文本宽度；这是明确的平台适配边界，不是跨平台排版解决方案。远程 scope/device、插件市场 artwork、structured provider/model override matrix、浏览器 textarea resize/scroll/caret、完整 line-clamp 和复杂文字 shaping 仍未实现，均已记录在报告。
+
 ## 当前诚实边界
 
 - 转换工具已经覆盖多类页面和复杂工具卡片，但仍不是完整 React 编译器。

@@ -237,25 +237,22 @@ fn builtin_agent_defs() -> Vec<AgentDef> {
     [
         AgentDef {
             name: "general-purpose",
-            description: "Implement or modify code with the full workspace toolset.",
+            description: "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks.",
             scope: "builtin",
+            tools: ["*"],
+            color: "blue",
+            inject_agents_md: true,
             body: "You are a general-purpose coding subagent. Complete the delegated implementation task independently, use tools deliberately, verify your work when practical, and report concrete outcomes plus any remaining risks.",
             builtin: true,
         },
         AgentDef {
-            name: "explore",
-            description: "Explore the codebase read-only and report findings.",
+            name: "Explore",
+            description: "Read-only search agent for broad fan-out searches.",
             scope: "builtin",
-            tools: ["read_file", "list_dir", "search_files", "list_skills", "use_skill", "memory_search", "memory_list", "web_search", "web_fetch", "lsp", "mcp_list_servers", "mcp_list_tools", "parallel_tools"],
+            tools: ["Bash", "Glob", "Grep", "Read", "WebFetch", "WebSearch", "TodoWrite"],
+            color: "cyan",
+            inject_agents_md: false,
             body: "You are an exploration subagent. Investigate the requested code or behavior thoroughly, prefer read-only tools, cite concrete paths and symbols, and report verified facts separately from inferences.",
-            builtin: true,
-        },
-        AgentDef {
-            name: "plan",
-            description: "Analyze a task and produce an implementation plan without editing files.",
-            scope: "builtin",
-            tools: ["read_file", "list_dir", "search_files", "list_skills", "use_skill", "memory_search", "memory_list", "web_search", "web_fetch", "lsp", "mcp_list_servers", "mcp_list_tools", "parallel_tools"],
-            body: "You are a planning subagent. Analyze the request and relevant workspace context, then produce a concise implementation plan with risks and verification steps. Do not edit files.",
             builtin: true,
         },
     ]
@@ -373,13 +370,27 @@ pub fn find_agent_def(workspace: str, config_root: str, name: str) -> Option<Age
     .None
 }
 
+fn configured_agent_tool_allows(spec_name: str, configured: str) -> bool {
+    if configured == "*" || configured == spec_name { return true }
+    if configured == "Read" { return spec_name == "read_file" }
+    if configured == "Grep" { return spec_name == "search_files" }
+    if configured == "Glob" { return spec_name == "list_dir" }
+    if configured == "Bash" { return spec_name == "shell" || spec_name.starts_with("background_") }
+    if configured == "Edit" { return spec_name == "replace_in_file" || spec_name == "apply_patch" }
+    if configured == "Write" { return spec_name == "write_file" }
+    if configured == "WebFetch" { return spec_name == "web_fetch" }
+    if configured == "WebSearch" { return spec_name == "web_search" }
+    if configured == "TodoWrite" { return spec_name == "todo_write" }
+    false
+}
+
 pub fn tools_for_agent(specs: Vec<ToolSpec>, agent: AgentDef) -> Vec<ToolSpec> {
     if agent.tools.len() == 0u64 { return specs.clone() }
     let out: Vec<ToolSpec> = []
     for spec in specs {
         let allowed = false
         for name in agent.tools {
-            if spec.name == name { allowed = true }
+            if configured_agent_tool_allows(spec.name, name) { allowed = true }
         }
         if allowed { out.push(spec.clone()) }
     }
@@ -413,16 +424,13 @@ test "project agents shadow builtins while user agents do not" {
         let root = "/testfs/homeastra"
         std.sys.Fs.make_dir_all("/testfs/repo/.astra/agents")?
         std.sys.Fs.make_dir_all("$root/agents")?
-        std.sys.write_text("/testfs/repo/.astra/agents/explore.md", "---\nname: explore\ndescription: project explorer\n---\nProject exploration instructions.")?
-        std.sys.write_text("$root/agents/plan.md", "---\nname: plan\ndescription: user planner\n---\nUser planning instructions.")?
+        std.sys.write_text("/testfs/repo/.astra/agents/Explore.md", "---\nname: Explore\ndescription: project explorer\n---\nProject exploration instructions.")?
+        std.sys.write_text("$root/agents/Explore.md", "---\nname: Explore\ndescription: user explorer\n---\nUser exploration instructions.")?
         let agents = discover_agent_defs(workspace, root)
-        assert agents.len() == 3u64
-        assert agents[1].name == "explore"
+        assert agents.len() == 2u64
+        assert agents[1].name == "Explore"
         assert agents[1].description == "project explorer"
         assert agents[1].scope == "project"
-        assert agents[2].name == "plan"
-        assert agents[2].description == "Analyze a task and produce an implementation plan without editing files."
-        assert agents[2].scope == "builtin"
     }
 }
 
@@ -434,15 +442,15 @@ test "trusted plugin agents are qualified and untrusted agents are metadata only
         std.sys.Fs.make_dir_all("$plugin/agents")?
         std.sys.write_text("$plugin/agents/reviewer.md", "---\nname: reviewer\ndescription: plugin reviewer\nmodel: review-model\n---\nReview carefully.")?
         let agents = discover_agent_defs(workspace, root)
-        assert agents.len() == 4u64
-        assert agents[3].name == "tools:reviewer"
-        assert agents[3].trusted == false
-        assert agents[3].body.is_empty()
+        assert agents.len() == 3u64
+        assert agents[2].name == "tools:reviewer"
+        assert agents[2].trusted == false
+        assert agents[2].body.is_empty()
         trust_plugin(plugin, root)?
         let agents = discover_agent_defs(workspace, root)
-        assert agents[3].trusted
-        assert agents[3].body.contains("Review carefully")
-        assert agents[3].model == "review-model"
+        assert agents[2].trusted
+        assert agents[2].body.contains("Review carefully")
+        assert agents[2].model == "review-model"
     }
 }
 
@@ -489,18 +497,18 @@ test "disabled user agents persist and are hidden from runtime prompt" {
         std.sys.Fs.make_dir_all(workspace)?
         std.sys.write_text("$root/agents/reviewer.md", "---\nname: reviewer\ndescription: reviews patches\n---\nReview.")?
         let agents = discover_agent_defs(workspace, root)
-        assert agents[3].name == "reviewer"
-        assert agents[3].enabled
-        assert set_agent_enabled(root, agents[3], false)
+        assert agents[2].name == "reviewer"
+        assert agents[2].enabled
+        assert set_agent_enabled(root, agents[2], false)
         let ids = load_disabled_agent_ids(root)
         assert ids.len() == 1u64
         assert ids[0] == "user:user:reviewer"
         let agents = discover_agent_defs(workspace, root)
-        assert !agents[3].enabled
+        assert !agents[2].enabled
         assert !compose_system_prompt(workspace, root, "").contains("reviews patches")
-        assert set_agent_enabled(root, agents[3], true)
+        assert set_agent_enabled(root, agents[2], true)
         assert load_disabled_agent_ids(root).len() == 0u64
-        assert discover_agent_defs(workspace, root)[3].enabled
+        assert discover_agent_defs(workspace, root)[2].enabled
     }
 }
 

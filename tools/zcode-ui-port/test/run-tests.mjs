@@ -46,6 +46,7 @@ import { generateBloodSkills } from '../src/skillsBloodgen.mjs';
 import { generateBloodHooks } from '../src/hooksBloodgen.mjs';
 import { generateBloodTodoTool } from '../src/todoToolBloodgen.mjs';
 import { generateBloodBehaviorSettings } from '../src/behaviorSettingsBloodgen.mjs';
+import { generateBloodSubagents } from '../src/subagentsBloodgen.mjs';
 import { writeGeneratedSkillsImport } from '../src/skillsImportBloodgen.mjs';
 import { adaptSkillCreatorMarkdown } from '../src/generateSkillCreator.mjs';
 
@@ -1230,6 +1231,48 @@ const status = index === 0 ? "in_progress" : "pending";
   assert.ok(generated.boundaries.some((boundary) => boundary.reason.includes('PascalCase TodoWrite/TodoRead')));
   assert.match(generated.blood, /content_margin_top: f32 = 8\.0/);
   assert.match(generated.blood, /pub fn zcode_todo_kind_label\(\) -> str \{ "Todo" \}/);
+});
+
+test('subagents settings generation extracts upstream list form tools colors and locale copy', () => {
+  const candidates = [
+    process.env.ZCODE_ROOT,
+    path.resolve(here, '../../../zcode-upstream'),
+    '/home/ubuntu/repos/zcode',
+  ].filter(Boolean);
+  const zcodeRoot = candidates.find((candidate) => fs.existsSync(path.join(candidate, 'packages/ui/src/settings/SubagentsSection.tsx')));
+  assert.ok(zcodeRoot, 'pinned ZCode checkout is required for subagents conversion test');
+  const generated = generateBloodSubagents(zcodeRoot, { repository: 'test', commit: 'fixture' });
+  assert.equal(generated.spec.sectionGap, 24);
+  assert.equal(generated.spec.controlsGap, 12);
+  assert.equal(generated.spec.titleHeight, 28);
+  assert.equal(generated.spec.searchWidth, 256);
+  assert.equal(generated.spec.rowPaddingX, 16);
+  assert.equal(generated.spec.rowPaddingY, 12);
+  assert.equal(generated.spec.avatarBoxSize, 36);
+  assert.equal(generated.spec.faceSize, 20);
+  assert.equal(generated.spec.formNameColumnMax, 224);
+  assert.equal(generated.spec.colorOptionSize, 24);
+  assert.equal(generated.spec.promptMinHeight, 64);
+  assert.equal(generated.spec.promptMaxHeight, 224);
+  assert.equal(generated.spec.promptLineHeight, 22.75);
+  assert.equal(generated.spec.promptPadX, 8);
+  assert.equal(generated.spec.promptPadY, 8);
+  assert.equal(generated.spec.colorColumns, 8);
+  assert.equal(generated.spec.toolsSectionGap, 6);
+  assert.equal(generated.spec.nameMinLength, 3);
+  assert.equal(generated.spec.nameMaxLength, 50);
+  assert.deepEqual(generated.semantics.toolOptions, ['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'TodoWrite']);
+  assert.deepEqual(generated.colors.order, ['yellow', 'red', 'orange', 'green', 'cyan', 'blue', 'purple', 'pink']);
+  assert.equal(generated.labels.title, 'Subagents');
+  assert.equal(generated.labels.searchPlaceholder, 'Search subagents...');
+  assert.equal(generated.labels.groupBuiltIn, 'Built-in subagents');
+  assert.equal(generated.labels.modelInherit, 'Inherit');
+  assert.equal(generated.report.length, 0);
+  assert.ok(generated.boundaries.length >= 5);
+  assert.match(generated.blood, /zcode_subagents_model_inherit_label/);
+  assert.match(generated.blood, /pub row_padding_x: f32 = 16\.0/);
+  assert.match(generated.blood, /zcode_subagents_system_ui_ascii_advances/);
+  assert.match(generated.blood, /2048\.0/);
 });
 
 test('behavior settings generation extracts row geometry input metrics copy and omissions', () => {

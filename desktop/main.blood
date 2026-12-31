@@ -497,7 +497,26 @@ struct DesktopState {
     agent_edit_tools: ui.TextField = ui.TextField {}
     agent_edit_model: ui.TextField = ui.TextField {}
     agent_edit_effort: ui.TextField = ui.TextField {}
-    agent_edit_prompt: ui.TextField = ui.TextField {}
+    agent_edit_prompt_text: str = ""
+    agent_edit_prompt_lines: Vec<ui.TextField> = []
+    agent_edit_prompt_active_line: u64 = 0
+    agent_search: ui.TextField = ui.TextField {}
+    agent_form_open: bool = false
+    agent_show_validation: bool = false
+    agent_scope_filter: str = "user"
+    agent_tools_custom: bool = false
+    agent_tools_menu_open: bool = false
+    agent_tools_menu_x: f32 = 0.0
+    agent_tools_menu_y: f32 = 0.0
+    agent_tools_menu_w: f32 = 0.0
+    agent_tools_menu_h: f32 = 0.0
+    agent_tools_menu_highlight: u64 = 0
+    agent_model_menu_open: bool = false
+    agent_model_menu_x: f32 = 0.0
+    agent_model_menu_y: f32 = 0.0
+    agent_model_menu_w: f32 = 0.0
+    agent_model_menu_h: f32 = 0.0
+    agent_model_menu_highlight: u64 = 0
     agent_edit_scope: str = "workspace"
     agent_edit_color: str = "yellow"
     agent_edit_inject_agents_md: bool = true
@@ -505,6 +524,7 @@ struct DesktopState {
     agent_editing_name: str = ""
     agent_editing_enabled: bool = true
     agent_confirm_delete_path: str = ""
+    agent_delete_return_focus: ui.Id = ui.Id.none()
     agent_status: str = ""
     last_automation_check_ns: u64 = 0
     now_ns: u64 = 0
@@ -768,14 +788,40 @@ enum Msg {
     AgentEditTools { change: ui.FieldChange }
     AgentEditModel { change: ui.FieldChange }
     AgentEditEffort { change: ui.FieldChange }
-    AgentEditPrompt { change: ui.FieldChange }
+    AgentPromptLine { line: u64, change: ui.FieldChange }
+    InsertAgentPromptNewline { line: u64, target: ui.Id }
+    FocusAgentPromptLine { line: u64, target: ui.Id }
+    MergeAgentPromptLine { line: u64, forward: bool, target: ui.Id }
+    MoveAgentPromptLine { line: u64, forward: bool, target: ui.Id }
+    PasteAgentPrompt { line: u64 }
+    AgentSearch { change: ui.FieldChange }
+    AgentSearchClear
+    OpenAgentForm
+    CancelAgentForm
+    RefreshAgents
+    CycleAgentScopeFilter
+    SelectAgentColor { color: str }
+    ToggleAgentTool { tool: str }
+    ToggleAgentToolsMode
+    ToggleAgentToolsMenu { x: f32, y: f32, w: f32, h: f32, focus: ui.Id }
+    CloseAgentToolsMenu
+    SelectAgentToolsMode { custom: bool }
+    AgentToolsMenuMove { forward: bool }
+    AgentToolsMenuAccept
+    ToggleAgentModelMenu { x: f32, y: f32, w: f32, h: f32, focus: ui.Id }
+    CloseAgentModelMenu
+    SelectAgentModel { model: str }
+    AgentModelMenuMove { forward: bool }
+    AgentModelMenuAccept
     CycleAgentScope
     CycleAgentColor
     ToggleAgentInjectAgentsMd
     ToggleAgentEnabled { index: u64 }
     SaveAgent
     EditAgent { path: str }
-    DeleteAgent { path: str }
+    DeleteAgent { path: str, return_focus: ui.Id }
+    CancelAgentDelete
+    ConfirmAgentDelete
     OpenAgentFile { path: str }
     InsertAgentMention { index: u64 }
     TrustPlugin { index: u64 }
@@ -1402,6 +1448,10 @@ fn command_prompt_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
     .CommandPromptLine { line, change: move change }
 }
 
+fn agent_prompt_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
+    .AgentPromptLine { line, change: move change }
+}
+
 fn hook_args_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
     .HookArgsLine { line, change: move change }
 }
@@ -1464,10 +1514,6 @@ fn agent_edit_model_changed(move change: ui.FieldChange) -> Msg {
 
 fn agent_edit_effort_changed(move change: ui.FieldChange) -> Msg {
     .AgentEditEffort { change: move change }
-}
-
-fn agent_edit_prompt_changed(move change: ui.FieldChange) -> Msg {
-    .AgentEditPrompt { change: move change }
 }
 
 fn pick_model(index: u64) -> Msg {
@@ -2405,6 +2451,11 @@ fn zcode_surface_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
     ui.Color.over_srgb(bg, ink, if theme is .Dark { 0.05 } else { 0.03 })
 }
 
+fn zcode_surface_over_floor(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    color_over_srgb_floor(bg, ink, if theme is .Dark { 0.05 } else { 0.03 })
+}
+
 fn zcode_surface_half_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
     let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
     ui.Color.over_srgb(bg, ink, if theme is .Dark { 0.05 } else { 0.025 })
@@ -2474,10 +2525,17 @@ fn browser_icon_opacity(bg: ui.Color, theme: ui.tokens.Theme, alpha: f32) -> f32
     linear_alpha_for_srgb_tint_over(bg, icon_ink, alpha)
 }
 
+fn zcode_button_text_font(size: f32, face: u8, align: ui.TextAlign) -> ui.Font {
+    let font = ui.Font.aligned(size, face, align)
+    font.line_height = size * 1.5
+    font.trim_line_height = false
+    font
+}
+
 fn zcode_button_with_spec(mut v: ui.View<Msg>, key: str, label: str, width: f32, spec: ZCodeButtonSpec, move msg: Msg) {
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center)
+        font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Center)
         pad: ui.Insets.xy(spec.pad_x + spec.border_w, 0.0)
         radius: spec.radius
         bg: .Some(spec.bg)
@@ -2500,8 +2558,8 @@ fn zcode_button_with_spec(mut v: ui.View<Msg>, key: str, label: str, width: f32,
 }
 
 fn zcode_button_clip_spec(mut spec: ZCodeButtonSpec, parent_bg: ui.Color) -> ZCodeButtonSpec {
-    if spec.border.a <= 0.0 { spec.border = parent_bg }
-    if spec.hover_border.a <= 0.0 { spec.hover_border = parent_bg }
+    if spec.border.a > 0.0 { spec.border = color_over_srgb_floor(parent_bg, spec.border, spec.border.a) }
+    if spec.hover_border.a > 0.0 { spec.hover_border = color_over_srgb_floor(parent_bg, spec.hover_border, spec.hover_border.a) }
     spec
 }
 
@@ -2523,7 +2581,7 @@ fn zcode_button_enabled_on(mut v: ui.View<Msg>, key: str, label: str, width: f32
         let disabled_fg = ui.Color.over_srgb(parent_bg, spec.fg, 0.5)
         let disabled_border = if spec.border.a <= 0.0 { spec.border } else { ui.Color.over_srgb(parent_bg, spec.border, spec.border.a * 0.5) }
         let st = v.style(ui.Style {
-            font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center)
+            font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Center)
             pad: ui.Insets.xy(spec.pad_x + spec.border_w, 0.0)
             radius: spec.radius
             bg: .Some(disabled_bg)
@@ -2533,7 +2591,7 @@ fn zcode_button_enabled_on(mut v: ui.View<Msg>, key: str, label: str, width: f32
         })
         let box_w = if spec.width > 0.0 { ui.Sizing.Fixed { pt: spec.width } } else if width > 0.0 { ui.Sizing.Fixed { pt: width } } else { ui.Sizing.Hug }
         v.row("$key-disabled", ui.Box { w: box_w, h: .Fixed(spec.height), align: .Center, justify: .Center, style: st }) { mut v =>
-            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(disabled_fg), font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center), text_trim: .Cap }))
+            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(disabled_fg), font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Center), text_trim: .Cap }))
         }
     }
 }
@@ -2564,9 +2622,9 @@ fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: Desktop
         focus_for: id
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
-        let button_icon_size = if size == "default" { 14.0 } else { 16.0 }
+        let button_icon_size = 16.0
         if variant == "default" { app_icon_inverted(mut v, "${key}-icon", s, icon, button_icon_size) } else { app_icon(mut v, "${key}-icon", s, icon, button_icon_size) }
-        v.text("${key}-label", label, v.style(ui.Style { color: .Some(spec.fg), font: ui.Font.sized(spec.font_size, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(spec.fg), font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Left), text_trim: .Cap }))
     }
     v.on_click(move msg)
 }
@@ -2586,13 +2644,13 @@ fn zcode_icon_label_button_enabled(mut v: ui.View<Msg>, key: str, s: DesktopStat
         })
         v.row("$key-disabled", ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
             if variant == "default" { app_icon_inverted(mut v, "$key-disabled-icon", s, icon, 16.0) } else { app_icon(mut v, "$key-disabled-icon", s, icon, 16.0) }
-            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(spec.fg), font: ui.Font.sized(spec.font_size, FONT_REGULAR), text_trim: .Cap }))
+            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(spec.fg), font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Left), text_trim: .Cap }))
         }
     }
 }
 
 fn zcode_button_border_over_background(theme: ui.tokens.Theme, border: ui.Color) -> ui.Color {
-    if border.a <= 0.0 { return ztheme(theme).background }
+    if border.a <= 0.0 { return border }
     color_over_srgb_floor(ztheme(theme).background, border, border.a)
 }
 
@@ -13423,101 +13481,1119 @@ fn agent_tools_input_list(text: str) -> Vec<str> {
     out
 }
 
+fn subagent_all_tools_text() -> str {
+    let out = ""
+    let tools = zcode_subagents_tool_options()
+    for i in 0..tools.len() {
+        if i > 0u64 { out.push(" ") }
+        out.push(tools[i])
+    }
+    out
+}
+
+fn subagent_ordered_tools_text(items: Vec<str>) -> str {
+    let ordered: Vec<str> = []
+    let canonical = zcode_subagents_tool_options()
+    for tool in canonical {
+        if subagent_vec_contains(items.clone(), tool) { ordered.push(tool.clone()) }
+    }
+    for item in items {
+        if !subagent_vec_contains(canonical.clone(), item) && !subagent_vec_contains(ordered.clone(), item) { ordered.push(item.clone()) }
+    }
+    let out = ""
+    for i in 0..ordered.len() {
+        if i > 0u64 { out.push(" ") }
+        out.push(ordered[i])
+    }
+    out
+}
+
+fn clear_agent_form(mut s: DesktopState) {
+    s.agent_edit_name.set("")
+    s.agent_edit_description.set("")
+    s.agent_edit_tools.set("")
+    s.agent_edit_model.set("")
+    s.agent_edit_effort.set("")
+    set_agent_prompt_text(mut s, "")
+    s.agent_edit_scope = if s.agent_scope_filter == "workspace" && !s.workspace.is_empty() { "workspace".clone() } else { "user".clone() }
+    s.agent_edit_color = "yellow".clone()
+    s.agent_edit_inject_agents_md = true
+    s.agent_editing_path = ""
+    s.agent_editing_name = ""
+    s.agent_editing_enabled = true
+    s.agent_confirm_delete_path = ""
+    s.agent_show_validation = false
+    s.agent_tools_custom = false
+}
+
 fn refresh_agent_defs(mut s: DesktopState) needs { std.sys.Fs } {
     s.agent_defs = core.discover_agent_defs(s.workspace, s.config_root)
 }
 
+fn subagent_generated_color(name: str, configured: str) -> str {
+    if !configured.is_empty() { return configured.clone() }
+    let colors = zcode_subagents_color_order()
+    let hash = 0u64
+    for i in 0..name.len() {
+        hash = (hash * 31u64 + name.byte(i).to_u64()) % 360u64
+    }
+    colors[hash % colors.len()].clone()
+}
+
+fn subagent_idle_face(mut v: ui.View<Msg>, key: str, color_name: str, size: f32) {
+    let scale = size / 20.0
+    let face_color = ui.Color.from_rgb(zcode_subagent_color_hex(color_name), 1.0)
+    let eye = ui.Color.from_rgb(0xffffffu32, 1.0)
+    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { radius: zcode_subagents_spec().face_radius * scale, bg: .Some(face_color), clip_children: false }) }) { mut v =>
+        face_mark(mut v, 7.0 * scale, 6.0 * scale, 4.0 * scale, 6.0 * scale, 2.0 * scale, eye)
+        face_mark(mut v, 13.0 * scale, 6.0 * scale, 4.0 * scale, 6.0 * scale, 2.0 * scale, eye)
+    }
+}
+
+fn subagent_avatar(mut v: ui.View<Msg>, key: str, agent: core.AgentDef, s: DesktopState) {
+    let spec = zcode_subagents_spec()
+    let z = ztheme(s.theme)
+    let color_name = subagent_generated_color(agent.name, agent.color)
+    v.row(key, ui.Box { w: .Fixed(spec.avatar_box_size), h: .Fixed(spec.avatar_box_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.avatar_box_radius, bg: .Some(z.background) }) }) { mut v =>
+        subagent_idle_face(mut v, "$key-face", color_name, spec.face_size)
+    }
+}
+
+fn subagent_badge(mut v: ui.View<Msg>, key: str, label: str, parent_bg: ui.Color, s: DesktopState) {
+    let spec = zcode_subagents_spec()
+    let z = ztheme(s.theme)
+    let fill = zcode_surface_over(s.theme, parent_bg)
+    let ring = zcode_border_over(s.theme, fill, false)
+    let font = subagents_css_font(spec.badge_font, FONT_REGULAR)
+    let css_text_w = subagents_css_text_width(label, spec.badge_font)
+    let text_w = if css_text_w > 0.0 { css_text_w } else { v.measure_text(label, font) }
+    let badge_w = std.f32.round(text_w + spec.badge_pad_x * 2.0)
+    v.row(key, ui.Box { w: .Fixed(badge_w), h: .Fixed(spec.badge_min_height), align: .Center, pad: ui.Insets.xy(spec.badge_pad_x, spec.badge_pad_y), style: v.style(ui.Style { clip_children: false }) }) { mut v =>
+        // ZCode uses a CSS ring: it overflows the rounded rect instead of consuming fill geometry.
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(-1.0, -1.0, badge_w + 2.0, spec.badge_min_height + 2.0), fill: ring, radius: spec.badge_radius + 1.0 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, badge_w, spec.badge_min_height), fill, radius: spec.badge_radius })
+        v.text("$key-label", label, v.style(ui.Style { color: .Some(zcode_text_over(fill, z.foreground_subtle)), font, text_trim: .Cap }))
+    }
+}
+
+fn subagent_tools_label(agent: core.AgentDef) -> str {
+    if agent.tools.len() == 0u64 || subagent_vec_contains(agent.tools, "*") { return zcode_subagents_tools_all_label() }
+    std.text.replace(zcode_subagents_tools_count_label(), "{count}", "${agent.tools.len()}")
+}
+
+fn subagent_display_name(agent: core.AgentDef) -> str {
+    if !agent.plugin_name.is_empty() && agent.name.contains(":") {
+        let pos = 0u64
+        for i in 0..agent.name.len() {
+            if agent.name.byte(i) == 58u8 { pos = i + 1u64; break }
+        }
+        if pos < agent.name.len() { return agent.name[pos..agent.name.len()].clone() }
+    }
+    agent.name.clone()
+}
+
+fn subagent_item_count_label(count: u64) -> str {
+    let template = if count == 1u64 { zcode_subagents_item_one_label() } else { zcode_subagents_item_other_label() }
+    std.text.replace(template, "{count}", "$count")
+}
+
+fn subagent_matches_query(agent: core.AgentDef, query: str) -> bool {
+    let q = ascii_lower(query.trim())
+    if q.is_empty() { return true }
+    if ascii_lower(agent.name).contains(q) || ascii_lower(agent.description).contains(q) || ascii_lower(agent.path).contains(q) || ascii_lower(agent.scope).contains(q) { return true }
+    if !agent.plugin_name.is_empty() && ascii_lower(agent.plugin_name).contains(q) { return true }
+    if !agent.model.is_empty() && ascii_lower(agent.model).contains(q) { return true }
+    for tool in agent.tools {
+        if ascii_lower(tool).contains(q) { return true }
+    }
+    false
+}
+
+fn subagent_is_workspace_scoped(agent: core.AgentDef) -> bool {
+    agent.scope == "workspace" || agent.scope == "project" || agent.scope == "project-claude"
+}
+
+fn subagent_visible(agent: core.AgentDef, s: DesktopState) -> bool {
+    if s.agent_scope_filter == "user" {
+        if subagent_is_workspace_scoped(agent) { return false }
+    } else if agent.builtin || !subagent_is_workspace_scoped(agent) {
+        return false
+    }
+    subagent_matches_query(agent, s.agent_search.value)
+}
+
+fn subagent_in_group(agent: core.AgentDef, group: str, plugin_name: str) -> bool {
+    if group == "user" { return !agent.builtin && agent.plugin_name.is_empty() && (agent.scope == "user" || subagent_is_workspace_scoped(agent)) }
+    if group == "builtIn" { return agent.builtin }
+    !agent.plugin_name.is_empty() && agent.plugin_name == plugin_name
+}
+
+fn subagent_group_count(s: DesktopState, group: str, plugin_name: str) -> u64 {
+    let count = 0u64
+    for agent in s.agent_defs {
+        if subagent_visible(agent, s) && subagent_in_group(agent, group, plugin_name) { count += 1u64 }
+    }
+    count
+}
+
+fn subagent_vec_contains(items: Vec<str>, needle: str) -> bool {
+    for item in items {
+        if item == needle { return true }
+    }
+    false
+}
+
+fn subagent_plugin_names(s: DesktopState) -> Vec<str> {
+    let names: Vec<str> = []
+    for agent in s.agent_defs {
+        if agent.plugin_name.is_empty() || !subagent_visible(agent, s) { continue }
+        if !subagent_vec_contains(names.clone(), agent.plugin_name) { names.push(agent.plugin_name.clone()) }
+    }
+    names
+}
+
+fn ensure_agent_prompt_lines(mut s: DesktopState) {
+    if s.agent_edit_prompt_lines.len() == 0u64 {
+        let field = ui.TextField {}
+        s.agent_edit_prompt_lines.push(field)
+    }
+}
+
+fn rebuild_agent_prompt_lines(mut s: DesktopState) {
+    s.agent_edit_prompt_lines.clear()
+    for line in split_exact_lines(s.agent_edit_prompt_text) {
+        let field = ui.TextField {}
+        field.set(line)
+        s.agent_edit_prompt_lines.push(field)
+    }
+    ensure_agent_prompt_lines(mut s)
+    if s.agent_edit_prompt_active_line >= s.agent_edit_prompt_lines.len() { s.agent_edit_prompt_active_line = s.agent_edit_prompt_lines.len() - 1u64 }
+}
+
+fn set_agent_prompt_text(mut s: DesktopState, text: str) {
+    s.agent_edit_prompt_text = text.clone()
+    rebuild_agent_prompt_lines(mut s)
+}
+
+fn recompute_agent_prompt_from_lines(mut s: DesktopState) {
+    ensure_agent_prompt_lines(mut s)
+    s.agent_edit_prompt_text = join_composer_lines(s.agent_edit_prompt_lines)
+}
+
+fn paste_text_into_agent_prompt(mut s: DesktopState, paste: str, line: u64) {
+    let normalized = std.text.replace(paste, "\r\n", "\n")
+    normalized = std.text.replace(normalized, "\r", "\n")
+    if normalized.is_empty() { return }
+    ensure_agent_prompt_lines(mut s)
+    let line_index = if line < s.agent_edit_prompt_lines.len() { line } else { 0u64 }
+    if !normalized.contains("\n") {
+        let _ = s.agent_edit_prompt_lines[line_index].paste(normalized)
+        s.agent_edit_prompt_active_line = line_index
+        recompute_agent_prompt_from_lines(mut s)
+        return
+    }
+
+    let source_lines: Vec<str> = []
+    for f in s.agent_edit_prompt_lines { source_lines.push(f.value.clone()) }
+    let current = s.agent_edit_prompt_lines[line_index].clone()
+    let start = current.selection.start()
+    let end = current.selection.end()
+    let before = current.value[0u64..start].clone()
+    let after = current.value[end..current.value.len()].clone()
+    let paste_lines = split_exact_lines(normalized)
+    let replacement: Vec<str> = []
+    replacement.push("$before${paste_lines[0u64]}")
+    if paste_lines.len() > 2u64 {
+        for mid in 1..(paste_lines.len() - 1u64) {
+            replacement.push(paste_lines[mid].clone())
+        }
+    }
+    let last_index = paste_lines.len() - 1u64
+    replacement.push("${paste_lines[last_index]}$after")
+    let parts: Vec<str> = []
+    for i in 0..source_lines.len() {
+        if i == line_index {
+            for part in replacement { parts.push(part.clone()) }
+        } else {
+            parts.push(source_lines[i].clone())
+        }
+    }
+    let target_line = line_index + last_index
+    let target_caret = paste_lines[last_index].len()
+    s.agent_edit_prompt_active_line = target_line
+    set_agent_prompt_text(mut s, join_text_lines(parts))
+    if target_line < s.agent_edit_prompt_lines.len() {
+        s.agent_edit_prompt_lines[target_line].select(target_caret, target_caret)
+    }
+}
+
+priv fn agent_prompt_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, line: u64, line_count: u64, at_start: bool, at_end: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id) {
+    let key = "line-$line"
+    let spec = zcode_subagents_spec()
+    let z = ztheme(theme)
+    let line_height = spec.prompt_line_height
+    let font = ui.Font.sized(spec.prompt_font, 0u8)
+    font.line_height = line_height
+    font.trim_line_height = false
+    let st = v.style(ui.Style {
+        color: .Some(if f.value.is_empty() && !placeholder.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+        font
+        pad: ui.Insets.zero()
+        radius: 0.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
+        focus_for: focus_owner
+    })
+    v.text_field(key, placeholder, f, .{ h: .Fixed { pt: line_height }, style: st }, |move c| agent_prompt_line_changed(line, move c))
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteAgentPrompt { line }) } else if ch == 's' && mods.cmd { .Send(Msg.SaveAgent) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if line + 1u64 < line_count { .Send(Msg.MoveAgentPromptLine { line, forward: true, target: down_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if line > 0u64 { .Send(Msg.MoveAgentPromptLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergeAgentPromptLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergeAgentPromptLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.InsertAgentPromptNewline { line, target: newline_target }),
+        _ => .Pass,
+    })
+}
+
+fn agent_form_prompt_editor(mut v: ui.View<Msg>, s: DesktopState, invalid: bool) {
+    let z = ztheme(s.theme)
+    let spec = zcode_subagents_spec()
+    let line_count = if s.agent_edit_prompt_lines.len() == 0u64 { 1u64 } else { s.agent_edit_prompt_lines.len() }
+    let line_height = spec.prompt_line_height
+    let content_height = line_count.to_f32() * line_height + spec.prompt_pad_y * 2.0 + 2.0
+    let editor_height = if content_height < spec.prompt_min_height { spec.prompt_min_height } else if content_height > spec.prompt_max_height { spec.prompt_max_height } else { content_height }
+    v.col("subagents-prompt-editor", ui.Box { w: .Fill, h: .Fixed(editor_height), gap: 0.0, pad: ui.Insets.xy(spec.prompt_pad_x + 1.0, spec.prompt_pad_y + 1.0), style: v.style(ui.Style { bg: .Some(z.input), radius: spec.input_radius, border_w: 1.0, border: .Some(if invalid { z.destructive } else { zcode_border_over_input(s.theme, false) }), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), clip_children: true }) }) { mut v =>
+        let editor_id = v.scope_id()
+        for line_i in 0..line_count {
+            let field = if line_i < s.agent_edit_prompt_lines.len() { s.agent_edit_prompt_lines[line_i].clone() } else { ui.TextField {} }
+            let at_start = field.selection.start() == 0u64 && field.selection.end() == 0u64
+            let at_end = field.selection.start() == field.value.len() && field.selection.end() == field.value.len()
+            let self_id = editor_id.child("line-$line_i")
+            let up_id = editor_id.child(if line_i > 0u64 { "line-${line_i - 1u64}" } else { "line-$line_i" })
+            let down_id = editor_id.child(if line_i + 1u64 < line_count { "line-${line_i + 1u64}" } else { "line-$line_i" })
+            let newline_id = editor_id.child("line-${line_i + 1u64}")
+            agent_prompt_input_line(mut v, field, s.theme, editor_id, if line_i == 0u64 && s.agent_edit_prompt_text.is_empty() { zcode_subagents_form_prompt_placeholder_label() } else { "" }, line_i, line_count, at_start, at_end, self_id, up_id, down_id, newline_id)
+        }
+    }
+}
+
+fn subagents_css_font(size: f32, face: u8) -> ui.Font {
+    let system_face = if face == FONT_REGULAR { 0u8 } else if face == FONT_MEDIUM { 1u8 } else if face == FONT_SEMIBOLD { 2u8 } else { 3u8 }
+    let font = ui.Font.sized(size, system_face)
+    font.line_height = size * 1.5
+    font.trim_line_height = false
+    font
+}
+
+fn subagents_css_text_width(text: str, size: f32) -> f32 {
+    let widths = zcode_subagents_system_ui_ascii_advances()
+    let units = 0.0
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if byte < 32u8 || byte > 126u8 { return -1.0 }
+        units += widths[(byte - 32u8).to_u64()].to_f32()
+    }
+    units * size / zcode_subagents_system_ui_units_per_em()
+}
+
+
+fn subagent_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool, open: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let wrap_key = "${key}-wrap"
+    v.row(wrap_key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        let id = v.scope_id().child(key)
+        let st = v.style(ui.Style {
+            radius: 999.0
+            bg: .Some(if open { zcode_input_half_over(s.theme, z.background) } else { ui.Color.clear() })
+            hover_bg: .Some(zcode_input_half_over(s.theme, z.background))
+            border_w: 1.0
+            border: .Some(zcode_border_over(s.theme, z.background, false))
+            hover_border: .Some(zcode_border_over(s.theme, z.background, true))
+            pad: ui.Insets { left: spec.scope_trigger_pad_left + 1.0, right: spec.scope_trigger_pad_right + 1.0 }
+            transition: .Curve(motion.SNAP.enter)
+            focus_for: id
+        })
+        v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+            app_icon(mut v, "${key}-scope-icon", s, if scope == "user" { ICON_LUCIDE_MONITOR } else { ICON_LUCIDE_FOLDER }, 16.0)
+            v.text("${key}-device", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+            v.text("${key}-separator", "·", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+            v.text("${key}-scope", command_scope_label(scope, s.workspace), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+            app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 16.0)
+        }
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleCommandScopeMenu { form, x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+            _ => .Pass,
+        })
+    }
+}
+
+fn subagent_scope_static_trigger(mut v: ui.View<Msg>, scope: str, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let border = zcode_border_over(s.theme, z.background, false)
+    let st = v.style(ui.Style {
+        radius: 999.0
+        bg: .Some(ui.Color.clear())
+        border_w: 1.0
+        border: .Some(border)
+        pad: ui.Insets { left: 11.0, right: 7.0 }
+        opacity: 0.5
+    })
+    v.row("subagents-scope-static-trigger", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+        app_icon_alpha(mut v, "subagents-scope-static-icon", s, if scope == "user" { ICON_LUCIDE_MONITOR } else { ICON_LUCIDE_FOLDER }, 16.0, 1.0)
+        v.text("subagents-scope-static-device", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        v.text("subagents-scope-static-separator", "·", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        v.text("subagents-scope-static-value", if scope == "user" { "User".clone() } else { path_basename(s.workspace) }, v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        app_icon_tool_summary_alpha(mut v, "subagents-scope-static-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 16.0, 0.3)
+    }
+}
+
+fn subagent_ellipsis_line(mut v: ui.View<Msg>, text: str, avail_width: f32, font: ui.Font) -> str {
+    if v.measure_text(text, font) <= avail_width { return text.clone() }
+    let out = ""
+    for c in text.chars() {
+        let candidate = out.clone()
+        candidate.push_char(c)
+        candidate.push("...")
+        if v.measure_text(candidate, font) > avail_width { break }
+        out.push_char(c)
+    }
+    let trimmed = trim_ascii_line_end(out)
+    trimmed.push("...")
+    trimmed
+}
+
+fn subagent_description_lines(mut v: ui.View<Msg>, text: str, avail_width: f32, font: ui.Font) -> Vec<str> {
+    let lines = wrap_cssish_text(mut v, text, avail_width, font)
+    if lines.len() <= 2u64 { return lines.clone() }
+    let out: Vec<str> = []
+    out.push(lines[0].clone())
+    out.push(subagent_ellipsis_line(mut v, lines[1].clone(), avail_width, font))
+    out
+}
+
+fn subagent_search_input(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_subagents_spec()
+    let input_spec = zcode_commands_spec()
+    v.row("subagents-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(input_spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: input_spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        app_icon(mut v, "subagents-search-icon", s, ICON_LUCIDE_SEARCH, 16.0)
+        let search_style = v.style(ui.Style {
+            pad: ui.Insets.xy(0.0, 1.0)
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            border: .Some(ui.Color.clear())
+            hover_border: .Some(ui.Color.clear())
+            pressed_border: .Some(ui.Color.clear())
+            color: .Some(if s.agent_search.value.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+            font: subagents_css_font(z.text_ui_base, FONT_REGULAR)
+        })
+        v.text_field("subagents-search-input", zcode_subagents_search_placeholder_label(), s.agent_search, .{ h: .Fixed { pt: input_spec.search_height - 4.0 }, style: search_style }, |move c| Msg.AgentSearch { change: move c })
+        if !s.agent_search.value.is_empty() {
+            zcode_icon_only_button_sized(mut v, "subagents-search-clear", s, ICON_LUCIDE_X, "ghost", "icon-sm", 14.0, .AgentSearchClear)
+        }
+    }
+}
+
+fn subagent_list_row(mut v: ui.View<Msg>, agent: core.AgentDef, index: u64, list_bg: ui.Color, s: DesktopState) {
+    let spec = zcode_subagents_spec()
+    let z = ztheme(s.theme)
+    let editable = agent.trusted && !agent.builtin && !agent.path.is_empty() && agent.plugin_name.is_empty()
+    let row_key = "subagent-row-$index"
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    let local_actions = if editable { if agent.scope == "user" { 68.0 } else { 28.0 } } else { 0.0 }
+    let reserved_actions = if agent.builtin || !agent.plugin_name.is_empty() { 103.156 } else { local_actions }
+    let description_width = content_w - spec.row_padding_x * 2.0 - spec.avatar_box_size - spec.row_gap * 2.0 - reserved_actions
+    v.col("$row_key-click-shell", ui.Box { w: .Fixed(content_w) }) { mut v =>
+        v.row(row_key, ui.Box { w: .Fixed(content_w), align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if editable { zcode_hover_over(s.theme, list_bg) } else { ui.Color.clear() }), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+            subagent_avatar(mut v, "$row_key-avatar", agent, s)
+            v.col("$row_key-meta", ui.Box { w: .Fixed(description_width), gap: 0.0 }) { mut v =>
+                v.row("$row_key-title-line", ui.Box { w: .Fill, align: .Center, gap: spec.title_line_gap }) { mut v =>
+                    v.text("$row_key-title", subagent_display_name(agent), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(spec.row_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                    if agent.builtin || !agent.plugin_name.is_empty() {
+                        // Built-in/plugin rows express model through their override control in ZCode; the control is omitted until structured model overrides exist.
+                    } else {
+                        subagent_badge(mut v, "$row_key-model-badge", if agent.model.is_empty() { zcode_subagents_model_inherit_label() } else { agent.model.clone() }, list_bg, s)
+                    }
+                    subagent_badge(mut v, "$row_key-tools-badge", subagent_tools_label(agent), list_bg, s)
+                }
+                v.spacer("$row_key-desc-gap", .Fixed(1.0), .Fixed(spec.row_description_gap))
+                let description_font = subagents_css_font(spec.row_description_font, FONT_REGULAR)
+                let description_lines = subagent_description_lines(mut v, if agent.description.is_empty() { zcode_subagents_no_description_label() } else { agent.description.clone() }, description_width, description_font)
+                v.col("$row_key-description-lines", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                    for line_i in 0..description_lines.len() {
+                        v.text("$row_key-description-$line_i", description_lines[line_i].clone(), v.style(ui.Style { color: .Some(zcode_text_over(list_bg, z.foreground_subtle)), font: description_font, text_trim: .Cap }))
+                    }
+                }
+            }
+            v.row("$row_key-actions", ui.Box { align: .Center, gap: spec.row_action_gap }) { mut v =>
+                if agent.scope == "user" {
+                    zcode_switch(mut v, "$row_key-enabled", agent.enabled, s.theme, .ToggleAgentEnabled { index })
+                }
+                if editable {
+                    zcode_icon_only_button_sized(mut v, "$row_key-delete", s, ICON_LUCIDE_TRASH_2, "ghost", "icon-md", spec.delete_icon_size, .DeleteAgent { path: agent.path.clone(), return_focus: v.scope_id().child("$row_key-delete") })
+                }
+            }
+        }
+    }
+    if editable {
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(Msg.EditAgent { path: agent.path.clone() }),
+            _ => .Pass,
+        })
+    }
+}
+
+fn subagent_group_section(mut v: ui.View<Msg>, s: DesktopState, group: str, plugin_name: str, title: str) {
+    let spec = zcode_subagents_spec()
+    let z = ztheme(s.theme)
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    let count = subagent_group_count(s, group, plugin_name)
+    if count == 0u64 && group != "user" { return }
+    let group_key = if plugin_name.is_empty() { "subagents-group-$group" } else { "subagents-group-plugin-$plugin_name" }
+    v.col(group_key, ui.Box { w: .Fill, gap: spec.group_gap }) { mut v =>
+        let title_font = subagents_css_font(spec.group_title_font, FONT_MEDIUM)
+        let count_font = subagents_css_font(spec.group_count_font, FONT_REGULAR)
+        let count_label = subagent_item_count_label(count)
+        let title_line_w = spec.group_header_pad_x * 2.0 + v.measure_text(title, title_font) + 8.0 + v.measure_text(count_label, count_font)
+        let new_label = zcode_commands_create_label()
+        let new_button_font = ui.Font.sized(z.text_ui_base, FONT_REGULAR)
+        // default Button: 6px icon-side padding + 16px icon + 4px gap + 8px trailing padding + 2px border-box width.
+        let new_button_w = v.measure_text(new_label, new_button_font) + 6.0 + 16.0 + 4.0 + 8.0 + 2.0
+        let actions_w = 28.0 + spec.header_actions_gap + new_button_w
+        let header_space = content_w - title_line_w - actions_w
+        if header_space < 0.0 { header_space = 0.0 }
+        v.row("$group_key-header", ui.Box { w: .Fixed(content_w), align: .End, gap: 0.0 }) { mut v =>
+            v.row("$group_key-title-line", ui.Box { w: .Fixed(title_line_w), align: .End, gap: 8.0, pad: ui.Insets.xy(spec.group_header_pad_x, 0.0) }) { mut v =>
+                v.text("$group_key-title", title, v.style(ui.Style { color: .Some(z.foreground), font: title_font, text_trim: .Cap }))
+                v.text("$group_key-count", count_label, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: count_font, text_trim: .Cap }))
+            }
+            if group == "user" {
+                v.spacer("$group_key-header-fill", .Fixed(header_space), .Fixed(1.0))
+                v.row("$group_key-actions", ui.Box { w: .Fixed(actions_w), align: .Center, gap: spec.header_actions_gap }) { mut v =>
+                    zcode_icon_only_button(mut v, "$group_key-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshAgents)
+                    zcode_icon_label_button_with_radius(mut v, "$group_key-new", s, ICON_LUCIDE_PLUS, new_label, "default", "default", spec.header_new_radius, .OpenAgentForm)
+                }
+            }
+        }
+        if count == 0u64 {
+            subagents_empty_panel(mut v, s)
+        } else {
+            let list_bg = zcode_surface_over_floor(s.theme, z.background)
+            v.col("$group_key-list", ui.Box { w: .Fixed(content_w), gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(list_bg), clip_children: true }) }) { mut v =>
+                let rendered = 0u64
+                for i in 0..s.agent_defs.len() {
+                    let agent = s.agent_defs[i]
+                    if !subagent_visible(agent, s) || !subagent_in_group(agent, group, plugin_name) { continue }
+                    if rendered > 0u64 {
+                        v.rect("$group_key-separator-$i", ui.Box { w: .Fill, h: .Fixed(spec.separator_height), style: v.style(ui.Style { bg: .Some(zcode_border_half_over(s.theme, list_bg)) }) })
+                    }
+                    subagent_list_row(mut v, agent, i, list_bg, s)
+                    rendered += 1u64
+                }
+            }
+        }
+    }
+}
+
+fn subagents_empty_panel(mut v: ui.View<Msg>, s: DesktopState) {
+    let spec = zcode_subagents_spec()
+    let z = ztheme(s.theme)
+    v.col("subagents-empty", ui.Box { w: .Fill, align: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x, spec.empty_pad_y), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)) }) }) { mut v =>
+        v.col("subagents-empty-text", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
+            v.text("subagents-empty-title", zcode_subagents_empty_label(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_MEDIUM) }))
+            v.text("subagents-empty-description", zcode_subagents_add_description_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        }
+        zcode_icon_label_button(mut v, "subagents-empty-new", s, ICON_LUCIDE_PLUS, zcode_commands_create_label(), "default", "lg", .OpenAgentForm)
+    }
+}
+
+fn subagents_search_empty(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    v.col("subagents-search-empty", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(16.0, 40.0) }) { mut v =>
+        v.text("subagents-search-empty-title", zcode_subagents_empty_label(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_MEDIUM) }))
+    }
+}
+
+fn subagent_name_characters_valid(name: str) -> bool {
+    if name.is_empty() { return true }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 45u8
+        if !ok { return false }
+    }
+    true
+}
+
+fn subagent_name_length_error() -> str {
+    let with_min = std.text.replace(zcode_subagents_validation_name_length_label(), "{min}", "3")
+    std.text.replace(with_min, "{max}", "50")
+}
+
+fn set_agent_tools_mode(mut s: DesktopState, custom: bool) {
+    s.agent_tools_custom = custom
+    if custom {
+        if agent_tools_input_list(s.agent_edit_tools.value).len() == 0u64 {
+            s.agent_edit_tools.set(subagent_all_tools_text())
+        }
+    } else {
+        s.agent_edit_tools.set("")
+    }
+}
+
+fn agent_tools_mode_label(custom: bool) -> str {
+    if custom { zcode_subagents_form_tools_custom_label() } else { zcode_subagents_form_tools_all_label() }
+}
+
+fn agent_tools_select_trigger(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let hooks_spec = zcode_hooks_spec()
+    let font = subagents_css_font(z.text_ui_base, FONT_REGULAR)
+    let label = agent_tools_mode_label(s.agent_tools_custom)
+    let css_text_w = subagents_css_text_width(label, z.text_ui_base)
+    let text_w = if css_text_w > 0.0 { css_text_w } else { v.measure_text(label, font) }
+    let trigger_w = text_w + 12.0 + 8.0 + 6.0 + 14.0 + 2.0
+    let trigger_h = 32.0
+    let key = "subagents-tools-mode-select"
+    let id = v.scope_id().child(key).child("${key}-hit")
+    let open = s.agent_tools_menu_open
+    v.stack(key, ui.Box { w: .Fixed(trigger_w), h: .Fixed(trigger_h) }) { mut v =>
+        let hit_style = v.style(ui.Style { radius: 8.0, bg: .Some(z.input), border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, open)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), focus_for: id, pad: ui.Insets.zero() })
+        v.button_box("${key}-hit", "", .Fill, .Fill, hit_style, .ToggleAgentToolsMenu { x: s.agent_tools_menu_x, y: s.agent_tools_menu_y, w: trigger_w, h: trigger_h, focus: id })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleAgentToolsMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }),
+            ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if open { .Send(Msg.CloseAgentToolsMenu) } else { .Pass },
+            ui.InputEvent { kind: .Key { key: .Down, .. }, rect, .. } => if open { .Send(Msg.AgentToolsMenuMove { forward: true }) } else { .Send(Msg.ToggleAgentToolsMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Key { key: .Up, .. }, rect, .. } => if open { .Send(Msg.AgentToolsMenuMove { forward: false }) } else { .Send(Msg.ToggleAgentToolsMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Key { key: .Enter, .. }, rect, .. } => if open { .Send(Msg.AgentToolsMenuAccept) } else { .Send(Msg.ToggleAgentToolsMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Key { key: .Space, .. }, rect, .. } => if open { .Send(Msg.AgentToolsMenuAccept) } else { .Send(Msg.ToggleAgentToolsMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            _ => .Pass,
+        })
+        v.row("${key}-visual", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0, pad: ui.Insets { left: 13.0, right: 9.0 }, style: v.style(ui.Style { pad: ui.Insets.zero() }) }) { mut v =>
+            v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+            app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 14.0)
+        }
+    }
+}
+
+fn agent_model_options(s: DesktopState) -> Vec<str> {
+    let out: Vec<str> = [zcode_subagents_model_inherit_label()]
+    for model in s.models {
+        if !model.trim().is_empty() { out.push(model.clone()) }
+    }
+    out
+}
+
+fn agent_model_current_label(s: DesktopState) -> str {
+    let current = s.agent_edit_model.value.trim()
+    if current.is_empty() { return zcode_subagents_model_inherit_label() }
+    for i in 0..s.model_config_ids.len() {
+        if s.model_config_ids[i] == current && i < s.models.len() { return s.models[i].clone() }
+    }
+    current
+}
+
+fn agent_model_menu_index(options: Vec<str>, current: str) -> u64 {
+    for i in 0..options.len() {
+        if options[i] == current { return i }
+    }
+    0u64
+}
+
+fn agent_model_select_trigger(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let font = subagents_css_font(z.text_ui_base, FONT_REGULAR)
+    let label = agent_model_current_label(s)
+    let css_text_w = subagents_css_text_width(label, z.text_ui_base)
+    let text_w = if css_text_w > 0.0 { css_text_w } else { v.measure_text(label, font) }
+    let trigger_w = text_w + 12.0 + 12.0 + 4.0 + 14.0 + 2.0
+    let trigger_h = 32.0
+    let key = "subagents-model-select"
+    let id = v.scope_id().child(key).child("${key}-hit")
+    let open = s.agent_model_menu_open
+    v.stack(key, ui.Box { w: .Fixed(trigger_w), h: .Fixed(trigger_h) }) { mut v =>
+        let hit_style = v.style(ui.Style { radius: 8.0, bg: .Some(z.input), border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, open)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), focus_for: id, pad: ui.Insets.zero() })
+        v.button_box("${key}-hit", "", .Fill, .Fill, hit_style, .ToggleAgentModelMenu { x: s.agent_model_menu_x, y: s.agent_model_menu_y, w: trigger_w, h: trigger_h, focus: id })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleAgentModelMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }),
+            ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if open { .Send(Msg.CloseAgentModelMenu) } else { .Pass },
+            ui.InputEvent { kind: .Key { key: .Down, .. }, rect, .. } => if open { .Send(Msg.AgentModelMenuMove { forward: true }) } else { .Send(Msg.ToggleAgentModelMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Key { key: .Up, .. }, rect, .. } => if open { .Send(Msg.AgentModelMenuMove { forward: false }) } else { .Send(Msg.ToggleAgentModelMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Key { key: .Enter, .. }, rect, .. } => if open { .Send(Msg.AgentModelMenuAccept) } else { .Send(Msg.ToggleAgentModelMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Key { key: .Space, .. }, rect, .. } => if open { .Send(Msg.AgentModelMenuAccept) } else { .Send(Msg.ToggleAgentModelMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            _ => .Pass,
+        })
+        v.row("${key}-visual", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, gap: 4.0, pad: ui.Insets { left: 13.0, right: 13.0 }, style: v.style(ui.Style { pad: ui.Insets.zero() }) }) { mut v =>
+            v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+            app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 14.0)
+        }
+    }
+}
+
+fn agent_model_menu_item(mut v: ui.View<Msg>, key: str, model: str, selected: bool, highlighted: bool, item_h: f32, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.form_select_item_gap, pad: ui.Insets.xy(spec.form_select_item_pad_x, spec.form_select_item_pad_y), style: v.style(ui.Style { radius: spec.form_select_item_radius, bg: .Some(if highlighted { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        v.text("${key}-label", model.clone(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(spec.form_select_item_font, FONT_REGULAR), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fixed(1.0))
+        if selected {
+            app_icon_tool_summary(mut v, "${key}-check", s, ICON_LUCIDE_CHECK, spec.form_select_item_indicator_size)
+        } else {
+            v.spacer("${key}-check-space", .Fixed(spec.form_select_item_indicator_size), .Fixed(1.0))
+        }
+    }
+    v.on_click(.SelectAgentModel { model: model.clone() })
+}
+
+fn agent_model_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.agent_model_menu_open { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    let options = agent_model_options(s)
+    let item_h = spec.form_select_item_height
+    let menu_pad = spec.form_select_menu_padding
+    let menu_border = spec.form_select_menu_border_width
+    let menu_w = if s.agent_model_menu_w < 128.0 { 128.0 } else { s.agent_model_menu_w }
+    let item_gap = spec.form_select_viewport_gap
+    let menu_h = menu_border * 2.0 + menu_pad * 2.0 + item_h * options.len().to_f32() + item_gap * (options.len() - 1u64).to_f32()
+    let raw_x = s.agent_model_menu_x
+    let selected_index = agent_model_menu_index(options.clone(), agent_model_current_label(s)).to_f32()
+    let trigger_center_y = s.agent_model_menu_y + s.agent_model_menu_h / 2.0
+    let selected_center_y = menu_border + menu_pad + (item_h + item_gap) * selected_index + item_h / 2.0
+    let raw_y = trigger_center_y - selected_center_y
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_y = if raw_y > max_y { if s.agent_model_menu_y - menu_h - 2.0 < 8.0 { 8.0 } else { s.agent_model_menu_y - menu_h - 2.0 } } else { raw_y }
+    v.stack("agent-model-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("agent-model-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseAgentModelMenu),
+            _ => .Pass,
+        })
+        v.col("agent-model-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("agent-model-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("agent-model-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("agent-model-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("agent-model-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: item_gap, pad: ui.Insets.all(menu_pad + menu_border), style: v.style(ui.Style { radius: spec.form_select_menu_radius, bg: .Some(z.menu), border_w: menu_border, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "agent-model-menu"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    v.key(.Escape, ui.Mods {}, .CloseAgentModelMenu)
+                    v.key(.Up, ui.Mods {}, .AgentModelMenuMove { forward: false })
+                    v.key(.Down, ui.Mods {}, .AgentModelMenuMove { forward: true })
+                    v.key(.Enter, ui.Mods {}, .AgentModelMenuAccept)
+                    v.key(.Space, ui.Mods {}, .AgentModelMenuAccept)
+                    for i in 0..options.len() {
+                        agent_model_menu_item(mut v, "agent-model-menu-item-$i", options[i].clone(), options[i] == agent_model_current_label(s), i == s.agent_model_menu_highlight, item_h, s)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn agent_tools_menu_item(mut v: ui.View<Msg>, key: str, label: str, custom: bool, selected: bool, highlighted: bool, item_h: f32, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.form_select_item_gap, pad: ui.Insets.xy(spec.form_select_item_pad_x, spec.form_select_item_pad_y), style: v.style(ui.Style { radius: spec.form_select_item_radius, bg: .Some(if highlighted { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(spec.form_select_item_font, FONT_REGULAR), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fixed(1.0))
+        if selected {
+            app_icon_tool_summary(mut v, "${key}-check", s, ICON_LUCIDE_CHECK, spec.form_select_item_indicator_size)
+        } else {
+            v.spacer("${key}-check-space", .Fixed(spec.form_select_item_indicator_size), .Fixed(1.0))
+        }
+    }
+    v.on_click(.SelectAgentToolsMode { custom })
+}
+
+fn agent_tools_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.agent_tools_menu_open { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    let item_h = spec.form_select_item_height
+    let menu_pad = spec.form_select_menu_padding
+    let menu_border = spec.form_select_menu_border_width
+    let menu_w = if s.agent_tools_menu_w < 128.0 { 128.0 } else { s.agent_tools_menu_w }
+    let item_gap = spec.form_select_viewport_gap
+    let menu_h = menu_border * 2.0 + menu_pad * 2.0 + item_h * 2.0 + item_gap
+    let raw_x = s.agent_tools_menu_x + (s.agent_tools_menu_w - menu_w) / 2.0
+    let selected_index = if s.agent_tools_custom { 1.0 } else { 0.0 }
+    let trigger_center_y = s.agent_tools_menu_y + s.agent_tools_menu_h / 2.0
+    let selected_center_y = menu_border + menu_pad + (item_h + item_gap) * selected_index + item_h / 2.0
+    let raw_y = trigger_center_y - selected_center_y
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_y = if raw_y > max_y { if s.agent_tools_menu_y - menu_h - 2.0 < 8.0 { 8.0 } else { s.agent_tools_menu_y - menu_h - 2.0 } } else { raw_y }
+    v.stack("agent-tools-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("agent-tools-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseAgentToolsMenu),
+            _ => .Pass,
+        })
+        v.col("agent-tools-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("agent-tools-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("agent-tools-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("agent-tools-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("agent-tools-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: item_gap, pad: ui.Insets.all(menu_pad + menu_border), style: v.style(ui.Style { radius: spec.form_select_menu_radius, bg: .Some(z.menu), border_w: menu_border, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "agent-tools-menu"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    v.key(.Escape, ui.Mods {}, .CloseAgentToolsMenu)
+                    v.key(.Up, ui.Mods {}, .AgentToolsMenuMove { forward: false })
+                    v.key(.Down, ui.Mods {}, .AgentToolsMenuMove { forward: true })
+                    v.key(.Enter, ui.Mods {}, .AgentToolsMenuAccept)
+                    v.key(.Space, ui.Mods {}, .AgentToolsMenuAccept)
+                    agent_tools_menu_item(mut v, "agent-tools-menu-item-all", zcode_subagents_form_tools_all_label(), false, !s.agent_tools_custom, s.agent_tools_menu_highlight == 0u64, item_h, s)
+                    agent_tools_menu_item(mut v, "agent-tools-menu-item-custom", zcode_subagents_form_tools_custom_label(), true, s.agent_tools_custom, s.agent_tools_menu_highlight == 1u64, item_h, s)
+                }
+            }
+        }
+    }
+}
+
+fn subagent_color_radio(mut v: ui.View<Msg>, s: DesktopState) {
+    let spec = zcode_subagents_spec()
+    let z = ztheme(s.theme)
+    let colors = zcode_subagents_color_order()
+    let selected_index = 0u64
+    for i in 0..colors.len() {
+        if colors[i] == s.agent_edit_color { selected_index = i }
+    }
+    let selected_x = spec.color_group_border_width + spec.color_group_padding + ((spec.color_group_width - spec.color_group_border_width * 2.0 - spec.color_group_padding * 2.0) / colors.len().to_f32()) * selected_index.to_f32()
+    v.row("subagent-color-group", ui.Box { w: .Fixed(spec.color_group_width), h: .Fixed(spec.color_option_size + spec.color_group_padding * 2.0 + spec.color_group_border_width * 2.0), align: .Center, pad: ui.Insets.all(spec.color_group_padding + spec.color_group_border_width), style: v.style(ui.Style { radius: spec.color_group_radius, bg: .Some(z.input), border_w: spec.color_group_border_width, border: .Some(zcode_border_over_input(s.theme, false)), clip_children: false }) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(selected_x, spec.color_indicator_top, spec.color_indicator_size, spec.color_indicator_size), fill: zcode_surface_over(s.theme, z.input), radius: spec.color_indicator_radius, border_w: spec.color_indicator_border_width, border_color: zcode_border_over(s.theme, z.input, false) })
+        let color_column_width = (spec.color_group_width - spec.color_group_border_width * 2.0 - spec.color_group_padding * 2.0) / spec.color_columns
+        for i in 0..colors.len() {
+            let color = colors[i].clone()
+            let key = "subagent-color-$color"
+            v.row("$key-cell", ui.Box { w: .Fixed(color_column_width), h: .Fixed(spec.color_option_size), align: .Center }) { mut v =>
+                v.row(key, ui.Box { w: .Fixed(spec.color_option_size), h: .Fixed(spec.color_option_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.color_option_radius, bg: .Some(ui.Color.clear()), hover_bg: .Some(zcode_hover_over(s.theme, z.input)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+                    subagent_idle_face(mut v, "$key-face", color, spec.color_face_size)
+                }
+                v.on_input(|move e| match move e {
+                    ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.SelectAgentColor { color: color.clone() }),
+                    _ => .Pass,
+                })
+            }
+        }
+    }
+}
+
+fn subagent_tool_selected(s: DesktopState, tool: str) -> bool {
+    let selected = agent_tools_input_list(s.agent_edit_tools.value)
+    subagent_vec_contains(selected, tool)
+}
+
+fn subagent_tool_checkbox(mut v: ui.View<Msg>, s: DesktopState, tool: str, column_width: f32) {
+    let spec = zcode_subagents_spec()
+    let z = ztheme(s.theme)
+    let checked = subagent_tool_selected(s, tool)
+    let key = "subagent-tool-$tool"
+    v.row(key, ui.Box { w: .Fixed(column_width), h: .Fixed(32.0), align: .Center, gap: spec.checkbox_gap, pad: ui.Insets.xy(spec.checkbox_pad_x, spec.checkbox_pad_y), style: v.style(ui.Style { radius: spec.checkbox_radius, bg: .Some(ui.Color.clear()), hover_bg: .Some(zcode_hover_over(s.theme, z.card)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        v.row("$key-box-wrap", ui.Box { w: .Fixed(spec.checkbox_outer_size), h: .Fixed(spec.checkbox_outer_size), align: .Center, justify: .Center }) { mut v =>
+            v.row("$key-box", ui.Box { w: .Fixed(spec.checkbox_box_size), h: .Fixed(spec.checkbox_box_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.checkbox_box_radius, bg: .Some(if checked { z.primary } else { ui.Color.clear() }), border_w: 1.0, border: .Some(if checked { z.primary } else { zcode_border_over_input(s.theme, false) }) }) }) { mut v =>
+                if checked {
+                    app_icon_inverted(mut v, "$key-check", s, ICON_LUCIDE_CHECK, spec.checkbox_icon_size)
+                }
+            }
+        }
+        v.text("$key-label", tool, v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        if tool == "Bash" || tool == "Edit" || tool == "Write" {
+            v.spacer("$key-risky-fill", .Fill, .Fixed(1.0))
+            v.rect("$key-risky-dot", ui.Box { w: .Fixed(spec.risky_dot_size), h: .Fixed(spec.risky_dot_size), style: v.style(ui.Style { radius: spec.risky_dot_size / 2.0, bg: .Some(z.warning) }) })
+        }
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.ToggleAgentTool { tool: tool.clone() }),
+        _ => .Pass,
+    })
+}
+
+fn subagent_form_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
+    let z = ztheme(s.theme)
+    v.text(key, label, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: subagents_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+}
+
+fn subagent_input_style(mut v: ui.View<Msg>, s: DesktopState, empty: bool, invalid: bool) -> ui.StyleId {
+    let z = ztheme(s.theme)
+    let spec = zcode_subagents_spec()
+    v.style(ui.Style {
+        color: .Some(if empty { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+        font: subagents_css_font(spec.input_font, FONT_REGULAR)
+        bg: .Some(z.input)
+        radius: spec.input_radius
+        border_w: 1.0
+        border: .Some(if invalid { z.destructive } else { zcode_border_over_input(s.theme, false) })
+        hover_border: .Some(if invalid { z.destructive } else { zcode_border_over_input(s.theme, true) })
+        pad: ui.Insets.xy(spec.input_pad_x, spec.input_pad_y)
+        transition: .Curve(motion.SNAP.enter)
+    })
+}
+
+fn subagent_validation_text(mut v: ui.View<Msg>, key: str, text: str, s: DesktopState) {
+    let z = ztheme(s.theme)
+    v.text(key, text, v.style(ui.Style { color: .Some(z.destructive), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+}
+
+fn agent_form_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_subagents_spec()
+    let editing = !s.agent_editing_path.is_empty()
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    let trimmed_name = s.agent_edit_name.value.trim()
+    let name_chars_invalid = !subagent_name_characters_valid(trimmed_name)
+    let name_length_invalid = trimmed_name.len() < 3u64 || trimmed_name.len() > 50u64
+    let description_invalid = s.agent_edit_description.value.trim().is_empty()
+    let prompt_invalid = s.agent_edit_prompt_text.trim().is_empty()
+    v.col("subagents-form-view", ui.Box { w: .Fixed(content_w), gap: spec.form_view_gap, pad: ui.Insets { top: 32.0 } }) { mut v =>
+        v.col("subagents-form-heading", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.text("subagents-form-title", if editing { zcode_subagents_edit_label() } else { zcode_subagents_add_new_label() }, v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(spec.form_title_font, FONT_SEMIBOLD), text_trim: .Cap }))
+            v.text("subagents-form-description", if editing { zcode_subagents_edit_description_label() } else { zcode_subagents_add_description_label() }, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: subagents_css_font(spec.form_description_font, FONT_REGULAR), text_trim: .Cap }))
+        }
+        v.col("subagents-form-card", ui.Box { w: .Fixed(content_w), gap: spec.form_gap, pad: ui.Insets.all(spec.form_padding + spec.form_border_width), style: v.style(ui.Style { radius: spec.form_radius, border_w: spec.form_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.row("subagents-form-scope-row", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+                v.text("subagents-form-scope-label", zcode_subagents_scope_label_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                if s.agent_editing_path.is_empty() {
+                    subagent_scope_trigger(mut v, "subagents-form-scope", s.agent_edit_scope, true, s.command_scope_menu_open && s.command_scope_menu_form, s)
+                } else {
+                    subagent_scope_static_trigger(mut v, s.agent_edit_scope, s)
+                }
+            }
+            v.row("subagents-form-top-grid", ui.Box { w: .Fill, align: .Start, gap: spec.form_grid_gap }) { mut v =>
+                v.col("subagents-name-field", ui.Box { w: .Fixed(spec.form_name_column_max), gap: spec.field_gap }) { mut v =>
+                    subagent_form_label(mut v, "subagents-name-label", zcode_subagents_form_name_label(), s)
+                    let invalid = name_chars_invalid || (s.agent_show_validation && name_length_invalid)
+                    v.text_field("subagents-name-input", zcode_subagents_form_name_placeholder_label(), s.agent_edit_name, .{ h: .Fixed { pt: spec.input_height }, style: subagent_input_style(mut v, s, s.agent_edit_name.value.is_empty(), invalid) }, |move c| agent_edit_name_changed(move c))
+                    if name_chars_invalid {
+                        subagent_validation_text(mut v, "subagents-name-chars-error", zcode_subagents_validation_name_characters_label(), s)
+                    } else if s.agent_show_validation && name_length_invalid {
+                        subagent_validation_text(mut v, "subagents-name-length-error", subagent_name_length_error(), s)
+                    } else {
+                        let hint_font = subagents_css_font(12.0, FONT_REGULAR)
+                        let hint_lines = wrap_cssish_text(mut v, zcode_subagents_agent_name_hint_label(), spec.form_name_column_max, hint_font)
+                        v.col("subagents-name-hint-lines", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+                            for hint_i in 0..hint_lines.len() {
+                                v.text("subagents-name-hint-$hint_i", hint_lines[hint_i].clone(), v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: hint_font, text_trim: .Cap }))
+                            }
+                        }
+                    }
+                }
+                v.col("subagents-color-field", ui.Box { w: .Hug, gap: spec.field_gap }) { mut v =>
+                    subagent_form_label(mut v, "subagents-color-label", zcode_subagents_form_color_label(), s)
+                    subagent_color_radio(mut v, s)
+                }
+                v.col("subagents-model-field", ui.Box { w: .Fill, gap: spec.field_gap }) { mut v =>
+                    subagent_form_label(mut v, "subagents-model-label", zcode_subagents_form_model_label(), s)
+                    v.row("subagents-model-row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                        agent_model_select_trigger(mut v, s)
+                        if !s.agent_edit_model.value.trim().is_empty() {
+                            v.text_field("subagents-effort-input", "reasoning", s.agent_edit_effort, .{ h: .Fixed { pt: spec.input_height }, w: .Fixed { pt: 132.0 }, style: subagent_input_style(mut v, s, s.agent_edit_effort.value.is_empty(), false) }, |move c| agent_edit_effort_changed(move c))
+                        }
+                    }
+                }
+            }
+            v.col("subagents-description-field", ui.Box { w: .Fill, gap: spec.field_gap }) { mut v =>
+                subagent_form_label(mut v, "subagents-description-label", zcode_subagents_form_description_label(), s)
+                v.text_field("subagents-description-input", zcode_subagents_form_description_placeholder_label(), s.agent_edit_description, .{ h: .Fixed { pt: spec.input_height }, style: subagent_input_style(mut v, s, s.agent_edit_description.value.is_empty(), s.agent_show_validation && description_invalid) }, |move c| agent_edit_description_changed(move c))
+                if s.agent_show_validation && description_invalid {
+                    subagent_validation_text(mut v, "subagents-description-error", zcode_subagents_validation_description_label(), s)
+                }
+            }
+            v.col("subagents-tools-field", ui.Box { w: .Fill, gap: spec.tools_section_gap, pad: ui.Insets { top: spec.tools_section_pad_top } }) { mut v =>
+                subagent_form_label(mut v, "subagents-tools-label", zcode_subagents_form_tools_label(), s)
+                v.row("subagents-tools-mode-row", ui.Box { w: .Fill, align: .Center, gap: spec.tools_mode_gap }) { mut v =>
+                    agent_tools_select_trigger(mut v, s)
+                    v.text("subagents-tools-card-title", zcode_subagents_form_tools_title_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                }
+                if s.agent_tools_custom {
+                    v.col("subagents-tools-card", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets.all(spec.tools_card_padding + spec.tools_card_border_width), style: v.style(ui.Style { radius: spec.tools_card_radius, bg: .Some(z.card), border_w: spec.tools_card_border_width, border: .Some(zcode_border_over(s.theme, z.card, false)) }) }) { mut v =>
+                        let tools = zcode_subagents_tool_options()
+                        let inner_w = content_w - (spec.form_padding + spec.form_border_width) * 2.0 - (spec.tools_card_padding + spec.tools_card_border_width) * 2.0
+                        let col_w = ((inner_w - spec.tools_grid_gap * 2.0) / 3.0).floor()
+                        for row_i in 0..3u64 {
+                            v.row("subagents-tools-grid-row-$row_i", ui.Box { w: .Fill, gap: spec.tools_grid_gap }) { mut v =>
+                                for col_i in 0..3u64 {
+                                    let tool_i = row_i * 3u64 + col_i
+                                    if tool_i < tools.len() {
+                                        subagent_tool_checkbox(mut v, s, tools[tool_i].clone(), col_w)
+                                    }
+                                }
+                            }
+                            if row_i < 2u64 { v.spacer("subagents-tools-grid-gap-$row_i", .Fixed(1.0), .Fixed(spec.tools_grid_gap)) }
+                        }
+                    }
+                }
+            }
+            v.col("subagents-prompt-field", ui.Box { w: .Fill, gap: spec.field_gap }) { mut v =>
+                subagent_form_label(mut v, "subagents-prompt-label", zcode_subagents_form_prompt_label(), s)
+                agent_form_prompt_editor(mut v, s, s.agent_show_validation && prompt_invalid)
+                if s.agent_show_validation && prompt_invalid {
+                    subagent_validation_text(mut v, "subagents-prompt-error", zcode_subagents_validation_prompt_label(), s)
+                }
+            }
+            v.row("subagents-inject-row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: spec.inject_gap, pad: ui.Insets.xy(spec.inject_pad_x + spec.inject_border_width, spec.inject_pad_y + spec.inject_border_width), style: v.style(ui.Style { radius: spec.inject_radius, bg: .Some(z.card), border_w: spec.inject_border_width, border: .Some(zcode_border_over(s.theme, z.card, false)) }) }) { mut v =>
+                v.text("subagents-inject-label", zcode_subagents_form_inject_label(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                zcode_switch(mut v, "subagents-inject-switch", s.agent_edit_inject_agents_md, s.theme, .ToggleAgentInjectAgentsMd)
+            }
+            v.row("subagents-form-actions", ui.Box { w: .Fill, align: .Center, gap: spec.form_actions_gap, pad: ui.Insets { top: spec.form_actions_pad_top } }) { mut v =>
+                if editing {
+                    zcode_icon_label_button(mut v, "subagents-delete", s, ICON_LUCIDE_TRASH_2_DESTRUCTIVE, zcode_commands_delete_label(), "link", "lg", .DeleteAgent { path: s.agent_editing_path.clone(), return_focus: v.scope_id().child("subagents-delete") })
+                }
+                v.spacer("subagents-form-actions-fill", .Fill, .Fixed(1.0))
+                let save_css_w = subagents_css_text_width(zcode_commands_save_label(), z.text_ui_base)
+                let cancel_css_w = subagents_css_text_width(zcode_commands_cancel_label(), z.text_ui_base)
+                let save_w = if save_css_w > 0.0 { save_css_w + 22.0 } else { 0.0 }
+                let cancel_w = if cancel_css_w > 0.0 { cancel_css_w + 22.0 } else { 0.0 }
+                subagent_form_text_button(mut v, "subagents-save", zcode_commands_save_label(), save_w, "default", s, .SaveAgent)
+                subagent_form_text_button(mut v, "subagents-cancel", zcode_commands_cancel_label(), cancel_w, "ghost", s, .CancelAgentForm)
+            }
+        }
+        if !s.agent_status.is_empty() {
+            v.text("subagents-status", s.agent_status, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: subagents_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+}
+
+fn subagent_form_text_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, s: DesktopState, move msg: Msg) {
+    let z = ztheme(s.theme)
+    let spec = zcode_button_spec(z, variant, "lg")
+    // ZCode buttons use bg-clip-padding: even a transparent 1px border reserves
+    // the outer edge. The form action row sits on the uniform panel surface, so
+    // clipping to that surface preserves both geometry and transparency semantics.
+    spec.border = if spec.border.a > 0.0 { color_over_srgb_floor(z.background, spec.border, spec.border.a) } else { z.background }
+    spec.hover_border = if spec.hover_border.a > 0.0 { color_over_srgb_floor(z.background, spec.hover_border, spec.hover_border.a) } else { z.background }
+    let id = v.scope_id().child(key)
+    let font = subagents_css_font(spec.font_size, FONT_REGULAR)
+    let st = v.style(ui.Style {
+        radius: spec.radius
+        bg: .Some(spec.bg)
+        hover_bg: .Some(spec.hover_bg)
+        border_w: spec.border_w
+        border: .Some(spec.border)
+        hover_border: .Some(spec.hover_border)
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(spec.height), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(spec.fg), font, text_trim: .Cap }))
+    }
+    v.on_click(move msg)
+}
+
+fn agent_delete_display_name(s: DesktopState, path: str) -> str {
+    for agent in s.agent_defs {
+        if agent.path == path { return agent.name.clone() }
+    }
+    "subagent".clone()
+}
+
+fn agent_delete_cancel_focus_id() -> ui.Id {
+    ui.Id.root()
+        .child("root-stack")
+        .child("agent-delete-dialog-overlay")
+        .child("agent-delete-dialog-center")
+        .child("agent-delete-dialog-panel")
+        .child("agent-delete-dialog-footer")
+        .child("agent-delete-dialog-cancel")
+}
+
+fn agent_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if s.agent_confirm_delete_path.is_empty() { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let main_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.confirm_overlay_alpha))
+    let nav_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.popover, spec.confirm_overlay_alpha))
+    let scrim = color_over_srgb_floor(z.background, black, spec.confirm_overlay_alpha)
+    let surface = color_over_srgb_floor(scrim, z.popover, spec.confirm_surface_alpha)
+    let viewport_w = v.width()
+    let max_w = viewport_w - 32.0
+    let dialog_w = if max_w < spec.confirm_width { max_w } else { spec.confirm_width }
+    let agent_name = agent_delete_display_name(s, s.agent_confirm_delete_path)
+    let description = std.text.replace(zcode_subagents_delete_description_label(), "{name}", agent_name)
+    v.stack("agent-delete-dialog-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.row("agent-delete-dialog-scrim-regions", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero() }) { mut v =>
+            v.rect("agent-delete-dialog-nav-scrim", ui.Box { w: .Fixed(zcode_settings_frame_spec().sidebar_width), h: .Fill, style: v.style(ui.Style { bg: .Some(nav_scrim_tint), pad: ui.Insets.zero() }) })
+            v.rect("agent-delete-dialog-main-scrim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_scrim_tint), pad: ui.Insets.zero() }) })
+        }
+        v.on_click(.CancelAgentDelete)
+        v.col("agent-delete-dialog-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("agent-delete-dialog-panel", ui.Box { w: .Fixed(dialog_w), h: .Hug, gap: spec.confirm_gap, style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(surface)
+                radius: spec.confirm_radius
+                pad: ui.Insets.all(spec.confirm_pad)
+                shadow_blur: 25.0
+                shadow_dy: 12.0
+                shadow_alpha: if s.theme is .Dark { 0.25 } else { 0.14 }
+                scale: dialog_motion_scale(s, "agent-delete-dialog")
+                fade_enter: true
+                enter_dy: 0.0
+                fade_exit: true
+                clip_children: false
+            }) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .CancelAgentDelete)
+                v.col("agent-delete-dialog-header", ui.Box { w: .Fill, gap: spec.confirm_header_gap }) { mut v =>
+                    v.text("agent-delete-dialog-title", zcode_subagents_delete_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(spec.confirm_title_font, FONT_SEMIBOLD, 26.0), text_trim: .Cap }))
+                    let description_font = commands_css_font_line_height(spec.confirm_description_font, FONT_REGULAR, spec.confirm_description_line_height)
+                    let description_lines = wrap_cssish_text(mut v, description, dialog_w - spec.confirm_pad * 2.0, description_font)
+                    v.col("agent-delete-dialog-description-wrap", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets { top: spec.confirm_description_pad_top } }) { mut v =>
+                        for line_i in 0..description_lines.len() {
+                            v.row("agent-delete-dialog-description-line-$line_i", ui.Box { w: .Fill, h: .Fixed(spec.confirm_description_line_height), align: .Center }) { mut v =>
+                                v.text("agent-delete-dialog-description-text-$line_i", description_lines[line_i].clone(), v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: description_font }))
+                            }
+                        }
+                    }
+                }
+                v.row("agent-delete-dialog-footer", ui.Box { w: .Fill, align: .Center, justify: .End, gap: spec.confirm_footer_gap }) { mut v =>
+                    command_confirm_dialog_button(mut v, "agent-delete-dialog-cancel", zcode_commands_cancel_label(), "esc", false, surface, s, .CancelAgentDelete)
+                    command_confirm_dialog_button(mut v, "agent-delete-dialog-confirm", zcode_commands_delete_label(), "", true, surface, s, .ConfirmAgentDelete)
+                }
+            }
+        }
+    }
+}
+
 fn agents_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let t = chrome_theme(s.theme)
-    let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
-    v.text("settings-agents-note", "${s.agent_defs.len()} spawnable agent profiles · built-ins can be shadowed by project definitions", small_st)
-    v.col("settings-agents-form", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
-        v.row("settings-agents-form-top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            v.col("settings-agent-name-wrap", ui.Box { w: .Fixed(220.0), gap: 4.0 }) { mut v =>
-                v.text("settings-agent-name-label", "Agent name", small_st)
-                v.text_field("settings-agent-name", "security-review", s.agent_edit_name, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_name.value.is_empty()) }, |move c| agent_edit_name_changed(move c))
-            }
-            v.col("settings-agent-scope-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                v.text("settings-agent-scope-label", "Scope", small_st)
-                secondary_button(mut v, "settings-agent-scope", s.agent_edit_scope, false, s.theme, .CycleAgentScope)
-            }
-        }
-        v.text("settings-agent-description-label", "Description", small_st)
-        v.text_field("settings-agent-description", "Review code for security issues", s.agent_edit_description, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_description.value.is_empty()) }, |move c| agent_edit_description_changed(move c))
-        v.text("settings-agent-tools-label", "Allowed tools (space separated, blank means full toolset)", small_st)
-        v.text_field("settings-agent-tools", "read_file search_files lsp", s.agent_edit_tools, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_tools.value.is_empty()) }, |move c| agent_edit_tools_changed(move c))
-        v.row("settings-agent-model-row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            v.col("settings-agent-model-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                v.text("settings-agent-model-label", "Model override", small_st)
-                v.text_field("settings-agent-model", "optional", s.agent_edit_model, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_model.value.is_empty()) }, |move c| agent_edit_model_changed(move c))
-            }
-            v.col("settings-agent-effort-wrap", ui.Box { w: .Fixed(180.0), gap: 4.0 }) { mut v =>
-                v.text("settings-agent-effort-label", "Effort", small_st)
-                v.text_field("settings-agent-effort", "high", s.agent_edit_effort, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_effort.value.is_empty()) }, |move c| agent_edit_effort_changed(move c))
-            }
-        }
-        v.row("settings-agent-color-inject-row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            v.col("settings-agent-color-wrap", ui.Box { w: .Fixed(180.0), gap: 4.0 }) { mut v =>
-                v.text("settings-agent-color-label", "Color", small_st)
-                secondary_button(mut v, "settings-agent-color", s.agent_edit_color, false, s.theme, .CycleAgentColor)
-            }
-            v.col("settings-agent-inject-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                v.text("settings-agent-inject-label", "Inject AGENTS.md", small_st)
-                zcode_switch(mut v, "settings-agent-inject", s.agent_edit_inject_agents_md, s.theme, .ToggleAgentInjectAgentsMd)
-            }
-        }
-        v.text("settings-agent-prompt-label", "Prompt", small_st)
-        v.text_field("settings-agent-prompt", "You are a focused review subagent...", s.agent_edit_prompt, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_prompt.value.is_empty()) }, |move c| agent_edit_prompt_changed(move c))
-        v.row("settings-agent-form-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
-            solid_button(mut v, "settings-agent-save", if s.agent_editing_path.is_empty() { "Create agent" } else { "Save agent" }, 124.0, s.theme, .SaveAgent)
-        }
+    if s.agent_form_open {
+        agent_form_content(mut v, s)
+        return
     }
-    if !s.agent_status.is_empty() {
-        v.text("settings-agent-status", s.agent_status, small_st)
+    let z = ztheme(s.theme)
+    let spec = zcode_subagents_spec()
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    let total_count = 0u64
+    for agent in s.agent_defs {
+        if subagent_visible(agent, s) { total_count += 1u64 }
     }
-    for i in 0..s.agent_defs.len() {
-        let agent = s.agent_defs[i]
-        v.row("settings-agent-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
-            v.col("settings-agent-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                v.row("settings-agent-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-                    v.text("settings-agent-name-$i", "@${agent.name}", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD), text_trim: .Cap }))
-                    v.text("settings-agent-scope-$i", agent.scope, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
-                    if !agent.trusted {
-                        v.text("settings-agent-untrusted-$i", "untrusted", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xcf422eu32, 1.0)), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
-                    }
-                    if !agent.model.is_empty() {
-                        v.text("settings-agent-model-$i", agent.model, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), text_trim: .Cap }))
-                    }
-                    if !agent.effort.is_empty() {
-                        v.text("settings-agent-effort-$i", agent.effort, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                    }
-                }
-                if !agent.description.is_empty() {
-                    v.text("settings-agent-description-$i", agent.description, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR), text_trim: .Cap }))
-                }
-                if agent.tools.len() > 0u64 {
-                    let tools_text = ""
-                    for ti in 0..agent.tools.len() {
-                        if ti > 0u64 { tools_text.push(" ") }
-                        tools_text.push(agent.tools[ti])
-                    }
-                    v.text("settings-agent-tools-$i", ui.tokens.fit(tools_text, 100u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
-                }
-                if !agent.path.is_empty() {
-                    v.text("settings-agent-path-$i", ui.tokens.fit(agent.path, 104u64, ui.tokens.Cut.Left), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
-                }
+    v.col("subagents-settings", ui.Box { w: .Fixed(content_w), gap: spec.section_gap, pad: ui.Insets { top: 1.0 } }) { mut v =>
+        v.row("subagents-controls", ui.Box { w: .Fill, align: .Center, gap: spec.controls_gap }) { mut v =>
+            subagent_scope_trigger(mut v, "subagents-list-scope", s.agent_scope_filter, false, s.command_scope_menu_open && !s.command_scope_menu_form, s)
+            v.rect("subagents-scope-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(spec.divider_height), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.background, false)) }) })
+            v.row("subagents-title-box", ui.Box { h: .Fixed(spec.title_height), align: .Center, gap: spec.title_gap, pad: ui.Insets.xy(spec.title_pad_x, 0.0) }) { mut v =>
+                v.text("subagents-title", zcode_subagents_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                v.text("subagents-count", "$total_count", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: subagents_css_font(z.text_ui_sm, FONT_MEDIUM), text_trim: .Cap }))
             }
-            if agent.scope == "user" {
-                zcode_switch(mut v, "settings-agent-enabled-$i", agent.enabled, s.theme, .ToggleAgentEnabled { index: i })
+            v.spacer("subagents-controls-fill", .Fill, .Fixed(1.0))
+            subagent_search_input(mut v, s)
+        }
+        if total_count == 0u64 && !s.agent_search.value.trim().is_empty() {
+            subagents_search_empty(mut v, s)
+        } else {
+            subagent_group_section(mut v, s, "user", "", zcode_subagents_group_user_label())
+            let plugin_names = subagent_plugin_names(s)
+            for plugin_name in plugin_names {
+                subagent_group_section(mut v, s, "plugin", plugin_name.clone(), plugin_name.clone())
             }
-            if agent.trusted {
-                secondary_button(mut v, "settings-agent-insert-$i", "Insert", false, s.theme, .InsertAgentMention { index: i })
-            }
-            if !agent.builtin && !agent.path.is_empty() {
-                secondary_button(mut v, "settings-agent-edit-$i", "Edit", false, s.theme, .EditAgent { path: agent.path.clone() })
-                secondary_button(mut v, "settings-agent-open-$i", "Open", false, s.theme, .OpenAgentFile { path: agent.path.clone() })
-                danger_button(mut v, "settings-agent-delete-$i", if s.agent_confirm_delete_path == agent.path { "Confirm" } else { "Delete" }, s.agent_confirm_delete_path == agent.path, s.theme, .DeleteAgent { path: agent.path.clone() })
-            }
+            subagent_group_section(mut v, s, "builtIn", "", zcode_subagents_group_built_in_label())
+        }
+        if !s.agent_status.is_empty() {
+            v.text("subagents-status", s.agent_status, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: subagents_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
         }
     }
 }
@@ -15469,7 +16545,7 @@ fn skill_import_target_split_button(mut v: ui.View<Msg>, s: DesktopState, surfac
     })
     v.row("skill-import-target-split", ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, style: outer }) { mut v =>
         v.row("skill-import-start", ui.Box { w: .Hug, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(spec.pad_x, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(hover_bg), pressed_bg: .Some(hover_bg), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
-            v.text("skill-import-start-label", label, v.style(ui.Style { color: .Some(label_fg), font: ui.Font.sized(spec.font_size, FONT_REGULAR), text_trim: .Cap }))
+            v.text("skill-import-start-label", label, v.style(ui.Style { color: .Some(label_fg), font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Left), text_trim: .Cap }))
         }
         if enabled { v.on_click(.StartSkillImport) }
         v.row("skill-import-target-menu-trigger", ui.Box { w: .Fixed(31.0), h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(hover_bg), pressed_bg: .Some(hover_bg), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
@@ -17486,10 +18562,10 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     workspace_file_search_settings_content(mut v, s)
                     }
                     if s.settings_section == "subagents" {
-                    section_label(mut v, "settings-subagents-label", "Subagents", s.theme)
-                    v.col("settings-subagents-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
-                        agents_settings_content(mut v, s)
+                    if !s.agent_form_open {
+                        section_label(mut v, "settings-subagents-label", zcode_subagents_title_label(), s.theme)
                     }
+                    agents_settings_content(mut v, s)
                     }
                     if s.settings_section == "hooks" {
                     if !s.hook_form_open {
@@ -21386,8 +22462,11 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     command_scope_menu_overlay(mut v, s, viewport_w, viewport_h, false)
     command_scope_menu_overlay(mut v, s, viewport_w, viewport_h, true)
     hook_menu_overlay(mut v, s, viewport_w, viewport_h)
+    agent_tools_menu_overlay(mut v, s, viewport_w, viewport_h)
+    agent_model_menu_overlay(mut v, s, viewport_w, viewport_h)
     skill_actions_menu_overlay(mut v, s, viewport_w, viewport_h)
     command_delete_dialog(mut v, s)
+    agent_delete_dialog(mut v, s)
     skill_detail_dialog(mut v, s)
     skill_import_dialog(mut v, s)
     skill_delete_dialog(mut v, s)
@@ -22474,6 +23553,8 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
                     paste_text_into_workspace_ignore(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "command-prompt" {
                     paste_text_into_command_prompt(mut s, text, s.clipboard_composer_line)
+                } else if paste_target == "agent-prompt" {
+                    paste_text_into_agent_prompt(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "hook-args" {
                     paste_text_into_hook_args(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "hook-custom-json" {
@@ -22658,6 +23739,8 @@ fn close_menu_overlays(mut s: DesktopState) {
 fn close_menu_overlays_with_dialogs(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) {
     close_menu_overlays(mut s)
     s.skill_actions_menu_open = false
+    s.agent_tools_menu_open = false
+    s.agent_model_menu_open = false
     if s.skill_import_open { s.skill_import_open = false }
     if s.plugins_open { start_dialog_close(mut s, mut cmds, "plugins-dialog") }
     if s.skills_open { start_dialog_close(mut s, mut cmds, "skills-dialog") }
@@ -26153,7 +27236,12 @@ fn on(
             if !s.command_scope_projects_open { s.command_scope_projects_open = true }
         }
         .SelectCommandScope { scope, form } => {
-            if form { s.command_edit_scope = scope.clone() } else { s.command_scope_filter = scope.clone() }
+            if form {
+                if s.settings_section == "subagents" { s.agent_edit_scope = scope.clone() } else { s.command_edit_scope = scope.clone() }
+            } else {
+                s.command_scope_filter = scope.clone()
+                if s.settings_section == "subagents" { s.agent_scope_filter = scope.clone() }
+            }
             s.command_scope_menu_open = false
             s.command_scope_projects_open = false
         }
@@ -26897,12 +27985,215 @@ fn on(
                 s.hook_delete_return_focus = ui.Id.none()
             }
         }
+        .AgentSearch { change } => { let _ = s.agent_search.apply_change(change) }
+        .AgentSearchClear => { s.agent_search.set("") }
+        .OpenAgentForm => {
+            clear_agent_form(mut s)
+            s.agent_form_open = true
+            s.agent_status = ""
+        }
+        .CancelAgentForm => {
+            clear_agent_form(mut s)
+            s.agent_form_open = false
+            s.agent_status = ""
+        }
+        .RefreshAgents => {
+            refresh_agent_defs(mut s)
+            s.agent_status = "Subagents refreshed".clone()
+        }
+        .CycleAgentScopeFilter => {
+            if !s.workspace.is_empty() {
+                s.agent_scope_filter = if s.agent_scope_filter == "user" { "workspace".clone() } else { "user".clone() }
+            }
+        }
+        .SelectAgentColor { color } => {
+            s.agent_edit_color = color.clone()
+        }
+        .ToggleAgentTool { tool } => {
+            let current = agent_tools_input_list(s.agent_edit_tools.value)
+            let next: Vec<str> = []
+            let had = false
+            for item in current {
+                if item == tool {
+                    had = true
+                } else {
+                    next.push(item.clone())
+                }
+            }
+            if !had { next.push(tool.clone()) }
+            s.agent_edit_tools.set(subagent_ordered_tools_text(next))
+            s.agent_tools_custom = true
+        }
+        .ToggleAgentToolsMode => {
+            set_agent_tools_mode(mut s, !s.agent_tools_custom)
+        }
+        .ToggleAgentToolsMenu { x, y, w, h, focus } => {
+            if s.agent_tools_menu_open {
+                s.agent_tools_menu_open = false
+            } else {
+                s.agent_tools_menu_open = true
+                s.agent_tools_menu_x = x
+                s.agent_tools_menu_y = y
+                s.agent_tools_menu_w = w
+                s.agent_tools_menu_h = h
+                s.agent_tools_menu_highlight = if s.agent_tools_custom { 1u64 } else { 0u64 }
+                cmds.focus(focus)
+            }
+        }
+        .CloseAgentToolsMenu => {
+            s.agent_tools_menu_open = false
+        }
+        .SelectAgentToolsMode { custom } => {
+            set_agent_tools_mode(mut s, custom)
+            s.agent_tools_menu_open = false
+        }
+        .AgentToolsMenuMove { forward } => {
+            s.agent_tools_menu_highlight = if forward { 1u64 } else { 0u64 }
+        }
+        .AgentToolsMenuAccept => {
+            set_agent_tools_mode(mut s, s.agent_tools_menu_highlight == 1u64)
+            s.agent_tools_menu_open = false
+        }
+        .ToggleAgentModelMenu { x, y, w, h, focus } => {
+            if s.agent_model_menu_open {
+                s.agent_model_menu_open = false
+            } else {
+                let options = agent_model_options(s)
+                s.agent_model_menu_open = true
+                s.agent_model_menu_x = x
+                s.agent_model_menu_y = y
+                s.agent_model_menu_w = w
+                s.agent_model_menu_h = h
+                s.agent_model_menu_highlight = agent_model_menu_index(options, agent_model_current_label(s))
+                cmds.focus(focus)
+            }
+        }
+        .CloseAgentModelMenu => {
+            s.agent_model_menu_open = false
+        }
+        .SelectAgentModel { model } => {
+            if model == zcode_subagents_model_inherit_label() {
+                s.agent_edit_model.set("")
+            } else {
+                let selected = model.clone()
+                for i in 0..s.models.len() {
+                    if s.models[i] == model && i < s.model_config_ids.len() { selected = s.model_config_ids[i].clone() }
+                }
+                s.agent_edit_model.set(selected)
+            }
+            s.agent_model_menu_open = false
+        }
+        .AgentModelMenuMove { forward } => {
+            let options = agent_model_options(s)
+            if options.len() > 0u64 {
+                if forward {
+                    s.agent_model_menu_highlight = if s.agent_model_menu_highlight + 1u64 >= options.len() { 0u64 } else { s.agent_model_menu_highlight + 1u64 }
+                } else {
+                    s.agent_model_menu_highlight = if s.agent_model_menu_highlight == 0u64 { options.len() - 1u64 } else { s.agent_model_menu_highlight - 1u64 }
+                }
+            }
+        }
+        .AgentModelMenuAccept => {
+            let options = agent_model_options(s)
+            if s.agent_model_menu_highlight < options.len() {
+                let model = options[s.agent_model_menu_highlight].clone()
+                if model == zcode_subagents_model_inherit_label() {
+                    s.agent_edit_model.set("")
+                } else {
+                    let selected = model.clone()
+                    for i in 0..s.models.len() {
+                        if s.models[i] == model && i < s.model_config_ids.len() { selected = s.model_config_ids[i].clone() }
+                    }
+                    s.agent_edit_model.set(selected)
+                }
+            }
+            s.agent_model_menu_open = false
+        }
+        .AgentPromptLine { line, change } => {
+            ensure_agent_prompt_lines(mut s)
+            if line < s.agent_edit_prompt_lines.len() {
+                let _ = s.agent_edit_prompt_lines[line].apply_change(change)
+                s.agent_edit_prompt_active_line = line
+                recompute_agent_prompt_from_lines(mut s)
+                s.agent_status = ""
+            }
+        }
+        .InsertAgentPromptNewline { line, target } => {
+            ensure_agent_prompt_lines(mut s)
+            if line < s.agent_edit_prompt_lines.len() {
+                let field = s.agent_edit_prompt_lines[line].clone()
+                let start = field.selection.start()
+                let end = field.selection.end()
+                let before = field.value[0u64..start].clone()
+                let after = field.value[end..field.value.len()].clone()
+                let parts: Vec<str> = []
+                for i in 0..s.agent_edit_prompt_lines.len() {
+                    if i == line {
+                        parts.push(before.clone())
+                        parts.push(after.clone())
+                    } else {
+                        parts.push(s.agent_edit_prompt_lines[i].value.clone())
+                    }
+                }
+                s.agent_edit_prompt_active_line = line + 1u64
+                set_agent_prompt_text(mut s, join_text_lines(parts))
+                if s.agent_edit_prompt_active_line < s.agent_edit_prompt_lines.len() {
+                    s.agent_edit_prompt_lines[s.agent_edit_prompt_active_line].select(0u64, 0u64)
+                }
+                cmds.focus(target)
+                cmds.after(std.time.millis(30i64), .FocusAgentPromptLine { line: s.agent_edit_prompt_active_line, target })
+            }
+        }
+        .FocusAgentPromptLine { line, target } => {
+            ensure_agent_prompt_lines(mut s)
+            if line < s.agent_edit_prompt_lines.len() {
+                cmds.focus(target)
+            }
+        }
+        .MergeAgentPromptLine { line, forward, target } => {
+            ensure_agent_prompt_lines(mut s)
+            if line < s.agent_edit_prompt_lines.len() {
+                let parts: Vec<str> = []
+                for f in s.agent_edit_prompt_lines { parts.push(f.value.clone()) }
+                let target_line = if forward { line } else { line - 1u64 }
+                let remove_at = if forward { line + 1u64 } else { line }
+                if target_line < parts.len() && remove_at < parts.len() && target_line != remove_at {
+                    let caret = parts[target_line].len()
+                    parts[target_line] = "${parts[target_line]}${parts[remove_at]}"
+                    let _removed = parts.remove(remove_at) catch { std.NotFound {} => "" }
+                    s.agent_edit_prompt_active_line = target_line
+                    set_agent_prompt_text(mut s, join_text_lines(parts))
+                    if target_line < s.agent_edit_prompt_lines.len() {
+                        s.agent_edit_prompt_lines[target_line].select(caret, caret)
+                        cmds.focus(target)
+                        cmds.after(std.time.millis(30i64), .FocusAgentPromptLine { line: target_line, target })
+                    }
+                }
+            }
+        }
+        .MoveAgentPromptLine { line, forward, target } => {
+            ensure_agent_prompt_lines(mut s)
+            if line < s.agent_edit_prompt_lines.len() {
+                let target_line = if forward { line + 1u64 } else if line > 0u64 { line - 1u64 } else { line }
+                if target_line < s.agent_edit_prompt_lines.len() && target_line != line {
+                    let column = s.agent_edit_prompt_lines[line].selection.caret
+                    let bounded = if column > s.agent_edit_prompt_lines[target_line].value.len() { s.agent_edit_prompt_lines[target_line].value.len() } else { column }
+                    s.agent_edit_prompt_lines[target_line].select(bounded, bounded)
+                    s.agent_edit_prompt_active_line = target_line
+                    cmds.focus(target)
+                }
+            }
+        }
+        .PasteAgentPrompt { line } => {
+            s.clipboard_paste_target = "agent-prompt"
+            s.clipboard_composer_line = line
+            s.clipboard_paste_requested = true
+        }
         .AgentEditName { change } => { let _ = s.agent_edit_name.apply_change(change) }
         .AgentEditDescription { change } => { let _ = s.agent_edit_description.apply_change(change) }
         .AgentEditTools { change } => { let _ = s.agent_edit_tools.apply_change(change) }
         .AgentEditModel { change } => { let _ = s.agent_edit_model.apply_change(change) }
         .AgentEditEffort { change } => { let _ = s.agent_edit_effort.apply_change(change) }
-        .AgentEditPrompt { change } => { let _ = s.agent_edit_prompt.apply_change(change) }
         .CycleAgentScope => {
             if s.agent_editing_path.is_empty() {
                 s.agent_edit_scope = if s.agent_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() }
@@ -26933,9 +28224,10 @@ fn on(
         .SaveAgent => {
             let name = s.agent_edit_name.value.trim()
             let description = s.agent_edit_description.value.trim()
-            let prompt = s.agent_edit_prompt.value.trim()
+            let prompt = s.agent_edit_prompt_text.trim()
             let validation = core.validate_agent_config(name, description, prompt)
             if !validation.is_empty() {
+                s.agent_show_validation = true
                 s.agent_status = validation.clone()
             } else {
                 let root = agent_root_for_scope(s.agent_edit_scope, s.workspace, s.config_root)
@@ -26980,6 +28272,8 @@ fn on(
                         }
                         s.agent_confirm_delete_path = ""
                         s.agent_status = "Agent saved: @$name".clone()
+                        clear_agent_form(mut s)
+                        s.agent_form_open = false
                     }
                 }
             }
@@ -26997,10 +28291,13 @@ fn on(
                     s.agent_edit_tools.set(tools_text)
                     s.agent_edit_model.set(agent.model)
                     s.agent_edit_effort.set(agent.effort)
-                    s.agent_edit_prompt.set(agent.body)
+                    set_agent_prompt_text(mut s, agent.body)
                     s.agent_edit_scope = if agent.scope == "user" { "user".clone() } else { "workspace".clone() }
                     s.agent_edit_color = if agent.color.is_empty() { "yellow".clone() } else { agent.color.clone() }
                     s.agent_edit_inject_agents_md = agent.inject_agents_md
+                    s.agent_tools_custom = agent.tools.len() > 0u64
+                    s.agent_form_open = true
+                    s.agent_show_validation = false
                     s.agent_editing_path = path.clone()
                     s.agent_editing_name = agent.name.clone()
                     s.agent_editing_enabled = agent.enabled
@@ -27010,11 +28307,22 @@ fn on(
                 }
             }
         }
-        .DeleteAgent { path } => {
-            if s.agent_confirm_delete_path != path {
-                s.agent_confirm_delete_path = path.clone()
-                s.agent_status = "Click Delete again to remove this agent".clone()
-            } else {
+        .DeleteAgent { path, return_focus } => {
+            s.agent_confirm_delete_path = path.clone()
+            s.agent_delete_return_focus = return_focus
+            s.agent_status = ""
+            cmds.focus(agent_delete_cancel_focus_id())
+        }
+        .CancelAgentDelete => {
+            s.agent_confirm_delete_path = ""
+            if !s.agent_delete_return_focus.is_none() {
+                cmds.focus(s.agent_delete_return_focus)
+                s.agent_delete_return_focus = ui.Id.none()
+            }
+        }
+        .ConfirmAgentDelete => {
+            let path = s.agent_confirm_delete_path.clone()
+            if !path.is_empty() {
                 let deleted_agent_name = ""
                 let deleted_agent_scope = ""
                 for agent in s.agent_defs {
@@ -27033,17 +28341,8 @@ fn on(
                     }
                     refresh_agent_defs(mut s)
                     if s.agent_editing_path == path {
-                        s.agent_editing_path = ""
-                        s.agent_edit_name.set("")
-                        s.agent_edit_description.set("")
-                        s.agent_edit_tools.set("")
-                        s.agent_edit_model.set("")
-                        s.agent_edit_effort.set("")
-                        s.agent_edit_prompt.set("")
-                        s.agent_edit_color = "yellow".clone()
-                        s.agent_edit_inject_agents_md = true
-                        s.agent_editing_name = ""
-                        s.agent_editing_enabled = true
+                        clear_agent_form(mut s)
+                        s.agent_form_open = false
                     }
                     s.agent_confirm_delete_path = ""
                     s.agent_status = "Agent deleted".clone()
@@ -28120,7 +29419,13 @@ fn on(
             s.file_preview_surface = "dialog"
         }
         .CloseOverlays => {
-            if !s.command_confirm_delete_path.is_empty() {
+            if !s.agent_confirm_delete_path.is_empty() {
+                s.agent_confirm_delete_path = ""
+                if !s.agent_delete_return_focus.is_none() {
+                    cmds.focus(s.agent_delete_return_focus)
+                    s.agent_delete_return_focus = ui.Id.none()
+                }
+            } else if !s.command_confirm_delete_path.is_empty() {
                 s.command_confirm_delete_path = ""
                 if !s.command_delete_return_focus.is_none() {
                     cmds.focus(s.command_delete_return_focus)
