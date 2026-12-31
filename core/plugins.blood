@@ -295,6 +295,21 @@ fn json_string_map_at(value: view std.json.Value, key: str) -> (Vec<str>, Vec<st
     (names, values)
 }
 
+fn mcp_value_u64_at(value: view std.json.Value, key: str) -> u64 {
+    if value.get_view(key) is .Some(item) {
+        if item.as_u64() is .Some(number) { return number }
+        if item.as_f64() is .Some(number) && number > 0.0 { return number.to_u64() }
+    }
+    0u64
+}
+
+fn mcp_value_bool_at(value: view std.json.Value, key: str, fallback: bool) -> bool {
+    if value.get_view(key) is .Some(item) {
+        if item.as_bool() is .Some(flag) { return flag }
+    }
+    fallback
+}
+
 fn parse_mcp_server_map(servers: view std.json.Value) -> Vec<McpServerConfig> {
     let out: Vec<McpServerConfig> = []
     for i in 0..object_len(servers) {
@@ -304,14 +319,15 @@ fn parse_mcp_server_map(servers: view std.json.Value) -> Vec<McpServerConfig> {
             let url = value_str_at(server_value, "url") ?? ""
             let command = value_str_at(server_value, "command") ?? ""
             let declared = value_str_at(server_value, "type") ?? value_str_at(server_value, "transport") ?? ""
-            let kind = if !declared.is_empty() { declared } else if !url.is_empty() { "http".clone() } else { "stdio".clone() }
+            let declared_kind = if declared == "streamableHttp" { "streamable-http" } else { declared }
+            let kind = if !declared_kind.is_empty() { declared_kind } else if !url.is_empty() { "http" } else { "stdio" }
             if kind != "stdio" && kind != "http" && kind != "streamable-http" { continue }
             if kind == "stdio" && command.is_empty() { continue }
             if kind != "stdio" && url.is_empty() { continue }
             let token_env = value_str_at(server_value, "token_env") ?? value_str_at(server_value, "tokenEnv") ?? ""
             let env_map = json_string_map_at(server_value, "env")
             let header_map = json_string_map_at(server_value, "headers")
-            out.push(McpServerConfig { id: id.clone(), kind, url, command, args: json_string_list(server_value, "args"), token_env, env_names: env_map.0, env_values: env_map.1, header_names: header_map.0, header_values: header_map.1, enabled: true })
+            out.push(McpServerConfig { id: id.clone(), kind, url, command, args: json_string_list(server_value, "args"), token_env, env_names: env_map.0, env_values: env_map.1, header_names: header_map.0, header_values: header_map.1, timeout_ms: mcp_value_u64_at(server_value, "timeoutMs"), protocol_version: value_str_at(server_value, "protocolVersion") ?? "", isolation: value_str_at(server_value, "isolation") ?? "", enabled: mcp_value_bool_at(server_value, "enabled", true) })
         }
     }
     out
@@ -404,7 +420,12 @@ pub fn config_with_plugin_mcp_servers(move config: AstraConfig, workspace: str, 
 }
 
 pub fn load_effective_mcp_config_at(config_root: str, workspace: str) -> AstraConfig needs { std.sys.Fs } {
-    let config = load_config_at(config_root) catch { _ => default_config() }
+    let loaded: std.Result<AstraConfig, StoreError> = try {
+        .Ok(load_config_at(config_root)?)
+    } catch {
+        err => .Err(err),
+    }
+    let config = if loaded is .Ok(value) { value } else { default_config() }
     config_with_plugin_mcp_servers(move config, workspace, config_root)
 }
 
@@ -548,3 +569,225 @@ test "mcp config parses stdio env and http headers" {
     assert servers[1u64].header_values == ["$$MCP_TOKEN"]
 }
 
+
+fn mcp_json_string_array(values: Vec<str>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for value in values {
+        std.buf.push(mut items, std.json.Value.Str { value: value.clone() })
+    }
+    jlist(move items)
+}
+
+fn mcp_json_string_map(names: Vec<str>, values: Vec<str>) -> std.json.Value {
+    let o = jobject()
+    for i in 0..names.len() {
+        if i < values.len() && !names[i].is_empty() {
+            jput_str(mut o, names[i], values[i])
+        }
+    }
+    jdone(move o)
+}
+
+pub fn mcp_server_config_json(server: McpServerConfig) -> std.json.Value {
+    let o = jobject()
+    jput_str(mut o, "type", if server.kind == "streamable-http" { "streamableHttp" } else { server.kind })
+    if server.kind == "stdio" {
+        jput_str(mut o, "command", server.command)
+        jput_value(mut o, "args", mcp_json_string_array(server.args))
+        if server.env_names.len() > 0u64 {
+            jput_value(mut o, "env", mcp_json_string_map(server.env_names, server.env_values))
+        }
+    } else {
+        jput_str(mut o, "url", server.url)
+        if server.header_names.len() > 0u64 {
+            jput_value(mut o, "headers", mcp_json_string_map(server.header_names, server.header_values))
+        }
+        if !server.token_env.is_empty() {
+            jput_str(mut o, "token_env", server.token_env)
+        }
+    }
+    if server.timeout_ms > 0u64 {
+        jput_u64(mut o, "timeoutMs", server.timeout_ms)
+    }
+    if !server.protocol_version.is_empty() {
+        jput_str(mut o, "protocolVersion", server.protocol_version)
+    }
+    if !server.isolation.is_empty() {
+        jput_str(mut o, "isolation", server.isolation)
+    }
+    if !server.enabled {
+        jput_bool(mut o, "enabled", false)
+    }
+    jdone(move o)
+}
+
+fn json_object_has_server_shape(value: view std.json.Value) -> bool {
+    value.get_view("command") is .Some(_) || value.get_view("url") is .Some(_) || value.get_view("type") is .Some(_)
+}
+
+pub fn mcp_server_config_wrapper_json(server: McpServerConfig) -> str {
+    let root = jobject()
+    let server_map = jobject()
+    server_map.push(server.id, mcp_server_config_json(server))
+    root.push("mcpServers", jdone(move server_map))
+    jencode(jdone(move root))
+}
+
+pub fn mcp_server_config_entry_json(server: McpServerConfig) -> str {
+    let root = jobject()
+    root.push(server.id, mcp_server_config_json(server))
+    jencode(jdone(move root))
+}
+
+pub fn workspace_mcp_path(workspace: str) -> str {
+    std.path.join(workspace, ".mcp.json")
+}
+
+/// Reads the workspace's immediate `.mcp.json` for editing/display without
+/// requiring execution trust. Execution still goes through `project_mcp_servers`,
+/// which only contributes trusted workspace configuration.
+pub fn workspace_mcp_servers(workspace: str) -> Vec<McpServerConfig> needs { std.sys.Fs } {
+    let path = workspace_mcp_path(workspace)
+    if read_text_optional(path) is .Some(text) {
+        parse_plugin_mcp_servers(text)
+    } else {
+        []
+    }
+}
+
+fn write_workspace_mcp_server_map(workspace: str, servers: Vec<McpServerConfig>) needs { std.sys.Fs } fails { StoreError } {
+    let path = workspace_mcp_path(workspace)
+    let root = jobject()
+    let old_server_ids: Vec<str> = []
+    if read_text_optional(path) is .Some(text) {
+        let parsed: std.Result<std.json.Value, std.json.Bad> = try { .Ok(std.json.Value.parse(text)?) } catch { err => .Err(err) }
+        if parsed is .Ok(value) {
+            for server in parse_mcp_server_map(value) {
+                old_server_ids.push(server.id.clone())
+            }
+            for i in 0..object_len(value) {
+                let key = object_key_at(value, i)
+                if key == "mcpServers" { continue }
+                if object_value_at(value, i) is .Some(item) {
+                    let is_legacy_server_entry = json_object_has_server_shape(item)
+                    let was_server_id = false
+                    for old_id in old_server_ids {
+                        if old_id == key { was_server_id = true }
+                    }
+                    if !is_legacy_server_entry && !was_server_id {
+                        root.push(key, item.to_owned())
+                    }
+                }
+            }
+        }
+    }
+    let server_map = jobject()
+    for server in servers {
+        if !server.id.is_empty() {
+            server_map.push(server.id, mcp_server_config_json(server))
+        }
+    }
+    root.push("mcpServers", jdone(move server_map))
+    std.sys.Fs.write_atomic(path, jencode(jdone(move root))) catch { e => fail StoreError.io(path, e) }
+}
+
+pub fn save_workspace_mcp_server(workspace: str, server: McpServerConfig, replace_id: str) needs { std.sys.Fs } fails { StoreError } {
+    let servers = workspace_mcp_servers(workspace)
+    let replaced = false
+    for i in 0..servers.len() {
+        if servers[i].id == replace_id || servers[i].id == server.id {
+            servers[i] = server.clone()
+            replaced = true
+        }
+    }
+    if !replaced { servers.push(server.clone()) }
+    write_workspace_mcp_server_map(workspace, servers)?
+}
+
+pub fn delete_workspace_mcp_server(workspace: str, id: str) needs { std.sys.Fs } fails { StoreError } {
+    let servers = workspace_mcp_servers(workspace)
+    let kept: Vec<McpServerConfig> = []
+    for server in servers {
+        if server.id != id { kept.push(server.clone()) }
+    }
+    write_workspace_mcp_server_map(workspace, kept)?
+}
+
+test "mcp wrapper json accepts streamableHttp alias and roundtrips" {
+    let server = McpServerConfig { id: "remote", kind: "streamable-http", url: "http://example/mcp", timeout_ms: 5000u64 }
+    let wrapped = mcp_server_config_wrapper_json(server)
+    assert wrapped.contains("\"mcpServers\"")
+    let parsed = parse_plugin_mcp_servers("{\"mcpServers\":{\"remote\":{\"type\":\"streamableHttp\",\"url\":\"http://example/mcp\",\"timeoutMs\":5000}}}")
+    assert parsed.len() == 1u64
+    assert parsed[0].kind == "streamable-http"
+    assert mcp_server_config_entry_json(parsed[0]).contains("\"type\":\"streamableHttp\"")
+    assert parsed[0].timeout_ms == 5000u64
+    assert parsed[0].protocol_version.is_empty()
+    let pinned = parse_plugin_mcp_servers("{\"mcpServers\":{\"remote\":{\"type\":\"http\",\"url\":\"http://example/mcp\",\"protocolVersion\":\"2026-07-28\"}}}")
+    assert pinned.len() == 1u64
+    assert pinned[0].protocol_version == "2026-07-28"
+    assert mcp_server_config_entry_json(pinned[0]).contains("\"protocolVersion\":\"2026-07-28\"")
+}
+
+pub fn parse_mcp_string_map_json(text: str) -> (Vec<str>, Vec<str>, bool) {
+    let names: Vec<str> = []
+    let values: Vec<str> = []
+    if text.trim().is_empty() { return (names, values, true) }
+    let parsed: std.Result<std.json.Value, std.json.Bad> = try { .Ok(std.json.Value.parse(text)?) } catch { err => .Err(err) }
+    if parsed is .Err(_) { return (names, values, false) }
+    let .Ok(root) = parsed else { return (names, values, false) }
+    if !(root is std.json.Value.Object { .. }) { return (names, values, false) }
+    for i in 0..object_len(root) {
+        let name = object_key_at(root, i)
+        if object_value_at(root, i) is .Some(item) {
+            if item.as_str() is .Some(value) {
+                names.push(name.clone())
+                values.push(value.clone())
+            } else {
+                return ([], [], false)
+            }
+        }
+    }
+    (names, values, true)
+}
+
+pub fn mcp_string_map_json_fields(names: Vec<str>, values: Vec<str>) -> str {
+    jencode(mcp_json_string_map(names, values))
+}
+
+test "mcp parser preserves timeout and enabled false semantics" {
+    let servers = parse_plugin_mcp_servers("{\"mcpServers\":{\"remote\":{\"type\":\"http\",\"url\":\"http://localhost/mcp\",\"timeoutMs\":2500,\"enabled\":false}}}")
+    assert servers.len() == 1u64
+    assert servers[0].timeout_ms == 2500u64
+    assert !servers[0].enabled
+}
+
+test "workspace mcp save roundtrips scope file and preserves unrelated keys" {
+    provide { std.sys.MemFs } {
+        let fs_root = test_fs_root()
+        let workspace = std.path.join(fs_root, "repo")
+        std.sys.Fs.make_dir_all(workspace)?
+        std.sys.write_text(workspace_mcp_path(workspace), "{\"other\":true,\"mcpServers\":{\"old\":{\"type\":\"http\",\"url\":\"http://old\"}}}")?
+        let server = McpServerConfig { id: "local", kind: "stdio", command: "python3", args: ["server.py"], env_names: ["TOKEN"], env_values: ["abc"], timeout_ms: 2500u64, enabled: false }
+        save_workspace_mcp_server(workspace, server, "old")?
+        let loaded = workspace_mcp_servers(workspace)
+        assert loaded.len() == 1u64
+        assert loaded[0].id == "local"
+        assert loaded[0].timeout_ms == 2500u64
+        assert !loaded[0].enabled
+        assert loaded[0].env_names == ["TOKEN"]
+        let text = std.sys.Fs.read_text(workspace_mcp_path(workspace))?
+        assert text.contains("\"other\":true")
+        delete_workspace_mcp_server(workspace, "local")?
+        assert workspace_mcp_servers(workspace).len() == 0u64
+    }
+}
+
+test "mcp string map json validates string objects" {
+    let parsed = parse_mcp_string_map_json("{\"A\":\"x\",\"B\":\"y\"}")
+    assert parsed.2
+    assert parsed.0 == ["A", "B"]
+    assert parsed.1 == ["x", "y"]
+    assert !parse_mcp_string_map_json("{\"A\":1}").2
+    assert parse_mcp_string_map_json("").2
+}

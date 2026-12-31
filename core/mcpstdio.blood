@@ -4,7 +4,7 @@ fn stdio_tool_error(message: str, tool: str) -> ToolError {
     tool_error(message, tool, false, true)
 }
 
-fn mcp_write_line(mut child: std.sys.IoChild, text: str, tool: str) needs { std.sys.Process } fails { ToolError } {
+fn mcp_write_line(mut child: std.sys.IoChild, text: str, tool: str) fails { ToolError } {
     let line = text.clone()
     line.push("\n")
     child.write_all(line) catch {
@@ -19,12 +19,12 @@ pub fn mcp_stdio_response_line(text: str, id: u64) -> Option<str> {
     for line in text.lines() {
         let clean = if line.ends_with("\r") { line[0u64..line.len() - 1u64].clone() } else { line.clone() }
         if !clean.contains("\"id\"") || (!clean.contains("\"result\"") && !clean.contains("\"error\"")) { continue }
-        let parsed: Option<std.json.Value> = try {
-            .Some(std.json.Value.parse(clean)?)
+        let parsed: std.Result<std.json.Value, std.json.Bad> = try {
+            .Ok(std.json.Value.parse(clean)?)
         } catch {
-            _ => .None,
+            err => .Err(err),
         }
-        if parsed is .Some(value) {
+        if parsed is .Ok(value) {
             if value.get_view("id") is .Some(id_value) {
                 if (id_value.as_u64() ?? 0u64) == id {
                     return .Some(clean)
@@ -35,9 +35,10 @@ pub fn mcp_stdio_response_line(text: str, id: u64) -> Option<str> {
     .None
 }
 
-fn mcp_read_response(mut child: std.sys.IoChild, id: u64, tool: str) -> str needs { std.sys.Process } fails { ToolError } {
+fn mcp_read_response(mut child: std.sys.IoChild, id: u64, tool: str, timeout_ms: u64) -> str fails { ToolError } {
     let data = std.bytes.Bytes.with_capacity(16384u64)
-    for _ in 0..240u64 {
+    let iterations = if timeout_ms > 0u64 { (timeout_ms + 49u64) / 50u64 } else { 240u64 }
+    for _ in 0..iterations {
         let n = child.read_stdout_within(mut data, 50u64 * 1000000u64) catch {
             std.sys.IoError { kind: std.sys.IoKind.TimedOut, .. } => 0u64,
             std.sys.IoError { kind, path } => fail stdio_tool_error("MCP stdio read failed ($kind): $path", tool),
@@ -52,14 +53,10 @@ fn mcp_read_response(mut child: std.sys.IoChild, id: u64, tool: str) -> str need
             }
         }
     }
-    fail stdio_tool_error("MCP stdio server did not answer request id $id within 12 seconds", tool)
+    fail stdio_tool_error("MCP stdio server did not answer request id $id within ${timeout_ms} ms", tool)
 }
 
-/// Performs a short-lived newline-delimited JSON-RPC MCP stdio exchange with
-/// real pipes. Each operation starts, initializes, uses, EOFs, and reaps one
-/// child process; persistent stdio session reuse is a later optimization,
-/// not a semantic requirement.
-pub fn mcp_stdio_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process } fails { ToolError } {
+fn mcp_stdio_spawn(server: McpServerConfig, tool: str) -> std.sys.IoChild needs { std.sys.Process } fails { ToolError } {
     if server.command.is_empty() {
         fail stdio_tool_error("MCP stdio server '${server.id}' has no command", tool)
     }
@@ -67,7 +64,8 @@ pub fn mcp_stdio_rpc(server: McpServerConfig, method: str, params_json: str, too
     for arg in server.args {
         std.sys.arg(mut command, arg)
     }
-    std.sys.timeout(mut command, 15000u64 * 1000000u64)
+    let configured_timeout_ms = if server.timeout_ms > 0u64 { server.timeout_ms } else { 15000u64 }
+    std.sys.timeout(mut command, configured_timeout_ms * 1000000u64)
     if merged_mcp_env(server) is .Some(env) {
         command.env = .Some(env)
     }
@@ -76,23 +74,73 @@ pub fn mcp_stdio_rpc(server: McpServerConfig, method: str, params_json: str, too
     } catch {
         e => fail stdio_tool_error("MCP stdio spawn failed for '${server.id}': $e", tool),
     }
+    child
+}
+
+fn mcp_stdio_timeout_ms(server: McpServerConfig) -> u64 {
+    if server.timeout_ms > 0u64 { server.timeout_ms } else { 15000u64 }
+}
+
+fn mcp_stdio_initialize_child(mut child: std.sys.IoChild, server: McpServerConfig, tool: str) fails { ToolError } {
+    let timeout_ms = mcp_stdio_timeout_ms(server)
+    mcp_write_line(mut child, jsonrpc_request(1u64, "initialize", mcp_initialize_json(server.protocol_version)), tool)?
+    let init_line = mcp_read_response(mut child, 1u64, tool, timeout_ms)?
+    let init_result = mcp_check_response(init_line, tool)?
+    validate_mcp_initialize_version(init_result, server, server.protocol_version == "2026-07-28", tool)?
+    mcp_write_line(mut child, jsonrpc_notification("notifications/initialized", "{}"), tool)?
+}
+
+/// Performs a real newline-delimited MCP stdio initialize handshake in a
+/// short-lived child process. Auto negotiation uses this initialize-only probe
+/// so a later `tools/call` is never duplicated after a method failure.
+pub fn mcp_stdio_initialize(server: McpServerConfig, tool: str) needs { std.sys.Process } fails { ToolError } {
+    let child = mcp_stdio_spawn(server, tool)?
+    let outcome: std.Result<bool, ToolError> = try {
+        mcp_stdio_initialize_child(mut child, server, tool)?
+        .Ok(true)
+    } catch {
+        err => .Err(err),
+    }
+    child.close_stdin()
+    let cleanup: std.Result<std.sys.Exit, std.sys.IoError> = try {
+        .Ok(std.sys.IoChild.close_exit(move child)?)
+    } catch {
+        err => .Err(err),
+    }
+    if cleanup is .Err(cleanup_err) {
+        if outcome is .Err(err) { fail err }
+        fail stdio_tool_error("MCP stdio process cleanup failed: $cleanup_err", tool)
+    }
+    match outcome {
+        .Ok(_) => {},
+        .Err(err) => fail err,
+    }
+}
+
+/// Performs a short-lived newline-delimited JSON-RPC MCP stdio exchange with
+/// real pipes. Each operation starts, initializes, uses, EOFs, and reaps one
+/// child process; persistent stdio session reuse is a later optimization,
+/// not a semantic requirement.
+pub fn mcp_stdio_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process } fails { ToolError } {
+    let timeout_ms = mcp_stdio_timeout_ms(server)
+    let child = mcp_stdio_spawn(server, tool)?
     let outcome: std.Result<std.json.Value, ToolError> = try {
-        mcp_write_line(mut child, jsonrpc_request(1u64, "initialize", mcp_initialize_json()), tool)?
-        let init_line = mcp_read_response(mut child, 1u64, tool)?
-        let _ = mcp_check_response(init_line, tool)?
-        mcp_write_line(mut child, jsonrpc_notification("notifications/initialized", "{}"), tool)?
+        mcp_stdio_initialize_child(mut child, server, tool)?
         mcp_write_line(mut child, jsonrpc_request(2u64, method, params_json), tool)?
-        let response_line = mcp_read_response(mut child, 2u64, tool)?
+        let response_line = mcp_read_response(mut child, 2u64, tool, timeout_ms)?
         .Ok(mcp_check_response(response_line, tool)?)
     } catch {
         err => .Err(err),
     }
     child.close_stdin()
-    let _ = try {
-        std.sys.IoChild.close_exit(move child)?
-        true
+    let cleanup: std.Result<std.sys.Exit, std.sys.IoError> = try {
+        .Ok(std.sys.IoChild.close_exit(move child)?)
     } catch {
-        _ => false,
+        err => .Err(err),
+    }
+    if cleanup is .Err(cleanup_err) {
+        if outcome is .Err(err) { fail err }
+        fail stdio_tool_error("MCP stdio process cleanup failed: $cleanup_err", tool)
     }
     match outcome {
         .Ok(result) => jencode(move result),
@@ -100,14 +148,49 @@ pub fn mcp_stdio_rpc(server: McpServerConfig, method: str, params_json: str, too
     }
 }
 
-/// Dispatches a configured MCP server to its implemented transport.
-pub fn mcp_transport_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process, http.Client } fails { ToolError } {
+fn mcp_transport_initialize_once(server: McpServerConfig, tool: str) needs { std.sys.Process, http.Client } fails { ToolError } {
+    if server.kind == "stdio" {
+        mcp_stdio_initialize(server, tool)?
+    } else if server.kind == "http" || server.kind == "streamable-http" {
+        let _ = mcp_http_initialize(server, tool)?
+    } else {
+        fail stdio_tool_error("MCP server '${server.id}' uses unsupported transport '${server.kind}'", tool)
+    }
+}
+
+fn mcp_transport_rpc_once(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process, http.Client } fails { ToolError } {
     if server.kind == "stdio" {
         mcp_stdio_rpc(server, method, params_json, tool)?
     } else if server.kind == "http" || server.kind == "streamable-http" {
         mcp_http_rpc(server, method, params_json, tool)?
     } else {
         fail stdio_tool_error("MCP server '${server.id}' uses unsupported transport '${server.kind}'", tool)
+    }
+}
+
+/// Dispatches a configured MCP server to its implemented transport. `auto`
+/// probes the current pinned era with an initialize-only handshake and falls
+/// back to legacy when that negotiation fails; method results never cause a duplicate retry.
+pub fn mcp_transport_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process, http.Client } fails { ToolError } {
+    if server.protocol_version.is_empty() {
+        let probe = server.clone()
+        probe.protocol_version = "2026-07-28"
+        let probed: std.Result<bool, ToolError> = try {
+            mcp_transport_initialize_once(probe, tool)?
+            .Ok(true)
+        } catch {
+            err => .Err(err),
+        }
+        if probed is .Ok(_) {
+            let pinned = server.clone()
+            pinned.protocol_version = "2026-07-28"
+            return mcp_transport_rpc_once(pinned, method, params_json, tool)?
+        }
+        let legacy = server.clone()
+        legacy.protocol_version = "legacy"
+        mcp_transport_rpc_once(legacy, method, params_json, tool)?
+    } else {
+        mcp_transport_rpc_once(server, method, params_json, tool)?
     }
 }
 

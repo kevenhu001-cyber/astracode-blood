@@ -47,6 +47,7 @@ import { generateBloodHooks } from '../src/hooksBloodgen.mjs';
 import { generateBloodTodoTool } from '../src/todoToolBloodgen.mjs';
 import { generateBloodBehaviorSettings } from '../src/behaviorSettingsBloodgen.mjs';
 import { generateBloodSubagents } from '../src/subagentsBloodgen.mjs';
+import { generateBloodMcpSettings } from '../src/mcpSettingsBloodgen.mjs';
 import { writeGeneratedSkillsImport } from '../src/skillsImportBloodgen.mjs';
 import { adaptSkillCreatorMarkdown } from '../src/generateSkillCreator.mjs';
 
@@ -69,6 +70,7 @@ test('css token extraction resolves vars hex rgba and color-mix', () => {
       --color-background: #f8f8f8;
       --color-border: rgba(13, 13, 13, 0.1);
       --color-mixed: color-mix(in srgb, #ff0000 50%, transparent);
+      --color-green-500: oklch(72.3% 0.219 149.579);
     }
     .theme-zai-dark {
       --color-background: #161616;
@@ -81,6 +83,7 @@ test('css token extraction resolves vars hex rgba and color-mix', () => {
   assert.equal(themes.defaultLight.resolved['color-mixed'][3], 0.5);
   assert.equal(themes.defaultLight.resolved['color-mixed'][0], 255);
   assert.equal(themes.defaultLight.resolved['color-mixed'][1], 0);
+  assert.deepEqual(themes.defaultLight.resolved['color-green-500'], [0, 201, 80, 1]);
   assert.equal(unsupported.length, 0);
 });
 
@@ -152,8 +155,8 @@ test('button Blood generation preserves cva dimensions and hover tokens', () => 
           secondary: { raw: 'bg-secondary text-foreground hover:bg-secondary/80', mapped: mapTailwindClasses('bg-secondary text-foreground hover:bg-secondary/80') },
         } },
         { group: 'size', values: {
-          default: { raw: 'h-7 gap-1 px-2 text-ui-base', mapped: mapTailwindClasses('h-7 gap-1 px-2 text-ui-base') },
-          lg: { raw: 'h-8 rounded-lg px-2.5', mapped: mapTailwindClasses('h-8 rounded-lg px-2.5') },
+          default: { raw: "h-7 gap-1 px-2 text-ui-base has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5", mapped: mapTailwindClasses("h-7 gap-1 px-2 text-ui-base has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5") },
+          lg: { raw: "h-8 gap-1 rounded-lg px-2.5 text-ui-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4", mapped: mapTailwindClasses("h-8 gap-1 rounded-lg px-2.5 text-ui-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4") },
         } },
       ],
     }],
@@ -161,6 +164,9 @@ test('button Blood generation preserves cva dimensions and hover tokens', () => 
   const generated = generateBloodButton(ir, { repository: 'test', commit: 'fixture' });
   assert.match(generated.source, /height: 28\.0/);
   assert.match(generated.source, /pad_x: 8\.0/);
+  assert.match(generated.source, /icon_size: 14\.0/);
+  assert.match(generated.source, /icon_start_pad_x: 6\.0/);
+  assert.match(generated.source, /if size == "lg"[\s\S]*spec\.icon_start_pad_x = 8\.0/);
   assert.match(generated.source, /z\.primary\.with_alpha\(0\.8\)/);
   assert.match(generated.source, /if size == "lg"/);
   assert.equal(generated.report.length, 0);
@@ -1273,6 +1279,60 @@ test('subagents settings generation extracts upstream list form tools colors and
   assert.match(generated.blood, /pub row_padding_x: f32 = 16\.0/);
   assert.match(generated.blood, /zcode_subagents_system_ui_ascii_advances/);
   assert.match(generated.blood, /2048\.0/);
+});
+
+
+test('mcp settings generation extracts upstream list form geometry semantics and locale copy', () => {
+  const candidates = [
+    process.env.ZCODE_ROOT,
+    path.resolve(here, '../../../zcode-upstream'),
+    '/home/ubuntu/repos/zcode',
+  ].filter(Boolean);
+  const zcodeRoot = candidates.find((candidate) => fs.existsSync(path.join(candidate, 'packages/ui/src/settings/McpServerForm.tsx')));
+  assert.ok(zcodeRoot, 'pinned ZCode checkout is required for MCP conversion test');
+  const generated = generateBloodMcpSettings(zcodeRoot, { repository: 'test', commit: 'fixture' });
+  assert.equal(generated.spec.sectionGap, 24);
+  assert.equal(generated.spec.controlsGap, 12);
+  assert.equal(generated.spec.searchWidth, 256);
+  assert.equal(generated.spec.rowPaddingX, 16);
+  assert.equal(generated.spec.rowPaddingY, 12);
+  assert.equal(generated.spec.iconBoxSize, 36);
+  assert.equal(generated.spec.cableIconSize, 16);
+  assert.equal(generated.spec.statusWrapSize, 16);
+  assert.equal(generated.spec.statusDotBoxSize, 10);
+  assert.equal(generated.spec.statusDotSize, 8.33);
+  assert.deepEqual(generated.statusColors.connected, [0, 201, 80, 1]);
+  assert.deepEqual(generated.statusColors.connecting, [240, 177, 0, 1]);
+  assert.deepEqual(generated.statusColors.error, [251, 44, 54, 1]);
+  assert.equal(generated.spec.formNameColumn, 192);
+  assert.equal(generated.spec.selectWidth, 192);
+  assert.equal(generated.spec.selectPadLeft, 12);
+  assert.equal(generated.spec.selectPadRight, 8);
+  assert.equal(generated.spec.selectGap, 6);
+  assert.equal(generated.spec.selectRadius, 8);
+  assert.equal(generated.spec.selectIconSize, 14);
+  assert.equal(generated.spec.inputHeight, 32);
+  assert.equal(generated.spec.textareaLineHeight, 22.75);
+  assert.equal(generated.labels.tab, 'MCP');
+  assert.equal(generated.labels.installed, 'Installed');
+  assert.equal(generated.labels.newServer, 'New MCP server');
+  assert.equal(generated.labels.searchPlaceholder, 'Search MCP servers…');
+  assert.equal(generated.labels.typeStdio, 'stdio (local command)');
+  assert.equal(generated.labels.namePlaceholder, 'my-mcp-server');
+  assert.equal(generated.labels.argsPlaceholder, '-y @modelcontextprotocol/server-memory');
+  assert.equal(generated.labels.urlPlaceholder, 'https://mcp.example.com/mcp');
+  assert.equal(generated.labels.protocolVersion, 'Protocol version');
+  assert.equal(generated.labels.protocolAuto, 'Auto (recommended)');
+  assert.equal(generated.labels.protocolLegacy, 'Legacy compatibility');
+  assert.equal(generated.labels.protocolModern, 'v2');
+  assert.equal(generated.labels.shareProcess, 'Share process across sessions in this project');
+  assert.deepEqual(generated.semantics.implementedTypes, ['stdio', 'http']);
+  assert.equal(generated.semantics.enabledDefaultsTrue, true);
+  assert.equal(generated.semantics.zcodeCanonicalKey, true);
+  assert.equal(generated.report.length, 0);
+  assert.ok(generated.boundaries.length >= 5);
+  assert.match(generated.blood, /pub row_padding_x: f32 = 16\.0/);
+  assert.match(generated.blood, /zcode_mcp_system_ui_ascii_advances/);
 });
 
 test('behavior settings generation extracts row geometry input metrics copy and omissions', () => {

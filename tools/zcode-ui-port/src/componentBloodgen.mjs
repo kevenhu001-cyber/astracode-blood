@@ -49,6 +49,21 @@ function mergeStyle(base, override) {
   return out;
 }
 
+function svgState(style) {
+  const entries = Object.entries(style.states ?? {}).filter(([item]) => item.includes('_svg'));
+  const withWidth = entries.find(([, value]) => typeof value?.width === 'number');
+  return withWidth?.[1] ?? entries[0]?.[1] ?? {};
+}
+
+function iconSize(style) {
+  return svgState(style).width ?? 16;
+}
+
+function iconPad(style, side) {
+  const key = side === 'left' ? 'has-data-[icon=inline-start]' : 'has-data-[icon=inline-end]';
+  return style.states?.[key]?.padding?.[side] ?? style.padding?.[side] ?? style.padding?.x ?? style.padding?.all ?? 0;
+}
+
 function specConstructor(style, report, context) {
   const hover = style.states?.hover ?? {};
   return `ZCodeButtonSpec {
@@ -56,6 +71,9 @@ function specConstructor(style, report, context) {
             width: ${(style.width ?? 0).toFixed(1)}
             gap: ${(style.gap ?? 0).toFixed(1)}
             pad_x: ${(style.padding?.x ?? style.padding?.all ?? 0).toFixed(1)}
+            icon_size: ${iconSize(style).toFixed(1)}
+            icon_start_pad_x: ${iconPad(style, 'left').toFixed(1)}
+            icon_end_pad_x: ${iconPad(style, 'right').toFixed(1)}
             radius: ${(style.borderRadius ?? 6).toFixed(1)}
             font_size: ${fontSizeExpr(style)}
             bg: ${colorExpr(style.background, report, `${context}.bg`)}
@@ -109,6 +127,9 @@ function applySizeLines(sizes, report, baseClasses) {
     if (st.gap != null) assignments.push(`spec.gap = ${st.gap.toFixed(1)}`);
     if (st.padding?.x != null) assignments.push(`spec.pad_x = ${st.padding.x.toFixed(1)}`);
     if (st.padding?.all != null) assignments.push(`spec.pad_x = ${st.padding.all.toFixed(1)}`);
+    if (svgState(st).width != null) assignments.push(`spec.icon_size = ${svgState(st).width.toFixed(1)}`);
+    if (st.states?.['has-data-[icon=inline-start]']?.padding?.left != null) assignments.push(`spec.icon_start_pad_x = ${st.states['has-data-[icon=inline-start]'].padding.left.toFixed(1)}`);
+    if (st.states?.['has-data-[icon=inline-end]']?.padding?.right != null) assignments.push(`spec.icon_end_pad_x = ${st.states['has-data-[icon=inline-end]'].padding.right.toFixed(1)}`);
     if (st.borderRadius != null && radiusWins(baseClasses, entry.raw ?? '')) assignments.push(`spec.radius = ${st.borderRadius.toFixed(1)}`);
     if (st.fontSizeToken) assignments.push(`spec.font_size = ${fontSizeExpr(st)}`);
     if (!assignments.length) report.push({ context: `size.${name}`, reason: 'size variant had no convertible dimensional classes' });
@@ -147,6 +168,9 @@ pub struct ZCodeButtonSpec {
     pub width: f32 = 0.0
     pub gap: f32 = 0.0
     pub pad_x: f32 = 0.0
+    pub icon_size: f32 = 16.0
+    pub icon_start_pad_x: f32 = 0.0
+    pub icon_end_pad_x: f32 = 0.0
     pub radius: f32 = 6.0
     pub font_size: f32 = 14.0
     pub bg: ui.Color = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)

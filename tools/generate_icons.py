@@ -101,6 +101,7 @@ LUCIDE_ICONS = {
     'lucide_list_todo': 'list-todo.svg',
     'lucide_circle': 'circle.svg',
     'lucide_circle_check': 'circle-check.svg',
+    'lucide_cable': 'cable.svg',
 }
 
 VARIANTS = {

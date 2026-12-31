@@ -385,8 +385,43 @@ struct DesktopState {
     mcp_edit_command: ui.TextField = ui.TextField {}
     mcp_edit_args: ui.TextField = ui.TextField {}
     mcp_edit_token_env: ui.TextField = ui.TextField {}
-    mcp_edit_kind: str = "http"
+    mcp_edit_timeout: ui.TextField = ui.TextField {}
+    mcp_edit_env: ui.TextField = ui.TextField {}
+    mcp_edit_headers: ui.TextField = ui.TextField {}
+    mcp_show_env: bool = false
+    mcp_editor_mode: str = "form"
+    mcp_json_text: str = ""
+    mcp_json_lines: Vec<ui.TextField> = []
+    mcp_json_active_line: u64 = 0
+    mcp_json_error: str = ""
+    mcp_edit_kind: str = "stdio"
+    mcp_edit_protocol: str = ""
+    mcp_edit_isolation: str = ""
+    mcp_edit_scope: str = "user"
     mcp_editing_id: str = ""
+    mcp_form_open: bool = false
+    mcp_scope_filter: str = "user"
+    mcp_search: ui.TextField = ui.TextField {}
+    mcp_status_states: Vec<str> = []
+    mcp_status_details: Vec<str> = []
+    mcp_tool_counts: Vec<u64> = []
+    mcp_scope_menu_open: bool = false
+    mcp_scope_menu_form: bool = false
+    mcp_scope_projects_open: bool = false
+    mcp_scope_menu_x: f32 = 0.0
+    mcp_scope_menu_y: f32 = 0.0
+    mcp_scope_menu_w: f32 = 0.0
+    mcp_scope_menu_h: f32 = 0.0
+    mcp_type_menu_open: bool = false
+    mcp_type_menu_x: f32 = 0.0
+    mcp_type_menu_y: f32 = 0.0
+    mcp_type_menu_w: f32 = 0.0
+    mcp_type_menu_h: f32 = 0.0
+    mcp_protocol_menu_open: bool = false
+    mcp_protocol_menu_x: f32 = 0.0
+    mcp_protocol_menu_y: f32 = 0.0
+    mcp_protocol_menu_w: f32 = 0.0
+    mcp_protocol_menu_h: f32 = 0.0
     mcp_confirm_remove_id: str = ""
     mcp_status: str = ""
     command_edit_name: ui.TextField = ui.TextField {}
@@ -673,11 +708,37 @@ enum Msg {
     McpEditCommand { change: ui.FieldChange }
     McpEditArgs { change: ui.FieldChange }
     McpEditTokenEnv { change: ui.FieldChange }
+    McpEditTimeout { change: ui.FieldChange }
+    McpEditEnv { change: ui.FieldChange }
+    McpEditHeaders { change: ui.FieldChange }
+    ToggleMcpEnv
+    SelectMcpEditorMode { mode: str }
+    McpJsonLine { line: u64, change: ui.FieldChange }
+    InsertMcpJsonNewline { line: u64, target: ui.Id }
+    FocusMcpJsonLine { line: u64, target: ui.Id }
+    MergeMcpJsonLine { line: u64, forward: bool, target: ui.Id }
+    MoveMcpJsonLine { line: u64, forward: bool, target: ui.Id }
+    PasteMcpJson { line: u64 }
+    McpSearch { change: ui.FieldChange }
+    McpSearchClear
     CycleMcpKind
+    ToggleMcpTypeMenu { x: f32, y: f32, w: f32, h: f32 }
+    CloseMcpTypeMenu
+    SelectMcpType { kind: str }
+    ToggleMcpProtocolMenu { x: f32, y: f32, w: f32, h: f32 }
+    CloseMcpProtocolMenu
+    SelectMcpProtocol { version: str }
+    ToggleMcpScopeMenu { form: bool, x: f32, y: f32, w: f32, h: f32 }
+    CloseMcpScopeMenu
+    OpenMcpScopeProjects
+    SelectMcpScope { scope: str }
+    NewMcpServer
+    CancelMcpForm
+    RefreshMcpServers
     SaveMcpServer
     EditMcpServer { index: u64 }
     ToggleMcpServerEnabled { index: u64 }
-    RemoveMcpServer { index: u64 }
+    RemoveMcpServer { id: str }
     CommandEditName { change: ui.FieldChange }
     CommandEditDescription { change: ui.FieldChange }
     CommandEditArgumentHint { change: ui.FieldChange }
@@ -1269,7 +1330,8 @@ priv const ICON_LUCIDE_CIRCLE_CHECK: u64 = 119u64
 priv const ICON_LUCIDE_CIRCLE_CHECK_SUCCESS: u64 = 120u64
 priv const ICON_LUCIDE_ARROW_RIGHT_FOREGROUND: u64 = 121u64
 priv const ICON_LUCIDE_SLIDERS_HORIZONTAL: u64 = 122u64
-priv const ICON_COUNT: u64 = 123u64
+priv const ICON_LUCIDE_CABLE: u64 = 123u64
+priv const ICON_COUNT: u64 = 124u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1430,6 +1492,22 @@ fn mcp_edit_args_changed(move change: ui.FieldChange) -> Msg {
 
 fn mcp_edit_token_env_changed(move change: ui.FieldChange) -> Msg {
     .McpEditTokenEnv { change: move change }
+}
+
+fn mcp_edit_timeout_changed(move change: ui.FieldChange) -> Msg {
+    .McpEditTimeout { change: move change }
+}
+
+fn mcp_edit_env_changed(move change: ui.FieldChange) -> Msg {
+    .McpEditEnv { change: move change }
+}
+
+fn mcp_edit_headers_changed(move change: ui.FieldChange) -> Msg {
+    .McpEditHeaders { change: move change }
+}
+
+fn mcp_search_changed(move change: ui.FieldChange) -> Msg {
+    .McpSearch { change: move change }
 }
 
 fn command_edit_name_changed(move change: ui.FieldChange) -> Msg {
@@ -1748,7 +1826,7 @@ fn refresh_worktree_start_refs(mut s: DesktopState) needs { std.sys.Process } {
 fn workspace_git_upstream(workspace: str) -> str needs { std.sys.Process } {
     let args: Vec<str> = ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]
     let result = run_workspace_git(workspace, args)
-    if result.0 == 0i64 { result.1.trim().clone() } else { "".clone() }
+    if result.0 == 0i64 { result.1.trim().clone() } else { "" }
 }
 
 fn refresh_workspace_worktrees(mut s: DesktopState) needs { std.sys.Fs, std.sys.Process } {
@@ -1791,7 +1869,7 @@ fn workspace_git_snapshot(workspace: str) -> (bool, bool, str, str, Vec<str>) ne
 
     let staged_args: Vec<str> = ["diff", "--cached", "--no-ext-diff", "--unified=3", "--"]
     let staged = run_workspace_git(workspace, staged_args)
-    let staged_diff = if staged.0 == 0i64 { staged.1.clone() } else { "".clone() }
+    let staged_diff = if staged.0 == 0i64 { staged.1.clone() } else { "" }
 
     let untracked_args: Vec<str> = ["ls-files", "--others", "--exclude-standard"]
     let untracked = run_workspace_git(workspace, untracked_args)
@@ -2526,7 +2604,8 @@ fn browser_icon_opacity(bg: ui.Color, theme: ui.tokens.Theme, alpha: f32) -> f32
 }
 
 fn zcode_button_text_font(size: f32, face: u8, align: ui.TextAlign) -> ui.Font {
-    let font = ui.Font.aligned(size, face, align)
+    let system_face = if face == FONT_REGULAR { 0u8 } else if face == FONT_MEDIUM { 1u8 } else if face == FONT_SEMIBOLD { 2u8 } else { 3u8 }
+    let font = ui.Font.aligned(size, system_face, align)
     font.line_height = size * 1.5
     font.trim_line_height = false
     font
@@ -2601,17 +2680,17 @@ fn zcode_button_enabled(mut v: ui.View<Msg>, key: str, label: str, width: f32, v
 }
 
 fn zcode_icon_label_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, move msg: Msg) {
-    zcode_icon_label_button_with_radius(mut v, key, s, icon, label, variant, size, 0.0, move msg)
+    zcode_icon_label_button_with_radius(mut v, key, s, icon, label, variant, size, 0.0, 0.0, move msg)
 }
 
-fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, radius_override: f32, move msg: Msg) {
+fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, radius_override: f32, width_override: f32, move msg: Msg) {
     let spec = zcode_button_spec(ztheme(s.theme), variant, size)
     spec.border = zcode_button_border_over_background(s.theme, spec.border)
     spec.hover_border = zcode_button_border_over_background(s.theme, spec.hover_border)
     if radius_override > 0.0 { spec.radius = radius_override }
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
-        pad: ui.Insets { left: spec.pad_x - 2.0 + spec.border_w, right: spec.pad_x + spec.border_w }
+        pad: ui.Insets { left: spec.icon_start_pad_x + spec.border_w, right: spec.pad_x + spec.border_w }
         radius: spec.radius
         bg: .Some(spec.bg)
         hover_bg: .Some(spec.hover_bg)
@@ -2621,9 +2700,9 @@ fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: Desktop
         transition: .Curve(motion.SNAP.enter)
         focus_for: id
     })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
-        let button_icon_size = 16.0
-        if variant == "default" { app_icon_inverted(mut v, "${key}-icon", s, icon, button_icon_size) } else { app_icon(mut v, "${key}-icon", s, icon, button_icon_size) }
+    let outer_w = if width_override > 0.0 { ui.Sizing.Fixed { pt: width_override } } else { ui.Sizing.Hug }
+    v.row(key, ui.Box { w: outer_w, h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
+        if variant == "default" { app_icon_inverted(mut v, "${key}-icon", s, icon, spec.icon_size) } else { app_icon(mut v, "${key}-icon", s, icon, spec.icon_size) }
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(spec.fg), font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Left), text_trim: .Cap }))
     }
     v.on_click(move msg)
@@ -2635,7 +2714,7 @@ fn zcode_icon_label_button_enabled(mut v: ui.View<Msg>, key: str, s: DesktopStat
     } else {
         let spec = zcode_button_spec(ztheme(s.theme), variant, size)
         let st = v.style(ui.Style {
-            pad: ui.Insets.xy(spec.pad_x + spec.border_w, 0.0)
+            pad: ui.Insets { left: spec.icon_start_pad_x + spec.border_w, right: spec.pad_x + spec.border_w }
             radius: spec.radius
             bg: .Some(spec.bg)
             border_w: spec.border_w
@@ -2643,7 +2722,7 @@ fn zcode_icon_label_button_enabled(mut v: ui.View<Msg>, key: str, s: DesktopStat
             opacity: 0.5
         })
         v.row("$key-disabled", ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
-            if variant == "default" { app_icon_inverted(mut v, "$key-disabled-icon", s, icon, 16.0) } else { app_icon(mut v, "$key-disabled-icon", s, icon, 16.0) }
+            if variant == "default" { app_icon_inverted(mut v, "$key-disabled-icon", s, icon, spec.icon_size) } else { app_icon(mut v, "$key-disabled-icon", s, icon, spec.icon_size) }
             v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(spec.fg), font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Left), text_trim: .Cap }))
         }
     }
@@ -3256,7 +3335,7 @@ fn tool_mcp_result_text(info: ToolMessageInfo) -> str {
 fn mcp_looks_like_json(text: str) -> bool {
     let trimmed = text.trim()
     if !(trimmed.starts_with("{") || trimmed.starts_with("[")) { return false }
-    let parsed = std.json.Value.parse(trimmed) catch {
+    let _ = std.json.Value.parse(trimmed) catch {
         std.json.Bad { .. } => return false,
     }
     true
@@ -6460,7 +6539,7 @@ fn tool_mcp_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: D
     let result_h = if !has_result_surface { spec.line_height } else if compact { tool_mcp_compact_surface_height(lines.len()) } else { tool_mcp_long_surface_height(lines.len()) }
     let has_details = !mcp_pretty_arguments(info).is_empty()
     let details_trigger_h = if has_details { spec.outer_gap_y + 24.0 } else { 0.0 }
-    let details_expanded = string_vec_contains(s.expanded_mcp_call_details.clone(), info.id)
+    let details_expanded = string_vec_contains(s.expanded_mcp_call_details, info.id)
     let expanded_h = if has_details && details_expanded {
         let args_lines = measured_visual_text_lines(mut v, mcp_pretty_arguments(info), tool_mcp_code_content_width(s), tool_mcp_code_font())
         spec.details_padding_top + (spec.detail_label_font_size * 1.5) + spec.details_section_gap_y + tool_mcp_parameters_surface_height(args_lines.len())
@@ -8692,7 +8771,7 @@ fn section_label(mut v: ui.View<Msg>, key: str, label: str, theme: ui.tokens.The
 }
 
 fn session_age_label(updated_at: str, now_ns: u64) -> str {
-    let updated = std.num.parse_u64(updated_at) catch { _ => 0u64 }
+    let updated = std.num.parse_u64(updated_at) catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 }
     if updated == 0u64 || now_ns <= updated { return "now".clone() }
     let elapsed = (now_ns - updated) / 1000000000u64
     if elapsed < 60u64 { "now".clone() }
@@ -10589,7 +10668,7 @@ fn load_command_center_history(mut s: DesktopState) needs { std.sys.Fs } {
         if parts.len() < 4u64 || parts[0u64] != workspace_key { continue }
         let scope = parts[1u64].clone()
         if scope != "all" && scope != "commands" && scope != "conversations" && scope != "files" { continue }
-        let updated_at = std.num.parse_u64(parts[3u64]) catch { _ => 0u64 }
+        let updated_at = std.num.parse_u64(parts[3u64]) catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 }
         s.command_center_history.push(CommandCenterHistoryEntry { query: percent_decode_path(parts[2u64]), scope, updated_at })
         if s.command_center_history.len() >= 20u64 { break }
     }
@@ -12591,8 +12670,29 @@ fn mcp_server_target(server: core.McpServerConfig) -> str {
 }
 
 fn reload_user_mcp_servers(mut s: DesktopState) needs { std.sys.Fs } {
-    let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
-    s.mcp_server_defs = config.mcp_servers.clone()
+    if s.mcp_scope_filter == "workspace" {
+        s.mcp_server_defs = core.workspace_mcp_servers(s.workspace)
+    } else {
+        let loaded: std.Result<core.AstraConfig, core.StoreError> = try {
+            .Ok(core.load_config_at(s.config_root)?)
+        } catch {
+            err => .Err(err),
+        }
+        if loaded is .Ok(config) {
+            s.mcp_server_defs = config.mcp_servers.clone()
+        } else if loaded is .Err(err) {
+            s.mcp_server_defs = []
+            s.mcp_status = "Could not load MCP settings: ${err.message}".clone()
+        }
+    }
+    s.mcp_status_states.clear()
+    s.mcp_status_details.clear()
+    s.mcp_tool_counts.clear()
+    for server in s.mcp_server_defs {
+        s.mcp_status_states.push(if server.enabled { "unknown" } else { "disconnected" })
+        s.mcp_status_details.push("")
+        s.mcp_tool_counts.push(0u64)
+    }
 }
 
 fn save_mcp_config(mut s: DesktopState, move config: core.AstraConfig, success: str) needs { std.sys.Fs } {
@@ -12603,6 +12703,53 @@ fn save_mcp_config(mut s: DesktopState, move config: core.AstraConfig, success: 
     }
     reload_user_mcp_servers(mut s)
     s.mcp_status = success.clone()
+}
+
+fn save_workspace_mcp_config(mut s: DesktopState, server: core.McpServerConfig, replace_id: str, success: str) needs { std.sys.Fs } {
+    let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_workspace_mcp_server(s.workspace, server, replace_id)?) } catch { err => .Err(err) }
+    if saved is .Err(err) {
+        s.mcp_status = "Could not save workspace MCP settings: ${err.message}".clone()
+        return
+    }
+    reload_user_mcp_servers(mut s)
+    s.mcp_status = success.clone()
+}
+
+fn mcp_timeout_from_text(text: str) -> (u64, bool) {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return (0u64, true) }
+    let parsed = std.num.parse_u64(trimmed) catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 }
+    if parsed == 0u64 { return (0u64, false) }
+    (parsed, true)
+}
+
+fn mcp_row_matches(server: core.McpServerConfig, query: str) -> bool {
+    let needle = ascii_lower(query.trim())
+    if needle.is_empty() { return true }
+    ascii_lower(server.id).contains(needle) || ascii_lower(server.command).contains(needle) || ascii_lower(server.url).contains(needle)
+}
+
+fn reset_mcp_form(mut s: DesktopState) {
+    s.mcp_edit_id.set("")
+    s.mcp_edit_url.set("")
+    s.mcp_edit_command.set("")
+    s.mcp_edit_args.set("")
+    s.mcp_edit_token_env.set("")
+    s.mcp_edit_timeout.set("")
+    s.mcp_edit_env.set("")
+    s.mcp_edit_headers.set("")
+    s.mcp_show_env = false
+    s.mcp_editor_mode = "form"
+    s.mcp_json_text = ""
+    s.mcp_json_lines.clear()
+    s.mcp_json_active_line = 0u64
+    s.mcp_json_error = ""
+    s.mcp_edit_kind = "stdio"
+    s.mcp_edit_protocol = ""
+    s.mcp_edit_isolation = ""
+    s.mcp_edit_scope = s.mcp_scope_filter.clone()
+    s.mcp_editing_id = ""
+    s.mcp_confirm_remove_id = ""
 }
 
 fn is_command_skill(skill: core.SkillDef) -> bool {
@@ -13978,7 +14125,7 @@ fn subagent_group_section(mut v: ui.View<Msg>, s: DesktopState, group: str, plug
                 v.spacer("$group_key-header-fill", .Fixed(header_space), .Fixed(1.0))
                 v.row("$group_key-actions", ui.Box { w: .Fixed(actions_w), align: .Center, gap: spec.header_actions_gap }) { mut v =>
                     zcode_icon_only_button(mut v, "$group_key-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshAgents)
-                    zcode_icon_label_button_with_radius(mut v, "$group_key-new", s, ICON_LUCIDE_PLUS, new_label, "default", "default", spec.header_new_radius, .OpenAgentForm)
+                    zcode_icon_label_button_with_radius(mut v, "$group_key-new", s, ICON_LUCIDE_PLUS, new_label, "default", "default", spec.header_new_radius, 0.0, .OpenAgentForm)
                 }
             }
         }
@@ -14751,7 +14898,7 @@ fn hook_command_from_form(s: DesktopState, timeout_seconds: u64, timeout_ms: u64
         matcher: s.hook_edit_matcher.value.trim(),
         kind: s.hook_edit_kind.clone(),
         command: if s.hook_edit_kind == "http" { "".clone() } else { target.clone() },
-        url: if s.hook_edit_kind == "http" { target.clone() } else { "".clone() },
+        url: if s.hook_edit_kind == "http" { target.clone() } else { "" },
         args: hook_args_from_multiline(s.hook_args_text),
         async_command: s.hook_edit_async,
         shell: s.hook_edit_shell.value.trim(),
@@ -15473,7 +15620,7 @@ fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                         }
                         v.row("hooks-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
                             zcode_icon_only_button(mut v, "hooks-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshHooks)
-                            zcode_icon_label_button_with_radius(mut v, "hooks-new", s, ICON_LUCIDE_PLUS, zcode_hooks_create_label(), "default", "default", 8.0, .NewHook)
+                            zcode_icon_label_button_with_radius(mut v, "hooks-new", s, ICON_LUCIDE_PLUS, zcode_hooks_create_label(), "default", "default", 8.0, 0.0, .NewHook)
                         }
                     }
                     if visible_local.len() > 0u64 {
@@ -15753,7 +15900,7 @@ fn command_scope_submenu(mut v: ui.View<Msg>, key: str, selected_scope: str, wor
     let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
     let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + item_h
     v.col("${key}-submenu", ui.Box { w: .Fixed(spec.scope_submenu_width), h: .Fixed(menu_h), gap: spec.scope_menu_gap, pad: ui.Insets.all(spec.scope_menu_pad), style: v.style(ui.Style { radius: spec.scope_menu_radius, bg: .Some(z.menu), border_w: spec.scope_menu_border_width, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "command-scope"), fade_enter: true, enter_dy: -4.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
-        command_scope_radio_item(mut v, "${key}-workspace-option", ICON_LUCIDE_FOLDER, path_basename(workspace), selected_scope == "workspace", s, if skill { .SelectSkillScope { scope: "workspace".clone() } } else { .SelectCommandScope { scope: "workspace".clone(), form } })
+        command_scope_radio_item(mut v, "${key}-workspace-option", ICON_LUCIDE_FOLDER, path_basename(workspace), selected_scope == "workspace", s, if skill { .SelectSkillScope { scope: "workspace" } } else { .SelectCommandScope { scope: "workspace", form } })
     }
 }
 
@@ -15917,7 +16064,7 @@ fn command_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: 
                     v.row("command-scope-device-label", ui.Box { w: .Fill, h: .Fixed(label_h), align: .Center, pad: ui.Insets.xy(spec.scope_menu_label_pad_x, spec.scope_menu_label_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                         v.text("command-scope-device-label-text", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
                     }
-                    command_scope_radio_item(mut v, "command-scope-user-option", ICON_LUCIDE_USER_ROUND, zcode_commands_user_scope_label(), selected_scope == "user", s, if skill { .SelectSkillScope { scope: "user".clone() } } else { .SelectCommandScope { scope: "user".clone(), form } })
+                    command_scope_radio_item(mut v, "command-scope-user-option", ICON_LUCIDE_USER_ROUND, zcode_commands_user_scope_label(), selected_scope == "user", s, if skill { .SelectSkillScope { scope: "user" } } else { .SelectCommandScope { scope: "user", form } })
                     command_scope_projects_item(mut v, "command-scope-projects", selected_scope, s.workspace, if skill { s.skill_scope_projects_open } else { s.command_scope_projects_open }, skill, s)
                 }
             }
@@ -16355,7 +16502,7 @@ fn skills_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                         v.row("skills-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
                             skill_actions_trigger(mut v, "skills-actions", s)
                             zcode_icon_only_button(mut v, "skills-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshSkills)
-                            zcode_icon_label_button_with_radius(mut v, "skills-new", s, ICON_LUCIDE_PLUS, zcode_skills_create_action_label(), "default", "default", 8.0, .NewSkill)
+                            zcode_icon_label_button_with_radius(mut v, "skills-new", s, ICON_LUCIDE_PLUS, zcode_skills_create_action_label(), "default", "default", 8.0, 0.0, .NewSkill)
                         }
                     }
                     if visible_local.len() > 0u64 {
@@ -17324,7 +17471,7 @@ fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                         }
                         v.row("commands-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
                             zcode_icon_only_button(mut v, "commands-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshCommands)
-                            zcode_icon_label_button_with_radius(mut v, "commands-new", s, ICON_LUCIDE_PLUS, zcode_commands_create_label(), "default", "default", 8.0, .NewCommand)
+                            zcode_icon_label_button_with_radius(mut v, "commands-new", s, ICON_LUCIDE_PLUS, zcode_commands_create_label(), "default", "default", 8.0, 0.0, .NewCommand)
                         }
                     }
                     if visible_local.len() > 0u64 {
@@ -17376,62 +17523,707 @@ fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
-fn mcp_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let t = chrome_theme(s.theme)
-    let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
-    v.text("settings-mcp-note", "${s.mcp_server_defs.len()} user-scope servers · project and trusted plugin servers are merged at runtime", small_st)
-    v.col("settings-mcp-form", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
-        v.row("settings-mcp-form-top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            v.col("settings-mcp-id-wrap", ui.Box { w: .Fixed(220.0), gap: 4.0 }) { mut v =>
-                v.text("settings-mcp-id-label", "Server id", small_st)
-                v.text_field("settings-mcp-id", "filesystem", s.mcp_edit_id, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_id.value.is_empty()) }, |move c| mcp_edit_id_changed(move c))
-            }
-            v.col("settings-mcp-kind-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                v.text("settings-mcp-kind-label", "Transport", small_st)
-                secondary_button(mut v, "settings-mcp-kind", if s.mcp_edit_kind == "stdio" { "stdio" } else { "streamable HTTP" }, false, s.theme, .CycleMcpKind)
+fn mcp_css_font(size: f32, face: u8) -> ui.Font {
+    subagents_css_font(size, face)
+}
+
+fn mcp_css_text_width(text: str, size: f32) -> f32 {
+    let widths = zcode_mcp_system_ui_ascii_advances()
+    let units = 0.0
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if byte < 32u8 || byte > 126u8 { return -1.0 }
+        units += widths[(byte - 32u8).to_u64()].to_f32()
+    }
+    units * size / zcode_mcp_system_ui_units_per_em()
+}
+
+fn mcp_select_value_max_width(spec: ZCodeMcpSettingsSpec) -> f32 {
+    spec.select_width - spec.select_pad_left - spec.select_pad_right - spec.select_gap - spec.select_icon_size - 2.0
+}
+
+fn mcp_select_value(mut v: ui.View<Msg>, key: str, text: str, spec: ZCodeMcpSettingsSpec, z: ZCodeTheme) {
+    let max_width = mcp_select_value_max_width(spec)
+    let natural_width = mcp_css_text_width(text, spec.input_font) + 2.0
+    let content_width = if natural_width > max_width { natural_width } else { max_width }
+    v.row("${key}-clip", ui.Box { w: .Fixed(max_width), h: .Fixed(spec.input_font * 1.5), align: .Center, style: v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("${key}-content", ui.Box { w: .Fixed(content_width), h: .Fixed(spec.input_font * 1.5), align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.text(key, text, v.style(ui.Style { color: .Some(z.foreground), font: mcp_css_font(spec.input_font, FONT_REGULAR), text_trim: .None }))
+        }
+    }
+}
+
+fn mcp_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool) -> ui.StyleId {
+    let z = ztheme(theme)
+    let spec = zcode_mcp_settings_spec()
+    v.style(ui.Style {
+        color: .Some(if empty { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+        font: mcp_css_font(spec.input_font, FONT_REGULAR)
+        bg: .Some(z.input)
+        radius: spec.input_radius
+        border_w: 1.0
+        border: .Some(zcode_border_over_input(theme, false))
+        hover_border: .Some(zcode_border_over_input(theme, true))
+        pad: ui.Insets.xy(spec.input_pad_x, spec.input_pad_y)
+        transition: .Curve(motion.SNAP.enter)
+    })
+}
+
+fn mcp_form_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
+    let z = ztheme(s.theme)
+    v.text(key, label, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+}
+
+fn mcp_search_input(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_mcp_settings_spec()
+    v.row("mcp-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        app_icon(mut v, "mcp-search-icon", s, ICON_LUCIDE_SEARCH, 16.0)
+        let search_style = v.style(ui.Style {
+            pad: ui.Insets.xy(0.0, 1.0)
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            border: .Some(ui.Color.clear())
+            hover_border: .Some(ui.Color.clear())
+            pressed_border: .Some(ui.Color.clear())
+            color: .Some(if s.mcp_search.value.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+            font: mcp_css_font(z.text_ui_base, FONT_REGULAR)
+        })
+        v.text_field("mcp-search-input", zcode_mcp_search_placeholder_label(), s.mcp_search, .{ h: .Fixed { pt: spec.search_height - 4.0 }, style: search_style }, |move c| mcp_search_changed(move c))
+        if !s.mcp_search.value.is_empty() {
+            zcode_icon_only_button_sized(mut v, "mcp-search-clear", s, ICON_LUCIDE_X, "ghost", "icon-sm", 14.0, .McpSearchClear)
+        }
+    }
+}
+
+priv fn mcp_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool, open: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        radius: 999.0
+        bg: .Some(if open { zcode_input_half_over(s.theme, z.background) } else { ui.Color.clear() })
+        hover_bg: .Some(zcode_input_half_over(s.theme, z.background))
+        border_w: 1.0
+        border: .Some(zcode_border_over(s.theme, z.background, false))
+        hover_border: .Some(zcode_border_over(s.theme, z.background, true))
+        pad: ui.Insets { left: spec.scope_trigger_pad_left + 1.0, right: spec.scope_trigger_pad_right + 1.0 }
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+        app_icon(mut v, "${key}-scope-icon", s, if scope == "user" { ICON_LUCIDE_MONITOR } else { ICON_LUCIDE_FOLDER }, 16.0)
+        v.text("${key}-device", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(z.foreground), font: mcp_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-separator", "·", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: mcp_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-scope", command_scope_label(scope, s.workspace), v.style(ui.Style { color: .Some(z.foreground), font: mcp_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 16.0)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleMcpScopeMenu { form, x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        _ => .Pass,
+    })
+}
+
+fn mcp_form_scope_trigger(mut v: ui.View<Msg>, s: DesktopState) {
+    mcp_scope_trigger(mut v, "mcp-form-scope", s.mcp_edit_scope, true, s.mcp_scope_menu_open && s.mcp_scope_menu_form, s)
+}
+
+fn mcp_type_label(kind: str) -> str {
+    if kind == "stdio" { zcode_mcp_type_stdio_label() } else { "HTTP" }
+}
+
+fn mcp_type_trigger(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_mcp_settings_spec()
+    let id = v.scope_id().child("mcp-type-select")
+    v.row("mcp-type-select", ui.Box { w: .Fixed(spec.select_width), h: .Fixed(spec.input_height), align: .Center, justify: .SpaceBetween, gap: spec.select_gap, pad: ui.Insets { left: spec.select_pad_left + 1.0, right: spec.select_pad_right + 1.0 }, style: v.style(ui.Style { radius: spec.select_radius, bg: .Some(z.input), border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), focus_for: id }) }) { mut v =>
+        mcp_select_value(mut v, "mcp-type-label", mcp_type_label(s.mcp_edit_kind), spec, z)
+        app_icon_tool_summary_alpha(mut v, "mcp-type-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, spec.select_icon_size, 0.6)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleMcpTypeMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        _ => .Pass,
+    })
+}
+
+fn mcp_type_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.mcp_type_menu_open { return }
+    let z = ztheme(s.theme)
+    let menu_w = 220.0
+    let item_h = 30.0
+    let menu_h = 8.0 + item_h * 2.0 + 2.0
+    let raw_x = s.mcp_type_menu_x
+    let raw_y = s.mcp_type_menu_y + s.mcp_type_menu_h + 2.0
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let menu_y = if raw_y + menu_h > viewport_h - 8.0 { if s.mcp_type_menu_y - menu_h - 2.0 < 8.0 { 8.0 } else { s.mcp_type_menu_y - menu_h - 2.0 } } else { raw_y }
+    v.stack("mcp-type-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("mcp-type-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseMcpTypeMenu)
+        v.col("mcp-type-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("mcp-type-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("mcp-type-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("mcp-type-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("mcp-type-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: 1.0, pad: ui.Insets.all(4.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(z.menu), border_w: 1.0, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "mcp-type-menu"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    command_scope_radio_item(mut v, "mcp-type-stdio", ICON_LUCIDE_TERMINAL, mcp_type_label("stdio"), s.mcp_edit_kind == "stdio", s, .SelectMcpType { kind: "stdio" })
+                    command_scope_radio_item(mut v, "mcp-type-http", ICON_GLOBE, mcp_type_label("http"), s.mcp_edit_kind == "http", s, .SelectMcpType { kind: "http" })
+                }
             }
         }
-        if s.mcp_edit_kind == "stdio" {
-            v.text("settings-mcp-command-label", "Command", small_st)
-            v.text_field("settings-mcp-command", "python3 /path/to/server.py", s.mcp_edit_command, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_command.value.is_empty()) }, |move c| mcp_edit_command_changed(move c))
-            v.text("settings-mcp-args-label", "Arguments", small_st)
-            v.text_field("settings-mcp-args", "--fast --stdio", s.mcp_edit_args, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_args.value.is_empty()) }, |move c| mcp_edit_args_changed(move c))
+    }
+}
+
+fn mcp_protocol_label(version: str) -> str {
+    if version == "legacy" { return zcode_mcp_protocol_legacy_label() }
+    if version == "2026-07-28" { return zcode_mcp_protocol_modern_label() }
+    zcode_mcp_protocol_auto_label()
+}
+
+fn mcp_protocol_trigger(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_mcp_settings_spec()
+    let id = v.scope_id().child("mcp-protocol-select")
+    v.row("mcp-protocol-select", ui.Box { w: .Fixed(spec.select_width), h: .Fixed(spec.input_height), align: .Center, justify: .SpaceBetween, gap: spec.select_gap, pad: ui.Insets { left: spec.select_pad_left + 1.0, right: spec.select_pad_right + 1.0 }, style: v.style(ui.Style { radius: spec.select_radius, bg: .Some(z.input), border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), focus_for: id }) }) { mut v =>
+        mcp_select_value(mut v, "mcp-protocol-label", mcp_protocol_label(s.mcp_edit_protocol), spec, z)
+        app_icon_tool_summary_alpha(mut v, "mcp-protocol-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, spec.select_icon_size, 0.6)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleMcpProtocolMenu { x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        _ => .Pass,
+    })
+}
+
+fn mcp_protocol_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.mcp_protocol_menu_open { return }
+    let z = ztheme(s.theme)
+    let menu_w = 220.0
+    let item_h = 30.0
+    let menu_h = 8.0 + item_h * 3.0 + 2.0
+    let raw_x = s.mcp_protocol_menu_x
+    let raw_y = s.mcp_protocol_menu_y + s.mcp_protocol_menu_h + 2.0
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let menu_y = if raw_y + menu_h > viewport_h - 8.0 { if s.mcp_protocol_menu_y - menu_h - 2.0 < 8.0 { 8.0 } else { s.mcp_protocol_menu_y - menu_h - 2.0 } } else { raw_y }
+    v.stack("mcp-protocol-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("mcp-protocol-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseMcpProtocolMenu)
+        v.col("mcp-protocol-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("mcp-protocol-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("mcp-protocol-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("mcp-protocol-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("mcp-protocol-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: 1.0, pad: ui.Insets.all(4.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(z.menu), border_w: 1.0, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "mcp-protocol-menu"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    command_scope_radio_item(mut v, "mcp-protocol-auto", ICON_LUCIDE_CABLE, zcode_mcp_protocol_auto_label(), s.mcp_edit_protocol.is_empty(), s, .SelectMcpProtocol { version: "" })
+                    command_scope_radio_item(mut v, "mcp-protocol-legacy", ICON_LUCIDE_CABLE, zcode_mcp_protocol_legacy_label(), s.mcp_edit_protocol == "legacy", s, .SelectMcpProtocol { version: "legacy" })
+                    command_scope_radio_item(mut v, "mcp-protocol-modern", ICON_LUCIDE_CABLE, zcode_mcp_protocol_modern_label(), s.mcp_edit_protocol == "2026-07-28", s, .SelectMcpProtocol { version: "2026-07-28" })
+                }
+            }
+        }
+    }
+}
+
+fn mcp_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, open: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let item_id = v.scope_id().child(key)
+    let item_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.scope_menu_item_gap, pad: ui.Insets { left: spec.scope_menu_item_pad_left, right: spec.scope_menu_item_pad_left, top: spec.scope_menu_sub_trigger_pad_y, bottom: spec.scope_menu_sub_trigger_pad_y }, style: v.style(ui.Style { radius: spec.scope_menu_item_radius, bg: .Some(if open { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter), focus_for: item_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_LUCIDE_FOLDERS, 16.0)
+        v.text("${key}-label", zcode_commands_projects_label(), v.style(ui.Style { color: .Some(z.foreground), font: mcp_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fixed(1.0))
+        if selected_scope == "workspace" {
+            v.text("${key}-selected", path_basename(workspace), v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtle)), font: mcp_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
         } else {
-            v.text("settings-mcp-url-label", "URL", small_st)
-            v.text_field("settings-mcp-url", "http://127.0.0.1:8000/mcp", s.mcp_edit_url, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_url.value.is_empty()) }, |move c| mcp_edit_url_changed(move c))
+            v.text("${key}-count", "1", v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtle)), font: mcp_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
         }
-        v.text("settings-mcp-token-label", "Token environment variable (optional)", small_st)
-        v.text_field("settings-mcp-token-env", "MCP_TOKEN", s.mcp_edit_token_env, .{ style: settings_input_style(mut v, s.theme, s.mcp_edit_token_env.value.is_empty()) }, |move c| mcp_edit_token_env_changed(move c))
-        v.row("settings-mcp-form-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
-            solid_button(mut v, "settings-mcp-save", if s.mcp_editing_id.is_empty() { "Add server" } else { "Save server" }, 112.0, s.theme, .SaveMcpServer)
+        app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_RIGHT, 16.0)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Move, .. } => .Send(Msg.OpenMcpScopeProjects),
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(Msg.OpenMcpScopeProjects),
+        _ => .Pass,
+    })
+}
+
+fn mcp_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.mcp_scope_menu_open { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let selected_scope = if s.mcp_scope_menu_form { s.mcp_edit_scope.clone() } else { s.mcp_scope_filter.clone() }
+    let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
+    let sub_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
+    let label_h = spec.scope_menu_label_pad_y * 2.0 + z.text_ui_base * 1.5
+    let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + label_h + spec.scope_menu_gap + item_h + spec.scope_menu_gap + sub_h
+    let menu_w = spec.scope_menu_width
+    let raw_x = if s.mcp_scope_menu_form { s.mcp_scope_menu_x + s.mcp_scope_menu_w - menu_w } else { s.mcp_scope_menu_x }
+    let raw_y = s.mcp_scope_menu_y + s.mcp_scope_menu_h + 2.0
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_y = if raw_y > max_y { if s.mcp_scope_menu_y - menu_h - 2.0 < 8.0 { 8.0 } else { s.mcp_scope_menu_y - menu_h - 2.0 } } else { raw_y }
+    v.stack("mcp-scope-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("mcp-scope-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseMcpScopeMenu)
+        v.col("mcp-scope-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("mcp-scope-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("mcp-scope-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("mcp-scope-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("mcp-scope-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: spec.scope_menu_gap, pad: ui.Insets.all(spec.scope_menu_pad), style: v.style(ui.Style { radius: spec.scope_menu_radius, bg: .Some(z.menu), border_w: spec.scope_menu_border_width, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "mcp-scope-menu"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    v.row("mcp-scope-device-label", ui.Box { w: .Fill, h: .Fixed(label_h), align: .Center, pad: ui.Insets.xy(spec.scope_menu_label_pad_x, spec.scope_menu_label_pad_y) }) { mut v =>
+                        v.text("mcp-scope-device-label-text", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtlest)), font: mcp_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                    }
+                    command_scope_radio_item(mut v, "mcp-scope-user-option", ICON_LUCIDE_USER_ROUND, zcode_commands_user_scope_label(), selected_scope == "user", s, .SelectMcpScope { scope: "user" })
+                    mcp_scope_projects_item(mut v, "mcp-scope-projects", selected_scope, s.workspace, s.mcp_scope_projects_open, s)
+                }
+            }
+        }
+        if s.mcp_scope_projects_open {
+            let submenu_w = spec.scope_submenu_width
+            let submenu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + item_h
+            let submenu_x = menu_x + menu_w - 2.0
+            let submenu_y = menu_y + spec.scope_menu_pad + label_h + spec.scope_menu_gap + item_h + spec.scope_menu_gap - spec.scope_menu_pad
+            v.col("mcp-scope-submenu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+                v.spacer("mcp-scope-submenu-top", .Fixed(1.0), .Fixed(submenu_y))
+                v.row("mcp-scope-submenu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    v.spacer("mcp-scope-submenu-left", .Fixed(submenu_x), .Fixed(1.0))
+                    v.col("mcp-scope-submenu", ui.Box { w: .Fixed(submenu_w), h: .Fixed(submenu_h), gap: spec.scope_menu_gap, pad: ui.Insets.all(spec.scope_menu_pad), style: v.style(ui.Style { radius: spec.scope_menu_radius, bg: .Some(z.menu), border_w: spec.scope_menu_border_width, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "mcp-scope-menu"), fade_enter: true, enter_dy: -4.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                        command_scope_radio_item(mut v, "mcp-scope-workspace-option", ICON_LUCIDE_FOLDER, path_basename(s.workspace), selected_scope == "workspace", s, .SelectMcpScope { scope: "workspace" })
+                    }
+                }
+            }
         }
     }
-    if !s.mcp_status.is_empty() {
-        v.text("settings-mcp-status", s.mcp_status, small_st)
+}
+
+fn mcp_status_color(status: str, enabled: bool, s: DesktopState) -> ui.Color {
+    let z = ztheme(s.theme)
+    if !enabled { return z.foreground_subtlest }
+    if status == "connected" { return zcode_mcp_status_connected_color() }
+    if status == "connecting" { return zcode_mcp_status_connecting_color() }
+    if status == "error" { return zcode_mcp_status_error_color() }
+    z.foreground_subtlest
+}
+
+fn mcp_row(mut v: ui.View<Msg>, key: str, server: core.McpServerConfig, index: u64, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_mcp_settings_spec()
+    let status = if index < s.mcp_status_states.len() { s.mcp_status_states[index].clone() } else { "unknown" }
+    let type_label = if server.kind == "stdio" { "stdio" } else { "http" }
+    let description = if s.mcp_scope_filter == "workspace" { type_label.clone() } else {
+        let target = mcp_server_target(server)
+        if target.is_empty() { type_label.clone() } else { "${type_label} · $target" }
     }
-    if s.mcp_server_defs.len() == 0u64 {
-        v.col("settings-mcp-empty", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(28.0) }) { mut v =>
-            v.text("settings-mcp-empty-title", "No user MCP servers", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
-            v.text("settings-mcp-empty-body", "Add a streamable HTTP or stdio server. Project and trusted plugin MCP configuration still appears in agent runs.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+    v.row(key, ui.Box { w: .Fill, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(z.hover), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        v.stack("${key}-icon-stack", ui.Box { w: .Fixed(spec.icon_box_size), h: .Fixed(spec.icon_box_size) }) { mut v =>
+            v.row("${key}-icon-box", ui.Box { w: .Fixed(spec.icon_box_size), h: .Fixed(spec.icon_box_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.icon_box_radius, bg: .Some(z.background) }) }) { mut v =>
+                app_icon(mut v, "${key}-cable", s, ICON_LUCIDE_CABLE, spec.cable_icon_size)
+            }
+            v.col("${key}-status-positioner", ui.Box { w: .Fixed(spec.icon_box_size), h: .Fixed(spec.icon_box_size), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+                v.spacer("${key}-status-top", .Fixed(1.0), .Fixed(spec.icon_box_size - spec.status_wrap_size + spec.status_dot_inset))
+                v.row("${key}-status-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    v.spacer("${key}-status-left", .Fixed(spec.icon_box_size - spec.status_wrap_size + spec.status_dot_inset), .Fixed(1.0))
+                    v.row("${key}-status-wrap", ui.Box { w: .Fixed(spec.status_wrap_size), h: .Fixed(spec.status_wrap_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.status_wrap_size / 2.0, bg: .Some(z.background) }) }) { mut v =>
+                        v.rect("${key}-status-dot", ui.Box { w: .Fixed(spec.status_dot_size), h: .Fixed(spec.status_dot_size), style: v.style(ui.Style { radius: spec.status_dot_size / 2.0, bg: .Some(mcp_status_color(status, server.enabled, s)), pad: ui.Insets.zero() }) })
+                    }
+                }
+            }
+        }
+        v.col("${key}-meta", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+            v.row("${key}-title-line", ui.Box { w: .Fill, align: .Center, gap: spec.title_line_gap }) { mut v =>
+                v.text("${key}-name", server.id, v.style(ui.Style { color: .Some(z.foreground), font: mcp_css_font(spec.row_title_font, FONT_MEDIUM), text_trim: .Cap }))
+            }
+            v.rect("${key}-desc-gap", ui.Box { w: .Fixed(1.0), h: .Fixed(spec.row_description_gap), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+            v.text("${key}-description", ui.tokens.fit(description, 96u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtle)), font: mcp_css_font(spec.row_description_font, FONT_REGULAR), text_trim: .Cap }))
+        }
+        zcode_switch(mut v, "${key}-switch", server.enabled, s.theme, .ToggleMcpServerEnabled { index })
+    }
+    v.on_click(.EditMcpServer { index })
+}
+
+fn mcp_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str, actions: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_mcp_settings_spec()
+    v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x, spec.empty_pad_y), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over_input(s.theme, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-text", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
+            v.text("${key}-title", title, v.style(ui.Style { color: .Some(z.foreground), font: mcp_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+            if !description.is_empty() {
+                v.text("${key}-description", description, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+            }
+        }
+        if actions {
+            v.row("${key}-actions", ui.Box { align: .Center, justify: .Center, gap: spec.empty_actions_gap }) { mut v =>
+                zcode_icon_label_button(mut v, "${key}-new", s, ICON_LUCIDE_PLUS, zcode_mcp_new_server_label(), "default", "lg", .NewMcpServer)
+            }
         }
     }
+}
+
+fn mcp_form_text_field(mut v: ui.View<Msg>, key: str, label: str, placeholder: str, field: ui.TextField, width: f32, s: DesktopState, make_msg: |move ui.FieldChange| -> Msg) {
+    let spec = zcode_mcp_settings_spec()
+    v.col(key, ui.Box { w: if width > 0.0 { .Fixed(width) } else { .Fill }, gap: spec.label_gap }) { mut v =>
+        if !label.is_empty() { mcp_form_label(mut v, "${key}-label", label, s) }
+        v.text_field("${key}-input", placeholder, field, .{ h: .Fixed { pt: spec.input_height }, style: mcp_input_style(mut v, s.theme, field.value.is_empty()) }, make_msg)
+    }
+}
+
+
+fn mcp_editor_mode_tab(mut v: ui.View<Msg>, key: str, label: str, mode: str, active: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let font = mcp_css_font(z.text_ui_base, FONT_MEDIUM)
+    let css_w = mcp_css_text_width(label, z.text_ui_base)
+    let text_w = if css_w > 0.0 { css_w } else { v.measure_text(label, font) }
+    let width = text_w + 20.0
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(28.0), align: .Center, justify: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 999.0, bg: .Some(if active { z.background } else { ui.Color.clear() }), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { z.foreground } else { zcode_text_over(z.surface_on_background, z.foreground_subtle) }), font, text_trim: .Cap }))
+    }
+    v.on_click(.SelectMcpEditorMode { mode: mode.clone() })
+}
+
+fn mcp_editor_mode_tabs(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    v.row("mcp-editor-mode-tabs", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 0.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { radius: 999.0, bg: .Some(z.surface_on_background) }) }) { mut v =>
+        mcp_editor_mode_tab(mut v, "mcp-mode-form", zcode_mcp_form_mode_label(), "form", s.mcp_editor_mode == "form", s)
+        mcp_editor_mode_tab(mut v, "mcp-mode-json", "JSON", "json", s.mcp_editor_mode == "json", s)
+    }
+}
+
+fn mcp_form_content(mut v: ui.View<Msg>, s: DesktopState, content_w: f32) {
+    let z = ztheme(s.theme)
+    let spec = zcode_mcp_settings_spec()
+    let editing = !s.mcp_editing_id.is_empty()
+    v.col("mcp-form-view", ui.Box { w: .Fixed(content_w), gap: spec.form_view_gap, pad: ui.Insets { top: 32.0 } }) { mut v =>
+        v.row("mcp-form-heading", ui.Box { w: .Fill, align: .End, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+            v.col("mcp-form-heading-text", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                v.text("mcp-form-title", if editing { zcode_mcp_edit_title_label() } else { zcode_mcp_create_title_label() }, v.style(ui.Style { color: .Some(z.foreground), font: mcp_css_font(spec.form_title_font, FONT_SEMIBOLD), text_trim: .Cap }))
+                v.text("mcp-form-description", if editing { zcode_mcp_edit_description_label() } else { zcode_mcp_create_description_label() }, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(spec.form_description_font, FONT_REGULAR), text_trim: .Cap }))
+            }
+            mcp_editor_mode_tabs(mut v, s)
+        }
+        v.col("mcp-form-card", ui.Box { w: .Fill, gap: spec.form_gap, pad: ui.Insets.all(spec.form_padding + 1.0), style: v.style(ui.Style { radius: spec.form_radius, border_w: spec.form_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.col("mcp-form-inner", ui.Box { w: .Fill, gap: spec.form_inner_gap }) { mut v =>
+            if s.mcp_editor_mode == "json" {
+                v.row("mcp-json-scope-row", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+                    v.text("mcp-json-scope-label", zcode_mcp_scope_label_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                    mcp_form_scope_trigger(mut v, s)
+                }
+                v.col("mcp-json-field", ui.Box { w: .Fill, gap: spec.label_gap }) { mut v =>
+                    mcp_form_label(mut v, "mcp-json-label", zcode_mcp_full_config_label(), s)
+                    mcp_json_editor(mut v, s)
+                    v.text("mcp-json-paste-hint", "${zcode_mcp_paste_hint_prefix_label()} {\"server-name\": {...}} ${zcode_mcp_paste_hint_middle_label()} {\"mcpServers\": {\"server-name\": {...}}}${zcode_mcp_paste_hint_suffix_label()}", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                    if !s.mcp_json_error.is_empty() {
+                        v.text("mcp-json-error", s.mcp_json_error, v.style(ui.Style { color: .Some(z.destructive), font: mcp_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                    }
+                }
+            } else {
+            v.row("mcp-form-top", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween, gap: spec.form_top_gap }) { mut v =>
+                mcp_form_text_field(mut v, "mcp-name-field", zcode_mcp_name_label(), zcode_mcp_name_placeholder_label(), s.mcp_edit_id, spec.form_name_column, s, |move c| mcp_edit_id_changed(move c))
+                v.row("mcp-scope-field", ui.Box { w: .Hug, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+                    v.text("mcp-scope-label", zcode_mcp_scope_label_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                    mcp_form_scope_trigger(mut v, s)
+                }
+            }
+            v.col("mcp-type-field", ui.Box { w: .Fixed(spec.select_width), gap: spec.label_gap }) { mut v =>
+                mcp_form_label(mut v, "mcp-type-label-text", zcode_mcp_type_label(), s)
+                mcp_type_trigger(mut v, s)
+            }
+            mcp_form_text_field(mut v, "mcp-timeout-field", zcode_mcp_timeout_ms_label(), zcode_mcp_timeout_placeholder_label(), s.mcp_edit_timeout, spec.select_width, s, |move c| mcp_edit_timeout_changed(move c))
+            v.col("mcp-protocol-field", ui.Box { w: .Fixed(spec.select_width), gap: spec.label_gap }) { mut v =>
+                mcp_form_label(mut v, "mcp-protocol-label-text", zcode_mcp_protocol_version_label(), s)
+                mcp_protocol_trigger(mut v, s)
+            }
+            if s.mcp_edit_kind == "stdio" {
+                mcp_form_text_field(mut v, "mcp-command-field", zcode_mcp_command_label(), zcode_mcp_command_placeholder_label(), s.mcp_edit_command, 0.0, s, |move c| mcp_edit_command_changed(move c))
+                mcp_form_text_field(mut v, "mcp-args-field", zcode_mcp_args_label(), zcode_mcp_args_placeholder_label(), s.mcp_edit_args, 0.0, s, |move c| mcp_edit_args_changed(move c))
+            } else {
+                mcp_form_text_field(mut v, "mcp-url-field", "URL", zcode_mcp_url_placeholder_label(), s.mcp_edit_url, 0.0, s, |move c| mcp_edit_url_changed(move c))
+            }
+            v.col("mcp-env-disclosure", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.row("mcp-env-toggle", ui.Box { w: .Hug, align: .Center, gap: 4.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    app_icon_tool_summary(mut v, "mcp-env-toggle-chevron", s, if s.mcp_show_env { ICON_CHEVRON_UP } else { ICON_LUCIDE_CHEVRON_DOWN }, 14.0)
+                    v.text("mcp-env-toggle-label", if s.mcp_edit_kind == "stdio" { zcode_mcp_env_optional_label() } else { zcode_mcp_headers_optional_label() }, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                }
+                v.on_click(.ToggleMcpEnv)
+                if s.mcp_show_env {
+                    if s.mcp_edit_kind == "stdio" {
+                        mcp_form_text_field(mut v, "mcp-env-field", "", "{\"API_KEY\":\"$${API_KEY}\"}", s.mcp_edit_env, 0.0, s, |move c| mcp_edit_env_changed(move c))
+                    } else {
+                        mcp_form_text_field(mut v, "mcp-headers-field", "", "{\"Authorization\":\"Bearer $${MCP_TOKEN}\"}", s.mcp_edit_headers, 0.0, s, |move c| mcp_edit_headers_changed(move c))
+                        mcp_form_text_field(mut v, "mcp-token-env-field", "Token environment variable (optional)", "MCP_TOKEN", s.mcp_edit_token_env, 0.0, s, |move c| mcp_edit_token_env_changed(move c))
+                    }
+                }
+            }
+            }
+            }
+            if editing {
+                v.col("mcp-delete-zone", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    zcode_icon_label_button(mut v, "mcp-delete-link", s, ICON_LUCIDE_TRASH_2_DESTRUCTIVE, zcode_mcp_delete_label(), "ghost", "lg", .RemoveMcpServer { id: s.mcp_editing_id.clone() })
+                }
+            }
+            v.row("mcp-form-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: spec.form_buttons_gap, pad: ui.Insets { top: spec.form_actions_pad_top } }) { mut v =>
+                let save_css_w = mcp_css_text_width(zcode_mcp_save_label(), z.text_ui_base)
+                let cancel_css_w = mcp_css_text_width(zcode_mcp_cancel_label(), z.text_ui_base)
+                let save_w = if save_css_w > 0.0 { save_css_w + 22.0 } else { 0.0 }
+                let cancel_w = if cancel_css_w > 0.0 { cancel_css_w + 22.0 } else { 0.0 }
+                subagent_form_text_button(mut v, "mcp-save", zcode_mcp_save_label(), save_w, "default", s, .SaveMcpServer)
+                subagent_form_text_button(mut v, "mcp-cancel", zcode_mcp_cancel_label(), cancel_w, "ghost", s, .CancelMcpForm)
+            }
+        }
+    }
+}
+
+fn ensure_mcp_json_lines(mut s: DesktopState) {
+    if s.mcp_json_lines.len() == 0u64 {
+        let field = ui.TextField {}
+        s.mcp_json_lines.push(field)
+    }
+}
+
+fn rebuild_mcp_json_lines(mut s: DesktopState) {
+    s.mcp_json_lines.clear()
+    for line in split_exact_lines(s.mcp_json_text) {
+        let field = ui.TextField {}
+        field.set(line)
+        s.mcp_json_lines.push(field)
+    }
+    ensure_mcp_json_lines(mut s)
+    if s.mcp_json_active_line >= s.mcp_json_lines.len() { s.mcp_json_active_line = s.mcp_json_lines.len() - 1u64 }
+}
+
+fn set_mcp_json_text(mut s: DesktopState, text: str) {
+    s.mcp_json_text = text.clone()
+    rebuild_mcp_json_lines(mut s)
+}
+
+fn recompute_mcp_json_from_lines(mut s: DesktopState) {
+    ensure_mcp_json_lines(mut s)
+    s.mcp_json_text = join_composer_lines(s.mcp_json_lines)
+}
+
+fn paste_text_into_mcp_json(mut s: DesktopState, paste: str, line: u64) {
+    let normalized = std.text.replace(paste, "\r\n", "\n")
+    normalized = std.text.replace(normalized, "\r", "\n")
+    if normalized.is_empty() { return }
+    ensure_mcp_json_lines(mut s)
+    let line_index = if line < s.mcp_json_lines.len() { line } else { 0u64 }
+    if !normalized.contains("\n") {
+        let _ = s.mcp_json_lines[line_index].paste(normalized)
+        s.mcp_json_active_line = line_index
+        recompute_mcp_json_from_lines(mut s)
+        return
+    }
+
+    let source_lines: Vec<str> = []
+    for f in s.mcp_json_lines { source_lines.push(f.value.clone()) }
+    let current = s.mcp_json_lines[line_index].clone()
+    let start = current.selection.start()
+    let end = current.selection.end()
+    let before = current.value[0u64..start].clone()
+    let after = current.value[end..current.value.len()].clone()
+    let paste_lines = split_exact_lines(normalized)
+    let replacement: Vec<str> = []
+    replacement.push("$before${paste_lines[0u64]}")
+    if paste_lines.len() > 2u64 {
+        for mid in 1..(paste_lines.len() - 1u64) {
+            replacement.push(paste_lines[mid].clone())
+        }
+    }
+    let last_index = paste_lines.len() - 1u64
+    replacement.push("${paste_lines[last_index]}$after")
+    let parts: Vec<str> = []
+    for i in 0..source_lines.len() {
+        if i == line_index {
+            for part in replacement { parts.push(part.clone()) }
+        } else {
+            parts.push(source_lines[i].clone())
+        }
+    }
+    let target_line = line_index + last_index
+    let target_caret = paste_lines[last_index].len()
+    s.mcp_json_active_line = target_line
+    set_mcp_json_text(mut s, join_text_lines(parts))
+    if target_line < s.mcp_json_lines.len() {
+        s.mcp_json_lines[target_line].select(target_caret, target_caret)
+    }
+}
+
+
+priv fn mcp_json_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, line: u64, line_count: u64, at_start: bool, at_end: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id) {
+    let key = "line-$line"
+    let z = ztheme(theme)
+    let line_height = 22.75
+    let font = ui.Font.sized(14.0, ui.FACE_MONO)
+    font.line_height = line_height
+    font.trim_line_height = false
+    let st = v.style(ui.Style {
+        color: .Some(if f.value.is_empty() && !placeholder.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+        font
+        pad: ui.Insets.zero()
+        radius: 0.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
+        focus_for: focus_owner
+    })
+    v.text_field(key, placeholder, f, .{ h: .Fixed { pt: line_height }, style: st }, |move c| mcp_json_line_changed(line, move c))
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteMcpJson { line }) } else if ch == 's' && mods.cmd { .Send(Msg.SaveMcpServer) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if line + 1u64 < line_count { .Send(Msg.MoveMcpJsonLine { line, forward: true, target: down_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if line > 0u64 { .Send(Msg.MoveMcpJsonLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergeMcpJsonLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergeMcpJsonLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.InsertMcpJsonNewline { line, target: newline_target }),
+        _ => .Pass,
+    })
+}
+
+fn mcp_json_editor(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_mcp_settings_spec()
+    let line_count = if s.mcp_json_lines.len() == 0u64 { 1u64 } else { s.mcp_json_lines.len() }
+    let line_height = spec.textarea_line_height
+    let content_height = line_count.to_f32() * line_height + 16.0 + 2.0
+    let rows_height = spec.json_textarea_rows * line_height + 16.0 + 2.0
+    let editor_height = if content_height < rows_height { rows_height } else { content_height }
+    v.col("mcp-json-editor", ui.Box { w: .Fill, h: .Fixed(editor_height), gap: 0.0, pad: ui.Insets.xy(9.0, 9.0), style: v.style(ui.Style { bg: .Some(z.input), radius: spec.input_radius, border_w: 1.0, border: .Some(if s.mcp_json_error.is_empty() { zcode_border_over_input(s.theme, false) } else { z.destructive }), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), clip_children: true }) }) { mut v =>
+        let editor_id = v.scope_id()
+        for line_i in 0..line_count {
+            let field = if line_i < s.mcp_json_lines.len() { s.mcp_json_lines[line_i].clone() } else { ui.TextField {} }
+            let at_start = field.selection.start() == 0u64 && field.selection.end() == 0u64
+            let at_end = field.selection.start() == field.value.len() && field.selection.end() == field.value.len()
+            let self_id = editor_id.child("line-$line_i")
+            let up_id = editor_id.child(if line_i > 0u64 { "line-${line_i - 1u64}" } else { "line-$line_i" })
+            let down_id = editor_id.child(if line_i + 1u64 < line_count { "line-${line_i + 1u64}" } else { "line-$line_i" })
+            let newline_id = editor_id.child("line-${line_i + 1u64}")
+            mcp_json_input_line(mut v, field, s.theme, editor_id, if line_i == 0u64 && s.mcp_json_text.is_empty() { "{\n  \"my-mcp-server\": {\n    \"type\": \"http\",\n    \"url\": \"https://example.com/mcp\"\n  }\n}" } else { "" }, line_i, line_count, at_start, at_end, self_id, up_id, down_id, newline_id)
+        }
+    }
+}
+
+fn mcp_json_line_changed(move line: u64, move change: ui.FieldChange) -> Msg {
+    .McpJsonLine { line, change: move change }
+}
+
+fn mcp_parse_single_json_server(text: str) -> (core.McpServerConfig, str) {
+    let servers = core.parse_plugin_mcp_servers(text)
+    if servers.len() == 1u64 { return (servers[0].clone(), "") }
+    if servers.len() > 1u64 { return (core.McpServerConfig { id: "" }, zcode_mcp_json_multiple_servers_label()) }
+    (core.McpServerConfig { id: "" }, zcode_mcp_json_invalid_server_config_label())
+}
+
+fn mcp_server_from_form(s: DesktopState, enabled: bool) -> core.McpServerConfig {
+    let env_parts = core.parse_mcp_string_map_json(s.mcp_edit_env.value)
+    let header_parts = core.parse_mcp_string_map_json(s.mcp_edit_headers.value)
+    core.McpServerConfig {
+        id: s.mcp_edit_id.value.trim()
+        kind: s.mcp_edit_kind.clone()
+        url: s.mcp_edit_url.value.trim()
+        command: s.mcp_edit_command.value.trim()
+        args: mcp_args_from_text(s.mcp_edit_args.value)
+        token_env: s.mcp_edit_token_env.value.trim()
+        env_names: env_parts.0
+        env_values: env_parts.1
+        header_names: header_parts.0
+        header_values: header_parts.1
+        timeout_ms: mcp_timeout_from_text(s.mcp_edit_timeout.value).0
+        protocol_version: s.mcp_edit_protocol.clone()
+        isolation: s.mcp_edit_isolation.clone()
+        enabled
+    }
+}
+
+fn populate_mcp_form_from_server(mut s: DesktopState, server: core.McpServerConfig, editing_id: str) {
+    s.mcp_edit_id.set(server.id)
+    s.mcp_edit_url.set(server.url)
+    s.mcp_edit_command.set(server.command)
+    let args_text = ""
+    for i in 0..server.args.len() {
+        if i > 0u64 { args_text.push(" ") }
+        args_text.push(server.args[i])
+    }
+    s.mcp_edit_args.set(args_text)
+    s.mcp_edit_token_env.set(server.token_env)
+    s.mcp_edit_timeout.set(if server.timeout_ms > 0u64 { "${server.timeout_ms}" } else { "" })
+    s.mcp_edit_env.set(if server.env_names.len() > 0u64 { core.mcp_string_map_json_fields(server.env_names, server.env_values) } else { "" })
+    s.mcp_edit_headers.set(if server.header_names.len() > 0u64 { core.mcp_string_map_json_fields(server.header_names, server.header_values) } else { "" })
+    s.mcp_edit_kind = if server.kind == "stdio" { "stdio" } else { "http" }
+    s.mcp_edit_protocol = server.protocol_version.clone()
+    s.mcp_edit_isolation = server.isolation.clone()
+    s.mcp_show_env = !s.mcp_edit_env.value.is_empty() || !s.mcp_edit_headers.value.is_empty() || !s.mcp_edit_token_env.value.is_empty()
+    s.mcp_editing_id = editing_id.clone()
+}
+
+fn mcp_json_draft_from_form(s: DesktopState) -> str {
+    let server = mcp_server_from_form(s, true)
+    let fallback = if server.id.is_empty() { "my-mcp-server" } else { server.id.clone() }
+    let named = core.McpServerConfig { id: fallback, kind: server.kind, url: server.url, command: server.command, args: server.args, token_env: server.token_env, env_names: server.env_names, env_values: server.env_values, header_names: server.header_names, header_values: server.header_values, timeout_ms: server.timeout_ms, protocol_version: server.protocol_version, isolation: server.isolation, enabled: server.enabled }
+    core.mcp_server_config_entry_json(named)
+}
+
+fn mcp_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_mcp_settings_spec()
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    if s.mcp_form_open {
+        mcp_form_content(mut v, s, content_w)
+        return
+    }
+    let query = s.mcp_search.value.trim()
+    let visible: Vec<core.McpServerConfig> = []
+    let visible_indexes: Vec<u64> = []
     for i in 0..s.mcp_server_defs.len() {
         let server = s.mcp_server_defs[i]
-        v.row("settings-mcp-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
-            v.col("settings-mcp-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                v.row("settings-mcp-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-                    v.text("settings-mcp-name-$i", server.id, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD), text_trim: .Cap }))
-                    v.text("settings-mcp-kind-$i", server.kind, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)) }))
-                    v.text("settings-mcp-enabled-$i", if server.enabled { "enabled" } else { "disabled" }, v.style(ui.Style { color: .Some(if server.enabled { ui.Color.from_rgb(0x1e8a3eu32, 1.0) } else { t.subtle }), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
-                }
-                v.text("settings-mcp-target-$i", ui.tokens.fit(mcp_server_target(server), 96u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
-                if !server.token_env.is_empty() {
-                    v.text("settings-mcp-token-$i", "token env: ${server.token_env}", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
+        if mcp_row_matches(server, query) {
+            visible.push(server.clone())
+            visible_indexes.push(i)
+        }
+    }
+    v.col("mcp-settings-root", ui.Box { w: .Fixed(content_w), gap: spec.section_gap, pad: ui.Insets { top: 1.0 } }) { mut v =>
+        v.row("mcp-controls", ui.Box { w: .Fixed(content_w), align: .Center, justify: .SpaceBetween, gap: spec.controls_gap }) { mut v =>
+            v.row("mcp-scope-cluster", ui.Box { align: .Center, gap: spec.controls_gap }) { mut v =>
+                mcp_scope_trigger(mut v, "mcp-list-scope", s.mcp_scope_filter, false, s.mcp_scope_menu_open && !s.mcp_scope_menu_form, s)
+                v.rect("mcp-scope-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(spec.divider_height), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.panel, false)), pad: ui.Insets.zero() }) })
+                v.row("mcp-count", ui.Box { h: .Fixed(spec.title_height), align: .Center, gap: spec.title_gap, pad: ui.Insets.xy(spec.title_pad_x, 0.0) }) { mut v =>
+                    v.text("mcp-count-label", zcode_mcp_tab_label(), v.style(ui.Style { color: .Some(z.foreground), font: mcp_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                    v.text("mcp-count-value", "${visible.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
                 }
             }
-            secondary_button(mut v, "settings-mcp-edit-$i", "Edit", false, s.theme, .EditMcpServer { index: i })
-            secondary_button(mut v, "settings-mcp-toggle-$i", if server.enabled { "Disable" } else { "Enable" }, false, s.theme, .ToggleMcpServerEnabled { index: i })
-            danger_button(mut v, "settings-mcp-remove-$i", if s.mcp_confirm_remove_id == server.id { "Confirm" } else { "Remove" }, s.mcp_confirm_remove_id == server.id, s.theme, .RemoveMcpServer { index: i })
+            mcp_search_input(mut v, s)
+        }
+        v.col("mcp-installed-section", ui.Box { w: .Fixed(content_w), gap: spec.group_gap }) { mut v =>
+            v.row("mcp-installed-header", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.group_header_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                v.row("mcp-installed-title", ui.Box { w: .Hug, h: .Fixed(spec.group_header_height), align: .Center, gap: spec.group_header_gap }) { mut v =>
+                    v.text("mcp-installed-label", zcode_mcp_installed_label(), v.style(ui.Style { color: .Some(z.foreground), font: mcp_css_font(spec.group_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                    v.text("mcp-installed-count", "${visible.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(spec.group_count_font, FONT_REGULAR), text_trim: .Cap }))
+                }
+                v.row("mcp-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
+                    zcode_icon_only_button(mut v, "mcp-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshMcpServers)
+                    let new_label = zcode_mcp_create_action_label()
+                    let button_spec = zcode_button_spec(ztheme(s.theme), "default", "default")
+                    let css_label_w = mcp_css_text_width(new_label, button_spec.font_size)
+                    let new_button_w = css_label_w + button_spec.icon_start_pad_x + button_spec.pad_x + button_spec.icon_size + button_spec.gap + button_spec.border_w * 2.0
+                    zcode_icon_label_button_with_radius(mut v, "mcp-new", s, ICON_LUCIDE_PLUS, new_label, "default", "default", 8.0, new_button_w, .NewMcpServer)
+                }
+            }
+            if visible.len() > 0u64 {
+                v.col("mcp-list", ui.Box { w: .Fixed(content_w), gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
+                    for row_i in 0..visible.len() {
+                        if row_i > 0u64 {
+                            v.rect("mcp-separator-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.separator_height), style: v.style(ui.Style { bg: .Some(zcode_border_half_over(s.theme, z.surface_on_background)), pad: ui.Insets.zero() }) })
+                        }
+                        mcp_row(mut v, "mcp-row-$row_i", visible[row_i].clone(), visible_indexes[row_i], s)
+                    }
+                }
+            } else if !query.is_empty() {
+                mcp_empty_panel(mut v, "mcp-search-empty", zcode_mcp_search_empty_label(), "", false, s)
+            } else {
+                mcp_empty_panel(mut v, "mcp-empty", zcode_mcp_empty_installed_title_label(), zcode_mcp_empty_installed_description_label(), true, s)
+            }
+        }
+        if !s.mcp_status.is_empty() {
+            v.text("mcp-status", s.mcp_status, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
         }
     }
 }
@@ -17559,7 +18351,7 @@ fn provider_models_section(mut v: ui.View<Msg>, s: DesktopState) {
     v.col("provider-models-section", ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
         v.row("provider-models-header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: spec.header_gap, style: v.style(ui.Style { pad: ui.Insets { bottom: spec.header_margin_bottom } }) }) { mut v =>
             v.text("provider-models-title", "Models", v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.title_font, FONT_REGULAR) }))
-            zcode_icon_label_button_with_radius(mut v, "provider-models-add", s, ICON_PLUS, "Add model", "secondary", "default", spec.list_radius, .AddModelForManagedProvider)
+            zcode_icon_label_button_with_radius(mut v, "provider-models-add", s, ICON_PLUS, "Add model", "secondary", "default", spec.list_radius, 0.0, .AddModelForManagedProvider)
         }
         if count == 0u64 {
             v.rect("provider-models-empty-margin", ui.Box { w: .Fill, h: .Fixed(spec.empty_margin_top), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
@@ -17648,8 +18440,8 @@ fn provider_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
             v.text("provider-settings-description", "Manage custom model providers. Once configured, they can be selected during chat.", v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
             v.row("provider-settings-actions", ui.Box { w: .Hug, align: .Center, gap: spec.actions_gap }) { mut v =>
                 zcode_icon_only_button(mut v, "provider-settings-refresh", s, ICON_REFRESH, "outline", "icon-md", .RefreshProviderSettings)
-                zcode_icon_label_button_with_radius(mut v, "provider-settings-catalog", s, ICON_SETTINGS, "Model catalog", "outline", "default", 8.0, .PickSettingsSection { section: "model" })
-                zcode_icon_label_button_with_radius(mut v, "provider-settings-add", s, ICON_PLUS, "Add provider", "default", "default", 8.0, .ToggleAddProvider)
+                zcode_icon_label_button_with_radius(mut v, "provider-settings-catalog", s, ICON_SETTINGS, "Model catalog", "outline", "default", 8.0, 0.0, .PickSettingsSection { section: "model" })
+                zcode_icon_label_button_with_radius(mut v, "provider-settings-add", s, ICON_PLUS, "Add provider", "default", "default", 8.0, 0.0, .ToggleAddProvider)
             }
         }
         v.row("provider-settings-card", ui.Box { w: .Fill, h: .Fixed(spec.split_min_height), gap: 0.0, style: v.style(ui.Style {
@@ -18381,6 +19173,32 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                             }
                                         }
                                     }
+                                    if s.settings_section == "mcp" && s.mcp_form_open {
+                                        v.row("settings-breadcrumb-list", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 0.0 }) { mut v =>
+                                            let breadcrumb_parent_id = v.scope_id().child("settings-breadcrumb-mcp")
+                                            let breadcrumb_parent_st = v.style(ui.Style {
+                                                font: commands_css_font(z.text_ui_base, FONT_REGULAR)
+                                                color: .Some(zcode_text_over(main_surface_fill(s.theme), z.foreground_subtle))
+                                                hover_color: .Some(z.foreground)
+                                                bg: .Some(ui.Color.clear())
+                                                hover_bg: .Some(z.hover)
+                                                pad: ui.Insets.xy(9.0, 0.0)
+                                                radius: 6.0
+                                                transition: .Curve(motion.SNAP.enter)
+                                                focus_for: breadcrumb_parent_id
+                                            })
+                                            v.button_box("settings-breadcrumb-mcp", zcode_mcp_title_label(), .Hug, .Fixed { pt: 28.0 }, breadcrumb_parent_st, .CancelMcpForm)
+                                            let chevron_image = themed_icon_id(s, ICON_LUCIDE_CHEVRON_RIGHT)
+                                            if !chevron_image.is_none() {
+                                                v.image_styled("settings-breadcrumb-mcp-chevron", ui.Size { w: 14.0, h: 14.0 }, chevron_image, v.style(ui.Style { opacity: 0.3 }))
+                                            } else {
+                                                v.text("settings-breadcrumb-mcp-chevron", "›", v.style(ui.Style { color: .Some(zcode_text_over(main_surface_fill(s.theme), z.foreground_subtlest)), font: ui.Font.aligned(14.0, FONT_REGULAR, .Center) }))
+                                            }
+                                            v.row("settings-breadcrumb-mcp-current-wrap", ui.Box { w: .Hug, h: .Fixed(22.75), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                                v.text("settings-breadcrumb-mcp-current", if !s.mcp_editing_id.is_empty() { s.mcp_edit_id.value.clone() } else { zcode_mcp_create_title_label() }, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                                            }
+                                        }
+                                    }
                                     if s.settings_section == "hooks" && s.hook_form_open {
                                         v.row("settings-breadcrumb-list", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 0.0 }) { mut v =>
                                             let breadcrumb_parent_id = v.scope_id().child("settings-breadcrumb-hooks")
@@ -18574,10 +19392,10 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     hooks_settings_content(mut v, s)
                     }
                     if s.settings_section == "mcp" {
-                    section_label(mut v, "settings-mcp-label", "MCP", s.theme)
-                    v.col("settings-mcp-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
-                        mcp_settings_content(mut v, s)
+                    if !s.mcp_form_open {
+                        section_label(mut v, "settings-mcp-label", zcode_mcp_title_label(), s.theme)
                     }
+                    mcp_settings_content(mut v, s)
                     }
                     if s.settings_section == "terminal" {
                     section_label(mut v, "settings-terminal-label", "Terminal", s.theme)
@@ -19442,7 +20260,7 @@ fn apply_desktop_theme(mut s: DesktopState, preference: str) needs { std.sys.Fs,
     for tab in mut s.terminal_tabs {
         tab.pane.set_theme(if s.theme is .Light { .Light } else { .Dark })
     }
-    let updated = core.load_config_at(s.config_root) catch { core.StoreError { .. } => core.default_config() }
+    let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
     updated.theme = s.theme_preference.clone()
     core.save_config_at(s.config_root, updated) catch { err =>
         s.messages.push("Astracode error: could not save theme: ${err.message}".clone())
@@ -19857,7 +20675,7 @@ fn desktop_command_parts(text: str) -> (str, str) {
     let trimmed = text.trim()
     if !trimmed.starts_with("/") { return ("", "") }
     let ix = trimmed.find(" ") ?? trimmed.len
-    (trimmed[0..ix].clone(), if ix < trimmed.len { trimmed[ix + 1..trimmed.len].trim().clone() } else { "".clone() })
+    (trimmed[0..ix].clone(), if ix < trimmed.len { trimmed[ix + 1..trimmed.len].trim().clone() } else { "" })
 }
 
 fn is_desktop_command(command: str) -> bool {
@@ -21318,7 +22136,7 @@ fn diff_deletion_marker(line: str) -> bool {
 }
 
 fn diff_marker_content(line: str) -> str {
-    if line.len() > 1u64 { line[1u64..line.len].clone() } else { "".clone() }
+    if line.len() > 1u64 { line[1u64..line.len].clone() } else { "" }
 }
 
 fn paired_diff_content(lines: Vec<str>, index: u64) -> (bool, str) {
@@ -21569,7 +22387,7 @@ fn refresh_background_tasks(mut s: DesktopState) needs { std.sys.Fs } {
         if task.id == s.background_selected { selected_exists = true }
     }
     if !selected_exists {
-        s.background_selected = if s.background_tasks.len() > 0u64 { s.background_tasks[0u64].id.clone() } else { "".clone() }
+        s.background_selected = if s.background_tasks.len() > 0u64 { s.background_tasks[0u64].id.clone() } else { "" }
     }
     s.background_output_lines = background_output_lines(s.config_root, s.background_selected)
 }
@@ -22461,6 +23279,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     settings_dialog(mut v, s)
     command_scope_menu_overlay(mut v, s, viewport_w, viewport_h, false)
     command_scope_menu_overlay(mut v, s, viewport_w, viewport_h, true)
+    mcp_scope_menu_overlay(mut v, s, viewport_w, viewport_h)
+    mcp_type_menu_overlay(mut v, s, viewport_w, viewport_h)
+    mcp_protocol_menu_overlay(mut v, s, viewport_w, viewport_h)
     hook_menu_overlay(mut v, s, viewport_w, viewport_h)
     agent_tools_menu_overlay(mut v, s, viewport_w, viewport_h)
     agent_model_menu_overlay(mut v, s, viewport_w, viewport_h)
@@ -23243,7 +24064,7 @@ fn terminal_pane_input(move ev: ui.InputEvent) -> Option<ui.terminal.PaneInput> 
                 key: vt_key
                 mods
                 action: if repeat { vt.KeyAction.Repeat } else { vt.KeyAction.Press }
-                text: if key is .Space && !has_chord { " ".clone() } else { "".clone() }
+                text: if key is .Space && !has_chord { " ".clone() } else { "" }
             }))
         },
         .KeyUp { key } => {
@@ -23508,7 +24329,7 @@ fn drain_terminal_pane_actions(mut s: DesktopState, tab_id: u64, mut actions: Ve
                     },
                     .File { path, line, col } => {
                         let ix = terminal_tab_index(s, tab_id)
-                        let cwd = if ix < s.terminal_tabs.len() { s.terminal_tabs[ix].cwd.clone() } else { "".clone() }
+                        let cwd = if ix < s.terminal_tabs.len() { s.terminal_tabs[ix].cwd.clone() } else { "" }
                         s.terminal_file_request = resolve_terminal_file_path(path, cwd, s.workspace)
                         s.file_preview_surface = "dialog"
                         s.terminal_file_line = if line is .Some(n) { n } else { 0u64 }
@@ -23555,6 +24376,8 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
                     paste_text_into_command_prompt(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "agent-prompt" {
                     paste_text_into_agent_prompt(mut s, text, s.clipboard_composer_line)
+                } else if paste_target == "mcp-json" {
+                    paste_text_into_mcp_json(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "hook-args" {
                     paste_text_into_hook_args(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "hook-custom-json" {
@@ -24124,7 +24947,7 @@ fn default_api_key_env_for_kind(kind: str) -> str {
     else if kind == "anthropic" { "ANTHROPIC_API_KEY".clone() }
     else if kind == "gemini" { "GEMINI_API_KEY".clone() }
     else if kind == "openai-compatible" { "OPENAI_COMPATIBLE_API_KEY".clone() }
-    else { "".clone() }
+    else { "" }
 }
 
 fn valid_provider_kind(kind: str) -> bool {
@@ -24264,7 +25087,7 @@ fn populate_managed_provider_settings(mut s: DesktopState, config: core.AstraCon
 }
 
 fn selected_managed_provider_id(s: DesktopState) -> str {
-    if s.provider_manage_index < s.provider_manage_ids.len() { s.provider_manage_ids[s.provider_manage_index].clone() } else { "".clone() }
+    if s.provider_manage_index < s.provider_manage_ids.len() { s.provider_manage_ids[s.provider_manage_index].clone() } else { "" }
 }
 
 fn sync_model_choices(mut s: DesktopState, config: core.AstraConfig) {
@@ -24352,7 +25175,7 @@ fn populate_provider_settings(mut s: DesktopState, config: core.AstraConfig) nee
     sync_provider_choices(mut s, config)
     s.settings_use_existing_provider = s.provider_choice_ids.len() > 0u64
     s.settings_provider_index = 0u64
-    let current_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
+    let current_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "" }
     for m in config.models {
         if m.id == current_config_id || (current_config_id.is_empty() && m.model == s.model_id) {
             for p in config.providers {
@@ -25484,7 +26307,7 @@ fn on(
                 let req = AgentRequest {
                     prompt: expanded_text.clone(), model_id: s.model_id.clone(), workspace: s.workspace.clone(),
                     session_id: s.session_id.clone(), config_root: s.config_root.clone(), messages: s.history.clone(), input_cost_per_million: s.input_cost_per_million, output_cost_per_million: s.output_cost_per_million, context_window: s.context_window, run_id: s.next_run_id,
-                    system_extra: if s.permission_mode == "plan" { desktop_plan_prompt() } else { "".clone() }, permission_mode: if s.permission_mode == "default" { "".clone() } else { s.permission_mode.clone() }, plan_return_mode: s.plan_return_mode.clone(), session_title: session_title_for_save(s, s.history.clone()), reasoning_effort: s.reasoning_effort.clone(), session_context: s.session_hook_context.clone(),
+                    system_extra: if s.permission_mode == "plan" { desktop_plan_prompt() } else { "" }, permission_mode: if s.permission_mode == "default" { "".clone() } else { s.permission_mode.clone() }, plan_return_mode: s.plan_return_mode.clone(), session_title: session_title_for_save(s, s.history.clone()), reasoning_effort: s.reasoning_effort.clone(), session_context: s.session_hook_context.clone(),
                 }
                 if req_sink.try_send(move req) is .Ok(_) {
                     s.current_run_id = s.next_run_id
@@ -25615,7 +26438,7 @@ fn on(
                 s.prompt_open = false; s.effort_open = false; s.permission_open = false; s.worktree_open = false; s.branch_menu_open = false
                 s.model_search.set("")
                 s.model_provider_menu_open = false
-                s.model_menu_provider_id = if s.selected_model < s.model_provider_ids.len() { s.model_provider_ids[s.selected_model].clone() } else { "".clone() }
+                s.model_menu_provider_id = if s.selected_model < s.model_provider_ids.len() { s.model_provider_ids[s.selected_model].clone() } else { "" }
             } else {
                 s.model_provider_menu_open = false
             }
@@ -26235,7 +27058,7 @@ fn on(
             }
         }
         .ToggleProviderModelEnabled { model_config_id } => {
-            let active_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
+            let active_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "" }
             let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
             let found = false
             let now_enabled = true
@@ -26279,7 +27102,7 @@ fn on(
                 s.provider_model_confirm_remove_id = model_config_id.clone()
                 s.provider_status = "Click the trash button again to delete this model route".clone()
             } else {
-                let active_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
+                let active_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "" }
                 let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
                 let exists = false
                 for m in updated.models {
@@ -26472,7 +27295,7 @@ fn on(
                                 let api_key = s.settings_api_key.value.trim()
                                 updated.providers.push(core.ProviderConfig {
                                     id: provider_id.clone(), kind: kind.clone(), base_url: stored_base_url,
-                                    api_key_env: if api_key.is_empty() { default_api_key_env_for_kind(kind) } else { "".clone() },
+                                    api_key_env: if api_key.is_empty() { default_api_key_env_for_kind(kind) } else { "" },
                                     api_key: api_key.clone(), enabled: true,
                                 })
                             }
@@ -26496,7 +27319,7 @@ fn on(
 
             } else {
                 let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
-                let current_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "".clone() }
+                let current_config_id = if s.selected_model < s.model_config_ids.len() { s.model_config_ids[s.selected_model].clone() } else { "" }
                 let found = false
                 for mi in 0..updated.models.len() {
                     if !found && (updated.models[mi].id == current_config_id || updated.models[mi].model == s.model_id) {
@@ -26873,48 +27696,280 @@ fn on(
                 }
             }
         }
+        .SelectMcpEditorMode { mode } => {
+            if mode != s.mcp_editor_mode {
+                if mode == "json" {
+                    set_mcp_json_text(mut s, mcp_json_draft_from_form(s))
+                    s.mcp_json_error = ""
+                    s.mcp_editor_mode = "json"
+                } else {
+                    let parsed = mcp_parse_single_json_server(s.mcp_json_text)
+                    if !parsed.1.is_empty() {
+                        s.mcp_json_error = parsed.1.clone()
+                    } else {
+                        populate_mcp_form_from_server(mut s, parsed.0, s.mcp_editing_id.clone())
+                        s.mcp_json_error = ""
+                        s.mcp_editor_mode = "form"
+                    }
+                }
+            }
+        }
+        .McpJsonLine { line, change } => {
+            ensure_mcp_json_lines(mut s)
+            if line < s.mcp_json_lines.len() {
+                let _ = s.mcp_json_lines[line].apply_change(change)
+                s.mcp_json_active_line = line
+                recompute_mcp_json_from_lines(mut s)
+                s.mcp_json_error = ""
+            }
+        }
+        .InsertMcpJsonNewline { line, target } => {
+            ensure_mcp_json_lines(mut s)
+            if line < s.mcp_json_lines.len() {
+                let field = s.mcp_json_lines[line].clone()
+                let start = field.selection.start()
+                let end = field.selection.end()
+                let before = field.value[0u64..start].clone()
+                let after = field.value[end..field.value.len()].clone()
+                let parts: Vec<str> = []
+                for i in 0..s.mcp_json_lines.len() {
+                    if i == line {
+                        parts.push(before.clone())
+                        parts.push(after.clone())
+                    } else {
+                        parts.push(s.mcp_json_lines[i].value.clone())
+                    }
+                }
+                s.mcp_json_active_line = line + 1u64
+                set_mcp_json_text(mut s, join_text_lines(parts))
+                if s.mcp_json_active_line < s.mcp_json_lines.len() {
+                    s.mcp_json_lines[s.mcp_json_active_line].select(0u64, 0u64)
+                }
+                cmds.focus(target)
+                cmds.after(std.time.millis(30i64), .FocusMcpJsonLine { line: s.mcp_json_active_line, target })
+            }
+        }
+        .FocusMcpJsonLine { line, target } => {
+            ensure_mcp_json_lines(mut s)
+            if line < s.mcp_json_lines.len() {
+                cmds.focus(target)
+            }
+        }
+        .MergeMcpJsonLine { line, forward, target } => {
+            ensure_mcp_json_lines(mut s)
+            if line < s.mcp_json_lines.len() {
+                let parts: Vec<str> = []
+                for f in s.mcp_json_lines { parts.push(f.value.clone()) }
+                let target_line = if forward { line } else { line - 1u64 }
+                let remove_at = if forward { line + 1u64 } else { line }
+                if target_line < parts.len() && remove_at < parts.len() && target_line != remove_at {
+                    let caret = parts[target_line].len()
+                    parts[target_line] = "${parts[target_line]}${parts[remove_at]}"
+                    let _removed = parts.remove(remove_at) catch { std.NotFound {} => "" }
+                    s.mcp_json_active_line = target_line
+                    set_mcp_json_text(mut s, join_text_lines(parts))
+                    if target_line < s.mcp_json_lines.len() {
+                        s.mcp_json_lines[target_line].select(caret, caret)
+                        cmds.focus(target)
+                        cmds.after(std.time.millis(30i64), .FocusMcpJsonLine { line: target_line, target })
+                    }
+                }
+            }
+        }
+        .MoveMcpJsonLine { line, forward, target } => {
+            ensure_mcp_json_lines(mut s)
+            if line < s.mcp_json_lines.len() {
+                let target_line = if forward { line + 1u64 } else if line > 0u64 { line - 1u64 } else { line }
+                if target_line < s.mcp_json_lines.len() && target_line != line {
+                    let column = s.mcp_json_lines[line].selection.caret
+                    let bounded = if column > s.mcp_json_lines[target_line].value.len() { s.mcp_json_lines[target_line].value.len() } else { column }
+                    s.mcp_json_lines[target_line].select(bounded, bounded)
+                    s.mcp_json_active_line = target_line
+                    cmds.focus(target)
+                }
+            }
+        }
+        .PasteMcpJson { line } => {
+            s.clipboard_paste_target = "mcp-json"
+            s.clipboard_composer_line = line
+            s.clipboard_paste_requested = true
+        }
         .McpEditId { change } => { let _ = s.mcp_edit_id.apply_change(change) }
         .McpEditUrl { change } => { let _ = s.mcp_edit_url.apply_change(change) }
         .McpEditCommand { change } => { let _ = s.mcp_edit_command.apply_change(change) }
         .McpEditArgs { change } => { let _ = s.mcp_edit_args.apply_change(change) }
         .McpEditTokenEnv { change } => { let _ = s.mcp_edit_token_env.apply_change(change) }
+        .McpEditTimeout { change } => { let _ = s.mcp_edit_timeout.apply_change(change) }
+        .McpEditEnv { change } => { let _ = s.mcp_edit_env.apply_change(change) }
+        .McpEditHeaders { change } => { let _ = s.mcp_edit_headers.apply_change(change) }
+        .ToggleMcpEnv => { s.mcp_show_env = !s.mcp_show_env }
+        .McpSearch { change } => { let _ = s.mcp_search.apply_change(change) }
+        .McpSearchClear => { s.mcp_search.set("") }
         .CycleMcpKind => {
-            s.mcp_edit_kind = if s.mcp_edit_kind == "http" { "stdio".clone() } else { "http".clone() }
+            s.mcp_edit_kind = if s.mcp_edit_kind == "http" { "stdio" } else { "http" }
+        }
+        .ToggleMcpTypeMenu { x, y, w, h } => {
+            s.mcp_type_menu_open = !s.mcp_type_menu_open
+            s.mcp_type_menu_x = x
+            s.mcp_type_menu_y = y
+            s.mcp_type_menu_w = w
+            s.mcp_type_menu_h = h
+        }
+        .CloseMcpTypeMenu => { s.mcp_type_menu_open = false }
+        .SelectMcpType { kind } => {
+            s.mcp_edit_kind = kind.clone()
+            s.mcp_type_menu_open = false
+        }
+        .ToggleMcpProtocolMenu { x, y, w, h } => {
+            s.mcp_protocol_menu_open = !s.mcp_protocol_menu_open
+            s.mcp_protocol_menu_x = x
+            s.mcp_protocol_menu_y = y
+            s.mcp_protocol_menu_w = w
+            s.mcp_protocol_menu_h = h
+        }
+        .CloseMcpProtocolMenu => { s.mcp_protocol_menu_open = false }
+        .SelectMcpProtocol { version } => {
+            s.mcp_edit_protocol = version.clone()
+            s.mcp_protocol_menu_open = false
+        }
+        .ToggleMcpScopeMenu { form, x, y, w, h } => {
+            s.mcp_scope_menu_open = !s.mcp_scope_menu_open
+            s.mcp_scope_menu_form = form
+            s.mcp_scope_projects_open = false
+            s.mcp_scope_menu_x = x
+            s.mcp_scope_menu_y = y
+            s.mcp_scope_menu_w = w
+            s.mcp_scope_menu_h = h
+        }
+        .CloseMcpScopeMenu => {
+            s.mcp_scope_menu_open = false
+            s.mcp_scope_projects_open = false
+        }
+        .OpenMcpScopeProjects => { s.mcp_scope_projects_open = true }
+        .SelectMcpScope { scope } => {
+            if s.mcp_scope_menu_form {
+                s.mcp_edit_scope = scope.clone()
+            } else {
+                s.mcp_scope_filter = scope.clone()
+                reload_user_mcp_servers(mut s)
+            }
+            s.mcp_scope_menu_open = false
+            s.mcp_scope_projects_open = false
+        }
+        .NewMcpServer => {
+            reset_mcp_form(mut s)
+            s.mcp_form_open = true
+            s.mcp_status = ""
+        }
+        .CancelMcpForm => {
+            s.mcp_form_open = false
+            reset_mcp_form(mut s)
+            s.mcp_status = ""
+        }
+        .RefreshMcpServers => {
+            for i in 0..s.mcp_server_defs.len() {
+                let server = s.mcp_server_defs[i].clone()
+                if !server.enabled {
+                    if i < s.mcp_status_states.len() {
+                        s.mcp_status_states[i] = "disconnected"
+                        s.mcp_status_details[i] = ""
+                        s.mcp_tool_counts[i] = 0u64
+                    }
+                } else {
+                    if i < s.mcp_status_states.len() { s.mcp_status_states[i] = "connecting" }
+                    let result: std.Result<str, core.ToolError> = try {
+                        .Ok(core.mcp_transport_rpc(server, "tools/list", "{}", "mcp")?)
+                    } catch {
+                        err => .Err(err),
+                    }
+                    if i < s.mcp_status_states.len() {
+                        if result is .Ok(body) {
+                            s.mcp_status_states[i] = "connected"
+                            s.mcp_status_details[i] = ""
+                            s.mcp_tool_counts[i] = core.mcp_tools_list_count(body)
+                        } else if result is .Err(err) {
+                            s.mcp_status_states[i] = "error"
+                            s.mcp_status_details[i] = err.message.clone()
+                            s.mcp_tool_counts[i] = 0u64
+                        }
+                    }
+                }
+            }
+            s.mcp_status = "MCP server status refreshed".clone()
         }
         .SaveMcpServer => {
+            let json_ready = true
+            if s.mcp_editor_mode == "json" {
+                let parsed_json = mcp_parse_single_json_server(s.mcp_json_text)
+                if !parsed_json.1.is_empty() {
+                    json_ready = false
+                    s.mcp_json_error = parsed_json.1.clone()
+                    s.mcp_status = parsed_json.1.clone()
+                } else {
+                    populate_mcp_form_from_server(mut s, parsed_json.0, s.mcp_editing_id.clone())
+                    s.mcp_json_error = ""
+                }
+            }
+            if !json_ready {
+            } else {
             let id = s.mcp_edit_id.value.trim()
             if id.is_empty() {
-                s.mcp_status = "Server id is required".clone()
+                s.mcp_status = "Server name is required".clone()
             } else {
                 let kind = s.mcp_edit_kind.clone()
                 let url = s.mcp_edit_url.value.trim()
                 let command = s.mcp_edit_command.value.trim()
+                let timeout_parts = mcp_timeout_from_text(s.mcp_edit_timeout.value)
+                let env_parts = core.parse_mcp_string_map_json(s.mcp_edit_env.value)
+                let header_parts = core.parse_mcp_string_map_json(s.mcp_edit_headers.value)
                 if kind == "http" && url.is_empty() {
                     s.mcp_status = "HTTP URL is required".clone()
                 } else if kind == "stdio" && command.is_empty() {
                     s.mcp_status = "stdio command is required".clone()
+                } else if !timeout_parts.1 {
+                    s.mcp_status = "Timeout MS must be a positive integer".clone()
+                } else if kind == "stdio" && !env_parts.2 {
+                    s.mcp_status = "Environment variables must be a JSON string object".clone()
+                } else if kind == "http" && !header_parts.2 {
+                    s.mcp_status = "Headers must be a JSON string object".clone()
                 } else {
                     let enabled = true
+                    let replace_id = if s.mcp_editing_id.is_empty() { id.clone() } else { s.mcp_editing_id.clone() }
                     for existing in s.mcp_server_defs {
-                        if existing.id == id { enabled = existing.enabled }
+                        if existing.id == replace_id { enabled = existing.enabled }
                     }
                     let server = core.McpServerConfig {
                         id: id.clone()
                         kind: kind.clone()
-                        url: if kind == "http" { url.clone() } else { "".clone() }
-                        command: if kind == "stdio" { command.clone() } else { "".clone() }
+                        url: if kind == "http" { url.clone() } else { "" }
+                        command: if kind == "stdio" { command.clone() } else { "" }
                         args: if kind == "stdio" { mcp_args_from_text(s.mcp_edit_args.value) } else { [] }
-                        token_env: s.mcp_edit_token_env.value.trim()
+                        token_env: if kind == "http" { s.mcp_edit_token_env.value.trim() } else { "" }
+                        env_names: if kind == "stdio" { env_parts.0 } else { [] }
+                        env_values: if kind == "stdio" { env_parts.1 } else { [] }
+                        header_names: if kind == "http" { header_parts.0 } else { [] }
+                        header_values: if kind == "http" { header_parts.1 } else { [] }
+                        timeout_ms: timeout_parts.0
+                        protocol_version: s.mcp_edit_protocol.clone()
+                        isolation: s.mcp_edit_isolation.clone()
                         enabled
                     }
-                    let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
-                    let updated = core.upsert_mcp_server(move config, server)
-                    save_mcp_config(mut s, move updated, "MCP server saved")
+                    if s.mcp_edit_scope == "workspace" {
+                        save_workspace_mcp_config(mut s, server, replace_id, "MCP server saved")
+                    } else {
+                        let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                        let without_old = if !s.mcp_editing_id.is_empty() && s.mcp_editing_id != id { core.remove_mcp_server(move config, s.mcp_editing_id.clone()) } else { config }
+                        let updated = core.upsert_mcp_server(move without_old, server)
+                        save_mcp_config(mut s, move updated, "MCP server saved")
+                    }
                     if s.mcp_status == "MCP server saved" {
-                        s.mcp_editing_id = id.clone()
-                        s.mcp_confirm_remove_id = ""
+                        s.mcp_scope_filter = s.mcp_edit_scope.clone()
+                        reload_user_mcp_servers(mut s)
+                        s.mcp_form_open = false
+                        reset_mcp_form(mut s)
                     }
                 }
+            }
             }
         }
         .EditMcpServer { index } => {
@@ -26930,35 +27985,65 @@ fn on(
                 }
                 s.mcp_edit_args.set(args_text)
                 s.mcp_edit_token_env.set(server.token_env)
-                s.mcp_edit_kind = server.kind.clone()
+                s.mcp_edit_timeout.set(if server.timeout_ms > 0u64 { "${server.timeout_ms}".clone() } else { "" })
+                s.mcp_edit_env.set(if server.env_names.len() > 0u64 { core.mcp_string_map_json_fields(server.env_names, server.env_values) } else { "" })
+                s.mcp_edit_headers.set(if server.header_names.len() > 0u64 { core.mcp_string_map_json_fields(server.header_names, server.header_values) } else { "" })
+                s.mcp_show_env = !s.mcp_edit_env.value.is_empty() || !s.mcp_edit_headers.value.is_empty() || !s.mcp_edit_token_env.value.is_empty()
+                s.mcp_edit_kind = if server.kind == "stdio" { "stdio" } else { "http" }
+                s.mcp_edit_protocol = server.protocol_version.clone()
+                s.mcp_edit_isolation = server.isolation.clone()
+                s.mcp_edit_scope = s.mcp_scope_filter.clone()
                 s.mcp_editing_id = server.id.clone()
+                s.mcp_editor_mode = "form"
+                set_mcp_json_text(mut s, core.mcp_server_config_entry_json(server.clone()))
+                s.mcp_json_error = ""
                 s.mcp_confirm_remove_id = ""
-                s.mcp_status = "Editing ${server.id}".clone()
+                s.mcp_form_open = true
+                s.mcp_status = ""
             }
         }
         .ToggleMcpServerEnabled { index } => {
             if index < s.mcp_server_defs.len() {
-                let id = s.mcp_server_defs[index].id.clone()
-                let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
-                if index < config.mcp_servers.len() && config.mcp_servers[index].id == id {
-                    config.mcp_servers[index].enabled = !config.mcp_servers[index].enabled
-                    let label = if config.mcp_servers[index].enabled { "MCP server enabled" } else { "MCP server disabled" }
-                    save_mcp_config(mut s, move config, label)
+                let server = s.mcp_server_defs[index].clone()
+                server.enabled = !server.enabled
+                let label = if server.enabled { "MCP server enabled".clone() } else { "MCP server disabled".clone() }
+                if s.mcp_scope_filter == "workspace" {
+                    save_workspace_mcp_config(mut s, server.clone(), server.id.clone(), label)
+                } else {
+                    let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                    let found = false
+                    for i in 0..config.mcp_servers.len() {
+                        if config.mcp_servers[i].id == server.id {
+                            config.mcp_servers[i].enabled = server.enabled
+                            found = true
+                        }
+                    }
+                    if found { save_mcp_config(mut s, move config, label) }
                 }
             }
         }
-        .RemoveMcpServer { index } => {
-            if index < s.mcp_server_defs.len() {
-                let id = s.mcp_server_defs[index].id.clone()
-                if s.mcp_confirm_remove_id != id {
-                    s.mcp_confirm_remove_id = id.clone()
-                    s.mcp_status = "Click Remove again to delete $id".clone()
+        .RemoveMcpServer { id } => {
+            if s.mcp_confirm_remove_id != id {
+                s.mcp_confirm_remove_id = id.clone()
+                s.mcp_status = "Click Delete again to delete $id".clone()
+            } else {
+                if s.mcp_scope_filter == "workspace" {
+                    let removed: std.Result<(), core.StoreError> = try { .Ok(core.delete_workspace_mcp_server(s.workspace, id.clone())?) } catch { err => .Err(err) }
+                    if removed is .Err(err) {
+                        s.mcp_status = "Could not remove workspace MCP server: ${err.message}".clone()
+                    } else {
+                        reload_user_mcp_servers(mut s)
+                        s.mcp_status = "MCP server removed".clone()
+                    }
                 } else {
                     let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
                     let updated = core.remove_mcp_server(move config, id.clone())
                     save_mcp_config(mut s, move updated, "MCP server removed")
-                    s.mcp_confirm_remove_id = ""
-                    if s.mcp_editing_id == id { s.mcp_editing_id = "" }
+                }
+                s.mcp_confirm_remove_id = ""
+                if s.mcp_editing_id == id {
+                    s.mcp_editing_id = ""
+                    s.mcp_form_open = false
                 }
             }
         }
@@ -27540,7 +28625,7 @@ fn on(
                     s.command_edit_name.set(skill.name)
                     s.command_edit_description.set(skill.description)
                     s.command_edit_argument_hint.set(skill.argument_hint)
-                    let body = if read_text_optional_desktop(path) is .Some(text) { command_body_from_markdown(text) } else { "".clone() }
+                    let body = if read_text_optional_desktop(path) is .Some(text) { command_body_from_markdown(text) } else { "" }
                     set_command_prompt_text(mut s, body)
                     s.command_edit_scope = if skill.scope == "user" { "user".clone() } else { "workspace".clone() }
                     s.command_editing_path = path.clone()
@@ -27783,7 +28868,7 @@ fn on(
         .ToggleHookAsync => { s.hook_edit_async = !s.hook_edit_async }
         .ToggleHookAdvanced => { s.hook_advanced_open = !s.hook_advanced_open }
         .CycleHookEvent => { s.hook_edit_event = next_hook_event(s.hook_edit_event) }
-        .CycleHookKind => { s.hook_edit_kind = if s.hook_edit_kind == "process" { "command".clone() } else if s.hook_edit_kind == "command" { "http".clone() } else { "process".clone() } }
+        .CycleHookKind => { s.hook_edit_kind = if s.hook_edit_kind == "process" { "command".clone() } else if s.hook_edit_kind == "command" { "http" } else { "process".clone() } }
         .CycleHookScope => { s.hook_edit_scope = if s.hook_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() } }
         .ToggleHookEnabled => { s.hook_edit_enabled = !s.hook_edit_enabled }
         .ClearHookForm => {
@@ -27805,7 +28890,7 @@ fn on(
                 s.hook_custom_json_error = hook_custom_json_validation_error(s.hook_custom_json_text)
                 s.hook_status = s.hook_custom_json_error.clone()
             } else {
-                let timeout = if s.hook_edit_timeout.value.trim().is_empty() { 60u64 } else { std.num.parse_u64(s.hook_edit_timeout.value.trim()) catch { _ => 0u64 } }
+                let timeout = if s.hook_edit_timeout.value.trim().is_empty() { 60u64 } else { std.num.parse_u64(s.hook_edit_timeout.value.trim()) catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 } }
                 if timeout == 0u64 {
                     s.hook_status = "Timeout must be a positive number of seconds".clone()
                 } else {
@@ -28256,10 +29341,10 @@ fn on(
                         if renamed {
                             std.sys.Fs.remove(s.agent_editing_path) catch { _ => () }
                             if s.agent_edit_scope == "user" {
-                                let old_profile = core.AgentDef { name: s.agent_editing_name.clone(), scope: "user".clone() }
+                                let old_profile = core.AgentDef { name: s.agent_editing_name.clone(), scope: "user" }
                                 let _ = core.set_agent_enabled(s.config_root, old_profile, true)
                                 if !s.agent_editing_enabled {
-                                    let new_profile = core.AgentDef { name: name.clone(), scope: "user".clone() }
+                                    let new_profile = core.AgentDef { name: name.clone(), scope: "user" }
                                     let _ = core.set_agent_enabled(s.config_root, new_profile, false)
                                 }
                             }
@@ -28336,7 +29421,7 @@ fn on(
                     s.agent_status = "Could not delete agent: $err".clone()
                 } else {
                     if deleted_agent_scope == "user" && !deleted_agent_name.is_empty() {
-                        let deleted_profile = core.AgentDef { name: deleted_agent_name, scope: "user".clone() }
+                        let deleted_profile = core.AgentDef { name: deleted_agent_name, scope: "user" }
                         let _ = core.set_agent_enabled(s.config_root, deleted_profile, true)
                     }
                     refresh_agent_defs(mut s)
@@ -29499,7 +30584,7 @@ struct SidebarSessionEntry {
 }
 
 fn sidebar_session_timestamp(session: core.Session) -> u64 {
-    std.num.parse_u64(session.updated_at) catch { _ => 0u64 }
+    std.num.parse_u64(session.updated_at) catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 }
 }
 
 fn load_sidebar_sessions(root: str, workspaces: Vec<str>) -> (Vec<str>, Vec<core.Session>, Vec<str>) needs { std.sys.Fs } {
@@ -29835,6 +30920,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_CIRCLE_CHECK_SUCCESS => "lucide_circle_check_success",
         ICON_LUCIDE_ARROW_RIGHT_FOREGROUND => "lucide_arrow_right_foreground",
         ICON_LUCIDE_SLIDERS_HORIZONTAL => "lucide_sliders_horizontal",
+        ICON_LUCIDE_CABLE => "lucide_cable",
         _ => "plus",
     }
 }
@@ -30587,7 +31673,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 123u64
+    assert ICON_COUNT == 124u64
     assert icon_stem(ICON_LUCIDE_LIST_TODO) == "lucide_list_todo"
     assert icon_stem(ICON_LUCIDE_CIRCLE) == "lucide_circle"
     assert icon_stem(ICON_LUCIDE_CIRCLE_CHECK_SUCCESS) == "lucide_circle_check_success"
@@ -32851,4 +33937,22 @@ test "message stream behavior settings filter todos and repeated reasoning" {
     assert stream_hides_reasoning_message(messages.view_of(), 1u64, false)
     assert !stream_hides_reasoning_message(messages.view_of(), 3u64, false)
     assert !stream_hides_reasoning_message(messages.view_of(), 1u64, true)
+}
+
+test "mcp generated css metrics and button icon geometry match browser contract" {
+    let width = mcp_css_text_width("New", 14.0)
+    assert width > 30.53 && width < 30.55
+    let spec = zcode_button_spec(ztheme(ui.tokens.Theme.Dark), "default", "default")
+    assert spec.icon_size == 14.0
+    assert spec.icon_start_pad_x == 6.0
+    assert spec.icon_end_pad_x == 6.0
+    assert spec.pad_x == 8.0
+    assert zcode_mcp_status_connected_color() == ui.Color.srgb(0u8, 201u8, 80u8, 1.0)
+    let mcp_spec = zcode_mcp_settings_spec()
+    assert mcp_spec.select_pad_left == 12.0
+    assert mcp_spec.select_pad_right == 8.0
+    assert mcp_spec.select_gap == 6.0
+    assert mcp_spec.select_icon_size == 14.0
+    assert mcp_select_value_max_width(mcp_spec) == 150.0
+    assert zcode_mcp_name_placeholder_label() == "my-mcp-server"
 }

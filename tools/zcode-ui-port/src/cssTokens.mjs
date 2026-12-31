@@ -162,6 +162,21 @@ function oklabToSrgb([L, A, B, alpha]) {
   return [linearToSrgb(lr), linearToSrgb(lg), linearToSrgb(lb), alpha];
 }
 
+
+function parseOklchFunction(value) {
+  const m = value.match(/^oklch\((.*)\)$/i);
+  if (!m) return null;
+  const slash = splitTopLevel(m[1], '/');
+  const parts = slash[0].trim().split(/\s+/).filter(Boolean);
+  if (parts.length < 3) return null;
+  const lightness = parts[0].endsWith('%') ? parseFloat(parts[0]) / 100 : parseFloat(parts[0]);
+  const chroma = parts[1].endsWith('%') ? parseFloat(parts[1]) * 0.004 : parseFloat(parts[1]);
+  const hue = parseFloat(parts[2]) * Math.PI / 180;
+  if (![lightness, chroma, hue].every(Number.isFinite)) return null;
+  const alpha = slash.length > 1 ? parseAlpha(slash[1]) : 1;
+  return oklabToSrgb([lightness, chroma * Math.cos(hue), chroma * Math.sin(hue), alpha]);
+}
+
 function parseRgbFunction(value) {
   const m = value.match(/^rgba?\((.*)\)$/i);
   if (!m) return null;
@@ -189,6 +204,8 @@ function parseColorLiteral(value, vars, resolving, unsupported) {
   if (hex) return hex;
   const rgb = parseRgbFunction(value);
   if (rgb) return rgb;
+  const oklch = parseOklchFunction(value);
+  if (oklch) return oklch;
   const vm = input.match(/^var\((--[a-z0-9-]+)\)$/);
   if (vm) return resolveColorVar(vm[1].replace(/^--/, ''), vars, resolving, unsupported);
   return null;

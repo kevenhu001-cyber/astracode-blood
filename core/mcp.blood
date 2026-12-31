@@ -22,8 +22,22 @@ fn jsonrpc_notification(method: str, params_json: str) -> str {
     out
 }
 
-fn mcp_initialize_json() -> str {
-    "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"astracode\",\"version\":\"0.1.0\"}}"
+fn mcp_initialize_json(protocol_version: str) -> str {
+    let version = if protocol_version == "legacy" || protocol_version.is_empty() { "2025-06-18" } else { protocol_version }
+    "{\"protocolVersion\":\"$version\",\"capabilities\":{},\"clientInfo\":{\"name\":\"astracode\",\"version\":\"0.1.0\"}}"
+}
+
+fn validate_mcp_initialize_version(result: view std.json.Value, server: McpServerConfig, enforce_pin: bool, tool: str) fails { ToolError } {
+    if !enforce_pin { return }
+    if result.get_view("protocolVersion") is .Some(value) {
+        if value.as_str() is .Some(actual) {
+            if actual != server.protocol_version {
+                fail mcp_tool_error("MCP server '${server.id}' does not support pinned protocol ${server.protocol_version} (negotiated $actual)", tool)
+            }
+            return
+        }
+    }
+    fail mcp_tool_error("MCP server '${server.id}' did not report a protocol version", tool)
 }
 
 /// Extracts the last complete SSE `data:` payload. Streamable HTTP MCP servers
@@ -74,6 +88,14 @@ fn valid_env_name(name: str) -> bool {
     true
 }
 
+fn process_env_command_output(cmd: std.sys.Command) -> std.Result<std.sys.Output, str> needs { std.sys.Process } {
+    try {
+        .Ok(std.sys.Process.run_status(cmd)?)
+    } catch {
+        _ => .Err("environment probe failed"),
+    }
+}
+
 /// Reads an environment variable through a child process because `std.sys.Env`
 /// is intentionally non-shareable and cannot be forwarded through the
 /// shareable tool-executor service used by concurrent workers.
@@ -84,7 +106,9 @@ fn process_env_var(name: str) -> str needs { std.sys.Process } {
     } else {
         std.sys.command("/usr/bin/env")
     }
-    let out = std.sys.Process.run_status(cmd) catch { _ => return "" }
+    let ran = process_env_command_output(cmd)
+    if ran is .Err(_) { return "" }
+    let .Ok(out) = ran else { return "" }
     let line_start = 0u64
     for i in 0..out.stdout.len() {
         if out.stdout.byte(i) == '\n' {
@@ -110,7 +134,9 @@ fn process_env_entries() -> Vec<str> needs { std.sys.Process } {
     } else {
         std.sys.command("/usr/bin/env")
     }
-    let out = std.sys.Process.run_status(cmd) catch { _ => return [] }
+    let ran = process_env_command_output(cmd)
+    if ran is .Err(_) { return [] }
+    let .Ok(out) = ran else { return [] }
     let entries: Vec<str> = []
     for line in out.stdout.lines() {
         if line.contains("=") { entries.push(line.clone()) }
@@ -167,7 +193,7 @@ fn expand_env_refs_from(value: str, entries: Vec<str>) -> str {
         let name = value[name_start..name_end].clone()
         let end = if braced { name_end + 1u64 } else { name_end }
         out.push(value[segment_start..i])
-        out.push(env_value_from(entries.clone(), name))
+        out.push(env_value_from(entries, name))
         i = end
         segment_start = i
     }
@@ -184,7 +210,7 @@ fn merged_mcp_env(server: McpServerConfig) -> Option<Vec<str>> needs { std.sys.P
     let entries = process_env_entries()
     for i in 0..server.env_names.len() {
         if i < server.env_values.len() {
-            upsert_env_entry(mut entries, server.env_names[i], expanded_mcp_value(server.env_values[i], entries.clone()))
+            upsert_env_entry(mut entries, server.env_names[i], expanded_mcp_value(server.env_values[i], entries))
         }
     }
     .Some(entries)
@@ -208,6 +234,14 @@ fn mcp_post(server: McpServerConfig, body: str, session_id: str) -> (str, str) n
         headers: move headers,
         max_response_bytes: .Some(4000000u64),
     }
+    if server.timeout_ms > 0u64 {
+        options.timeout = .Some(http.ClientTimeout {
+            connect_ms: server.timeout_ms,
+            headers_ms: server.timeout_ms,
+            total_ms: server.timeout_ms,
+            idle_ms: server.timeout_ms,
+        })
+    }
     if !server.token_env.is_empty() {
         let token = process_env_var(server.token_env)
         if !token.is_empty() {
@@ -218,7 +252,7 @@ fn mcp_post(server: McpServerConfig, body: str, session_id: str) -> (str, str) n
         let env_entries = process_env_entries()
         for i in 0..server.header_names.len() {
             if i < server.header_values.len() && !server.header_names[i].is_empty() {
-                options.headers.push((server.header_names[i].clone(), expanded_mcp_value(server.header_values[i], env_entries.clone())))
+                options.headers.push((server.header_names[i].clone(), expanded_mcp_value(server.header_values[i], env_entries)))
             }
         }
     }
@@ -250,16 +284,25 @@ fn mcp_check_response(text: str, tool: str) -> std.json.Value fails { ToolError 
     fail mcp_tool_error("MCP response did not contain a result", tool)
 }
 
+/// Performs a real short-lived Streamable HTTP initialize handshake. Auto
+/// negotiation uses this initialize-only probe so a later `tools/call` is
+/// never duplicated after a method failure.
+pub fn mcp_http_initialize(server: McpServerConfig, tool: str) -> str needs { std.sys.Process, http.Client } fails { ToolError } {
+    let init_body = jsonrpc_request(1u64, "initialize", mcp_initialize_json(server.protocol_version))
+    let (init_text, session_id) = mcp_post(server, init_body, "")?
+    let init_result = mcp_check_response(init_text, tool)?
+    validate_mcp_initialize_version(init_result, server, server.protocol_version == "2026-07-28", tool)?
+    let notice = jsonrpc_notification("notifications/initialized", "{}")
+    let (_, session_id) = mcp_post(server, notice, session_id)?
+    session_id
+}
+
 /// Performs a complete short-lived Streamable HTTP MCP exchange: initialize,
 /// send `notifications/initialized`, run one JSON-RPC method, and return the
 /// method result. This is intentionally stateless at the tool boundary until
 /// the long-lived process/session manager lands.
 pub fn mcp_http_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process, http.Client } fails { ToolError } {
-    let init_body = jsonrpc_request(1u64, "initialize", mcp_initialize_json())
-    let (init_text, session_id) = mcp_post(server.clone(), init_body, "")?
-    let _ = mcp_check_response(init_text, tool)?
-    let notice = jsonrpc_notification("notifications/initialized", "{}")
-    let (_, session_id) = mcp_post(server.clone(), notice, session_id)?
+    let session_id = mcp_http_initialize(server, tool)?
     let body = jsonrpc_request(2u64, method, params_json)
     let (text, _) = mcp_post(server, body, session_id)?
     let result = mcp_check_response(text, tool)?
@@ -310,6 +353,12 @@ pub fn mcp_call_tool(config: AstraConfig, server_id: str, name: str, arguments_j
     }
 }
 
+test "mcp initialize version uses legacy default and explicit pin" {
+    assert mcp_initialize_json("").contains("\"protocolVersion\":\"2025-06-18\"")
+    assert mcp_initialize_json("legacy").contains("\"protocolVersion\":\"2025-06-18\"")
+    assert mcp_initialize_json("2026-07-28").contains("\"protocolVersion\":\"2026-07-28\"")
+}
+
 test "mcp extracts one shot sse json" {
     let text = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"result\":{\"ok\":true},\"id\":2}\n\n"
     assert mcp_response_json(text).contains("\"ok\":true")
@@ -319,13 +368,26 @@ test "mcp extracts one shot sse json" {
 
 test "mcp env expansion handles braced bare and unknown variables" {
     let entries: Vec<str> = ["PATH=/bin", "MCP_TOKEN=secret", "EMPTY="]
-    assert expand_env_refs_from("$$MCP_TOKEN", entries.clone()) == "secret"
-    assert expand_env_refs_from("prefix-$${MCP_TOKEN}-suffix", entries.clone()) == "prefix-secret-suffix"
-    assert expand_env_refs_from("$$UNKNOWN", entries.clone()) == ""
-    assert expand_env_refs_from("literal $", entries.clone()) == "literal $"
+    assert expand_env_refs_from("$$MCP_TOKEN", entries) == "secret"
+    assert expand_env_refs_from("prefix-$${MCP_TOKEN}-suffix", entries) == "prefix-secret-suffix"
+    assert expand_env_refs_from("$$UNKNOWN", entries) == ""
+    assert expand_env_refs_from("literal $", entries) == "literal $"
     let merged: Vec<str> = ["PATH=/bin", "TOKEN=old"]
     upsert_env_entry(mut merged, "TOKEN", "new")
     upsert_env_entry(mut merged, "NEW", "value")
-    assert env_value_from(merged.clone(), "TOKEN") == "new"
+    assert env_value_from(merged, "TOKEN") == "new"
     assert env_value_from(merged, "NEW") == "value"
+}
+
+pub fn mcp_tools_list_count(result_json: str) -> u64 {
+    let parsed: std.Result<std.json.Value, std.json.Bad> = try { .Ok(std.json.Value.parse(result_json)?) } catch { err => .Err(err) }
+    if parsed is .Err(_) { return 0u64 }
+    let .Ok(root) = parsed else { return 0u64 }
+    if root.get_view("tools") is .Some(tools) {
+        match tools {
+            std.json.Value.List { .. } => return tools.len(),
+            _ => return 0u64,
+        }
+    }
+    0u64
 }

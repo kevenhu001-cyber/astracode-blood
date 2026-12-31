@@ -1,24 +1,43 @@
 ZCode MCP settings validation
 
 Implementation
-- Added a real MCP page to Settings under Agent capabilities.
-- Lists user-scope MCP servers from `config.json` with id, transport, enabled state, target URL/command line, and token environment variable.
-- Supports real add/update through a transport-aware form: streamable HTTP URL or stdio command plus whitespace-separated arguments and optional token environment variable.
-- Supports Edit populating the form, Enable/Disable persisting to config, and two-step Remove.
-- Settings search now includes the MCP section and management rows; opening Settings refreshes the user MCP registry from disk.
+- `tools/zcode-ui-port/src/mcpSettingsBloodgen.mjs` converts the real ZCode `PluginsSection`, `McpSettingsSection`, `McpServerList`, `McpServerForm`, shared settings primitives, locale copy, MCP config semantics, Lucide circle-vector geometry and Tailwind v4 status palette through TypeScript AST/CSS parsing into `desktop/zcode_mcp_settings_generated.blood`.
+- The generated spec carries real upstream geometry/copy: 24px section gap, 256x36 rounded-xl search input, 832px list geometry, 36px rounded-xl icon tile, 16px status badge, Lucide CircleIcon fill geometry (10px box, r=10 in a 24px viewBox, 8.33px filled mark), form/input/disclosure/action spacing, protocol labels and scope labels. The Select lg trigger geometry (`pl-3`, `pr-2`, `gap-1.5`, rounded-lg, 14px chevron) and all upstream input placeholders are extracted from the real component source rather than hard-coded in the desktop.
+- The conversion is reproducible without installing ZCode `node_modules`: pinned source-derived Lucide/Tailwind assets are validated against ZCode `pnpm-lock.yaml` package versions and produce byte-identical generated Blood in a clean checkout probe.
+- Generic ZCode button conversion now extracts upstream icon-aware padding and default SVG size (`has-data-[icon=inline-start/end]` and `[&_svg:not(...)]`); the MCP New button uses the generated DejaVu/system-ui fractional CSS width table for browser-compatible width.
+- Tailwind v4 OKLCH parsing was added; MCP status colors are generated from the real upstream conditional classes and Tailwind palette: connected rgb(0,201,80), connecting rgb(240,177,0), error rgb(251,44,54).
+- Real core/runtime additions: `timeoutMs`, `enabled:false`, `protocolVersion`, `isolation` parsing/persistence; streamableHttp alias; HTTP and stdio timeout enforcement; explicit 2026-07-28 pin validation; initialize-only auto modern-probe/legacy fallback (method failures never duplicate `tools/call`); workspace `.mcp.json` load/save/edit/delete support; workspace writes are atomic.
+- Real desktop integration: user/workspace scope switching, search, list rows, refresh status/tool count against real MCP servers, create/edit/delete, enable/disable, timeout/env/headers persistence, protocol selection, form mode and JSON mode.
 
-Real Linux GUI validation
-- mcp-section.png shows the real `validation-http` server loaded from `/tmp/providermenu-home/config.json`.
-- Clicking Disable changed the persisted config enabled field from true to false.
-- disabled-state.png records that persisted disabled state.
-- edit-populated.png shows Edit populating the real server id, URL, and token env fields.
+Real Linux GUI behavior validation
+- X11 behavior probe: 4/4 passed.
+- Form mode created a real stdio MCP server with `/usr/bin/python3` plus fixture script arguments, `timeoutMs=5000`, and pinned `protocolVersion=2026-07-28`; the persisted config was re-read and matched exactly.
+- JSON mode created a real HTTP MCP server at `http://127.0.0.1:18234/mcp`, with `timeoutMs=5000` and `protocolVersion=legacy`; the persisted config was re-read and matched exactly.
+- A separate real refresh probe against the local streamable-HTTP MCP mock showed the green connected status and `MCP server status refreshed`.
+- Auto negotiation probe against a real stdio JSON-RPC fixture recorded `initialize`, `initialize`, `call` for an intentionally failing method: the initialize-only modern probe plus one real method session, with no duplicate `tools/call` after the method error (`auto-negotiation-evidence.txt`).
+- Evidence files: `behavior-result.json`, `blood-after-create.png`, `blood-after-json.png`.
+
+Real ZCode-vs-Blood measurement
+- Measurement oracle: real ZCode desktop DOM and screenshots at the same 1280x800 logical viewport; final runtime remains native Blood and does not embed Chromium/Electron/WebView.
+- List comparison: 34/34 passed; 26 checks exactly equal, maximum remaining raster delta 1 physical pixel.
+- List evidence includes row surface x351 y225 size 832x67, search/scope geometry, 36x36 icon tile, connected status dot geometry/color, switch geometry, title/description ink colors, and the New button bright raster bounds.
+- Form comparison: 31/34 passed. Every implemented control that exists in the Blood slice passes its measurement, including two clipped-text pixel checks proving `stdio (local command` is clipped without ellipsis exactly like the upstream SelectValue. The only three failures are the expected cascading y/height differences caused by the intentionally omitted Share process row: command input y -56, arguments input y -56, form height -55.
+- Evidence files: `zcode-list-reference.png/json`, `blood-list.png`, `list-compare.json`, `zcode-form-reference.png/json`, `blood-form.png`, `form-compare.json`.
 
 Automated validation
+- `npm test` in `tools/zcode-ui-port`: pass.
+- Full `node src/cli.mjs all --zcode /home/ubuntu/repos/zcode`: pass; no unrelated generated-file drift.
+- Clean-checkout conversion probe without `node_modules`: pass, zero extraction errors and byte-identical generated MCP spec.
+- `blood test core`: 191/191 passed.
+- `blood test desktop`: 187/187 passed.
 - `blood check desktop`: pass.
-- `blood test desktop`: 129/129 passed.
-- `blood build desktop`: pass.
+- `blood build` in `desktop`: pass.
+- `blood lint` remains non-zero because the repository has pre-existing warnings; `blood lint core` and `blood lint desktop` currently emit no MCP-specific warnings or advice.
 
-Known boundaries
-- The page manages user-scope servers. Workspace/plugin MCP servers are honestly described as merged at runtime but are not yet grouped or editable by scope.
-- Editing an existing id currently upserts by the edited id; renaming therefore adds a second server rather than replacing the old id.
-- ZCode's richer headers/environment editor, server tool inspection, OAuth/auth flows, per-project enablement, and marketplace install flows are not yet implemented.
+Known boundaries (not hidden or faked)
+- Share process/workspace process pooling is not rendered because there is no real persistent MCP process/session manager yet. `isolation` is parsed and persisted but currently has no operational effect; claiming or rendering the switch as functional would be misleading. The missing upstream row is exactly why form comparison is 31/34 rather than 34/34.
+- Implementing the upstream pool requires a long-lived owner for linear `std.sys.IoChild` values, config/workspace-keyed pooling, shutdown/reap semantics, cancellation and concurrency control. This is a real runtime task, not a visual padding adjustment.
+- OAuth, remote sync/device scopes, workspace trust flow, plugin marketplace rows/artwork/status projection, explicit SSE transport semantics, import dialog/More menu, detailed failure presentation/tool-count badges, upstream confirmation dialog, full Radix collision/typeahead semantics, multiline env/header textareas remain incomplete.
+- JSON mode is functional but emits compact rather than upstream two-space pretty JSON while editing; pretty output was deliberately not shipped yet because the current multi-line editor does not yet implement browser-equivalent cross-line Ctrl+A replacement semantics.
+- Refresh is currently synchronous in the desktop update path and can block on slow servers.
+- Automatic protocol negotiation is a stateless initialize-only probe plus a second short-lived session, not the complete upstream SDK negotiation/cache behavior; it avoids duplicate method side effects but still costs an extra handshake.
