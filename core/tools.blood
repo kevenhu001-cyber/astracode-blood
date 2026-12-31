@@ -732,7 +732,9 @@ pub layer SubagentHostTools(config_root: str): ToolExecutor needs { std.sys.Fs, 
     }
 }
 
-pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.sys.Clock, http.Client, core.ModelProvider, core.PermissionBroker } {
+pub layer ConfiguredHostTools(config_root: str, depth: u64, move mcp_pool: McpStdioPool): ToolExecutor needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, std.sys.Clock, http.Client, core.ModelProvider, core.PermissionBroker } {
+    defer mcp_stdio_pool_release(move mcp_pool)
+
     fn execute(call: ToolCall, workspace: str) -> str fails { ToolError } {
         let pre_hook = run_hooks("PreToolUse", call, workspace, config_root)
         if !pre_hook.allowed {
@@ -774,7 +776,7 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
             } else if effective_call.name == "mcp_list_tools" {
                 let args = parse_tool_args(effective_call)?
                 let config = load_effective_mcp_config_at(config_root, workspace)
-                .Ok(mcp_list_tools(config, required_arg(args, "server", "mcp_list_tools")?)?)
+                .Ok(mcp_list_tools_pooled(config, required_arg(args, "server", "mcp_list_tools")?, workspace, mcp_pool)?)
             } else if effective_call.name == "mcp_call_tool" {
                 let args = parse_tool_args(effective_call)?
                 let config = load_effective_mcp_config_at(config_root, workspace)
@@ -785,7 +787,7 @@ pub layer ConfiguredHostTools(config_root: str, depth: u64): ToolExecutor needs 
                 } else {
                     "{}".clone()
                 }
-                .Ok(mcp_call_tool(config, server, name, arguments)?)
+                .Ok(mcp_call_tool_pooled(config, McpToolInvocation { server_id: server, name, arguments_json: arguments }, workspace, mcp_pool)?)
             } else if effective_call.name == "memory_write" {
                 let args = parse_tool_args(effective_call)?
                 .Ok(memory_write_tool(args, config_root)?)
@@ -1063,7 +1065,7 @@ pub layer SubagentTestProvider: ModelProvider {
 }
 
 test "configured host tools can spawn a bounded subagent" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), SubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), SubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64, mcp_stdio_pool_new()) } {
         std.sys.Fs.make_dir_all("/homeastra")?
         let config = AstraConfig { default_model: "test-model" }
         save_config_at("/homeastra", config)?
@@ -1105,7 +1107,7 @@ pub layer ExploreSubagentTestProvider: ModelProvider {
 }
 
 test "typed builtin Explore subagent maps canonical read-only tools" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ExploreSubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ExploreSubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64, mcp_stdio_pool_new()) } {
         std.sys.Fs.make_dir_all("/homeastra")?
         save_config_at("/homeastra", AstraConfig { default_model: "test-model" })?
         let output = ToolExecutor.execute(ToolCall { id: "subexplore", name: "spawn_agent", arguments_json: "{\"type\":\"Explore\",\"prompt\":\"explore the work\",\"max_turns\":1}" }, "/repo")?
@@ -1126,7 +1128,7 @@ pub layer EffortSubagentTestProvider: ModelProvider {
 }
 
 test "subagent thoughtLevel frontmatter reaches provider request" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), EffortSubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), EffortSubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64, mcp_stdio_pool_new()) } {
         std.sys.Fs.make_dir_all("/homeastra/agents")?
         save_config_at("/homeastra", AstraConfig { default_model: "test-model" })?
         std.sys.write_text("/homeastra/agents/effort-agent.md", "---\nname: effort-agent\ndescription: effort test\nthoughtLevel: high\n---\nUse careful reasoning.")?
@@ -1136,7 +1138,7 @@ test "subagent thoughtLevel frontmatter reaches provider request" {
 }
 
 test "untrusted plugin agents cannot be spawned" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), SubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), SubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64, mcp_stdio_pool_new()) } {
         std.sys.Fs.make_dir_all("/repo/.astra/plugins/tools/agents")?
         std.sys.write_text("/repo/.astra/plugins/tools/agents/reviewer.md", "---\nname: reviewer\ndescription: review\n---\nReview carefully.")?
         let blocked = try {
@@ -1150,7 +1152,7 @@ test "untrusted plugin agents cannot be spawned" {
 }
 
 test "configured host tools execute read-only calls concurrently" {
-    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), SubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), SubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64, mcp_stdio_pool_new()) } {
         std.sys.Fs.make_dir_all("/repo")?
         std.sys.write_text("/repo/a.txt", "alpha")?
         std.sys.write_text("/repo/b.txt", "beta")?
@@ -1162,5 +1164,45 @@ test "configured host tools execute read-only calls concurrently" {
         assert audit.contains("parallel_tools")
         assert audit.contains("read_file")
         assert !audit.contains("alpha")
+    }
+}
+
+test "configured host tools reuse pooled workspace MCP stdio processes" {
+    if std.os.target() is .Windows | .Wasm { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), SubagentTestProvider, AllowTestPermissions, ConfiguredHostTools("/tmp/astracode-mcp-pool-configured-home", 0u64, mcp_stdio_pool_new()) } {
+        let count_path = "/tmp/astracode-mcp-pool-configured-count.txt"
+        let script = "while IFS= read -r line; do\n  id=$$(printf '%s' \"$$line\" | sed -n 's/.*\"id\":\\([0-9][0-9]*\\).*/\\1/p')\n  method=$$(printf '%s' \"$$line\" | sed -n 's/.*\"method\":\"\\([a-z/]*\\)\".*/\\1/p')\n  case \"$$method\" in\n    initialize)\n      echo initialize >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"0\"}}}\\n' \"$$id\"\n      ;;\n    tools/call)\n      echo call >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\\n' \"$$id\"\n      ;;\n  esac\ndone\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+        std.sys.Fs.make_dir_all("/tmp/astracode-mcp-pool-configured-home")?
+        let args: Vec<str> = ["-c", script, "sh", "/tmp/astracode-mcp-pool-configured-count.txt"]
+        let server = McpServerConfig {
+            id: "configured-pool-test",
+            kind: "stdio",
+            command: "/bin/sh",
+            args: move args,
+            timeout_ms: 5000u64,
+            protocol_version: "legacy",
+            isolation: "workspace",
+        }
+        let config = upsert_mcp_server(default_config(), server)
+        save_config_at("/tmp/astracode-mcp-pool-configured-home", config)?
+        let params = "{\"server\":\"configured-pool-test\",\"name\":\"echo\",\"arguments\":{}}"
+        let first_result: std.Result<str, ToolError> = try { .Ok(ToolExecutor.execute(ToolCall { id: "mcp1", name: "mcp_call_tool", arguments_json: params.clone() }, "/tmp/astracode-mcp-pool-workspace")?) } catch { err => .Err(err) }
+        if first_result is .Err(err) {
+            std.sys.write_text("/tmp/astracode-mcp-pool-configured-error.txt", err.message)?
+            assert false
+        }
+        let first = if first_result is .Ok(value) { value } else { assert false; "" }
+        let second_result: std.Result<str, ToolError> = try { .Ok(ToolExecutor.execute(ToolCall { id: "mcp2", name: "mcp_call_tool", arguments_json: params }, "/tmp/astracode-mcp-pool-workspace")?) } catch { err => .Err(err) }
+        if second_result is .Err(err) {
+            std.sys.write_text("/tmp/astracode-mcp-pool-configured-error.txt", err.message)?
+            assert false
+        }
+        let second = if second_result is .Ok(value) { value } else { assert false; "" }
+        assert first.contains("ok")
+        assert second.contains("ok")
+        let count = std.sys.Fs.read_text(count_path)?
+        assert count == "initialize\ncall\ncall\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
     }
 }

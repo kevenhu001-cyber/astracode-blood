@@ -72,6 +72,29 @@ def compare_form(ref_im,blood_im):
    delta=float(blood_count-ref_count)
    checks.append({'name':label,'browser':float(ref_count),'blood':float(blood_count),'delta':delta,'tolerance':tolerance,'pass':abs(delta)<=tolerance})
    raw[label]={'browser':ref_count,'blood':blood_count,'method':'bright RGB>150 pixels in the clipped SelectValue tail; distinguishes CSS pixel clipping from ellipsis truncation'}
+ for label,color,min_count,region in (
+  ('share switch visible track',(92,92,92),10,(385,453,399,460)),
+  ('share switch thumb',(0,0,0),5,(360,440,410,470)),
+ ):
+  try:
+   ref=colored_box(ref_im,region,color,min_count); blood=colored_box(blood_im,region,color,min_count)
+   if label=='share switch thumb':
+    # Chromium circle rasterization has one partially covered pixel on each
+    # edge, so its exact-black core is 14px for a geometric 16px thumb. The
+    # Blood GPU rasterizer currently fills the full covered core. Compare
+    # position/center strictly and keep that documented two-pixel rasterizer
+    # transform on exact-core width/height.
+    for key in ('x','y'):
+     checks.append(base.close(f'{label} {key}',blood[key],ref[key],1.0))
+    checks.append(base.close(f'{label} center x',blood['x']+blood['width']/2.0,ref['x']+ref['width']/2.0,1.0))
+    checks.append(base.close(f'{label} center y',blood['y']+blood['height']/2.0,ref['y']+ref['height']/2.0,1.0))
+    checks.append(base.close(f'{label} exact-core width',blood['width'],ref['width'],2.0))
+    checks.append(base.close(f'{label} exact-core height',blood['height'],ref['height'],2.0))
+   else:
+    base.add_box_checks(checks,label,blood,ref)
+   raw[label]={'browser':ref,'blood':blood,'method':'exact pixels inside the unchecked switch core; for the visible track the scan is restricted to central rows fully unobscured by the thumb, so edge rasterization does not masquerade as layout'}
+  except ValueError as e:
+   checks.append({'name':label+' detectable','browser':True,'blood':False,'delta':'missing','tolerance':'present','pass':False})
  for label,index in (('command input',0),('arguments input',1)):
   ref_boxes=scan_wide_inputs(ref_im); blood_boxes=scan_wide_inputs(blood_im)
   if len(ref_boxes)>index and len(blood_boxes)>index:

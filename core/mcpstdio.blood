@@ -119,8 +119,8 @@ pub fn mcp_stdio_initialize(server: McpServerConfig, tool: str) needs { std.sys.
 
 /// Performs a short-lived newline-delimited JSON-RPC MCP stdio exchange with
 /// real pipes. Each operation starts, initializes, uses, EOFs, and reaps one
-/// child process; persistent stdio session reuse is a later optimization,
-/// not a semantic requirement.
+/// child process. Workspace-isolated calls use the persistent pool below;
+/// this one-shot path remains the correct session-isolated fallback.
 pub fn mcp_stdio_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process } fails { ToolError } {
     let timeout_ms = mcp_stdio_timeout_ms(server)
     let child = mcp_stdio_spawn(server, tool)?
@@ -144,6 +144,212 @@ pub fn mcp_stdio_rpc(server: McpServerConfig, method: str, params_json: str, too
     }
     match outcome {
         .Ok(result) => jencode(move result),
+        .Err(err) => fail err,
+    }
+}
+
+
+pub struct McpRpcRequest {
+    method: str,
+    params_json: str,
+    tool: str,
+}
+
+pub struct McpPooledStdio {
+    key: str,
+    child: std.sys.IoChild,
+    next_id: u64,
+    effective_protocol_version: str,
+    last_used_ns: u64,
+}
+
+/// In-process owner for workspace-isolated stdio MCP servers. The pool is
+/// deliberately explicit: app entrypoints pass it into ConfiguredHostTools,
+/// so child processes are reaped when that tool executor layer is dropped.
+pub struct McpStdioPool {
+    entries: std.sync.Shared<std.sync.Mutex<Vec<McpPooledStdio>>>,
+}
+
+pub fn mcp_stdio_pool_new() -> McpStdioPool {
+    let entries: Vec<McpPooledStdio> = []
+    McpStdioPool { entries: std.sync.Shared.new_mutex(entries) }
+}
+
+pub fn mcp_stdio_pool_release(move pool: McpStdioPool) needs { std.sys.Process } {
+    std.sync.Shared.release_mutex_with<Vec<McpPooledStdio>>(move pool.entries, |move entries: Vec<McpPooledStdio>| {
+        Vec.drain_with<McpPooledStdio>(move entries, |move entry: McpPooledStdio| {
+            entry.child.abort()
+        })
+    })
+}
+
+fn mcp_pool_key_part(mut out: str, part: str) {
+    out.push("${part.len()}:")
+    out.push(part)
+    out.push(";")
+}
+
+fn mcp_stdio_pool_key(server: McpServerConfig, workspace: str) -> str {
+    let out = ""
+    mcp_pool_key_part(mut out, server.id)
+    mcp_pool_key_part(mut out, workspace)
+    mcp_pool_key_part(mut out, server.kind)
+    mcp_pool_key_part(mut out, server.command)
+    mcp_pool_key_part(mut out, server.token_env)
+    mcp_pool_key_part(mut out, server.protocol_version)
+    mcp_pool_key_part(mut out, server.isolation)
+    mcp_pool_key_part(mut out, "${server.timeout_ms}")
+    for arg in server.args { mcp_pool_key_part(mut out, arg) }
+    for name in server.env_names { mcp_pool_key_part(mut out, name) }
+    for value in server.env_values { mcp_pool_key_part(mut out, value) }
+    out
+}
+
+struct McpPoolStart {
+    child: std.sys.IoChild,
+    effective_protocol_version: str,
+}
+
+struct McpStdioRpcOutcome {
+    result: std.Result<str, ToolError>,
+    connection_healthy: bool,
+}
+
+fn mcp_stdio_rpc_child_outcome(mut child: std.sys.IoChild, server: McpServerConfig, method: str, params_json: str, request_id: u64, tool: str) -> McpStdioRpcOutcome {
+    let timeout_ms = mcp_stdio_timeout_ms(server)
+    let written: std.Result<bool, ToolError> = try {
+        mcp_write_line(mut child, jsonrpc_request(request_id, method, params_json), tool)?
+        .Ok(true)
+    } catch {
+        err => .Err(err),
+    }
+    if written is .Err(err) {
+        return McpStdioRpcOutcome { result: .Err(err.clone()), connection_healthy: false }
+    }
+    let read: std.Result<str, ToolError> = try {
+        .Ok(mcp_read_response(mut child, request_id, tool, timeout_ms)?)
+    } catch {
+        err => .Err(err),
+    }
+    if read is .Err(err) {
+        return McpStdioRpcOutcome { result: .Err(err.clone()), connection_healthy: false }
+    }
+    let .Ok(response_line) = read else {
+        return McpStdioRpcOutcome { result: .Err(stdio_tool_error("MCP stdio response state was unavailable", tool)), connection_healthy: false }
+    }
+    let checked: std.Result<std.json.Value, ToolError> = try {
+        .Ok(mcp_check_response(response_line, tool)?)
+    } catch {
+        err => .Err(err),
+    }
+    match checked {
+        .Ok(result) => McpStdioRpcOutcome { result: .Ok(jencode(move result)), connection_healthy: true },
+        .Err(err) => McpStdioRpcOutcome { result: .Err(err), connection_healthy: true },
+    }
+}
+
+fn mcp_stdio_pool_start(server: McpServerConfig, tool: str) -> McpPoolStart needs { std.sys.Process } fails { ToolError } {
+    if server.protocol_version.is_empty() {
+        let modern = server.clone()
+        modern.protocol_version = "2026-07-28"
+        let spawned: std.Result<std.sys.IoChild, ToolError> = try {
+            .Ok(mcp_stdio_spawn(modern, tool)?)
+        } catch {
+            err => .Err(err),
+        }
+        match move spawned {
+            .Ok(child) => {
+                let negotiated: std.Result<bool, ToolError> = try {
+                    mcp_stdio_initialize_child(mut child, modern, tool)?
+                    .Ok(true)
+                } catch {
+                    err => .Err(err),
+                }
+                if negotiated is .Ok(_) {
+                    return McpPoolStart { child: move child, effective_protocol_version: "2026-07-28" }
+                }
+                child.abort()
+            },
+            .Err(_) => {},
+        }
+        let legacy = server.clone()
+        legacy.protocol_version = "legacy"
+        let child = mcp_stdio_spawn(legacy, tool)?
+        let legacy_init: std.Result<bool, ToolError> = try {
+            mcp_stdio_initialize_child(mut child, legacy, tool)?
+            .Ok(true)
+        } catch {
+            err => .Err(err),
+        }
+        if legacy_init is .Err(err) {
+            child.abort()
+            fail err.clone()
+        }
+        return McpPoolStart { child: move child, effective_protocol_version: "legacy" }
+    }
+    let child = mcp_stdio_spawn(server, tool)?
+    let explicit_init: std.Result<bool, ToolError> = try {
+        mcp_stdio_initialize_child(mut child, server, tool)?
+        .Ok(true)
+    } catch {
+        err => .Err(err),
+    }
+    if explicit_init is .Err(err) {
+        child.abort()
+        fail err.clone()
+    }
+    McpPoolStart { child: move child, effective_protocol_version: server.protocol_version.clone() }
+}
+
+fn mcp_stdio_pool_rpc(pool: McpStdioPool, server: McpServerConfig, workspace: str, move request: McpRpcRequest) -> str needs { std.sys.Process, std.sys.Clock } fails { ToolError } {
+    let key = mcp_stdio_pool_key(server, workspace)
+    let now = std.sys.Clock.now()
+    let outcome = std.sync.Shared.with_mutex<Vec<McpPooledStdio>, std.Result<str, ToolError>>(pool.entries, |mut entries: Vec<McpPooledStdio>| -> std.Result<str, ToolError> {
+        let found = entries.len()
+        for i in 0..entries.len() {
+            if entries[i].key == key { found = i }
+        }
+        if found < entries.len() {
+            let last_used = entries[found].last_used_ns
+            if now >= last_used && now - last_used > 30000000000u64 {
+                let expired = entries.remove(found) catch { _ => return .Err(stdio_tool_error("MCP pool entry removal failed", request.tool)) }
+                expired.child.abort()
+                found = entries.len()
+            }
+        }
+        if found == entries.len() {
+            let started: std.Result<McpPoolStart, ToolError> = try {
+                .Ok(mcp_stdio_pool_start(server, request.tool)?)
+            } catch {
+                err => .Err(err),
+            }
+            let started_value = match move started {
+                .Ok(value) => move value,
+                .Err(err) => return .Err(move err),
+            }
+            entries.push(McpPooledStdio {
+                key: key.clone(),
+                child: move started_value.child,
+                next_id: 2u64,
+                effective_protocol_version: started_value.effective_protocol_version.clone(),
+                last_used_ns: now,
+            })
+            found = entries.len() - 1u64
+        }
+        let request_id = entries[found].next_id
+        entries[found].next_id = request_id + 1u64
+        let effective_server = server.clone()
+        effective_server.protocol_version = entries[found].effective_protocol_version.clone()
+        let rpc = mcp_stdio_rpc_child_outcome(mut entries[found].child, effective_server, request.method, request.params_json, request_id, request.tool)
+        entries[found].last_used_ns = std.sys.Clock.now()
+        if !rpc.connection_healthy {
+            let broken = entries.remove(found) catch { _ => return .Err(stdio_tool_error("MCP pool entry removal failed", request.tool)) }
+            broken.child.abort()
+        }
+        rpc.result
+    })
+    match outcome {
+        .Ok(text) => text,
         .Err(err) => fail err,
     }
 }
@@ -194,6 +400,19 @@ pub fn mcp_transport_rpc(server: McpServerConfig, method: str, params_json: str,
     }
 }
 
+
+/// Pooled dispatch used by the long-lived host tool executor. Only an explicit
+/// workspace-isolated stdio server is shared; session-isolated servers keep the
+/// existing short-lived exchange because Astracode does not yet model upstream
+/// MCP session leases as first-class runtime objects.
+pub fn mcp_transport_rpc_pooled(server: McpServerConfig, workspace: str, move request: McpRpcRequest, pool: McpStdioPool) -> str needs { std.sys.Process, std.sys.Clock, http.Client } fails { ToolError } {
+    if server.kind == "stdio" && server.isolation == "workspace" {
+        mcp_stdio_pool_rpc(pool, server, workspace, move request)?
+    } else {
+        mcp_transport_rpc(server, request.method, request.params_json, request.tool)?
+    }
+}
+
 test "mcp stdio parser ignores echo and accepts responses" {
     let request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"
     let response = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}"
@@ -204,3 +423,40 @@ test "mcp stdio parser ignores echo and accepts responses" {
     }
     assert mcp_stdio_response_line("$request\r\n", 1u64) is .None
 }
+
+
+test "mcp workspace pool reuses one stdio process across calls" {
+    if std.os.target() is .Windows | .Wasm { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let count_path = "/tmp/astracode-mcp-pool-count.txt"
+        let script = "while IFS= read -r line; do\n  id=$$(printf '%s' \"$$line\" | sed -n 's/.*\"id\":\\([0-9][0-9]*\\).*/\\1/p')\n  method=$$(printf '%s' \"$$line\" | sed -n 's/.*\"method\":\"\\([a-z/]*\\)\".*/\\1/p')\n  case \"$$method\" in\n    initialize)\n      echo initialize >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"0\"}}}\\n' \"$$id\"\n      ;;\n    tools/call)\n      echo call >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\\n' \"$$id\"\n      ;;\n  esac\ndone\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+        let args: Vec<str> = ["-c", script, "sh", "/tmp/astracode-mcp-pool-count.txt"]
+        let server = McpServerConfig {
+            id: "pool-test",
+            kind: "stdio",
+            command: "/bin/sh",
+            args: move args,
+            timeout_ms: 5000u64,
+            protocol_version: "legacy",
+            isolation: "workspace",
+        }
+        let pool = mcp_stdio_pool_new()
+        let outcome: std.Result<bool, ToolError> = try {
+            let first = mcp_transport_rpc_pooled(server, "/workspace-pool-test", McpRpcRequest { method: "tools/call", params_json: "{\"name\":\"echo\",\"arguments\":{}}", tool: "mcp_call_tool" }, pool)?
+            let second = mcp_transport_rpc_pooled(server, "/workspace-pool-test", McpRpcRequest { method: "tools/call", params_json: "{\"name\":\"echo\",\"arguments\":{}}", tool: "mcp_call_tool" }, pool)?
+            .Ok(first.contains("ok") && second.contains("ok"))
+        } catch {
+            err => .Err(err),
+        }
+        mcp_stdio_pool_release(move pool)
+        if outcome is .Err(err) {
+            std.sys.write_text("/tmp/astracode-mcp-pool-error.txt", err.message)?
+            assert false
+        }
+        let count = std.sys.Fs.read_text(count_path)?
+        assert count == "initialize\ncall\ncall\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+    }
+}
+

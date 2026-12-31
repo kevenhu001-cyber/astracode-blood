@@ -191,7 +191,7 @@ function adapterBoundaries(sectionPath, formPath) {
     {
       source: sourceLocation(sectionPath, 'handleOpenAuthorization'),
       reason: 'OAuth authorization state is produced by the long-running MCP runtime and poll/refocus snapshot protocol',
-      currentHandling: 'omit Open authorization controls because Astracode MCP calls are currently short-lived per tool invocation',
+      currentHandling: 'omit Open authorization controls because Astracode does not yet expose an authorization snapshot/poll protocol; workspace stdio calls may reuse a pooled process, but HTTP MCP calls remain short-lived per tool invocation',
       impact: 'OAuth-capable HTTP MCP servers cannot be interactively authorized yet',
       futureSolution: 'implement a persistent MCP runtime/session manager with authorization snapshots and follow-up refresh',
     },
@@ -205,9 +205,9 @@ function adapterBoundaries(sectionPath, formPath) {
     {
       source: sourceLocation(formPath, 'streamableHttp'),
       reason: 'ZCode distinguishes legacy SSE, streamable HTTP negotiation modes, protocol version pins and shared workspace processes',
-      currentHandling: 'expose only stdio and streamable HTTP because those transports have real Astracode runtime implementations; persist/use timeout for both; implement auto/legacy/v2 protocol selection; omit SSE and share-process controls until their runtime semantics exist',
-      impact: 'legacy SSE servers and stateful shared MCP processes are not yet configurable',
-      futureSolution: 'implement SSE negotiation and persistent process ownership in core MCP transport',
+      currentHandling: 'expose only stdio and streamable HTTP because those transports have real Astracode runtime implementations; persist/use timeout for both; implement auto/legacy/v2 protocol selection; render the share-process switch and persist workspace isolation through a real pooled stdio child process; omit SSE because that transport has no runtime implementation',
+      impact: 'legacy SSE servers are not configurable; pooled stdio sharing currently uses a serialized in-process owner with lazy idle expiry and abort-based shutdown rather than upstream asynchronous per-connection pooling and graceful close timers',
+      futureSolution: 'implement SSE negotiation plus per-connection asynchronous pooling, graceful close timers and cancellation-aware lifecycle ownership in core MCP transport',
     },
     {
       source: sourceLocation(sectionPath, 'McpServersImportDialog'),

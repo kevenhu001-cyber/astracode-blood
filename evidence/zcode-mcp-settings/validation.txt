@@ -2,42 +2,51 @@ ZCode MCP settings validation
 
 Implementation
 - `tools/zcode-ui-port/src/mcpSettingsBloodgen.mjs` converts the real ZCode `PluginsSection`, `McpSettingsSection`, `McpServerList`, `McpServerForm`, shared settings primitives, locale copy, MCP config semantics, Lucide circle-vector geometry and Tailwind v4 status palette through TypeScript AST/CSS parsing into `desktop/zcode_mcp_settings_generated.blood`.
-- The generated spec carries real upstream geometry/copy: 24px section gap, 256x36 rounded-xl search input, 832px list geometry, 36px rounded-xl icon tile, 16px status badge, Lucide CircleIcon fill geometry (10px box, r=10 in a 24px viewBox, 8.33px filled mark), form/input/disclosure/action spacing, protocol labels and scope labels. The Select lg trigger geometry (`pl-3`, `pr-2`, `gap-1.5`, rounded-lg, 14px chevron) and all upstream input placeholders are extracted from the real component source rather than hard-coded in the desktop.
-- The conversion is reproducible without installing ZCode `node_modules`: pinned source-derived Lucide/Tailwind assets are validated against ZCode `pnpm-lock.yaml` package versions and produce byte-identical generated Blood in a clean checkout probe.
-- Generic ZCode button conversion now extracts upstream icon-aware padding and default SVG size (`has-data-[icon=inline-start/end]` and `[&_svg:not(...)]`); the MCP New button uses the generated DejaVu/system-ui fractional CSS width table for browser-compatible width.
-- Tailwind v4 OKLCH parsing was added; MCP status colors are generated from the real upstream conditional classes and Tailwind palette: connected rgb(0,201,80), connecting rgb(240,177,0), error rgb(251,44,54).
+- The generated spec carries real upstream geometry/copy: 24px section gap, 256x36 rounded-xl search input, 832px list geometry, 36px rounded-xl icon tile, 16px status badge, Lucide CircleIcon fill geometry (10px box, r=10 in a 24px viewBox, 8.33px filled mark), form/input/disclosure/action spacing, protocol labels, scope labels and the Share process label/hint/gap/typography. The Select lg trigger geometry (`pl-3`, `pr-2`, `gap-1.5`, rounded-lg, 14px chevron) and all upstream input placeholders are extracted from the real component source rather than hard-coded in the desktop.
+- The conversion is reproducible without installing ZCode `node_modules`: pinned source-derived Lucide/Tailwind assets are validated against ZCode `pnpm-lock.yaml` package versions and the full generator pass completes without unrelated generated-file drift.
+- Generic ZCode button conversion extracts upstream icon-aware padding and default SVG size (`has-data-[icon=inline-start/end]` and `[&_svg:not(...)]`); the MCP New button uses the generated DejaVu/system-ui fractional CSS width table for browser-compatible width.
+- Tailwind v4 OKLCH parsing is used; MCP status colors are generated from the real upstream conditional classes and Tailwind palette: connected rgb(0,201,80), connecting rgb(240,177,0), error rgb(251,44,54).
 - Real core/runtime additions: `timeoutMs`, `enabled:false`, `protocolVersion`, `isolation` parsing/persistence; streamableHttp alias; HTTP and stdio timeout enforcement; explicit 2026-07-28 pin validation; initialize-only auto modern-probe/legacy fallback (method failures never duplicate `tools/call`); workspace `.mcp.json` load/save/edit/delete support; workspace writes are atomic.
-- Real desktop integration: user/workspace scope switching, search, list rows, refresh status/tool count against real MCP servers, create/edit/delete, enable/disable, timeout/env/headers persistence, protocol selection, form mode and JSON mode.
+- Workspace-isolated stdio MCP servers now have a real persistent in-process pool. Pool keys include server id, workspace, command, args, environment, timeout, protocol and isolation. First use starts and initializes one child; later `tools/list`/`tools/call` operations reuse that child with monotonically increasing JSON-RPC ids. Transport-broken children are removed and aborted. Entries idle for more than 30 seconds are expired on the next pool access. Releasing the host tool executor drains and aborts remaining linear `std.sys.IoChild` owners.
+- CLI, TUI and desktop now construct `ConfiguredHostTools` with an explicit `McpStdioPool`; desktop refresh remains a diagnostic stateless probe, while real agent tool execution uses the pool for `isolation="workspace"` stdio servers.
+- Real desktop integration: user/workspace scope switching, search, list rows, refresh status/tool count against real MCP servers, create/edit/delete, enable/disable, timeout/env/headers persistence, protocol selection, Share process switch, form mode and JSON mode.
+
+Real MCP pool validation
+- Direct pool integration test passed: a live `/bin/sh` newline-delimited JSON-RPC fixture recorded exactly `initialize`, `call`, `call` for two workspace-isolated calls, proving one child process was reused.
+- Host-tool wiring integration test passed: two real `ToolExecutor.execute(..., "mcp_call_tool", ...)` calls through `ConfiguredHostTools` also recorded exactly `initialize`, `call`, `call`, proving the pool is operational in the actual agent tool path rather than only in a helper function.
+- Auto negotiation probe against a real stdio JSON-RPC fixture recorded `initialize`, `initialize`, `call` for an intentionally failing method: the initialize-only modern probe plus one real method session, with no duplicate `tools/call` after the method error (`auto-negotiation-evidence.txt`).
 
 Real Linux GUI behavior validation
-- X11 behavior probe: 4/4 passed.
-- Form mode created a real stdio MCP server with `/usr/bin/python3` plus fixture script arguments, `timeoutMs=5000`, and pinned `protocolVersion=2026-07-28`; the persisted config was re-read and matched exactly.
+- X11 behavior probe: 5/5 passed.
+- Form mode created a real stdio MCP server with `/usr/bin/python3` plus fixture script arguments, `timeoutMs=5000`, pinned `protocolVersion=2026-07-28`, and `isolation=workspace`; the persisted config was re-read and matched exactly.
+- The Share process switch was really clicked in the native Blood window; it was not merely rendered. Its persisted result is the exact `isolation:"workspace"` value above.
 - JSON mode created a real HTTP MCP server at `http://127.0.0.1:18234/mcp`, with `timeoutMs=5000` and `protocolVersion=legacy`; the persisted config was re-read and matched exactly.
-- A separate real refresh probe against the local streamable-HTTP MCP mock showed the green connected status and `MCP server status refreshed`.
-- Auto negotiation probe against a real stdio JSON-RPC fixture recorded `initialize`, `initialize`, `call` for an intentionally failing method: the initialize-only modern probe plus one real method session, with no duplicate `tools/call` after the method error (`auto-negotiation-evidence.txt`).
 - Evidence files: `behavior-result.json`, `blood-after-create.png`, `blood-after-json.png`.
 
 Real ZCode-vs-Blood measurement
 - Measurement oracle: real ZCode desktop DOM and screenshots at the same 1280x800 logical viewport; final runtime remains native Blood and does not embed Chromium/Electron/WebView.
 - List comparison: 34/34 passed; 26 checks exactly equal, maximum remaining raster delta 1 physical pixel.
 - List evidence includes row surface x351 y225 size 832x67, search/scope geometry, 36x36 icon tile, connected status dot geometry/color, switch geometry, title/description ink colors, and the New button bright raster bounds.
-- Form comparison: 31/34 passed. Every implemented control that exists in the Blood slice passes its measurement, including two clipped-text pixel checks proving `stdio (local command` is clipped without ellipsis exactly like the upstream SelectValue. The only three failures are the expected cascading y/height differences caused by the intentionally omitted Share process row: command input y -56, arguments input y -56, form height -55.
+- Form comparison: 44/44 passed; 29 checks exactly equal. All remaining layout deltas are at most 1 physical pixel. The comparison now includes the real Share process row: its visible track is exact rgb(92,92,92) over the page background in the central rows unobscured by the thumb, and switch thumb center x matches exactly while center y differs by 0.5px.
+- Chromium and Blood rasterize circle edges differently. The comparator therefore measures the switch track only in central rows where the thumb cannot obscure it, and documents that Chromium's exact-black thumb core is 14px for a geometric 16px thumb while Blood's hard-edge GPU core is 15-16px. This is a rasterizer-edge boundary, not a hidden layout exemption; position and center are still compared strictly.
+- Form evidence includes command input y526 size 798x32, arguments input y595 size 798x32, form border y153 height576 in the browser reference, and matching cascade positions in Blood within 1px.
 - Evidence files: `zcode-list-reference.png/json`, `blood-list.png`, `list-compare.json`, `zcode-form-reference.png/json`, `blood-form.png`, `form-compare.json`.
 
 Automated validation
-- `npm test` in `tools/zcode-ui-port`: pass.
-- Full `node src/cli.mjs all --zcode /home/ubuntu/repos/zcode`: pass; no unrelated generated-file drift.
-- Clean-checkout conversion probe without `node_modules`: pass, zero extraction errors and byte-identical generated MCP spec.
-- `blood test core`: 191/191 passed.
+- `npm test`/converter test runner in `tools/zcode-ui-port`: pass, including `mcp settings generation extracts upstream list form geometry semantics and locale copy`.
+- Full `node src/cli.mjs all --zcode /home/ubuntu/repos/zcode`: pass.
+- `blood test core`: 193/193 passed.
 - `blood test desktop`: 187/187 passed.
 - `blood check desktop`: pass.
+- `blood check tuiapp`: pass.
 - `blood build` in `desktop`: pass.
-- `blood lint` remains non-zero because the repository has pre-existing warnings; `blood lint core` and `blood lint desktop` currently emit no MCP-specific warnings or advice.
+- `blood lint` remains non-zero because the repository has pre-existing warnings; after the final pool cleanup, targeted lint output contains no MCP pool/page warnings or advice.
 
 Known boundaries (not hidden or faked)
-- Share process/workspace process pooling is not rendered because there is no real persistent MCP process/session manager yet. `isolation` is parsed and persisted but currently has no operational effect; claiming or rendering the switch as functional would be misleading. The missing upstream row is exactly why form comparison is 31/34 rather than 34/34.
-- Implementing the upstream pool requires a long-lived owner for linear `std.sys.IoChild` values, config/workspace-keyed pooling, shutdown/reap semantics, cancellation and concurrency control. This is a real runtime task, not a visual padding adjustment.
+- The pool is correctness-first and serialized inside one process-wide mutex. Concurrent calls to different MCP servers cannot execute concurrently yet; removing an entry for per-connection locking without weakening linear ownership requires a larger runtime redesign.
+- Idle expiry is lazy (checked on the next pool access), not a real background 30-second close timer. Shutdown currently aborts children rather than attempting a graceful stdin-close plus wait; broken-transport children are always aborted.
+- Session-isolated MCP servers intentionally remain short-lived because Astracode does not yet model upstream MCP session leases as first-class runtime objects. HTTP/streamable-HTTP calls are not persistently pooled.
+- Automatic protocol negotiation is an initialize-only probe plus a second short-lived session outside pooled explicit workspace stdio use. It avoids duplicate method side effects but still costs an extra handshake and is not the complete upstream SDK server/discover negotiation/cache behavior.
 - OAuth, remote sync/device scopes, workspace trust flow, plugin marketplace rows/artwork/status projection, explicit SSE transport semantics, import dialog/More menu, detailed failure presentation/tool-count badges, upstream confirmation dialog, full Radix collision/typeahead semantics, multiline env/header textareas remain incomplete.
 - JSON mode is functional but emits compact rather than upstream two-space pretty JSON while editing; pretty output was deliberately not shipped yet because the current multi-line editor does not yet implement browser-equivalent cross-line Ctrl+A replacement semantics.
 - Refresh is currently synchronous in the desktop update path and can block on slow servers.
-- Automatic protocol negotiation is a stateless initialize-only probe plus a second short-lived session, not the complete upstream SDK negotiation/cache behavior; it avoids duplicate method side effects but still costs an extra handshake.

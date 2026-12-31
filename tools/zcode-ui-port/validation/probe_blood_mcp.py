@@ -56,16 +56,17 @@ def main():
   checks=[]
   def check(name, ok, detail=''):
    checks.append({'name':name,'pass':bool(ok),'detail':detail})
-  # Create a real stdio server through the form. Positions are logical window
-  # coordinates converted to desktop coordinates; the missing share-process row
-  # is intentionally not clicked because it is not yet implemented.
+  # Create a real stdio server through the form, including the workspace
+  # share-process switch. Positions are logical window coordinates converted
+  # to desktop coordinates.
   click(wx+430,wy+210); type_text('probe-stdio')
   click(wx+430,wy+348); xdo('key','ctrl+a'); type_text('5000')
-  click(wx+700,wy+487); type_text('/usr/bin/python3')
-  click(wx+700,wy+556); type_text(str(stdio_mock))
+  click(wx+384,wy+456); time.sleep(.25)
+  click(wx+700,wy+542); type_text('/usr/bin/python3')
+  click(wx+700,wy+611); type_text(str(stdio_mock))
   click(wx+450,wy+418); time.sleep(.25)
   click(wx+450,wy+515); time.sleep(.25)
-  click(wx+1060,wy+640); time.sleep(.8)
+  click(wx+1060,wy+696); time.sleep(.8)
   try:
    cfg=json.loads((home/'config.json').read_text())
    created=[x for x in cfg.get('mcp_servers',[]) if x.get('id')=='probe-stdio']
@@ -73,6 +74,7 @@ def main():
    if created:
     item=created[0]
     check('form persists command args timeout and protocol pin',item.get('command')=='/usr/bin/python3' and item.get('args')==[str(stdio_mock)] and item.get('timeout_ms')==5000 and item.get('protocol_version')=='2026-07-28',json.dumps(item,sort_keys=True))
+    check('share process switch persists workspace isolation',item.get('isolation')=='workspace',json.dumps(item,sort_keys=True))
   except Exception as e:
    check('form create writes real stdio server',False,str(e))
   capture(out/'after-create.png')

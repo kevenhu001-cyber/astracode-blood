@@ -728,6 +728,7 @@ enum Msg {
     ToggleMcpProtocolMenu { x: f32, y: f32, w: f32, h: f32 }
     CloseMcpProtocolMenu
     SelectMcpProtocol { version: str }
+    ToggleMcpShareProcess
     ToggleMcpScopeMenu { form: bool, x: f32, y: f32, w: f32, h: f32 }
     CloseMcpScopeMenu
     OpenMcpScopeProjects
@@ -2765,12 +2766,16 @@ fn solid_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, theme: ui
 }
 
 fn zcode_switch(mut v: ui.View<Msg>, key: str, checked: bool, theme: ui.tokens.Theme, move msg: Msg) {
+    zcode_switch_on_surface(mut v, key, checked, theme, ztheme(theme).card, move msg)
+}
+
+fn zcode_switch_on_surface(mut v: ui.View<Msg>, key: str, checked: bool, theme: ui.tokens.Theme, surface: ui.Color, move msg: Msg) {
     let spec = zcode_switch_spec(ztheme(theme), "default")
     let transparent = ui.Color.srgb(0u8, 0u8, 0u8, 0.0)
     v.stack(key, ui.Box { w: .Fixed(spec.root_width), h: .Fixed(spec.root_height) }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(0.0, 0.0, spec.root_width, spec.root_height)
-            fill: if checked { spec.checked_bg } else { ui.Color.over_srgb(ztheme(theme).card, spec.unchecked_bg, spec.unchecked_bg.a) }
+            fill: if checked { spec.checked_bg } else { ui.Color.over_srgb(surface, spec.unchecked_bg, spec.unchecked_bg.a) }
             radius: spec.radius
             pin_y: .Center
         })
@@ -17887,6 +17892,18 @@ fn mcp_editor_mode_tabs(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+fn mcp_share_process_row(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_mcp_settings_spec()
+    v.col("mcp-share-row", ui.Box { w: .Fill, gap: spec.share_row_gap }) { mut v =>
+        v.row("mcp-share-label", ui.Box { w: .Fill, h: .Fixed(z.text_ui_base * 1.5), align: .Center, gap: 8.0 }) { mut v =>
+            zcode_switch_on_surface(mut v, "mcp-share-switch", s.mcp_edit_isolation == "workspace", s.theme, z.background, .ToggleMcpShareProcess)
+            v.text("mcp-share-text", zcode_mcp_share_process_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+        }
+        v.text("mcp-share-hint", zcode_mcp_share_process_hint_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(spec.share_hint_font, FONT_REGULAR), text_trim: .Cap }))
+    }
+}
+
 fn mcp_form_content(mut v: ui.View<Msg>, s: DesktopState, content_w: f32) {
     let z = ztheme(s.theme)
     let spec = zcode_mcp_settings_spec()
@@ -17931,6 +17948,7 @@ fn mcp_form_content(mut v: ui.View<Msg>, s: DesktopState, content_w: f32) {
                 mcp_form_label(mut v, "mcp-protocol-label-text", zcode_mcp_protocol_version_label(), s)
                 mcp_protocol_trigger(mut v, s)
             }
+            mcp_share_process_row(mut v, s)
             if s.mcp_edit_kind == "stdio" {
                 mcp_form_text_field(mut v, "mcp-command-field", zcode_mcp_command_label(), zcode_mcp_command_placeholder_label(), s.mcp_edit_command, 0.0, s, |move c| mcp_edit_command_changed(move c))
                 mcp_form_text_field(mut v, "mcp-args-field", zcode_mcp_args_label(), zcode_mcp_args_placeholder_label(), s.mcp_edit_args, 0.0, s, |move c| mcp_edit_args_changed(move c))
@@ -27832,6 +27850,9 @@ fn on(
             s.mcp_edit_protocol = version.clone()
             s.mcp_protocol_menu_open = false
         }
+        .ToggleMcpShareProcess => {
+            s.mcp_edit_isolation = if s.mcp_edit_isolation == "workspace" { "" } else { "workspace" }
+        }
         .ToggleMcpScopeMenu { form, x, y, w, h } => {
             s.mcp_scope_menu_open = !s.mcp_scope_menu_open
             s.mcp_scope_menu_form = form
@@ -31181,7 +31202,7 @@ fn launch_with_router(move state: DesktopState, move config: core.AstraConfig) -
     let router_config = std.sync.Shared.new_mutex<core.AstraConfig>(config)
     let ui_router_config = std.sync.Shared.share<std.sync.Mutex<core.AstraConfig>>(router_config)
     let perm = PermissionUi { requests: move permission_requests, response_sink: permission_response_sink, ends: ui_ends, router_config: ui_router_config }
-    provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move ends, core.config_home()), core.LiveCatalogSyncer, core.RouterProvider(move router_config) } {
+    provide { core.ConfiguredHostTools(core.config_home(), 0u64, core.mcp_stdio_pool_new()), core.ChannelPermissions(move ends, core.config_home()), core.LiveCatalogSyncer, core.RouterProvider(move router_config) } {
         run_ui(move state, move perm)
     }
 }
@@ -31213,7 +31234,7 @@ pub fn main() -> u8 {
         if selected is .Err(err) {
             let policy = core.PermissionPolicy { mode: "readonly" }
             let parts = readonly_permission_ui()
-            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1, core.config_home()), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
+            provide { core.ConfiguredHostTools(core.config_home(), 0u64, core.mcp_stdio_pool_new()), core.ChannelPermissions(move parts.1, core.config_home()), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
                 return run_ui(move state, move parts.0)
             }
         }
@@ -31226,7 +31247,7 @@ pub fn main() -> u8 {
         if key_result is .Err(err) {
             let policy = core.PermissionPolicy { mode: "readonly" }
             let parts = readonly_permission_ui()
-            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1, core.config_home()), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
+            provide { core.ConfiguredHostTools(core.config_home(), 0u64, core.mcp_stdio_pool_new()), core.ChannelPermissions(move parts.1, core.config_home()), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
                 return run_ui(move state, move parts.0)
             }
         }

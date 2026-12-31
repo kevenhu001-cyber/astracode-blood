@@ -353,6 +353,34 @@ pub fn mcp_call_tool(config: AstraConfig, server_id: str, name: str, arguments_j
     }
 }
 
+
+pub struct McpToolInvocation {
+    server_id: str,
+    name: str,
+    arguments_json: str,
+}
+
+pub fn mcp_list_tools_pooled(config: AstraConfig, server_id: str, workspace: str, pool: McpStdioPool) -> str needs { std.sys.Process, std.sys.Clock, http.Client } fails { ToolError } {
+    if find_mcp_server(config, server_id) is .Some(server) {
+        mcp_transport_rpc_pooled(server, workspace, McpRpcRequest { method: "tools/list", params_json: "{}", tool: "mcp_list_tools" }, pool)?
+    } else {
+        fail mcp_tool_error("unknown or disabled MCP server: $server_id", "mcp_list_tools")
+    }
+}
+
+pub fn mcp_call_tool_pooled(config: AstraConfig, move invocation: McpToolInvocation, workspace: str, pool: McpStdioPool) -> str needs { std.sys.Process, std.sys.Clock, http.Client } fails { ToolError } {
+    if find_mcp_server(config, invocation.server_id) is .Some(server) {
+        let params = "{\"name\":"
+        params.push(json_quote(invocation.name))
+        params.push(",\"arguments\":")
+        params.push(invocation.arguments_json)
+        params.push("}")
+        mcp_transport_rpc_pooled(server, workspace, McpRpcRequest { method: "tools/call", params_json: move params, tool: "mcp_call_tool" }, pool)?
+    } else {
+        fail mcp_tool_error("unknown or disabled MCP server: ${invocation.server_id}", "mcp_call_tool")
+    }
+}
+
 test "mcp initialize version uses legacy default and explicit pin" {
     assert mcp_initialize_json("").contains("\"protocolVersion\":\"2025-06-18\"")
     assert mcp_initialize_json("legacy").contains("\"protocolVersion\":\"2025-06-18\"")
