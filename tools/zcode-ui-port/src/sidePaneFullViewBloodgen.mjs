@@ -184,10 +184,10 @@ function adapterBoundaries(modelPath, hostPath, panelPath) {
   return [
     {
       source: sourceLocation(hostPath, 'reportFloatingStatus'),
-      reason: 'the upstream floating composer is a multi-state surface with expand/minimize/drag anchors, answer bubbles, operation drawer, focus-driven chrome, and running-duration placeholder semantics',
-      currentHandling: 'the first Blood adaptation implements the real collapsed floating composer at the upstream bottom-right geometry; expansion, minimization, dragging, answer bubbles, and focus drawer are reported rather than fake-rendered',
-      impact: 'users can enter full view and use a real composer, but advanced floating-window interactions are not yet 1:1',
-      futureSolution: 'extract ConversationHost state machines and geometry incrementally into the generator and connect Blood native drag/focus/animation primitives',
+      reason: 'the upstream floating composer is a multi-state surface with answer bubbles, blocking-interaction restore, running-duration placeholder semantics, and exact focus-within/no-remount behavior',
+      currentHandling: 'the Blood adaptation implements real collapsed/expanded/minimized states, focus drawer, drag/menu interactions, running spinner, and transcript reuse; answer bubbles, blocking-interaction restore, running-duration placeholder, and exact focus-within/no-remount behavior remain explicit boundaries',
+      impact: 'core floating-window interactions are real and measured, but turn-surface status semantics are not yet 1:1',
+      futureSolution: 'extract ConversationTimeline turn reporting and ConversationHost status reducers into the generator and connect them to Astracode core run state',
     },
     {
       source: sourceLocation(panelPath, 'data-side-pane-content-slot'),
@@ -198,10 +198,10 @@ function adapterBoundaries(modelPath, hostPath, panelPath) {
     },
     {
       source: sourceLocation(modelPath, 'resolveNearestFloatingAnchor'),
-      reason: 'upstream persists a seven-point floating anchor preference and animates snap/minimize transitions',
-      currentHandling: 'the initial implementation uses the upstream default bottom-right anchor and generated margin/width constants only',
-      impact: 'floating position is correct for the default but not customizable or persistent yet',
-      futureSolution: 'implement drag tracking and anchor persistence in the Blood adapter from the extracted pure geometry functions',
+      reason: 'upstream animates drag snap and minimize/restore transitions',
+      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, and persistent global anchor preference; snap/minimize geometry currently lands directly without the upstream 150ms motion',
+      impact: 'positions and persistence are correct, while motion continuity is not yet 1:1',
+      futureSolution: 'drive extracted geometry through Blood native spring/scale/fade transition primitives',
     },
   ];
 }
@@ -214,6 +214,7 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const togglePath = path.join(rootDir, 'packages/ui/src/side-pane-full-view/ToggleButton.tsx');
   const panelPath = path.join(rootDir, 'packages/ui/src/app-shell/AnimatedSidePanePanel.tsx');
   const hostPath = path.join(rootDir, 'packages/ui/src/side-pane-full-view/ConversationHost.tsx');
+  const anchorPreferencePath = path.join(rootDir, 'packages/ui/src/side-pane-full-view/anchorPreference.ts');
   const promptEditorPath = path.join(rootDir, 'packages/ui/src/prompt-editor/ChatPromptEditor.tsx');
   const iconsPath = path.join(rootDir, 'packages/ui/src/components/icons/windowIcons.ts');
   const buttonPath = path.join(rootDir, 'packages/ui/src/components/ui/button.tsx');
@@ -230,9 +231,14 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const memoryNumeric = numericConstants(memoryPath, [
     'TASK_SIDE_PANE_MEMORY_MAX_ENTRIES',
   ], report);
+  const hostNumeric = numericConstants(hostPath, [
+    'FLOATING_HEADER_HEIGHT_PX',
+    'DRAWER_TUCK_UNDER_COMPOSER_PX',
+  ], report);
   const enterSurface = objectLiteralStringConstant(modelPath, 'SIDE_PANE_FULL_VIEW_ENTER_STATE', 'surface', report);
   const enterFloating = objectLiteralStringConstant(modelPath, 'SIDE_PANE_FULL_VIEW_ENTER_STATE', 'floating', report);
   const anchor = stringConstants(modelPath, ['DEFAULT_FLOATING_ANCHOR'], report).DEFAULT_FLOATING_ANCHOR ?? '';
+  const anchorPreferenceKey = stringConstants(anchorPreferencePath, ['FLOATING_ANCHOR_STORAGE_KEY'], report).FLOATING_ANCHOR_STORAGE_KEY ?? '';
 
   const tabClass = canonicalClasses(jsxClassText(tabPath, 'div', 'max-w-60', report));
   const tabMapped = mapTailwindClasses(tabClass);
@@ -278,6 +284,8 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_minimized_size: numeric.FLOATING_MINIMIZED_SIZE_PX ?? 0,
     floating_drag_threshold: numeric.FLOATING_DRAG_CLICK_THRESHOLD_PX ?? 0,
     memory_max_entries: memoryNumeric.TASK_SIDE_PANE_MEMORY_MAX_ENTRIES ?? 0,
+    floating_header_height: hostNumeric.FLOATING_HEADER_HEIGHT_PX ?? 0,
+    floating_drawer_tuck_height: hostNumeric.DRAWER_TUCK_UNDER_COMPOSER_PX ?? 0,
     toggle_default_height: typeof defaultButton.height === 'number' ? defaultButton.height : 0,
     toggle_default_gap: typeof defaultButton.gap === 'number' ? defaultButton.gap : 0,
     toggle_default_pad_x: typeof defaultButton.padding?.x === 'number' ? defaultButton.padding.x : 0,
@@ -299,6 +307,12 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     enter: readLocaleString(localePath, 'sidePane.fullView.enter', report),
     exit: readLocaleString(localePath, 'sidePane.fullView.exit', report),
     openConversation: readLocaleString(localePath, 'sidePane.fullView.openConversation', report),
+    minimize: readLocaleString(localePath, 'sidePane.fullView.minimize', report),
+    restore: readLocaleString(localePath, 'sidePane.fullView.restore', report),
+    expandMessages: readLocaleString(localePath, 'sidePane.fullView.expandMessages', report),
+    collapseMessages: readLocaleString(localePath, 'sidePane.fullView.collapseMessages', report),
+    statusRunning: readLocaleString(localePath, 'sidePane.fullView.statusRunning', report),
+    statusIdle: readLocaleString(localePath, 'sidePane.fullView.statusIdle', report),
   };
 
   const fields = Object.entries(spec).map(([key, value]) => `    pub ${key}: f32 = ${Number(value).toFixed(1)}`).join('\n');
@@ -315,6 +329,10 @@ pub fn zcode_side_pane_full_view_default_anchor() -> str {
     ${bloodString(anchor)}
 }
 
+pub fn zcode_side_pane_full_view_anchor_preference_key() -> str {
+    ${bloodString(anchorPreferenceKey)}
+}
+
 pub fn zcode_side_pane_full_view_enter_label() -> str {
     ${bloodString(labels.enter)}
 }
@@ -325,6 +343,22 @@ pub fn zcode_side_pane_full_view_exit_label() -> str {
 
 pub fn zcode_side_pane_full_view_open_conversation_label() -> str {
     ${bloodString(labels.openConversation)}
+}
+
+pub fn zcode_side_pane_full_view_minimize_label() -> str {
+    ${bloodString(labels.minimize)}
+}
+
+pub fn zcode_side_pane_full_view_restore_label() -> str {
+    ${bloodString(labels.restore)}
+}
+
+pub fn zcode_side_pane_full_view_expand_messages_label() -> str {
+    ${bloodString(labels.expandMessages)}
+}
+
+pub fn zcode_side_pane_full_view_collapse_messages_label() -> str {
+    ${bloodString(labels.collapseMessages)}
 }
 `;
   const source = `// @generated by tools/zcode-ui-port from ZCode side-pane full-view source. Do not edit by hand.
@@ -340,7 +374,7 @@ pub fn zcode_side_pane_full_view_spec() -> ZCodeSidePaneFullViewSpec {
     ZCodeSidePaneFullViewSpec {}
 }
 ${values}`;
-  return { spec, labels, semantics: { enterSurface, enterFloating, defaultAnchor: anchor, enterIcon: icons.PanelFullViewEnter, exitIcon: icons.PanelFullViewExit }, report, boundaries: adapterBoundaries(modelPath, hostPath, panelPath), source };
+  return { spec, labels, semantics: { enterSurface, enterFloating, defaultAnchor: anchor, anchorPreferenceKey, enterIcon: icons.PanelFullViewEnter, exitIcon: icons.PanelFullViewExit }, report, boundaries: adapterBoundaries(modelPath, hostPath, panelPath), source };
 }
 
 export function writeGeneratedSidePaneFullView(zcodeRoot, bloodOut, upstream = {}) {

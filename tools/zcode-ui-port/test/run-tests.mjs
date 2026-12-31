@@ -1630,6 +1630,8 @@ test('side pane full view generation extracts upstream state geometry icons copy
   assert.match(artifact, /pub floating_minimized_size: f32 = 48\.0/);
   assert.match(artifact, /pub floating_drag_threshold: f32 = 4\.0/);
   assert.match(artifact, /pub memory_max_entries: f32 = 50\.0/);
+  assert.match(artifact, /pub floating_header_height: f32 = 40\.0/);
+  assert.match(artifact, /pub floating_drawer_tuck_height: f32 = 16\.0/);
   assert.match(artifact, /pub floating_shell_padding: f32 = 8\.0/);
   assert.match(artifact, /pub floating_shell_gap: f32 = 8\.0/);
   assert.match(artifact, /pub floating_shell_radius: f32 = 16\.0/);
@@ -1642,6 +1644,9 @@ test('side pane full view generation extracts upstream state geometry icons copy
   assert.deepEqual(report.semantics.enterIcon, ['M13 5H19V11', 'M11 19H5V13']);
   assert.deepEqual(report.semantics.exitIcon, ['M20 10H14V4', 'M4 14H10V20']);
   assert.equal(report.labels.exit, 'Exit full view');
+  assert.equal(report.labels.minimize, 'Minimize editor');
+  assert.equal(report.labels.restore, 'Restore editor');
+  assert.equal(report.labels.expandMessages, 'Expand messages');
   assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('multi-state surface')));
   assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('one SessionPane instance')));
   assert.equal(report.unsupported.length, 0);

@@ -377,6 +377,16 @@ struct DesktopState {
     side_pane_full_sessions: Vec<str> = []
     side_pane_full_surfaces: Vec<str> = []
     side_pane_full_floatings: Vec<str> = []
+    side_pane_floating_anchor: str = "bottom-right"
+    side_pane_floating_focused: bool = false
+    side_pane_floating_focus_serial: u64 = 0u64
+    side_pane_floating_menu_open: bool = false
+    side_pane_floating_drag_armed: bool = false
+    side_pane_floating_dragging: bool = false
+    side_pane_floating_drag_x: f32 = 0.0
+    side_pane_floating_drag_y: f32 = 0.0
+    side_pane_floating_drag_origin_x: f32 = 0.0
+    side_pane_floating_drag_origin_y: f32 = 0.0
     side_pane_dragging: bool = false
     side_pane_drag_width: f32 = 0.0
     side_pane_drag_upper_w: f32 = 0.0
@@ -1091,6 +1101,19 @@ enum Msg {
     PickSidePaneTab { tab: str }
     ToggleSidePaneFullView
     PickFullViewSurface { surface: str }
+    SetFloatingComposerFocus { focused: bool }
+    FloatingComposerBlur
+    ApplyFloatingComposerBlur { serial: u64 }
+    ToggleFloatingExpanded
+    MinimizeFloatingComposer
+    RestoreFloatingComposer
+    ToggleFloatingMenu
+    CloseFloatingMenu
+    OpenConversationFromFloating
+    FloatingDragStart { x: f32, y: f32 }
+    FloatingDragMove { dx: f32, dy: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32 }
+    FloatingDragEnd { slot_w: f32, slot_h: f32, window_w: f32, window_h: f32, restore: bool, menu: bool }
+    FloatingDragCancel
     CloseAgentSideTab
     ApprovePlan
     RevisePlan
@@ -4934,6 +4957,10 @@ fn composer_prompt_parent_id(empty: bool) -> ui.Id {
     base.child("composer-area").child("composer-center").child("composer-stage").child("composer-shell").child("composer-input-shell").child("composer-input-row")
 }
 
+fn composer_prompt_parent_id_floating() -> ui.Id {
+    ui.key("root-stack").child("full-view-floating-composer-positioner").child("full-view-floating-position-layer").child("full-view-floating-composer-row").child("full-view-floating-window").child("full-view-floating-composer").child("floating-composer-center").child("composer-stage").child("composer-shell").child("composer-input-shell").child("composer-inline-row").child("composer-inline-editor-wrap")
+}
+
 fn composer_prompt_id(empty: bool) -> ui.Id {
     composer_prompt_parent_id(empty).child("prompt")
 }
@@ -4947,6 +4974,13 @@ fn composer_line_prompt_id(empty: bool, line: u64) -> ui.Id {
 }
 
 fn composer_focus_id(s: DesktopState) -> ui.Id {
+    if side_pane_full_view_surface(s) == "side-pane" {
+        let parent = composer_prompt_parent_id_floating()
+        if s.composer_multiline && s.composer_active_line < s.composer_lines.len() {
+            return parent.child("prompt-lines").child("prompt-line-row-${s.composer_active_line}").child("prompt-line-${s.composer_active_line}")
+        }
+        return parent.child("prompt")
+    }
     if s.composer_multiline && s.composer_active_line < s.composer_lines.len() {
         composer_line_prompt_id(s.messages.len() == 0u64, s.composer_active_line)
     } else {
@@ -9111,6 +9145,8 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
     })
     v.text_field("prompt", placeholder, f, .{ style: st }, |move c| composer_changed(move c))
     v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true }),
+        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingComposerBlur),
         ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteComposer { line: 0u64, lines_parent }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else { .Send(Msg.InputHistoryMove { forward: true }) },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else { .Send(Msg.InputHistoryMove { forward: false }) },
@@ -9139,6 +9175,8 @@ fn composer_line_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Th
     })
     v.text_field(key, placeholder, f, .{ style: st }, |move c| composer_line_changed(line, move c))
     v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true }),
+        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingComposerBlur),
         ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteComposer { line, lines_parent }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else if line + 1u64 < line_count { .Send(Msg.MoveComposerLine { line, forward: true, target: down_id }) } else if draft_blank { .Send(Msg.InputHistoryMove { forward: true }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else if line > 0u64 { .Send(Msg.MoveComposerLine { line, forward: false, target: up_id }) } else if draft_blank { .Send(Msg.InputHistoryMove { forward: false }) } else { .Pass },
@@ -13070,8 +13108,9 @@ fn composer_zone(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
 }
 
 fn composer_zone_floating(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
-    v.col("floating-composer-center", ui.Box { w: .Fill, align: .Center }) { mut v =>
-        composer_with_menus(mut v, s, width, true)
+    let expanded = side_pane_full_floating_stored(s) == "expanded"
+    v.col("floating-composer-center", ui.Box { w: .Fill, align: .Center, pad: if expanded { ui.Insets { left: 1.0, top: 0.0, right: 1.0, bottom: 1.0 } } else { ui.Insets.zero() } }) { mut v =>
+        composer_with_menus(mut v, s, if expanded { width - 2.0 } else { width }, true)
     }
 }
 
@@ -23255,6 +23294,19 @@ fn side_pane_full_floating_stored(s: DesktopState) -> str {
     s.side_pane_full_floatings[index].clone()
 }
 
+fn floating_anchor_valid(raw: str) -> str {
+    if raw == "top-left" || raw == "top-right" || raw == "left-center" || raw == "right-center" || raw == "bottom-left" || raw == "bottom-center" || raw == "bottom-right" { return raw.clone() }
+    zcode_side_pane_full_view_default_anchor()
+}
+
+fn side_pane_full_anchor_stored(s: DesktopState) -> str {
+    s.side_pane_floating_anchor.clone()
+}
+
+fn side_pane_full_write_anchor(mut s: DesktopState, anchor: str) {
+    s.side_pane_floating_anchor = floating_anchor_valid(anchor)
+}
+
 fn side_pane_full_view_surface(s: DesktopState) -> str {
     if !desktop_side_pane_open(s) { return "" }
     side_pane_full_surface_stored(s)
@@ -23362,6 +23414,10 @@ fn side_pane_full_adopt_draft(mut s: DesktopState) {
 
 fn side_pane_full_clear(mut s: DesktopState) {
     let index = side_pane_full_entry_index(s)
+    s.side_pane_floating_focused = false
+    s.side_pane_floating_menu_open = false
+    s.side_pane_floating_drag_armed = false
+    s.side_pane_floating_dragging = false
     if index == std.u64.MAX { return }
     side_pane_full_remove_at(mut s, index)
 }
@@ -23457,20 +23513,268 @@ fn full_view_tab_strip(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
-fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, viewport_w: f32) {
+fn floating_window_collapsed_height(s: DesktopState) -> f32 {
+    composer_floating_shell_height(composer_floating_editor_height(composer_visible_line_count(s)))
+}
+
+fn floating_window_expanded_height(viewport_h: f32) -> f32 {
+    let spec = zcode_side_pane_full_view_spec()
+    let available = viewport_h - spec.floating_margin * 2.0
+    if available < spec.floating_expanded_max_height { available } else { spec.floating_expanded_max_height }
+}
+
+fn floating_text_icon_button(mut v: ui.View<Msg>, key: str, label: str, glyph: str, s: DesktopState, move msg: Msg) {
+    let target_id = v.scope_id().child(key)
+    let t = chrome_theme(s.theme)
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
+    v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${key}-glyph", glyph, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(17.0, FONT_MEDIUM) }))
+    }
+    let press_key = key.clone()
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => if press_key == "floating-minimize" { .Send(Msg.MinimizeFloatingComposer) } else { .Pass },
+        _ => .Pass,
+    })
+    v.on_click(move msg)
+    attach_zai_control_hint_tooltip(mut v, label, "")
+}
+
+fn floating_header_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, s: DesktopState, move msg: Msg) {
+    let target_id = v.scope_id().child(key)
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
+    v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+    }
+    let press_key = key.clone()
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => if press_key == "floating-expand" { .Send(Msg.ToggleFloatingExpanded) } else { .Pass },
+        _ => .Pass,
+    })
+    v.on_click(move msg)
+    attach_zai_control_hint_tooltip(mut v, label, "")
+}
+
+fn clamp_unit_interval(value: f32, upper: f32) -> f32 {
+    if value < 0.0 { return 0.0 }
+    if value > upper { return upper }
+    value
+}
+
+fn floating_clamp_position(x: f32, y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) -> (f32, f32) {
+    let max_x = if slot_w - window_w < 0.0 { 0.0 } else { slot_w - window_w }
+    let max_y = if slot_h - window_h < 0.0 { 0.0 } else { slot_h - window_h }
+    (clamp_unit_interval(x, max_x), clamp_unit_interval(y, max_y))
+}
+
+fn floating_anchor_position(anchor: str, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) -> (f32, f32) {
+    let spec = zcode_side_pane_full_view_spec()
+    let max_x = if slot_w - window_w < 0.0 { 0.0 } else { slot_w - window_w }
+    let max_y = if slot_h - window_h < 0.0 { 0.0 } else { slot_h - window_h }
+    let raw_x = if anchor.contains("left") {
+        spec.floating_margin
+    } else if anchor.contains("right") {
+        slot_w - spec.floating_margin - window_w
+    } else {
+        slot_w / 2.0 - window_w / 2.0
+    }
+    let raw_y = if anchor.starts_with("top") {
+        spec.floating_margin
+    } else if anchor.starts_with("bottom") {
+        slot_h - spec.floating_margin - window_h
+    } else {
+        slot_h / 2.0 - window_h / 2.0
+    }
+    (clamp_unit_interval(raw_x, max_x), clamp_unit_interval(raw_y, max_y))
+}
+
+fn floating_anchor_distance(x: f32, y: f32, anchor: str, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) -> f32 {
+    let resting = floating_anchor_position(anchor, slot_w, slot_h, window_w, window_h)
+    let dx = resting.0 - x
+    let dy = resting.1 - y
+    dx * dx + dy * dy
+}
+
+fn floating_nearest_anchor(x: f32, y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) -> str {
+    let anchors: Vec<str> = ["top-left", "top-right", "left-center", "right-center", "bottom-left", "bottom-center", "bottom-right"]
+    let best = zcode_side_pane_full_view_default_anchor()
+    let best_distance = 999999999.0
+    for anchor in anchors {
+        let distance = floating_anchor_distance(x, y, anchor, slot_w, slot_h, window_w, window_h)
+        if distance < best_distance {
+            best = anchor.clone()
+            best_distance = distance
+        }
+    }
+    best
+}
+
+fn floating_grip_glyph(mut v: ui.View<Msg>, key: str, size: f32, ink: ui.Color) {
+    let scale = size / 24.0
+    v.canvas_static(key, ui.Size { w: size, h: size }, |mut c| {
+        let st = ui.canvas.StrokeStyle { width: 1.7 * scale, ink, caps: ui.CAP_ROUND }
+        for x in [9.0f32, 15.0f32] {
+            for y in [5.0f32, 12.0f32, 19.0f32] {
+                c.arc(ui.canvas.Pt.new(x * scale, y * scale), 1.0 * scale, 0.0, 6.2831855, st)
+            }
+        }
+    })
+}
+
+fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) {
+    let key = "floating-grip"
+    let target_id = v.scope_id().child(key)
+    let t = chrome_theme(s.theme)
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(if s.side_pane_floating_menu_open { ztheme_ui(s).selected } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
+    v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        floating_grip_glyph(mut v, "floating-grip-icon", 16.0, t.subtle)
+    }
+    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+        if ev.kind is .Start {
+            .Some(Msg.FloatingDragStart { x: pos_x, y: pos_y })
+        } else if ev.kind is .Move {
+            .Some(Msg.FloatingDragMove { dx: ev.dx, dy: ev.dy, slot_w, slot_h, window_w, window_h })
+        } else if ev.kind is .End {
+            .Some(Msg.FloatingDragEnd { slot_w, slot_h, window_w, window_h, restore: false, menu: true })
+        } else if ev.kind is .Cancel {
+            .Some(Msg.FloatingDragCancel)
+        } else {
+            .None
+        }
+    })
+    attach_zai_control_hint_tooltip(mut v, "Drag to move · Click for options", "")
+}
+
+fn floating_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, s: DesktopState, move msg: Msg) {
+    let target_id = v.scope_id().child(key)
+    let t = chrome_theme(s.theme)
+    let st = v.style(ui.Style { radius: 7.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_REGULAR), text_trim: .Cap }))
+    }
+    v.on_click(move msg)
+}
+
+fn floating_operation_header(mut v: ui.View<Msg>, s: DesktopState, expanded: bool, pos_x: f32, pos_y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) {
+    let spec = zcode_side_pane_full_view_spec()
+    v.row("full-view-floating-header", ui.Box { w: .Fill, h: .Fixed(spec.floating_header_height), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        floating_text_icon_button(mut v, "floating-minimize", zcode_side_pane_full_view_minimize_label(), "−", s, .MinimizeFloatingComposer)
+        floating_header_button(mut v, "floating-expand", if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_UP }, if expanded { zcode_side_pane_full_view_collapse_messages_label() } else { zcode_side_pane_full_view_expand_messages_label() }, s, .ToggleFloatingExpanded)
+        if s.running {
+            v.row("floating-running-status", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                ui.kit.spinner(mut v, "floating-running-spinner", 12.0, chrome_theme(s.theme).subtle)
+            }
+            attach_zai_control_hint_tooltip(mut v, "Task running", "")
+        }
+        v.spacer("floating-header-fill", .Fill, .Fill)
+        floating_grip_button(mut v, s, pos_x, pos_y, slot_w, slot_h, window_w, window_h)
+    }
+}
+
+fn floating_transcript(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
+    v.scroll("full-view-floating-transcript", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("full-view-floating-transcript-center", ui.Box { w: .Fill }) { mut v =>
+            v.spacer("full-view-floating-transcript-left", .Fill, .Fill)
+            v.col("full-view-floating-transcript-content", ui.Box { w: .Fixed(width), h: .Hug, pad: ui.Insets.xy(16.0, 22.0), gap: 16.0 }) { mut v =>
+                conversation_transcript_items(mut v, s, width)
+            }
+            v.spacer("full-view-floating-transcript-right", .Fill, .Fill)
+        }
+    }
+}
+
+fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, viewport_w: f32, viewport_h: f32, terminal_h: f32) {
     if side_pane_full_view_surface(s) != "side-pane" { return }
     let spec = zcode_side_pane_full_view_spec()
     let slot_w = viewport_w - sidebar_w
+    let slot_top = spec.tab_bar_height
+    let raw_slot_h = viewport_h - terminal_h - slot_top
+    let slot_h = if raw_slot_h < 0.0 { 0.0 } else { raw_slot_h }
     let width_bound = slot_w - spec.floating_margin * 2.0
     let composer_w = if width_bound < spec.floating_width { width_bound } else { spec.floating_width }
-    if composer_w < 240.0 { return }
-    let anchor = zcode_side_pane_full_view_default_anchor()
-    let horizontal = if anchor.ends_with("left") { ui.Justify.Start } else if anchor.ends_with("center") { ui.Justify.Center } else { ui.Justify.End }
-    let vertical = if anchor.starts_with("top") { ui.Justify.Start } else if anchor.starts_with("bottom") { ui.Justify.End } else { ui.Justify.Center }
-    v.col("full-view-floating-composer-positioner", ui.Box { w: .Fill, h: .Fill, justify: vertical, pad: ui.Insets { left: 0.0, top: 0.0, right: spec.floating_margin, bottom: spec.floating_margin }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        v.row("full-view-floating-composer-row", ui.Box { w: .Fill, h: .Hug, justify: horizontal }) { mut v =>
-            v.col("full-view-floating-composer", ui.Box { w: .Fixed(composer_w), h: .Hug, style: v.style(ui.Style { radius: 16.0, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24 }) }) { mut v =>
-                composer_zone_floating(mut v, s, composer_w)
+    if composer_w < 240.0 || slot_h < 120.0 { return }
+    let floating = side_pane_full_floating_stored(s)
+    let minimized = floating == "minimized"
+    let expanded = floating == "expanded"
+    let anchor = side_pane_full_anchor_stored(s)
+    let window_w = if minimized { spec.floating_minimized_size } else { composer_w }
+    let composer_h = floating_window_collapsed_height(s)
+    let header_visible = !minimized && (expanded || s.side_pane_floating_focused || s.side_pane_floating_menu_open || s.side_pane_floating_dragging)
+    let window_h = if minimized {
+        spec.floating_minimized_size
+    } else if expanded {
+        floating_window_expanded_height(slot_h)
+    } else {
+        composer_h + (if header_visible { spec.floating_header_height } else { 0.0 })
+    }
+    let resting = floating_anchor_position(anchor, slot_w, slot_h, window_w, window_h)
+    let pos_x = if s.side_pane_floating_drag_armed { s.side_pane_floating_drag_x } else { resting.0 }
+    let pos_y = if s.side_pane_floating_drag_armed { s.side_pane_floating_drag_y } else { resting.1 }
+    let abs_x = sidebar_w + pos_x
+    let abs_y = slot_top + pos_y
+    let drawer_bg = ztheme_ui(s).background
+    v.stack("full-view-floating-composer-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.col("full-view-floating-position-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+            v.spacer("full-view-floating-top-space", .Fixed(0.0), .Fixed(abs_y))
+            v.row("full-view-floating-composer-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+                v.spacer("full-view-floating-left-space", .Fixed(abs_x), .Fixed(0.0))
+                if minimized {
+                    let bubble_id = v.scope_id().child("full-view-floating-bubble")
+                    let bubble_st = v.style(ui.Style { radius: spec.floating_minimized_size / 2.0, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), hover_bg: .Some(zcode_hover_over(s.theme, drawer_bg)), pressed_bg: .Some(hero_pressed_fill(s.theme)), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, transition: .Curve(motion.SNAP.enter), focus_for: bubble_id })
+                    v.row("full-view-floating-bubble", ui.Box { w: .Fixed(spec.floating_minimized_size), h: .Fixed(spec.floating_minimized_size), align: .Center, justify: .Center, style: bubble_st }) { mut v =>
+                        if s.running {
+                            ui.kit.spinner(mut v, "full-view-floating-bubble-spinner", 14.0, chrome_theme(s.theme).subtle)
+                        } else {
+                            app_icon(mut v, "full-view-floating-bubble-icon", s, ICON_MESSAGE, 16.0)
+                        }
+                    }
+                    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                        if ev.kind is .Start {
+                            .Some(Msg.FloatingDragStart { x: pos_x, y: pos_y })
+                        } else if ev.kind is .Move {
+                            .Some(Msg.FloatingDragMove { dx: ev.dx, dy: ev.dy, slot_w, slot_h, window_w, window_h })
+                        } else if ev.kind is .End {
+                            .Some(Msg.FloatingDragEnd { slot_w, slot_h, window_w, window_h, restore: true, menu: false })
+                        } else if ev.kind is .Cancel {
+                            .Some(Msg.FloatingDragCancel)
+                        } else {
+                            .None
+                        }
+                    })
+                    attach_zai_control_hint_tooltip(mut v, zcode_side_pane_full_view_restore_label(), "")
+                } else {
+                    v.col("full-view-floating-window", ui.Box { w: .Fixed(window_w), h: .Fixed(window_h), style: v.style(ui.Style { radius: spec.floating_shell_radius, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), clip_children: true, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24 }) }) { mut v =>
+                        v.col("full-view-floating-composer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            if header_visible {
+                                floating_operation_header(mut v, s, expanded, pos_x, pos_y, slot_w, slot_h, window_w, window_h)
+                            }
+                            if expanded {
+                                floating_transcript(mut v, s, composer_w)
+                            } else if header_visible {
+                                v.spacer("floating-collapsed-drawer-fill", .Fill, .Fill)
+                            }
+                            composer_zone_floating(mut v, s, composer_w)
+                        }
+                    }
+                }
+            }
+        }
+        if s.side_pane_floating_menu_open && !minimized {
+            let menu_w = 208.0
+            let menu_h = 74.0
+            let raw_menu_x = abs_x + window_w - menu_w - 8.0
+            let menu_x = if raw_menu_x < 8.0 { 8.0 } else if raw_menu_x + menu_w > viewport_w - 8.0 { viewport_w - menu_w - 8.0 } else { raw_menu_x }
+            let above_y = abs_y - menu_h - 4.0
+            let menu_y = if above_y >= 8.0 { above_y } else { abs_y + spec.floating_header_height + 4.0 }
+            v.col("floating-menu-position-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), gap: 0.0, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+                v.spacer("floating-menu-top-space", .Fixed(0.0), .Fixed(menu_y))
+                v.row("floating-menu-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+                    v.spacer("floating-menu-left-space", .Fixed(menu_x), .Fixed(0.0))
+                    v.col("floating-grip-menu", ui.Box { w: .Fixed(menu_w), h: .Hug, gap: 2.0, pad: ui.Insets.all(4.0), style: v.style(ui.Style { radius: 10.0, bg: .Some(ztheme_ui(s).menu), border_w: 0.5, border: .Some(ztheme_ui(s).border), shadow_blur: 18.0, shadow_dy: 8.0, shadow_alpha: 0.22, fade_enter: true, enter_dy: -4.0 }) }) { mut v =>
+                        floating_menu_item(mut v, "floating-menu-open-conversation", ICON_OPEN, zcode_side_pane_full_view_open_conversation_label(), s, .OpenConversationFromFloating)
+                        floating_menu_item(mut v, "floating-menu-minimize", ICON_CLOSE, zcode_side_pane_full_view_minimize_label(), s, .MinimizeFloatingComposer)
+                    }
+                }
             }
         }
     }
@@ -23494,6 +23798,54 @@ fn review_group_tab(mut v: ui.View<Msg>, key: str, label: str, count: u64, activ
         }
     }
     v.on_click(.PickReviewGroup { group: ascii_lower(label) })
+}
+
+fn conversation_transcript_items(mut v: ui.View<Msg>, s: DesktopState, content_width: f32) {
+    let t = chrome_theme(s.theme)
+    let history_start = transcript_window_start(s.messages.len(), s.show_full_history)
+    if history_start > 0u64 {
+        let row_id = v.scope_id().child("previous-messages")
+        let row_st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id })
+        v.row("previous-messages", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
+            let label = if history_start == 1u64 { "1 previous message ›" } else { "${history_start} previous messages ›" }
+            v.text("previous-messages-label", label, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+        }
+        v.on_click(.ShowFullHistory)
+    }
+    let step_count = 0u64
+    for i in history_start..s.messages.len() {
+        if expandable_transcript_step(s.messages.view_of(), i) { step_count += 1u64 }
+    }
+    let steps_rendered = false
+    let message_i = history_start
+    while message_i < s.messages.len() {
+        let kind = message_parts(s.messages[message_i]).0
+        if stream_hides_todo_message(s, s.messages[message_i]) || stream_hides_reasoning_message(s.messages.view_of(), message_i, s.message_stream_show_reasoning) {
+            message_i += 1u64
+            continue
+        }
+        if !steps_rendered && step_count > 0u64 && expandable_transcript_step(s.messages.view_of(), message_i) {
+            steps_toggle(mut v, s.show_steps, step_count, s.last_duration_ms, s.theme)
+            steps_rendered = true
+        }
+        if is_transcript_step(kind) && !visible_transcript_step(s.messages.view_of(), message_i) {
+            message_i += 1u64
+            continue
+        }
+        if !s.show_steps && (kind == "tool" || kind == "step") {
+            message_i += 1u64
+            continue
+        }
+        let group_count = tool_group_count(s.messages.view_of(), message_i)
+        if group_count >= 2u64 {
+            tool_group_card(mut v, "g$message_i", s.messages.view_of(), message_i, group_count, s.running && message_i + group_count == s.messages.len(), s.theme, s)
+            message_i += group_count
+            continue
+        }
+        message_card(mut v, "m$message_i", s.messages[message_i], s.theme, s, active_dock_composer_width(content_width))
+        message_i += 1u64
+    }
+    session_changes_card(mut v, s)
 }
 
 fn draw(s: DesktopState, mut v: ui.View<Msg>) {
@@ -23798,7 +24150,9 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
 
 
             v.col("conversation-motion-root", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
-            if s.messages.len() == 0u64 {
+            if full_view_surface == "side-pane" {
+                v.col("full-view-side-pane-main-placeholder", ui.Box { w: .Fill, h: .Fill }) { mut v => }
+            } else if s.messages.len() == 0u64 {
                 let draft_spec = zcode_draft_empty_state_spec()
                 let empty_terminal_h = terminal_h
                 let terminal_extra = if empty_terminal_h > 220.0 { empty_terminal_h - 220.0 } else { 0.0 }
@@ -23861,50 +24215,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                     v.row("conversation-center", ui.Box { w: .Fill }) { mut v =>
                         v.spacer("conversation-left", .Fill, .Fill)
                         v.col("conversation-content", ui.Box { w: .Fixed(active_composer_w), h: .Hug, pad: ui.Insets.xy(16.0, 22.0), gap: 16.0 }) { mut v =>
-                            let history_start = transcript_window_start(s.messages.len(), s.show_full_history)
-                            if history_start > 0u64 {
-                                let row_id = v.scope_id().child("previous-messages")
-                                let row_st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id })
-                                v.row("previous-messages", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(2.0, 0.0), style: row_st }) { mut v =>
-                                    let label = if history_start == 1u64 { "1 previous message ›" } else { "${history_start} previous messages ›" }
-                                    v.text("previous-messages-label", label, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) }))
-                                }
-                                v.on_click(.ShowFullHistory)
-                            }
-                            let step_count = 0u64
-                            for i in history_start..s.messages.len() {
-                                if expandable_transcript_step(s.messages.view_of(), i) { step_count += 1u64 }
-                            }
-                            let steps_rendered = false
-                            let message_i = history_start
-                            while message_i < s.messages.len() {
-                                let kind = message_parts(s.messages[message_i]).0
-                                if stream_hides_todo_message(s, s.messages[message_i]) || stream_hides_reasoning_message(s.messages.view_of(), message_i, s.message_stream_show_reasoning) {
-                                    message_i += 1u64
-                                    continue
-                                }
-                                if !steps_rendered && step_count > 0u64 && expandable_transcript_step(s.messages.view_of(), message_i) {
-                                    steps_toggle(mut v, s.show_steps, step_count, s.last_duration_ms, s.theme)
-                                    steps_rendered = true
-                                }
-                                if is_transcript_step(kind) && !visible_transcript_step(s.messages.view_of(), message_i) {
-                                    message_i += 1u64
-                                    continue
-                                }
-                                if !s.show_steps && (kind == "tool" || kind == "step") {
-                                    message_i += 1u64
-                                    continue
-                                }
-                                let group_count = tool_group_count(s.messages.view_of(), message_i)
-                                if group_count >= 2u64 {
-                                    tool_group_card(mut v, "g$message_i", s.messages.view_of(), message_i, group_count, s.running && message_i + group_count == s.messages.len(), s.theme, s)
-                                    message_i += group_count
-                                    continue
-                                }
-                                message_card(mut v, "m$message_i", s.messages[message_i], s.theme, s, active_dock_composer_width(active_composer_w))
-                                message_i += 1u64
-                            }
-                            session_changes_card(mut v, s)
+                            conversation_transcript_items(mut v, s, active_composer_w)
                         }
                         v.spacer("conversation-right", .Fill, .Fill)
                     }
@@ -24173,7 +24484,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
         }
 
     }
-    floating_composer_overlay(mut v, s, sidebar_w, viewport_w)
+    floating_composer_overlay(mut v, s, sidebar_w, viewport_w, viewport_h, terminal_h)
     command_center_overlay(mut v, s)
     open_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
     session_menu_overlay(mut v, s, sidebar_w, viewport_w, review_w)
@@ -26818,7 +27129,7 @@ fn on(
             if insert_argument {
                 set_composer_text(mut s, "$command ")
                 s.slash_menu_dismissed = false
-                cmds.focus(composer_prompt_id(s.messages.len() == 0u64))
+                cmds.focus(composer_focus_id(s))
             } else {
                 set_composer_text(mut s, command)
                 s.slash_menu_dismissed = true
@@ -27189,7 +27500,7 @@ fn on(
             move_composer_caret_end(mut s)
             s.prompt_open = false
             if s.messages.len() == 0u64 {
-                cmds.focus(composer_prompt_id(true))
+                cmds.focus(composer_focus_id(s))
             }
         }
         .TogglePromptMenu => {
@@ -30907,12 +31218,7 @@ fn on(
                 move_composer_caret_end(mut s)
                 s.skills_open = false
                 if s.show_settings { s.show_settings = false }
-                let prompt_id = if s.messages.len() == 0u64 {
-                    composer_prompt_id(true)
-                } else {
-                    composer_prompt_id(false)
-                }
-                cmds.focus(prompt_id)
+                cmds.focus(composer_focus_id(s))
             }
         }
         .ToggleOpenMenu => {
@@ -31386,12 +31692,110 @@ fn on(
                 side_pane_full_write(mut s, zcode_side_pane_full_view_enter_surface(), zcode_side_pane_full_view_enter_floating())
             } else {
                 side_pane_full_clear(mut s)
+                s.side_pane_floating_focused = false
             }
         }
         .PickFullViewSurface { surface } => {
             if !side_pane_full_surface_stored(s).is_empty() {
                 side_pane_full_write(mut s, surface.clone(), side_pane_full_floating_stored(s))
+                if surface != "side-pane" { s.side_pane_floating_focused = false }
             }
+        }
+        .SetFloatingComposerFocus { focused } => {
+            s.side_pane_floating_focus_serial += 1u64
+            s.side_pane_floating_focused = focused
+        }
+        .FloatingComposerBlur => {
+            s.side_pane_floating_focus_serial += 1u64
+            cmds.after(std.time.millis(120i64), .ApplyFloatingComposerBlur { serial: s.side_pane_floating_focus_serial })
+        }
+        .ApplyFloatingComposerBlur { serial } => {
+            if serial == s.side_pane_floating_focus_serial {
+                s.side_pane_floating_focused = false
+            }
+        }
+        .ToggleFloatingExpanded => {
+            if !side_pane_full_surface_stored(s).is_empty() && side_pane_full_floating_stored(s) != "minimized" {
+                let next = if side_pane_full_floating_stored(s) == "expanded" { "collapsed" } else { "expanded" }
+                side_pane_full_write(mut s, "side-pane", next)
+                cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
+            }
+        }
+        .MinimizeFloatingComposer => {
+            if !side_pane_full_surface_stored(s).is_empty() {
+                side_pane_full_write(mut s, "side-pane", "minimized")
+                s.side_pane_floating_focused = false
+                s.side_pane_floating_menu_open = false
+            }
+        }
+        .RestoreFloatingComposer => {
+            if !side_pane_full_surface_stored(s).is_empty() {
+                side_pane_full_write(mut s, "side-pane", "collapsed")
+                s.side_pane_floating_menu_open = false
+                cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
+            }
+        }
+        .ToggleFloatingMenu => {
+            s.side_pane_floating_menu_open = !s.side_pane_floating_menu_open
+        }
+        .CloseFloatingMenu => {
+            s.side_pane_floating_menu_open = false
+        }
+        .OpenConversationFromFloating => {
+            if !side_pane_full_surface_stored(s).is_empty() {
+                side_pane_full_write(mut s, "conversation", side_pane_full_floating_stored(s))
+                s.side_pane_floating_focused = false
+                s.side_pane_floating_menu_open = false
+            }
+        }
+        .FloatingDragStart { x, y } => {
+            s.side_pane_floating_drag_armed = true
+            s.side_pane_floating_dragging = false
+            s.side_pane_floating_drag_origin_x = x
+            s.side_pane_floating_drag_origin_y = y
+            s.side_pane_floating_drag_x = x
+            s.side_pane_floating_drag_y = y
+        }
+        .FloatingDragMove { dx, dy, slot_w, slot_h, window_w, window_h } => {
+            if s.side_pane_floating_drag_armed {
+                let raw_x = s.side_pane_floating_drag_origin_x + dx
+                let raw_y = s.side_pane_floating_drag_origin_y + dy
+                let threshold = zcode_side_pane_full_view_spec().floating_drag_threshold
+                if dx * dx + dy * dy >= threshold * threshold {
+                    s.side_pane_floating_dragging = true
+                }
+                if s.side_pane_floating_dragging {
+                    let clamped = floating_clamp_position(raw_x, raw_y, slot_w, slot_h, window_w, window_h)
+                    s.side_pane_floating_drag_x = clamped.0
+                    s.side_pane_floating_drag_y = clamped.1
+                }
+            }
+        }
+        .FloatingDragEnd { slot_w, slot_h, window_w, window_h, restore, menu } => {
+            if s.side_pane_floating_drag_armed {
+                let moved = s.side_pane_floating_dragging
+                s.side_pane_floating_drag_armed = false
+                s.side_pane_floating_dragging = false
+                if moved {
+                    let clamped = floating_clamp_position(s.side_pane_floating_drag_x, s.side_pane_floating_drag_y, slot_w, slot_h, window_w, window_h)
+                    let anchor = floating_nearest_anchor(clamped.0, clamped.1, slot_w, slot_h, window_w, window_h)
+                    side_pane_full_write_anchor(mut s, anchor.clone())
+                    let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                    updated.side_pane_floating_anchor = anchor.clone()
+                    core.save_config_at(s.config_root, updated) catch { err =>
+                        s.messages.push("Astracode error: could not save floating anchor: ${err.message}".clone())
+                    }
+                    cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
+                } else if restore {
+                    cmds.send(.RestoreFloatingComposer)
+                } else if menu {
+                    cmds.send(.ToggleFloatingMenu)
+                }
+            }
+        }
+        .FloatingDragCancel => {
+            s.side_pane_floating_drag_armed = false
+            s.side_pane_floating_dragging = false
         }
         .PickSidePaneTab { tab } => {
             if !side_pane_full_surface_stored(s).is_empty() {
@@ -32237,7 +32641,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, terminal_font_family: config.terminal_font_family.clone(), terminal_font_family_edit: ui.TextField {}, shortcut_overrides: config.shortcut_bindings.clone(), desktop_zoom_level: desktop_zoom_clamp_level(config.desktop_zoom_level), sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, terminal_font_family: config.terminal_font_family.clone(), terminal_font_family_edit: ui.TextField {}, shortcut_overrides: config.shortcut_bindings.clone(), side_pane_floating_anchor: floating_anchor_valid(config.side_pane_floating_anchor), desktop_zoom_level: desktop_zoom_clamp_level(config.desktop_zoom_level), sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
     state.reply_language_edit.set(config.reply_language)
     state.appearance_ui_font_size_edit.set("${state.ui_font_size_px}")
     state.appearance_code_font_size_edit.set("${state.code_font_size_px}")
@@ -35641,6 +36045,17 @@ test "generated side pane full view metrics match upstream contract" {
     assert zcode_side_pane_full_view_exit_label() == "Exit full view"
 }
 
+test "side pane floating anchor geometry matches upstream seven point snapping" {
+    let bottom_right = floating_anchor_position("bottom-right", 1000.0, 800.0, 560.0, 44.0)
+    assert bottom_right.0 == 424.0 && bottom_right.1 == 740.0
+    let bottom_center = floating_anchor_position("bottom-center", 1000.0, 800.0, 560.0, 44.0)
+    assert bottom_center.0 == 220.0 && bottom_center.1 == 740.0
+    let left_center = floating_anchor_position("left-center", 1000.0, 800.0, 560.0, 44.0)
+    assert left_center.0 == 16.0 && left_center.1 == 378.0
+    assert floating_nearest_anchor(20.0, 20.0, 1000.0, 800.0, 560.0, 44.0) == "top-left"
+    assert floating_nearest_anchor(220.0, 740.0, 1000.0, 800.0, 560.0, 44.0) == "bottom-center"
+}
+
 test "side pane full view memory is scoped by workspace and draft owner" {
     let s = DesktopState { workspace: "/repo-one" }
     s.side_pane_manual_open = true
@@ -35648,7 +36063,10 @@ test "side pane full view memory is scoped by workspace and draft owner" {
     assert side_pane_full_entry_index(s) != std.u64.MAX
     assert side_pane_full_surface_stored(s) == "side-pane"
     assert side_pane_full_floating_stored(s) == "collapsed"
+    assert side_pane_full_anchor_stored(s) == "bottom-right"
+    side_pane_full_write_anchor(mut s, "left-center")
     side_pane_full_write(mut s, "conversation", "collapsed")
+    assert side_pane_full_anchor_stored(s) == "left-center"
     assert side_pane_full_surface_stored(s) == "conversation"
     assert desktop_side_pane_open(s)
     assert side_pane_full_view_surface(s) == "conversation"
