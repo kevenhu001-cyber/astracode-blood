@@ -315,6 +315,11 @@ struct DesktopState {
     plan_return_mode: str = "default"
     session_cache: Vec<core.Session> = []
     session_workspaces: Vec<str> = []
+    nav_history_workspaces: Vec<str> = []
+    nav_history_sessions: Vec<str> = []
+    nav_history_cursor: i64 = -1i64
+    nav_replaying: bool = false
+    nav_replay_restore_cursor: i64 = -2i64
     pending_session_open_id: str = ""
     pending_session_workspace: str = ""
     session_seq: u64 = 0
@@ -25816,6 +25821,99 @@ fn shortcut_next_permission_mode(current: str) -> str {
     "default".clone()
 }
 
+fn nav_push_session(mut s: DesktopState, workspace: str, session_id: str) {
+    if session_id.is_empty() { return }
+    let len = s.nav_history_sessions.len()
+    if s.nav_history_cursor >= 0i64 && s.nav_history_cursor < len.to_i64() {
+        let pos = s.nav_history_cursor.to_u64()
+        if s.nav_history_workspaces[pos] == workspace && s.nav_history_sessions[pos] == session_id { return }
+    }
+    let keep = if s.nav_history_cursor >= 0i64 { (s.nav_history_cursor + 1i64).to_u64() } else { 0u64 }
+    while s.nav_history_sessions.len() > keep {
+        let last = s.nav_history_sessions.len() - 1u64
+        let _session = s.nav_history_sessions.remove(last) catch { std.NotFound {} => break }
+        let _workspace = s.nav_history_workspaces.remove(last) catch { std.NotFound {} => break }
+    }
+    s.nav_history_workspaces.push(workspace.clone())
+    s.nav_history_sessions.push(session_id.clone())
+    if s.nav_history_sessions.len() > 50u64 {
+        let _session = s.nav_history_sessions.remove(0u64) catch { std.NotFound {} => return }
+        let _workspace = s.nav_history_workspaces.remove(0u64) catch { std.NotFound {} => return }
+    }
+    s.nav_history_cursor = (s.nav_history_sessions.len() - 1u64).to_i64()
+}
+
+fn nav_current_materialized(s: DesktopState) -> bool {
+    if s.history.len() > 0u64 { return true }
+    for i in 0..s.session_cache.len() {
+        let workspace_matches = if i < s.session_workspaces.len() { s.session_workspaces[i] == s.workspace } else { true }
+        if s.session_cache[i].id == s.session_id && workspace_matches { return true }
+    }
+    false
+}
+
+fn nav_ensure_current(mut s: DesktopState) {
+    if nav_current_materialized(s) {
+        nav_push_session(mut s, s.workspace.clone(), s.session_id.clone())
+    }
+}
+
+fn nav_clear_replay(mut s: DesktopState) {
+    s.nav_replaying = false
+    s.nav_replay_restore_cursor = -2i64
+}
+
+fn nav_cancel_replay(mut s: DesktopState) {
+    if s.nav_replaying && s.nav_replay_restore_cursor >= -1i64 {
+        let len_i = s.nav_history_sessions.len().to_i64()
+        s.nav_history_cursor = if len_i == 0i64 {
+            -1i64
+        } else if s.nav_replay_restore_cursor >= len_i {
+            len_i - 1i64
+        } else {
+            s.nav_replay_restore_cursor
+        }
+    }
+    nav_clear_replay(mut s)
+}
+
+fn nav_remove_session(mut s: DesktopState, workspace: str, session_id: str) {
+    let old_cursor = s.nav_history_cursor
+    let old_len = s.nav_history_sessions.len()
+    let workspaces: Vec<str> = []
+    let sessions: Vec<str> = []
+    let removed_before_cursor = 0u64
+    let current_removed = false
+    for i in 0..old_len {
+        if s.nav_history_workspaces[i] == workspace && s.nav_history_sessions[i] == session_id {
+            if i.to_i64() == old_cursor { current_removed = true }
+            if i.to_i64() < old_cursor { removed_before_cursor += 1u64 }
+        } else {
+            workspaces.push(s.nav_history_workspaces[i].clone())
+            sessions.push(s.nav_history_sessions[i].clone())
+        }
+    }
+    if sessions.len() == old_len { return }
+    s.nav_history_workspaces = move workspaces
+    s.nav_history_sessions = move sessions
+    if s.nav_history_sessions.len() == 0u64 {
+        s.nav_history_cursor = -1i64
+    } else if current_removed {
+        let last = (s.nav_history_sessions.len() - 1u64).to_i64()
+        s.nav_history_cursor = if old_cursor < last { old_cursor } else { last }
+    } else {
+        s.nav_history_cursor = old_cursor - removed_before_cursor.to_i64()
+    }
+}
+
+fn nav_session_index(s: DesktopState, workspace: str, session_id: str) -> u64 {
+    for i in 0..s.session_cache.len() {
+        let workspace_matches = if i < s.session_workspaces.len() { s.session_workspaces[i] == workspace } else { s.workspace == workspace }
+        if s.session_cache[i].id == session_id && workspace_matches { return i }
+    }
+    std.u64.MAX
+}
+
 fn desktop_zoom_clamp_level(level: i64) -> i64 {
     if level < -3i64 { return -3i64 }
     if level > 5i64 { return 5i64 }
@@ -26978,6 +27076,7 @@ fn on(
                     s.show_steps = false
                     s.run_start_tick = s.tick
                     s.messages.push("You: $text")
+                    nav_ensure_current(mut s)
                     set_composer_text(mut s, "")
                     cmds.after(std.time.millis(80i64), .Tick)
                 } else {
@@ -27290,20 +27389,25 @@ fn on(
         }
         .OpenSession { index } => {
             s.prompt_open = false
+            let replaying = s.nav_replaying
             if index < s.sessions.len() && index < s.session_cache.len() {
                 let target_workspace = if index < s.session_workspaces.len() { s.session_workspaces[index].clone() } else { s.workspace.clone() }
                 if target_workspace != s.workspace {
                     if s.running {
                         s.messages.push("Finish or cancel the current run before switching projects.".clone())
+                        nav_cancel_replay(mut s)
                     } else {
                         let workspace_index = std.u64.MAX
                         for wi in 0..s.workspaces.len() {
                             if s.workspaces[wi] == target_workspace { workspace_index = wi }
                         }
                         if workspace_index != std.u64.MAX {
+                            if !replaying { nav_ensure_current(mut s) }
                             s.pending_session_open_id = s.session_cache[index].id.clone()
                             s.pending_session_workspace = target_workspace.clone()
                             cmds.send(.SelectWorkspace { index: workspace_index })
+                        } else {
+                            nav_cancel_replay(mut s)
                         }
                     }
                 } else {
@@ -27314,7 +27418,10 @@ fn on(
                     if s.session_id != loaded.id {
                         run_desktop_session_end(s, s.session_id.clone(), "other")
                     }
+                    if !replaying { nav_ensure_current(mut s) }
                     s.session_id = loaded.id.clone()
+                    if !replaying { nav_push_session(mut s, target_workspace.clone(), loaded.id.clone()) }
+                    nav_clear_replay(mut s)
                     if !loaded.model.is_empty() { s.model_id = loaded.model.clone() }
                     if !loaded.permission_mode.is_empty() {
                         if loaded.permission_mode == "plan" && s.permission_mode != "plan" { s.plan_return_mode = s.permission_mode.clone() }
@@ -27421,6 +27528,7 @@ fn on(
                 if next_workspace != s.workspace {
                     if s.running {
                         s.messages.push("Finish or cancel the current run before switching projects.".clone())
+                        nav_cancel_replay(mut s)
                     } else {
                         if s.history.len() > 0u64 {
                             let title = ""
@@ -27485,6 +27593,8 @@ fn on(
                             s.pending_session_workspace = ""
                             if open_index != std.u64.MAX {
                                 cmds.send(.OpenSession { index: open_index })
+                            } else {
+                                nav_cancel_replay(mut s)
                             }
                         }
                     }
@@ -28383,6 +28493,22 @@ fn on(
                     cmds.send(.CloseCommandCenter)
                 } else {
                     cmds.send(.CloseSidePane)
+                }
+            } else if command_id == "navigateBack" || command_id == "navigateForward" {
+                nav_ensure_current(mut s)
+                let len_i = s.nav_history_sessions.len().to_i64()
+                let next_cursor = if command_id == "navigateBack" { s.nav_history_cursor - 1i64 } else { s.nav_history_cursor + 1i64 }
+                if next_cursor >= 0i64 && next_cursor < len_i {
+                    let pos = next_cursor.to_u64()
+                    let target_workspace = s.nav_history_workspaces[pos].clone()
+                    let target_session = s.nav_history_sessions[pos].clone()
+                    let open_index = nav_session_index(s, target_workspace, target_session)
+                    if open_index != std.u64.MAX {
+                        s.nav_replay_restore_cursor = s.nav_history_cursor
+                        s.nav_history_cursor = next_cursor
+                        s.nav_replaying = true
+                        cmds.send(.OpenSession { index: open_index })
+                    }
                 }
             } else if command_id == "zoomIn" {
                 apply_desktop_zoom_command(mut s, "in")
@@ -30594,6 +30720,7 @@ fn on(
                     let _ = std.sys.Fs.remove(plan_path) catch { _ => () }
                 }
                 if removed {
+                    nav_remove_session(mut s, s.workspace.clone(), s.session_id.clone())
                     refresh_sidebar_sessions(mut s)
                     s.messages.clear()
                     s.history.clear()
@@ -31493,6 +31620,7 @@ fn on(
             close_menu_overlays_with_dialogs(mut s, mut cmds)
         }
         .NewSession => {
+            nav_ensure_current(mut s)
             run_desktop_session_end(s, s.session_id.clone(), "clear")
             s.draft_waterfall_start_ns = std.sys.Clock.wall().ns.to_u64()
             s.messages.clear()
@@ -34976,4 +35104,70 @@ test "desktop zoom levels use upstream eleven tenth steps and clamps" {
     assert desktop_zoom_scale_milli(1000u64, 1i64) == 1100u64
     assert desktop_zoom_scale_milli(1250u64, 1i64) == 1375u64
     assert desktop_zoom_scale_milli(1000u64, -3i64) == 751u64
+}
+
+test "workspace navigation history matches upstream browser stack semantics" {
+    let s = DesktopState {}
+    nav_push_session(mut s, "/repo", "a")
+    nav_push_session(mut s, "/repo", "b")
+    nav_push_session(mut s, "/repo", "b")
+    assert s.nav_history_sessions.len() == 2u64
+    assert s.nav_history_cursor == 1i64
+    nav_push_session(mut s, "/repo", "c")
+    assert s.nav_history_sessions.len() == 3u64
+    assert s.nav_history_cursor == 2i64
+
+    s.nav_history_cursor = 1i64
+    nav_push_session(mut s, "/repo", "d")
+    assert s.nav_history_sessions.len() == 3u64
+    assert s.nav_history_sessions[0] == "a"
+    assert s.nav_history_sessions[1] == "b"
+    assert s.nav_history_sessions[2] == "d"
+    assert s.nav_history_cursor == 2i64
+
+    nav_remove_session(mut s, "/repo", "b")
+    assert s.nav_history_sessions.len() == 2u64
+    assert s.nav_history_sessions[0] == "a"
+    assert s.nav_history_sessions[1] == "d"
+    assert s.nav_history_cursor == 1i64
+    nav_remove_session(mut s, "/repo", "d")
+    assert s.nav_history_sessions.len() == 1u64
+    assert s.nav_history_cursor == 0i64
+    nav_remove_session(mut s, "/repo", "a")
+    assert s.nav_history_sessions.len() == 0u64
+    assert s.nav_history_cursor == -1i64
+
+    let capped = DesktopState {}
+    for i in 0..60u64 {
+        nav_push_session(mut capped, "/repo", "s$i")
+    }
+    assert capped.nav_history_sessions.len() == 50u64
+    assert capped.nav_history_sessions[0] == "s10"
+    assert capped.nav_history_sessions[49] == "s59"
+    assert capped.nav_history_cursor == 49i64
+}
+
+test "workspace navigation deletion is scoped to the workspace session identity" {
+    let s = DesktopState {}
+    nav_push_session(mut s, "/repo-a", "shared-id")
+    nav_push_session(mut s, "/repo-b", "shared-id")
+    nav_remove_session(mut s, "/repo-a", "shared-id")
+    assert s.nav_history_sessions.len() == 1u64
+    assert s.nav_history_workspaces[0] == "/repo-b"
+    assert s.nav_history_sessions[0] == "shared-id"
+    assert s.nav_history_cursor == 0i64
+}
+
+
+test "cancelled workspace navigation replay restores the original cursor" {
+    let s = DesktopState {}
+    nav_push_session(mut s, "/repo", "a")
+    nav_push_session(mut s, "/repo", "b")
+    s.nav_replay_restore_cursor = s.nav_history_cursor
+    s.nav_history_cursor = 0i64
+    s.nav_replaying = true
+    nav_cancel_replay(mut s)
+    assert s.nav_history_cursor == 1i64
+    assert !s.nav_replaying
+    assert s.nav_replay_restore_cursor == -2i64
 }

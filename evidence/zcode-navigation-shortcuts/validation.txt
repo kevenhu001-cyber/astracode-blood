@@ -1,0 +1,75 @@
+ZCode navigateBack/navigateForward validation
+=============================================
+
+Scope
+-----
+
+This validates the real Astracode Blood desktop implementation of ZCode's browser-like task navigation history behind the upstream default bindings CmdOrCtrl+[ and CmdOrCtrl+]. The implementation is in desktop/main.blood; no Electron, Chromium, WebView, or mocked navigation service is involved.
+
+Implemented upstream semantics
+------------------------------
+
+- Global task history entries contain both workspace and session id.
+- Adjacent duplicate task entries are not pushed.
+- Navigating to a different task truncates forward entries before pushing the new entry.
+- History is capped at the upstream maximum of 50 entries; the unit test covers the cap and oldest-entry eviction.
+- Ctrl+[ moves the cursor backward and Ctrl+] moves it forward; both are no-ops at the ends.
+- History replay does not repush the replay target or truncate itself; known deferred-open failure paths restore the pre-replay cursor.
+- Materialized draft sessions are inserted when they become real sessions or before another task is opened; empty drafts are not history entries, matching the upstream truthy activeTaskId behavior.
+- Entries can cross workspace boundaries; replay activates the target workspace before opening the target session.
+- Deleting a session removes all entries for that workspace+session identity and adjusts the cursor using the upstream removeTaskFromHistory semantics. Workspace scoping is necessary because Astracode session ids are only locally unique, unlike upstream globally unique task ids.
+
+Real Linux X11 validation
+-------------------------
+
+Files:
+
+  result.json
+  navigation-open-charlie.png
+  navigation-back-alpha.png
+  navigation-forward-charlie.png
+  navigation-forward-after-truncation.png
+  navigation-cross-forward-omega.png
+  navigation-back-after-delete.png
+
+Result: 22/22 real X11 checks passed against the final desktop binary.
+
+The probe seeds four persisted sessions in /tmp/navigation-probe/repo and one persisted session in /tmp/navigation-probe/repo2, launches the real desktop binary on Xvfb :99 at 1280x1400, clicks real session rows, sends real Ctrl+bracketleft/Ctrl+bracketright key events through xdotool, and compares the visible unique user-message content after animations settle. It validates:
+
+- seeded initial draft is not selected or recorded as a persisted task;
+- Bravo -> Alpha -> Charlie creates a backward/forward chain;
+- Ctrl+[ steps Charlie -> Alpha -> Bravo and stops at the oldest entry;
+- Ctrl+] steps Bravo -> Alpha -> Charlie and stops at the newest entry;
+- going back to Alpha and opening Delta truncates the forward Charlie entry;
+- reopening Delta does not create an adjacent duplicate;
+- opening Omega in repo2 crosses a real workspace boundary;
+- Ctrl+[ returns across the workspace boundary to Alpha;
+- Ctrl+] goes forward across the workspace boundary to Omega;
+- deleting Alpha removes its persisted session file;
+- Ctrl+[ after deletion skips the removed Alpha entries and reaches Bravo;
+- cursor adjustment after deletion still permits Ctrl+] forward to Omega.
+
+Checks run
+----------
+
+- blood check: PASS
+- desktop tests: 194/194 PASS, including the browser-stack unit test for adjacent dedupe, forward truncation, deletion cursor adjustment, and max-50 eviction
+- core tests: 201/201 PASS
+- zcode-ui-port converter tests: 53/53 PASS
+- desktop build: PASS (`BLOOD_CC="$HOME/wgpu-cc" blood build` in desktop/; final binary SHA256 d1c518862b45e46b4d8ff9aa8a6da09d68be9ca289a3851751c334ded7cb9f78)
+- shortcut generated artifacts remained deterministic; desktop generated hash de27362fad3119eeb7713060538640742910a969985361b6106ee9b954bfefcb, core generated hash 6d42344b56d62c13078b2d52256ba9b16d3864a74fe5f8855460f0a43b6d5401
+- shortcut report SHA256 after removing navigation from the unsupported boundary: eca2bec2a932cddad9ff705d2443ffeb1621486a9b21f328beeae20ad012384f
+
+`blood lint` still exits 1 with the pre-existing 1353 warnings across the workspace. The navigation implementation adds no lint warnings; lint is not claimed clean.
+
+Honest boundaries / incomplete upstream coverage
+------------------------------------------------
+
+These are explicit boundaries, not hidden substitutions:
+
+1. Only task/session entries are implemented. ZCode's Automations and plugin-store navigation entries are not yet represented because those Astracode surfaces do not have the same navigation model.
+2. Remote workspace identity, unread-count cleanup, draft-worktree-specific restoration, model-restart navigation blocking, and async stale-result protection from upstream useWorkspaceTaskNavigation are not yet implemented.
+3. Missing/deleted task metadata is primarily prevented by removal-on-delete; the full upstream asynchronous skip-and-prune loop for externally missing tasks is not yet replicated.
+4. Navigation uses the existing Astracode session cache. A session that has been materialized in memory but not yet persisted/flushed into the cache can still hit the broader asynchronous-session lifecycle boundary. Cursor restoration for deferred-open failures is unit-tested, but there is not yet an end-to-end running-agent interruption fixture.
+5. The general shortcut adapter boundaries remain: Blood input does not expose DOM KeyboardEvent.code, so shifted punctuation/layout edge cases and pure Super/Win capture are not fully upstream-compatible.
+6. There is no browser history persistence across application restart; upstream ZCode also treats this as in-memory workspace navigation state rather than a durable session-history store.
