@@ -292,7 +292,7 @@ pub fn run_agent_with_control(
     cancel_key: u64,
     steer_ch: std.sync.Channel<str>,
     sink: std.sync.Sink<AgentEvent>,
-) -> AgentRunResult needs { ModelProvider, ToolExecutor, PermissionBroker } fails { AgentError } {
+) -> AgentRunResult needs { ModelProvider, ToolExecutor, PermissionBroker, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } fails { AgentError } {
     let total_usage = Usage {}
     let final_finish = ""
     let active_permission_mode = if options.permission_mode == "default" { "".clone() } else { options.permission_mode.clone() }
@@ -300,6 +300,8 @@ pub fn run_agent_with_control(
     let active_plan_reference = options.plan_reference.clone()
     let active_plan_content = options.plan_content.clone()
     let active_tools = options.tools.clone()
+    let tool_call_count: u64 = 0u64
+    let stop_hook_continuations: u64 = 0u64
     let turn: u64 = 0u64
     loop {
         fail_if_cancelled(cancel_ch, cancel_key, sink)?
@@ -342,11 +344,27 @@ pub fn run_agent_with_control(
         messages.push(assistant.clone())
         emit_agent_event(sink, AgentEvent.TurnFinished { turn })
         if assistant.tool_calls.len() == 0u64 {
+            fail_if_cancelled(cancel_ch, cancel_key, sink)?
+            if !options.hook_config_root.is_empty() {
+                let stop_hook = run_stop_hooks(assistant.content, workspace, options.hook_config_root, options.permission_mode, options.session_id, stop_hook_continuations > 0u64, tool_call_count)
+                if stop_hook.stop_should_continue && !stop_hook.context.is_empty() && stop_hook_continuations < 3u64 {
+                    stop_hook_continuations += 1u64
+                    let continuation = "Stop hook additional context:".clone()
+                    continuation.push_byte(32u8)
+                    continuation.push_byte(10u8)
+                    continuation.push("#1")
+                    continuation.push_byte(10u8)
+                    continuation.push(bounded_session_context(stop_hook.context, 24000u64))
+                    messages.push(ChatMessage.user(continuation))
+                    continue
+                }
+            }
             emit_agent_event(sink, AgentEvent.Done)
             return AgentRunResult { messages: move messages, usage: total_usage.clone(), finish_reason: final_finish.clone(), turns: turn }
         }
 
-        for call in assistant.tool_calls {
+        for call in mut assistant.tool_calls {
+            tool_call_count += 1u64
             fail_if_cancelled(cancel_ch, cancel_key, sink)?
             emit_agent_event(sink, AgentEvent.ToolCallStarted { call: call.clone() })
             let enter_plan_call = is_enter_plan_mode_tool_name(call.name)
@@ -383,17 +401,23 @@ pub fn run_agent_with_control(
                     continue
                 }
             }
+            call.session_id = options.session_id.clone()
             emit_agent_event(sink, AgentEvent.PermissionRequested { call: call.clone() })
             let decision = if exit_plan_call || active_permission_mode.is_empty() {
                 PermissionBroker.authorize(call.clone(), workspace)
             } else {
-                PermissionPolicy { mode: active_permission_mode.clone() }.decision(call.clone())
+                let policy_decision = PermissionPolicy { mode: active_permission_mode.clone() }.decision(call.clone())
+                hooked_permission_decision(move policy_decision, call.clone(), workspace, options.hook_config_root, active_permission_mode)
             }
             let allowed = match decision {
                 PermissionDecision.Allow => true,
                 PermissionDecision.AllowForSession => true,
+                PermissionDecision.AllowWithInput { .. } => true,
                 PermissionDecision.Ask => false,
                 PermissionDecision.Deny { .. } => false,
+            }
+            if decision is PermissionDecision.AllowWithInput { arguments_json } {
+                call.arguments_json = arguments_json.clone()
             }
             if !allowed {
                 let reason = match decision {
@@ -452,7 +476,7 @@ pub fn run_agent_with_cancel(
     cancel_ch: std.sync.Channel<u64>,
     cancel_key: u64,
     sink: std.sync.Sink<AgentEvent>,
-) -> AgentRunResult needs { ModelProvider, ToolExecutor, PermissionBroker } fails { AgentError } {
+) -> AgentRunResult needs { ModelProvider, ToolExecutor, PermissionBroker, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } fails { AgentError } {
     let steer_ch = std.sync.Channel.unbounded<str>()
     defer std.sync.Channel.release(move steer_ch)
     run_agent_with_control(workspace, model, move messages, options, cancel_ch, cancel_key, steer_ch, sink)?
@@ -464,7 +488,7 @@ pub fn run_agent(
     move messages: Vec<ChatMessage>,
     options: AgentRunOptions,
     sink: std.sync.Sink<AgentEvent>,
-) -> AgentRunResult needs { ModelProvider, ToolExecutor, PermissionBroker } fails { AgentError } {
+) -> AgentRunResult needs { ModelProvider, ToolExecutor, PermissionBroker, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } fails { AgentError } {
     let cancel_ch = std.sync.Channel.unbounded<u64>()
     defer std.sync.Channel.release(move cancel_ch)
     run_agent_with_cancel(workspace, model, move messages, options, cancel_ch, 0u64, sink)?
@@ -515,7 +539,7 @@ pub layer DenyTestPermissions: PermissionBroker {
 }
 
 test "agent loop executes approved tool then finishes" {
-    provide { ScriptedTestProvider, EchoTestTools, AllowTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTestProvider, EchoTestTools, AllowTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let outcome: std.Result<AgentRunResult, AgentError> = try {
@@ -537,8 +561,66 @@ test "agent loop executes approved tool then finishes" {
     }
 }
 
+
+pub layer ModifiedInputTestPermissions: PermissionBroker {
+    fn authorize(_call: ToolCall, _workspace: str) -> PermissionDecision {
+        PermissionDecision.AllowWithInput { arguments_json: "{\"text\":\"modified\"}" }
+    }
+}
+
+test "permission modified input reaches tool executor" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTestProvider, EchoTestTools, ModifiedInputTestPermissions } {
+        let ch = std.sync.Channel.new<AgentEvent>(64u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = try {
+            .Ok(run_agent("/repo", "test-model", [ChatMessage.user("go")], AgentRunOptions {}, sink)?)
+        } catch {
+            err => .Err(err),
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        if outcome is .Ok(result) {
+            assert result.messages[2].content.contains("modified")
+        } else {
+            assert false
+        }
+    }
+}
+
+
+test "permission request hook modifies input inside agent execution" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTestProvider, EchoTestTools } {
+        std.sys.Fs.make_dir_all("/home-agent-permission/.zcode/cli")?
+        std.sys.write_text("/home-agent-permission/.zcode/cli/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"PermissionRequest\":[{\"matcher\":\"echo\",\"hooks\":[{\"type\":\"process\",\"command\":\"/bin/sh\",\"args\":[\"-c\",\"printf '%s' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PermissionRequest\\\",\\\"decision\\\":{\\\"behavior\\\":\\\"allow\\\",\\\"updatedInput\\\":{\\\"text\\\":\\\"hook modified\\\"}}}}'\"],\"timeoutMs\":10000}]}]}}}")?
+        let permission_requests = std.sync.Channel.unbounded<PermissionRequest>()
+        let permission_responses = std.sync.Channel.unbounded<PermissionDecision>()
+        let fallback_sink = permission_responses.sink()
+        let _sent = fallback_sink.try_send(move PermissionDecision.Allow)
+        std.sync.Sink.release(move fallback_sink)
+        let ch = std.sync.Channel.new<AgentEvent>(64u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = provide { ChannelPermissions(std.sync.Shared.new_mutex<PermissionChannelEnds>(PermissionChannelEnds.new(permission_requests.sink(), move permission_responses, PermissionPolicy { mode: "default" })), "/home-agent-permission/.astracode") } {
+            try {
+                .Ok(run_agent("/tmp", "test-model", [ChatMessage.user("go")], AgentRunOptions { hook_config_root: "/home-agent-permission/.astracode" }, sink)?)
+            } catch {
+                err => .Err(err),
+            }
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        if outcome is .Ok(result) {
+            assert result.messages[2].content.contains("hook modified")
+        } else {
+            assert false
+        }
+        std.sync.Channel.close(permission_requests)
+        let _requests = std.sync.Channel.into_vec(move permission_requests)
+    }
+}
+
 test "agent loop records permission denial as tool output" {
-    provide { ScriptedTestProvider, EchoTestTools, DenyTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTestProvider, EchoTestTools, DenyTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let outcome: std.Result<AgentRunResult, AgentError> = try {
@@ -558,7 +640,7 @@ test "agent loop records permission denial as tool output" {
 }
 
 test "agent per-run plan mode overrides host approval" {
-    provide { ScriptedTestProvider, EchoTestTools, AllowTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTestProvider, EchoTestTools, AllowTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let outcome: std.Result<AgentRunResult, AgentError> = try {
@@ -610,7 +692,7 @@ pub layer ExitPlanTestProvider: ModelProvider {
 }
 
 test "approved exit plan mode continues implementation in the same run" {
-    provide { ExitPlanTestProvider, EchoTestTools, AllowTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ExitPlanTestProvider, EchoTestTools, AllowTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let outcome: std.Result<AgentRunResult, AgentError> = try {
@@ -667,7 +749,7 @@ pub layer BlankExitPlanTestProvider: ModelProvider {
 }
 
 test "exit plan mode rejects blank plans before permission approval" {
-    provide { BlankExitPlanTestProvider, EchoTestTools, AllowTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), BlankExitPlanTestProvider, EchoTestTools, AllowTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let outcome: std.Result<AgentRunResult, AgentError> = try {
@@ -690,6 +772,111 @@ test "exit plan mode rejects blank plans before permission approval" {
             if event is AgentEvent.PermissionRequested { .. } { saw_permission = true }
         }
         assert !saw_permission
+    }
+}
+
+
+pub layer StopHookTestProvider: ModelProvider {
+    fn complete(request: CompletionRequest, sink: std.sync.Sink<AgentEvent>) -> CompletionResult fails { ProviderError } {
+        let continued = false
+        for m in request.messages {
+            if m.role == "user" && m.content.contains("Stop hook additional context") { continued = true }
+        }
+        if continued {
+            emit_agent_event(sink, AgentEvent.TextDelta { text: "final".clone() })
+            CompletionResult { message: ChatMessage.assistant("final", []), usage: Usage { input_tokens: 4, output_tokens: 1 }, finish_reason: "stop" }
+        } else {
+            emit_agent_event(sink, AgentEvent.TextDelta { text: "first".clone() })
+            CompletionResult { message: ChatMessage.assistant("first", []), usage: Usage { input_tokens: 2, output_tokens: 1 }, finish_reason: "stop" }
+        }
+    }
+}
+
+test "stop hook continuation re-enters agent loop with additional context" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), StopHookTestProvider, EchoTestTools, AllowTestPermissions } {
+        std.sys.Fs.make_dir_all("/home-stop-continuation/.zcode/cli")?
+        std.sys.write_text("/home-stop-continuation/.zcode/cli/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"Stop\":[{\"hooks\":[{\"type\":\"process\",\"command\":\"/bin/sh\",\"args\":[\"-c\",\"if grep -q '\\\"responseText\\\":\\\"final\\\"'; then printf '%s' '{}'; else printf '%s' '{\\\"continue\\\":true,\\\"additionalContext\\\":\\\"keep checking\\\"}'; fi\"],\"timeoutMs\":10000}]}]}}}")?
+        let ch = std.sync.Channel.new<AgentEvent>(64u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = try {
+            .Ok(run_agent("/tmp", "test-model", [ChatMessage.user("go")], AgentRunOptions { hook_config_root: "/home-stop-continuation/.astracode" }, sink)?)
+        } catch {
+            err => .Err(err),
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        if outcome is .Ok(result) {
+            assert result.turns == 2u64
+            assert result.messages.len() == 4u64
+            assert result.messages[2].role == "user"
+            assert result.messages[2].content.contains("keep checking")
+            assert result.messages[3].content == "final"
+        } else {
+            assert false
+        }
+    }
+}
+
+
+test "stop hook continuation is capped at three re-entries" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), StopHookTestProvider, EchoTestTools, AllowTestPermissions } {
+        std.sys.Fs.make_dir_all("/home-stop-cap/.zcode/cli")?
+        std.sys.write_text("/home-stop-cap/.zcode/cli/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"Stop\":[{\"hooks\":[{\"type\":\"process\",\"command\":\"/bin/sh\",\"args\":[\"-c\",\"printf '%s' '{\\\"continue\\\":true,\\\"additionalContext\\\":\\\"always continue\\\"}'\"],\"timeoutMs\":10000}]}]}}}")?
+        let ch = std.sync.Channel.new<AgentEvent>(64u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = try {
+            .Ok(run_agent("/tmp", "test-model", [ChatMessage.user("go")], AgentRunOptions { hook_config_root: "/home-stop-cap/.astracode" }, sink)?)
+        } catch {
+            err => .Err(err),
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        if outcome is .Ok(result) {
+            assert result.turns == 4u64
+            assert result.messages.len() == 8u64
+            assert result.messages[7].content == "final"
+        } else {
+            assert false
+        }
+    }
+}
+
+
+test "stop hook process receives exact upstream stdin payload" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), StopHookTestProvider, EchoTestTools, AllowTestPermissions } {
+        std.sys.Fs.remove("/tmp/astracode-stop-hook-payload-test.json") catch { _ => () }
+        std.sys.Fs.remove_tree("/tmp/astracode-stop-hook-home") catch { _ => () }
+        std.sys.Fs.make_dir_all("/tmp/astracode-stop-hook-home/.zcode/cli")?
+        std.sys.write_text("/tmp/astracode-stop-hook-home/.zcode/cli/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"Stop\":[{\"hooks\":[{\"type\":\"process\",\"command\":\"/bin/sh\",\"args\":[\"-c\",\"cat > /tmp/astracode-stop-hook-payload-test.json; if grep -q '\\\"responseText\\\":\\\"final\\\"' /tmp/astracode-stop-hook-payload-test.json; then printf '%s' '{}'; else printf '%s' '{\\\"continue\\\":true,\\\"additionalContext\\\":\\\"stdin checked\\\"}'; fi\"],\"timeoutMs\":10000}]}]}}}")?
+        let ch = std.sync.Channel.new<AgentEvent>(64u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = try {
+            .Ok(run_agent("/tmp", "test-model", [ChatMessage.user("go")], AgentRunOptions { hook_config_root: "/tmp/astracode-stop-hook-home/.astracode", session_id: "stop-session-1" }, sink)?)
+        } catch {
+            err => .Err(err),
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        if outcome is .Ok(result) {
+            assert result.turns == 2u64
+            let payload = std.sys.Fs.read_text("/tmp/astracode-stop-hook-payload-test.json")?
+            assert payload.contains("\"hookEventName\":\"Stop\"")
+            assert payload.contains("\"hook_event_name\":\"Stop\"")
+            assert payload.contains("\"sessionId\":\"stop-session-1\"")
+            assert payload.contains("\"session_id\":\"stop-session-1\"")
+            assert payload.contains("\"responseText\":\"final\"")
+            assert payload.contains("\"last_assistant_message\":\"final\"")
+            assert payload.contains("\"stopHookActive\":true")
+            assert payload.contains("\"stop_hook_active\":true")
+            assert payload.contains("\"toolCallCount\":0")
+        } else {
+            assert false
+        }
+        std.sys.Fs.remove("/tmp/astracode-stop-hook-payload-test.json") catch { _ => () }
+        std.sys.Fs.remove_tree("/tmp/astracode-stop-hook-home") catch { _ => () }
     }
 }
 
@@ -755,7 +942,7 @@ pub layer PlanCycleTestProvider: ModelProvider {
 }
 
 test "model-entered plan mode exits back to the previous mode in the same run" {
-    provide { PlanCycleTestProvider, EchoTestTools, ExitOnlyTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), PlanCycleTestProvider, EchoTestTools, ExitOnlyTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let outcome: std.Result<AgentRunResult, AgentError> = try {
@@ -782,7 +969,7 @@ test "model-entered plan mode exits back to the previous mode in the same run" {
 }
 
 test "rejected exit plan mode ends the turn" {
-    provide { ExitPlanTestProvider, EchoTestTools, DenyTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ExitPlanTestProvider, EchoTestTools, DenyTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let outcome: std.Result<AgentRunResult, AgentError> = try {
@@ -830,7 +1017,7 @@ pub layer FlakyTestProvider: ModelProvider {
 }
 
 test "agent retries retryable provider failures and estimates cost" {
-    provide { FlakyTestProvider, EchoTestTools, AllowTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), FlakyTestProvider, EchoTestTools, AllowTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let outcome: std.Result<AgentRunResult, AgentError> = try {
@@ -857,7 +1044,7 @@ test "agent retries retryable provider failures and estimates cost" {
 }
 
 test "agent cooperative cancellation stops before provider execution" {
-    provide { ScriptedTestProvider, EchoTestTools, AllowTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTestProvider, EchoTestTools, AllowTestPermissions } {
         let events = std.sync.Channel.new<AgentEvent>(8u64)
         let event_sink = events.sink()
         let cancel_ch = std.sync.Channel.unbounded<u64>()
@@ -885,7 +1072,7 @@ test "agent cooperative cancellation stops before provider execution" {
 }
 
 test "agent accepts steered user instructions at safe points" {
-    provide { ScriptedTestProvider, EchoTestTools, AllowTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ScriptedTestProvider, EchoTestTools, AllowTestPermissions } {
         let events = std.sync.Channel.new<AgentEvent>(16u64)
         let event_sink = events.sink()
         let cancel_ch = std.sync.Channel.unbounded<u64>()
@@ -946,7 +1133,7 @@ pub layer CompactTestProvider: ModelProvider {
 }
 
 test "agent compacts oversized context before completion" {
-    provide { CompactTestProvider, EchoTestTools, AllowTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), CompactTestProvider, EchoTestTools, AllowTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let filler = "x"
@@ -1028,7 +1215,7 @@ pub layer PlanCompactTestProvider: ModelProvider {
 }
 
 test "automatic compaction reinjects a plan approved earlier in the same run" {
-    provide { PlanCompactTestProvider, EchoTestTools, AllowTestPermissions } {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), PlanCompactTestProvider, EchoTestTools, AllowTestPermissions } {
         let ch = std.sync.Channel.new<AgentEvent>(64u64)
         let sink = ch.sink()
         let outcome: std.Result<AgentRunResult, AgentError> = try {

@@ -384,22 +384,48 @@ pub fn release_permission_shared_ends(move ends: std.sync.Shared<std.sync.Mutex<
     })
 }
 
+pub fn hooked_permission_decision(move base: PermissionDecision, call: ToolCall, workspace: str, config_root: str, permission_mode: str) -> PermissionDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    if base != PermissionDecision.Ask || config_root.is_empty() { return base }
+    let hook = run_permission_request_hooks(call, workspace, config_root, permission_mode)
+    if hook.matched_count == 0u64 { return base }
+    if hook.prevent_continuation || hook.permission_behavior == "deny" || hook.permission_request_behavior == "deny" || !hook.allowed {
+        let reason = if !hook.reason.is_empty() { hook.reason.clone() } else if !hook.stop_reason.is_empty() { hook.stop_reason.clone() } else { "Denied by PermissionRequest hook".clone() }
+        return PermissionDecision.Deny { reason }
+    }
+    if hook.permission_request_behavior == "allow" || hook.permission_behavior == "allow" {
+        if !hook.updated_input_json.is_empty() {
+            return PermissionDecision.AllowWithInput { arguments_json: hook.updated_input_json.clone() }
+        }
+        return PermissionDecision.Allow
+    }
+    base
+}
+
 /// Channel-backed permission broker for interactive desktop/TUI frontends. The
 /// agent worker blocks here while the UI thread renders the request and sends
 /// back a decision. Because the shared engine currently executes tool calls in
 /// sequence, one response channel is sufficient.
 pub layer ChannelPermissions(
     move ends: std.sync.Shared<std.sync.Mutex<PermissionChannelEnds>>,
-): PermissionBroker {
+    hook_config_root: str,
+): PermissionBroker needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     defer release_permission_shared_ends(move ends)
 
     fn authorize(call: ToolCall, workspace: str) -> PermissionDecision {
-        std.sync.Shared.with_mutex<PermissionChannelEnds, PermissionDecision>(ends, |mut inner: PermissionChannelEnds| -> PermissionDecision {
-            let base = inner.policy.decision(call)
-            if base != PermissionDecision.Ask { return base }
+        let initial = std.sync.Shared.with_mutex<PermissionChannelEnds, (PermissionDecision, bool, str)>(ends, |mut inner: PermissionChannelEnds| -> (PermissionDecision, bool, str) {
+            let already = false
             for approved in inner.session_allowed {
-                if approved == call.name { return PermissionDecision.Allow }
+                if approved == call.name { already = true }
             }
+            (inner.policy.decision(call), already, inner.policy.mode.clone())
+        })
+        let (base, already, permission_mode) = initial
+        if base != PermissionDecision.Ask { return base }
+        if already && !is_exit_plan_mode_tool_name(call.name) { return PermissionDecision.Allow }
+        let hooked = hooked_permission_decision(move base, call, workspace, hook_config_root, permission_mode)
+        if hooked != PermissionDecision.Ask { return hooked }
+
+        std.sync.Shared.with_mutex<PermissionChannelEnds, PermissionDecision>(ends, |mut inner: PermissionChannelEnds| -> PermissionDecision {
             let sent = inner.request_sink.send(PermissionRequest { call: call.clone(), workspace: workspace.clone() })
             if sent is .Err(_) { return PermissionDecision.Deny { reason: "permission UI is unavailable".clone() } }
             let decision = inner.responses.recv() catch {
@@ -418,12 +444,87 @@ pub layer ChannelPermissions(
             }
         })
     }
+
+}
+
+
+test "permission request hook can allow with modified tool input" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all("/home-permission-allow/.zcode/cli")?
+        std.sys.write_text("/home-permission-allow/.zcode/cli/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"PermissionRequest\":[{\"matcher\":\"shell\",\"hooks\":[{\"type\":\"process\",\"command\":\"/bin/sh\",\"args\":[\"-c\",\"printf '%s' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PermissionRequest\\\",\\\"decision\\\":{\\\"behavior\\\":\\\"allow\\\",\\\"updatedInput\\\":{\\\"command\\\":\\\"echo modified\\\"}}}}'\"],\"timeoutMs\":10000}]}]}}}")?
+        let call = ToolCall { id: "c1", name: "shell", arguments_json: "{\"command\":\"echo original\"}" }
+        let decision = hooked_permission_decision(move PermissionDecision.Ask, call, "/tmp", "/home-permission-allow/.astracode", "default")
+        if decision is PermissionDecision.AllowWithInput { arguments_json } {
+            assert arguments_json.contains("echo modified")
+        } else {
+            assert false
+        }
+    }
+}
+
+test "permission request hook can deny before user prompt" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all("/home-permission-deny/.zcode/cli")?
+        std.sys.write_text("/home-permission-deny/.zcode/cli/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"PermissionRequest\":[{\"matcher\":\"shell\",\"hooks\":[{\"type\":\"process\",\"command\":\"/bin/sh\",\"args\":[\"-c\",\"printf '%s' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PermissionRequest\\\",\\\"decision\\\":{\\\"behavior\\\":\\\"deny\\\",\\\"message\\\":\\\"hook veto\\\"}}}'\"],\"timeoutMs\":10000}]}]}}}")?
+        let call = ToolCall { id: "c1", name: "shell", arguments_json: "{}" }
+        let decision = hooked_permission_decision(move PermissionDecision.Ask, call, "/tmp", "/home-permission-deny/.astracode", "default")
+        assert decision == PermissionDecision.Deny { reason: "hook veto" }
+    }
+}
+
+
+
+test "permission request hook process receives exact upstream stdin payload" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.remove("/tmp/astracode-permission-hook-payload-test.json") catch { _ => () }
+        std.sys.Fs.remove_tree("/tmp/astracode-permission-hook-home") catch { _ => () }
+        std.sys.Fs.make_dir_all("/tmp/astracode-permission-hook-home/.zcode/cli")?
+        std.sys.write_text("/tmp/astracode-permission-hook-home/.zcode/cli/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"PermissionRequest\":[{\"matcher\":\"shell\",\"hooks\":[{\"type\":\"process\",\"command\":\"/bin/sh\",\"args\":[\"-c\",\"cat > /tmp/astracode-permission-hook-payload-test.json; printf '%s' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PermissionRequest\\\",\\\"decision\\\":{\\\"behavior\\\":\\\"allow\\\"}}}'\"],\"timeoutMs\":10000}]}]}}}")?
+        let call = ToolCall { id: "call-9", name: "shell", arguments_json: "{\"command\":\"echo payload\"}", session_id: "session-9" }
+        let decision = hooked_permission_decision(move PermissionDecision.Ask, call, "/tmp", "/tmp/astracode-permission-hook-home/.astracode", "default")
+        assert decision == PermissionDecision.Allow
+        let payload = std.sys.Fs.read_text("/tmp/astracode-permission-hook-payload-test.json")?
+        assert payload.contains("\"hookEventName\":\"PermissionRequest\"")
+        assert payload.contains("\"hook_event_name\":\"PermissionRequest\"")
+        assert payload.contains("\"sessionId\":\"session-9\"")
+        assert payload.contains("\"session_id\":\"session-9\"")
+        assert payload.contains("\"toolCallId\":\"call-9\"")
+        assert payload.contains("\"tool_use_id\":\"call-9\"")
+        assert payload.contains("\"toolName\":\"shell\"")
+        assert payload.contains("\"tool_name\":\"shell\"")
+        assert payload.contains("\"permission_mode\":\"default\"")
+        assert payload.contains("\"command\":\"echo payload\"")
+        std.sys.Fs.remove("/tmp/astracode-permission-hook-payload-test.json") catch { _ => () }
+        std.sys.Fs.remove_tree("/tmp/astracode-permission-hook-home") catch { _ => () }
+    }
+}
+
+test "channel permissions consult permission hooks before prompting" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.Fs.make_dir_all("/home-channel-hook/.zcode/cli")?
+        std.sys.write_text("/home-channel-hook/.zcode/cli/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"PermissionRequest\":[{\"matcher\":\"shell\",\"hooks\":[{\"type\":\"process\",\"command\":\"/bin/sh\",\"args\":[\"-c\",\"printf '%s' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PermissionRequest\\\",\\\"decision\\\":{\\\"behavior\\\":\\\"deny\\\",\\\"message\\\":\\\"hook veto\\\"}}}'\"],\"timeoutMs\":10000}]}]}}}")?
+        let requests = std.sync.Channel.unbounded<PermissionRequest>()
+        let responses = std.sync.Channel.unbounded<PermissionDecision>()
+        let fallback_sink = responses.sink()
+        let _sent = fallback_sink.try_send(move PermissionDecision.Deny { reason: "user prompt fallback".clone() })
+        std.sync.Sink.release(move fallback_sink)
+        let decision = provide { ChannelPermissions(std.sync.Shared.new_mutex<PermissionChannelEnds>(PermissionChannelEnds.new(requests.sink(), move responses, PermissionPolicy { mode: "default" })), "/home-channel-hook/.astracode") } {
+            PermissionBroker.authorize(ToolCall { id: "c1", name: "shell", arguments_json: "{}" }, "/tmp")
+        }
+        if decision is PermissionDecision.Deny { reason } { assert reason == "hook veto" } else { assert false }
+        std.sync.Channel.close(requests)
+        let _ = std.sync.Channel.into_vec(move requests)
+    }
 }
 
 test "channel permissions roundtrip" {
     let requests = std.sync.Channel.unbounded<PermissionRequest>()
     let responses = std.sync.Channel.unbounded<PermissionDecision>()
-    let decision = provide { ChannelPermissions(std.sync.Shared.new_mutex<PermissionChannelEnds>(PermissionChannelEnds.new(requests.sink(), move responses, PermissionPolicy { mode: "readonly" }))) } {
+    let decision = provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), ChannelPermissions(std.sync.Shared.new_mutex<PermissionChannelEnds>(PermissionChannelEnds.new(requests.sink(), move responses, PermissionPolicy { mode: "readonly" })), "") } {
         std.sync.Sink.release(move requests.sink())
         PermissionBroker.authorize(ToolCall { id: "c1", name: "write_file", arguments_json: "{}" }, "/repo")
     }

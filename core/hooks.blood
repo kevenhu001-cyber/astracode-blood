@@ -50,6 +50,13 @@ pub struct HookDecision {
     pub context: str = "",
     pub updated_input_json: str = "",
     pub replacement_output: str = "",
+    pub permission_behavior: str = "",
+    pub permission_request_behavior: str = "",
+    pub stop_should_continue: bool = false,
+    pub prevent_continuation: bool = false,
+    pub block_requested: bool = false,
+    pub stop_reason: str = "",
+    pub matched_count: u64 = 0,
 }
 
 /// Event-specific inputs for non-tool lifecycle hooks. Empty fields are omitted
@@ -65,6 +72,10 @@ pub struct HookLifecycleInput {
     pub agent_type: str = "",
     pub notification_type: str = "",
     pub compaction_trigger: str = "",
+    pub response_preview: str = "",
+    pub response_text: str = "",
+    pub stop_hook_active: bool = false,
+    pub tool_call_count: u64 = 0,
 }
 
 fn hook_str(v: view std.json.Value, key: str) -> str {
@@ -1155,7 +1166,9 @@ pub fn discover_hooks(config_root: str, workspace: str) -> Vec<HookCommand> need
         }
         let config_json = std.path.join(std.path.join(dir, ".zcode"), "config.json")
         if (std.sys.Fs.exists(config_json.clone()) catch { _ => false }) {
-            load_canonical_hook_source(config_json.clone(), "project", ".zcode/config.json", project_source_index, config_json == workspace_config, mut out, mut runtime_enabled, mut runtime_timeout_ms, mut runtime_max_output_bytes)
+            let flavor = std.path.host_flavor()
+            let editable_project_config = std.path.normalize_in(flavor, config_json.clone()) == std.path.normalize_in(flavor, workspace_config.clone())
+            load_canonical_hook_source(config_json.clone(), "project", ".zcode/config.json", project_source_index, editable_project_config, mut out, mut runtime_enabled, mut runtime_timeout_ms, mut runtime_max_output_bytes)
             project_source_index += 1u64
         }
     }
@@ -1173,6 +1186,11 @@ pub fn discover_hooks(config_root: str, workspace: str) -> Vec<HookCommand> need
     out
 }
 
+
+fn hook_timestamp_iso(timestamp_ns: u64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: timestamp_ns.to_i64() })
+}
+
 fn hook_json_or_string(text: str) -> std.json.Value {
     if text.trim().starts_with("{") || text.trim().starts_with("[") {
         let parsed: std.Result<std.json.Value, std.json.Bad> = try {
@@ -1188,15 +1206,19 @@ fn hook_json_or_string(text: str) -> std.json.Value {
 fn hook_payload(event: str, call: ToolCall, workspace: str, tool_output: str, tool_failed: bool, timestamp_ns: u64) -> str {
     let o = jobject()
     jput_str(mut o, "hook_event_name", event)
-    jput_str(mut o, "hookEventName", hook_event_snake(event))
+    jput_str(mut o, "hookEventName", event)
     jput_str(mut o, "workspaceRoot", workspace)
     jput_str(mut o, "cwd", workspace)
     jput_u64(mut o, "timestamp_ns", timestamp_ns)
+    jput_str(mut o, "timestamp", hook_timestamp_iso(timestamp_ns))
     jput_str(mut o, "toolName", call.name)
+    jput_str(mut o, "tool_name", call.name)
     jput_str(mut o, "toolUseId", call.id)
+    jput_str(mut o, "tool_use_id", call.id)
     jput_bool(mut o, "toolInputTruncated", false)
     let input = std.json.Value.parse(call.arguments_json) catch { _ => jdone(jobject()) }
-    jput_value(mut o, "toolInput", input)
+    jput_value(mut o, "toolInput", input.clone())
+    jput_value(mut o, "tool_input", input)
     if event == "PostToolUse" || event == "PostToolUseFailure" {
         jput_value(mut o, "toolResponse", hook_json_or_string(tool_output))
         if tool_failed { jput_str(mut o, "toolError", tool_output) }
@@ -1212,31 +1234,115 @@ fn hook_exit_code(out: std.sys.Output) -> i64 {
     }
 }
 
-fn parse_hook_decision(stdout: str, move decision: HookDecision) -> HookDecision {
+fn hook_push_output_context(move decision: HookDecision, text: str) -> HookDecision {
+    if text.is_empty() { return decision }
+    if !decision.context.is_empty() { decision.context.push("\n") }
+    decision.context.push(text)
+    decision
+}
+
+fn hook_output_stop_reason(value: view std.json.Value) -> str {
+    if value.get_view("stopReason") is .Some(x) {
+        let text = x.as_str() ?? ""
+        if !text.is_empty() { return text.clone() }
+    }
+    hook_str(value, "reason")
+}
+
+fn parse_hook_decision_for_event(event: str, stdout: str, move decision: HookDecision) -> HookDecision {
     let value = std.json.Value.parse(stdout) catch { _ => return decision }
+    let permission_event = event == "PreToolUse" || event == "PermissionRequest"
+
+    if value.get_view("continue") is .Some(x) {
+        if x.as_bool() is .Some(false) && event != "Stop" {
+            decision.block_requested = true
+            decision.stop_reason = hook_output_stop_reason(value)
+            decision.prevent_continuation = true
+            if permission_event {
+                decision.permission_behavior = "deny".clone()
+                decision.allowed = false
+                if decision.reason.is_empty() { decision.reason = decision.stop_reason.clone() }
+            }
+        }
+        if x.as_bool() is .Some(true) && event == "Stop" {
+            decision.stop_should_continue = true
+            decision.stop_reason = hook_output_stop_reason(value)
+        }
+    }
+
     if value.get_view("decision") is .Some(x) {
         let word = x.as_str() ?? ""
+        if word == "approve" && permission_event {
+            decision.permission_behavior = "allow".clone()
+        }
         if word == "block" || word == "deny" {
-            decision.allowed = false
-            decision.reason = hook_str(value, "reason")
+            decision.block_requested = true
+            decision.stop_reason = hook_output_stop_reason(value)
+            if decision.stop_reason.is_empty() { decision.stop_reason = hook_str(value, "systemMessage") }
+            if permission_event {
+                decision.permission_behavior = "deny".clone()
+                decision.allowed = false
+                decision.reason = decision.stop_reason.clone()
+            } else {
+                decision.allowed = false
+                decision.reason = decision.stop_reason.clone()
+            }
+            decision.prevent_continuation = true
+            if event == "Stop" {
+                decision.stop_should_continue = true
+                if value.get_view("systemMessage") is .Some(message) {
+                    decision = hook_push_output_context(move decision, message.as_str() ?? "")
+                }
+                if value.get_view("reason") is .Some(reason) {
+                    decision = hook_push_output_context(move decision, reason.as_str() ?? "")
+                }
+            }
         }
     }
+
     if value.get_view("additionalContext") is .Some(x) {
-        decision.context = x.as_str() ?? ""
+        decision = hook_push_output_context(move decision, x.as_str() ?? "")
     }
+    if value.get_view("additional_context") is .Some(x) {
+        decision = hook_push_output_context(move decision, x.as_str() ?? "")
+    }
+
     if value.get_view("hookSpecificOutput") is .Some(specific) {
+        let specific_event = hook_str(specific, "hookEventName")
+        if specific_event == event {
         if specific.get_view("additionalContext") is .Some(x) {
-            decision.context = x.as_str() ?? ""
+            decision = hook_push_output_context(move decision, x.as_str() ?? "")
         }
-        if specific.get_view("permissionDecision") is .Some(x) {
+        if event == "PreToolUse" && specific.get_view("permissionDecision") is .Some(x) {
             let word = x.as_str() ?? ""
+            if word == "allow" || word == "ask" || word == "deny" {
+                decision.permission_behavior = word.clone()
+            }
             if word == "deny" || word == "block" {
                 decision.allowed = false
                 decision.reason = hook_str(specific, "permissionDecisionReason")
                 if decision.reason.is_empty() { decision.reason = hook_str(value, "reason") }
             }
         }
-        if specific.get_view("updatedInput") is .Some(updated) {
+        if event == "PermissionRequest" && specific.get_view("decision") is .Some(permission_result) {
+            if permission_result.get_view("behavior") is .Some(x) {
+                let behavior = x.as_str() ?? ""
+                if behavior == "allow" || behavior == "deny" {
+                    decision.permission_request_behavior = behavior.clone()
+                }
+                if behavior == "deny" {
+                    decision.allowed = false
+                    decision.reason = hook_str(permission_result, "message")
+                    if decision.reason.is_empty() { decision.reason = "Denied by PermissionRequest hook".clone() }
+                }
+            }
+            if permission_result.get_view("updatedInput") is .Some(updated) {
+                if updated is std.json.Value.Object { .. } {
+                    decision.updated_input_json = jencode(updated.to_owned())
+                }
+            }
+        }
+        if event == "PreToolUse" && specific.get_view("updatedInput") is .Some(updated) {
             if updated is std.json.Value.Object { .. } {
                 decision.updated_input_json = jencode(updated.to_owned())
             }
@@ -1246,8 +1352,13 @@ fn parse_hook_decision(stdout: str, move decision: HookDecision) -> HookDecision
         } else if specific.get_view("updatedMCPToolOutput") is .Some(updated) {
             decision.replacement_output = if updated.as_str() is .Some(text) { text.clone() } else { jencode(updated.to_owned()) }
         }
+        }
     }
     decision
+}
+
+fn parse_hook_decision(stdout: str, move decision: HookDecision) -> HookDecision {
+    parse_hook_decision_for_event("PreToolUse", stdout, move decision)
 }
 
 fn hook_source_dir(hook: HookCommand) -> str {
@@ -1333,12 +1444,9 @@ fn run_process_hook_direct(hook: HookCommand, event: str, payload: str, workspac
         std.sys.arg(mut c, arg)
     }
     let child = std.sys.spawn_stdin(c) catch { _ => return .None }
-    let write_failed = false
-    child.write_all(std.bytes.of_str(payload)) catch { _ => write_failed = true }
-    if write_failed {
-        std.sys.PipeChild.abort(move child)
-        return .None
-    }
+    // Hooks may exit without consuming stdin. A broken stdin pipe is not a hook
+    // failure; close the input side and still collect the process result.
+    child.write_all(std.bytes.of_str(payload)) catch { _ => () }
     child.close_stdin()
     let ran = std.sys.PipeChild.close(move child) catch { _ => return .None }
     .Some(ran)
@@ -1350,7 +1458,7 @@ fn hook_process_decision(ran: std.sys.Output, event: str, move decision: HookDec
         decision.allowed = false
         decision.reason = ran.stderr.clone()
     }
-    parse_hook_decision(ran.stdout, move decision)
+    parse_hook_decision_for_event(event, ran.stdout, move decision)
 }
 
 fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint: str, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
@@ -1362,7 +1470,7 @@ fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint
         }
         if response.status < 200u16 || response.status >= 300u16 { return decision }
         let body = response.text() catch { _ => return decision }
-        return parse_hook_decision(body, move decision)
+        return parse_hook_decision_for_event(event, body, move decision)
     }
     if hook.kind == "process" && std.os.target_os() != 2u8 {
         if run_process_hook_direct(hook, event, payload, workspace, config_root) is .Some(ran) {
@@ -1419,7 +1527,7 @@ fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint
         decision.allowed = false
         decision.reason = ran.stderr.clone()
     }
-    parse_hook_decision(ran.stdout, move decision)
+    parse_hook_decision_for_event(event, ran.stdout, move decision)
 }
 
 fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, config_root: str, tool_output: str, tool_failed: bool) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
@@ -1430,12 +1538,19 @@ fn run_one_hook(hook: HookCommand, event: str, call: ToolCall, workspace: str, c
 fn lifecycle_hook_payload(event: str, input: HookLifecycleInput, workspace: str, timestamp_ns: u64) -> str {
     let o = jobject()
     jput_str(mut o, "hook_event_name", event)
-    jput_str(mut o, "hookEventName", hook_event_snake(event))
+    jput_str(mut o, "hookEventName", event)
     jput_str(mut o, "workspaceRoot", workspace)
     jput_str(mut o, "cwd", workspace)
     jput_u64(mut o, "timestamp_ns", timestamp_ns)
-    if !input.session_id.is_empty() { jput_str(mut o, "sessionId", input.session_id) }
-    if !input.permission_mode.is_empty() { jput_str(mut o, "permissionMode", input.permission_mode) }
+    jput_str(mut o, "timestamp", hook_timestamp_iso(timestamp_ns))
+    if !input.session_id.is_empty() {
+        jput_str(mut o, "sessionId", input.session_id)
+        jput_str(mut o, "session_id", input.session_id)
+    }
+    if !input.permission_mode.is_empty() {
+        jput_str(mut o, "mode", input.permission_mode)
+        jput_str(mut o, "permission_mode", input.permission_mode)
+    }
     if !input.prompt.is_empty() { jput_str(mut o, "prompt", input.prompt) }
     if !input.source.is_empty() { jput_str(mut o, "source", input.source) }
     if !input.reason.is_empty() { jput_str(mut o, "reason", input.reason) }
@@ -1443,6 +1558,16 @@ fn lifecycle_hook_payload(event: str, input: HookLifecycleInput, workspace: str,
     if !input.agent_type.is_empty() { jput_str(mut o, "subagentType", input.agent_type) }
     if !input.notification_type.is_empty() { jput_str(mut o, "notificationType", input.notification_type) }
     if !input.compaction_trigger.is_empty() { jput_str(mut o, "trigger", input.compaction_trigger) }
+    if !input.response_preview.is_empty() { jput_str(mut o, "responsePreview", input.response_preview) }
+    if !input.response_text.is_empty() {
+        jput_str(mut o, "responseText", input.response_text)
+        jput_str(mut o, "last_assistant_message", input.response_text)
+    }
+    if event == "Stop" {
+        jput_bool(mut o, "stopHookActive", input.stop_hook_active)
+        jput_bool(mut o, "stop_hook_active", input.stop_hook_active)
+        jput_u64(mut o, "toolCallCount", input.tool_call_count)
+    }
     jencode(jdone(move o))
 }
 
@@ -1500,6 +1625,95 @@ pub fn run_session_end_hooks(session_id: str, reason: str, permission_mode: str,
 /// Runs non-tool lifecycle hooks. Hosts currently wire `UserPromptSubmit` and
 /// `SessionStart`/`SessionEnd`; the matcher/payload shape is shared so later stop,
 /// compaction, notification, and subagent events do not need another transport.
+fn hook_merge_permission_behavior(current: str, next: str) -> str {
+    if current == "deny" || next == "deny" { return "deny".clone() }
+    if current == "ask" || next == "ask" { return "ask".clone() }
+    if !next.is_empty() { return next.clone() }
+    current.clone()
+}
+
+fn merge_hook_runtime_decision(move combined: HookDecision, decision: HookDecision) -> HookDecision {
+    combined.matched_count += 1u64
+    if !decision.context.is_empty() {
+        if !combined.context.is_empty() { combined.context.push("\n") }
+        combined.context.push(decision.context)
+    }
+    if !decision.updated_input_json.is_empty() { combined.updated_input_json = decision.updated_input_json.clone() }
+    if !decision.replacement_output.is_empty() { combined.replacement_output = decision.replacement_output.clone() }
+    if !decision.permission_behavior.is_empty() {
+        combined.permission_behavior = hook_merge_permission_behavior(combined.permission_behavior, decision.permission_behavior)
+    }
+    if !decision.permission_request_behavior.is_empty() {
+        combined.permission_request_behavior = decision.permission_request_behavior.clone()
+    }
+    if decision.stop_should_continue { combined.stop_should_continue = true }
+    if decision.prevent_continuation { combined.prevent_continuation = true }
+    if decision.block_requested { combined.block_requested = true }
+    if !decision.stop_reason.is_empty() { combined.stop_reason = decision.stop_reason.clone() }
+    if !decision.allowed {
+        combined.allowed = false
+        combined.reason = if decision.reason.is_empty() { "blocked by hook".clone() } else { decision.reason.clone() }
+    }
+    combined
+}
+
+fn permission_request_hook_payload(call: ToolCall, workspace: str, reason: str, request_id: str, risk_level: str, mode: str, timestamp_ns: u64) -> str {
+    let o = jobject()
+    jput_str(mut o, "hook_event_name", "PermissionRequest")
+    jput_str(mut o, "hookEventName", "PermissionRequest")
+    jput_str(mut o, "workspaceRoot", workspace)
+    jput_str(mut o, "cwd", workspace)
+    jput_u64(mut o, "timestamp_ns", timestamp_ns)
+    jput_str(mut o, "timestamp", hook_timestamp_iso(timestamp_ns))
+    jput_str(mut o, "reason", reason)
+    jput_str(mut o, "requestId", request_id)
+    jput_str(mut o, "riskLevel", risk_level)
+    if !mode.is_empty() {
+        jput_str(mut o, "mode", mode)
+        jput_str(mut o, "permission_mode", mode)
+    }
+    if !call.session_id.is_empty() {
+        jput_str(mut o, "sessionId", call.session_id)
+        jput_str(mut o, "session_id", call.session_id)
+    }
+    jput_str(mut o, "toolCallId", call.id)
+    jput_str(mut o, "toolName", call.name)
+    jput_str(mut o, "toolUseId", call.id)
+    jput_str(mut o, "tool_name", call.name)
+    jput_str(mut o, "tool_use_id", call.id)
+    let input = std.json.Value.parse(call.arguments_json) catch { _ => jdone(jobject()) }
+    jput_value(mut o, "toolInput", input.clone())
+    jput_value(mut o, "tool_input", input)
+    jencode(jdone(move o))
+}
+
+/// Runs trusted PermissionRequest hooks for a tool approval prompt. Hook
+/// answers are merged with upstream precedence for generic permission
+/// behavior (deny > ask > allow); a specific PermissionRequest decision carries
+/// the latest hook decision, as upstream does.
+pub fn run_permission_request_hooks(call: ToolCall, workspace: str, config_root: str, permission_mode: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    let combined = HookDecision {}
+    let reason = "Tool ${call.name} requires approval".clone()
+    let request_id = "permission-request-${call.id}".clone()
+    let payload = permission_request_hook_payload(call, workspace, reason, request_id, "medium", permission_mode, std.sys.Clock.wall().ns.to_u64())
+    let fingerprint = hex64(fnv1a64(payload))
+    for hook in discover_hooks(config_root, workspace) {
+        if hook.enabled && hook.event == "PermissionRequest" && hook_matcher_matches(hook.matcher, call.name) {
+            let decision = run_one_hook_payload(hook, "PermissionRequest", payload, fingerprint, workspace, config_root)
+            combined = merge_hook_runtime_decision(move combined, decision)
+        }
+    }
+    combined
+}
+
+/// Runs trusted Stop hooks for a completed assistant response. The returned
+/// context is eligible to continue the agent only when the hook explicitly
+/// emitted `continue: true` or a blocking Stop decision.
+pub fn run_stop_hooks(response_text: str, workspace: str, config_root: str, permission_mode: str, session_id: str, stop_hook_active: bool, tool_call_count: u64) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
+    let preview = bounded_session_context(response_text, 4000u64)
+    run_lifecycle_hooks("Stop", HookLifecycleInput { session_id: session_id.clone(), permission_mode: permission_mode.clone(), response_preview: preview, response_text: response_text.clone(), stop_hook_active, tool_call_count }, workspace, config_root)
+}
+
 pub fn run_lifecycle_hooks(event: str, input: HookLifecycleInput, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     let combined = HookDecision {}
     let hooks = discover_hooks(config_root, workspace)
@@ -1515,15 +1729,19 @@ pub fn run_lifecycle_hooks(event: str, input: HookLifecycleInput, workspace: str
     for hook in hooks {
         if hook.enabled && hook.event == event && lifecycle_hook_matches(event, hook.matcher, input) {
             let decision = run_one_hook_payload(hook, event, payload, fingerprint, workspace, config_root)
-            if event != "UserPromptSubmit" && !decision.context.is_empty() {
-                if !combined.context.is_empty() { combined.context.push("
+            if event == "Stop" {
+                combined = merge_hook_runtime_decision(move combined, decision)
+            } else {
+                if event != "UserPromptSubmit" && !decision.context.is_empty() {
+                    if !combined.context.is_empty() { combined.context.push("
 ") }
-                combined.context.push(decision.context)
-            }
-            if !decision.allowed {
-                combined.allowed = false
-                combined.reason = if decision.reason.is_empty() { "blocked by hook".clone() } else { decision.reason.clone() }
-                return combined
+                    combined.context.push(decision.context)
+                }
+                if !decision.allowed {
+                    combined.allowed = false
+                    combined.reason = if decision.reason.is_empty() { "blocked by hook".clone() } else { decision.reason.clone() }
+                    return combined
+                }
             }
         }
     }
@@ -1808,6 +2026,65 @@ test "trusted plugin hooks are discovered only after plugin trust" {
     }
 }
 
+
+test "stop hook payload carries upstream response and compatibility aliases" {
+    let input = HookLifecycleInput { session_id: "s1", permission_mode: "default", response_preview: "preview", response_text: "full response", stop_hook_active: true, tool_call_count: 7u64 }
+    let payload = lifecycle_hook_payload("Stop", input, "/repo", 42u64)
+    assert payload.contains("\"hookEventName\":\"Stop\"")
+    assert payload.contains("\"responsePreview\":\"preview\"")
+    assert payload.contains("\"responseText\":\"full response\"")
+    assert payload.contains("\"last_assistant_message\":\"full response\"")
+    assert payload.contains("\"stopHookActive\":true")
+    assert payload.contains("\"stop_hook_active\":true")
+    assert payload.contains("\"toolCallCount\":7")
+    assert payload.contains("\"timestamp\":\"1970-01-01T")
+    assert payload.contains("\"session_id\":\"s1\"")
+    assert payload.contains("\"permission_mode\":\"default\"")
+}
+
+
+test "permission request payload carries upstream input and compatibility aliases" {
+    let call = ToolCall { id: "tool-1", name: "shell", arguments_json: "{\"command\":\"echo hi\"}", session_id: "session-1" }
+    let payload = permission_request_hook_payload(call, "/repo", "Tool shell requires approval", "req-1", "high", "default", 42u64)
+    assert payload.contains("\"hookEventName\":\"PermissionRequest\"")
+    assert payload.contains("\"hook_event_name\":\"PermissionRequest\"")
+    assert payload.contains("\"requestId\":\"req-1\"")
+    assert payload.contains("\"riskLevel\":\"high\"")
+    assert payload.contains("\"timestamp\":\"1970-01-01T")
+    assert payload.contains("\"toolCallId\":\"tool-1\"")
+    assert payload.contains("\"tool_use_id\":\"tool-1\"")
+    assert payload.contains("\"toolName\":\"shell\"")
+    assert payload.contains("\"tool_name\":\"shell\"")
+    assert payload.contains("\"permission_mode\":\"default\"")
+    assert payload.contains("\"command\":\"echo hi\"")
+}
+
+test "permission request output parser handles allow modification and denial" {
+    let allow = parse_hook_decision_for_event("PermissionRequest", "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\",\"updatedInput\":{\"command\":\"echo safe\"}}}}", HookDecision {})
+    assert allow.permission_request_behavior == "allow"
+    assert allow.updated_input_json.contains("echo safe")
+    let deny = parse_hook_decision_for_event("PermissionRequest", "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"veto\"}}}", HookDecision {})
+    assert deny.permission_request_behavior == "deny"
+    assert !deny.allowed
+    assert deny.reason == "veto"
+}
+
+
+test "hook specific output for wrong event is ignored" {
+    let wrong = parse_hook_decision_for_event("PermissionRequest", "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\"}}", HookDecision {})
+    assert wrong.permission_behavior.is_empty()
+    assert wrong.allowed
+}
+
+test "stop output parser requires explicit continuation and collects context" {
+    let passive = parse_hook_decision_for_event("Stop", "{\"additionalContext\":\"note\"}", HookDecision {})
+    assert !passive.stop_should_continue
+    assert passive.context == "note"
+    let continuing = parse_hook_decision_for_event("Stop", "{\"continue\":true,\"additionalContext\":\"keep going\"}", HookDecision {})
+    assert continuing.stop_should_continue
+    assert continuing.context == "keep going"
+}
+
 test "hook matcher uses real regex syntax" {
     assert hook_matcher_matches("write_.*", "write_file")
     assert hook_matcher_matches("^(shell|git)$", "shell")
@@ -1855,7 +2132,7 @@ test "user prompt hook discovery payload and matcher semantics" {
     let input = HookLifecycleInput { session_id: "s1", prompt: "hello", permission_mode: "default" }
     assert lifecycle_hook_matches("UserPromptSubmit", "anything", input)
     let payload = lifecycle_hook_payload("UserPromptSubmit", input, "/repo", 42u64)
-    assert payload.contains("\"hookEventName\":\"user_prompt_submit\"")
+    assert payload.contains("\"hookEventName\":\"UserPromptSubmit\"")
     assert payload.contains("\"prompt\":\"hello\"")
     assert payload.contains("\"sessionId\":\"s1\"")
 }
@@ -1872,7 +2149,7 @@ test "session lifecycle hook discovery supports canonical aliases and matchers" 
     assert bounded_session_context("abcdef", 3u64) == "abc..."
     assert bounded_session_context("éx", 1u64) == "..."
     let payload = lifecycle_hook_payload("SessionStart", HookLifecycleInput { session_id: "s1", source: "resume" }, "/repo", 42u64)
-    assert payload.contains("\"hookEventName\":\"session_start\"")
+    assert payload.contains("\"hookEventName\":\"SessionStart\"")
     assert payload.contains("\"source\":\"resume\"")
 }
 
@@ -1890,7 +2167,7 @@ test "hook custom env parses and reserved keys are stripped" {
 test "tool hook payload carries snake event and response details" {
     let payload = hook_payload("PostToolUseFailure", ToolCall { id: "call1", name: "read_file", arguments_json: "{\"path\":\"missing.txt\"}" }, "/repo", "I/O error", true, 42u64)
     assert payload.contains("\"hook_event_name\":\"PostToolUseFailure\"")
-    assert payload.contains("\"hookEventName\":\"post_tool_use_failure\"")
+    assert payload.contains("\"hookEventName\":\"PostToolUseFailure\"")
     assert payload.contains("\"toolUseId\":\"call1\"")
     assert payload.contains("\"toolError\":\"I/O error\"")
     assert payload.contains("\"timestamp_ns\":42")
@@ -1898,7 +2175,7 @@ test "tool hook payload carries snake event and response details" {
 }
 
 test "hook decision parses nested rewrite and replacement" {
-    let decision = parse_hook_decision("{\"hookSpecificOutput\":{\"updatedInput\":{\"path\":\"safe.txt\"},\"updatedToolOutput\":\"redacted\",\"additionalContext\":\"note\"}}", HookDecision {})
+    let decision = parse_hook_decision("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"path\":\"safe.txt\"},\"updatedToolOutput\":\"redacted\",\"additionalContext\":\"note\"}}", HookDecision {})
     assert decision.updated_input_json.contains("safe.txt")
     assert decision.replacement_output == "redacted"
     assert decision.context == "note"
@@ -1959,12 +2236,14 @@ test "process hook exit code two blocks pre tool use" {
         kind: "process"
         command: "/bin/sh"
         args: ["-c", "printf blocked >&2; exit 2"]
-        timeout_seconds: 3u64
+        timeout_seconds: 10u64
     }
     let call = ToolCall { id: "t1", name: "shell", arguments_json: "{\"command\":\"echo hi\"}" }
-    let decision = provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
-        run_one_hook(hook, "PreToolUse", call, "/tmp", "/tmp", "", false)
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for i in 0..20u64 {
+            let decision = run_one_hook(hook.clone(), "PreToolUse", call.clone(), "/tmp", "/tmp", "", false)
+            assert !decision.allowed
+            assert decision.reason == "blocked"
+        }
     }
-    assert !decision.allowed
-    assert decision.reason == "blocked"
 }

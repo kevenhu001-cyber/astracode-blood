@@ -105,7 +105,7 @@ priv fn agent_worker(
     waker: terminal.Waker,
     cancel_ch: std.sync.Channel<u64>,
     steer_ch: std.sync.Channel<str>,
-) needs { core.ModelProvider, core.ToolExecutor, core.PermissionBroker, terminal.TermWakeSys, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
+) needs { core.ModelProvider, core.ToolExecutor, core.PermissionBroker, terminal.TermWakeSys, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     loop {
         let req = req_ch.recv() catch {
             std.sync.ChannelClosed { .. } => break,
@@ -224,7 +224,7 @@ priv fn agent_worker(
                 std.sync.Sink.release(move forward_sink)
             }
             let result: std.Result<core.AgentRunResult, core.AgentError> = try {
-                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs_for_mode(req.permission_mode.clone()), max_turns: 16, system_prompt: core.compose_system_prompt_with_session_context(req.workspace, req.config_root, req.system_extra, req.session_context), permission_mode: req.permission_mode.clone(), plan_return_mode: req.plan_return_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone(), plan_reference: core.workspace_plan_path(req.workspace, req.session_id), plan_content: core.load_workspace_plan(req.workspace, req.session_id) }, cancel_ch, req.run_id, steer_ch, event_sink)?)
+                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs_for_mode(req.permission_mode.clone()), max_turns: 16, system_prompt: core.compose_system_prompt_with_session_context(req.workspace, req.config_root, req.system_extra, req.session_context), permission_mode: req.permission_mode.clone(), plan_return_mode: req.plan_return_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone(), plan_reference: core.workspace_plan_path(req.workspace, req.session_id), plan_content: core.load_workspace_plan(req.workspace, req.session_id), hook_config_root: req.config_root.clone(), session_id: req.session_id.clone() }, cancel_ch, req.run_id, steer_ch, event_sink)?)
             } catch {
                 err => .Err(err),
             }
@@ -1311,7 +1311,7 @@ priv fn launch_with_router(mut state: TuiState, move config: core.AstraConfig) -
     let permission_response_sink = permission_responses.sink()
     let perm = PermissionUi { requests: move permission_requests, response_sink: permission_response_sink }
     let ends = std.sync.Shared.new_mutex<core.PermissionChannelEnds>(core.PermissionChannelEnds.new(permission_request_sink, move permission_responses, move policy))
-    provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move ends), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(config)) } {
+    provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move ends, core.config_home()), core.RouterProvider(std.sync.Shared.new_mutex<core.AstraConfig>(config)) } {
         run_tui(mut state, move perm)
     }
 }
@@ -1341,7 +1341,7 @@ pub fn main() -> u8 {
         if selected is .Err(err) {
             let policy = core.PermissionPolicy { mode: "readonly" }
             let parts = readonly_permission_ui()
-            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1), core.UnavailableProvider(err.message) } {
+            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1, core.config_home()), core.UnavailableProvider(err.message) } {
                 return run_tui(mut state, move parts.0)
             }
         }
@@ -1354,7 +1354,7 @@ pub fn main() -> u8 {
         if key_result is .Err(err) {
             let policy = core.PermissionPolicy { mode: "readonly" }
             let parts = readonly_permission_ui()
-            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1), core.UnavailableProvider(err.message) } {
+            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1, core.config_home()), core.UnavailableProvider(err.message) } {
                 return run_tui(mut state, move parts.0)
             }
         }

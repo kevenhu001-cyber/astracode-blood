@@ -1,0 +1,123 @@
+ZCode Hooks runtime validation — PermissionRequest and Stop
+===========================================================
+
+Scope
+-----
+This evidence covers runtime triggering for the two remaining upstream ZCode hook
+events after the settings/storage migration: PermissionRequest and Stop. It does
+not claim complete parity for every upstream permission-service or trace feature.
+
+Implemented behavior
+--------------------
+- PermissionRequest hooks run after normal permission policy evaluation produces
+  an approval prompt and before the desktop/TUI/CLI user prompt is shown.
+- Hook stdin carries exact upstream event casing and compatibility aliases,
+  including hookEventName/hook_event_name, sessionId/session_id,
+  toolCallId/tool_use_id, toolName/tool_name, toolInput/tool_input,
+  permission_mode, requestId, reason, riskLevel, ISO timestamp/timestamp_ns and
+  workspaceRoot/cwd.
+- A hook-specific PermissionRequest allow decision auto-approves without user
+  interaction; updatedInput is applied to the real ToolCall before execution.
+- A hook-specific deny decision, generic deny/block output, or continue=false
+  denies before user interaction with the hook reason preserved.
+- Multiple hooks are merged with deny > ask > allow for generic permission
+  behavior; hook-specific PermissionRequest decisions and updatedInput use the
+  later-hook replacement semantics implemented by ZCode.
+- hookSpecificOutput is applied only when its hookEventName exactly matches the
+  event being executed.
+- Stop hooks run when the agent reaches a text-only assistant completion. Their
+  stdin carries responsePreview, responseText, last_assistant_message,
+  stopHookActive/stop_hook_active, toolCallCount, ISO timestamp/timestamp_ns,
+  session identifiers and mode aliases.
+- Stop continuation requires explicit continue=true plus non-empty additional
+  context, matching the upstream guard. Continuation context is fed back into
+  the same agent loop in the upstream `Stop hook additional context: \n#1\n...`
+  shape and is capped at three re-entries.
+- CLI, desktop, TUI and subagent agent runs pass their configuration root and
+  session id into the hook runtime.
+- Cancellation is checked before Stop hooks are invoked.
+
+Regression evidence
+-------------------
+Real process-hook integration tests use `/bin/sh` child processes and real JSON
+stdin/stdout; they are not mocked UI or static fixtures:
+
+- `core.permission request hook process receives exact upstream stdin payload`
+  writes the child stdin to disk and asserts the exact event/session/tool/mode
+  aliases and tool input payload.
+- `core.permission request hook can allow with modified tool input` verifies
+  updatedInput is returned as a modified-input permission decision.
+- `core.permission request hook can deny before user prompt` verifies a deny
+  decision and reason.
+- `core.channel permissions consult permission hooks before prompting` uses the
+  production ChannelPermissions broker and proves no user answer is needed when
+  the hook denies.
+- `core.permission request hook modifies input inside agent execution` uses the
+  production ChannelPermissions broker inside the real agent loop and verifies
+  the tool executor receives the hook-modified arguments.
+- `core.permission modified input reaches tool executor` covers the core
+  modified-input execution path independently of process spawning.
+- `core.stop hook process receives exact upstream stdin payload` captures real
+  Stop hook stdin and asserts response/session/stopHookActive/toolCallCount
+  aliases.
+- `core.stop hook continuation re-enters agent loop with additional context`
+  verifies that the agent performs another model turn only after hook context
+  is injected.
+- `core.stop hook continuation is capped at three re-entries` verifies the
+  upstream maximum of three continuation cycles.
+- `core.stop output parser requires explicit continuation and collects context`
+  verifies additionalContext alone does not continue the loop.
+- `core.hook specific output for wrong event is ignored` guards exact event
+  validation.
+
+Current validation commands
+---------------------------
+The final validation results are recorded with the commit evidence. The most
+ recent pre-commit matrix before this file was written was:
+
+- `blood test core`: 168/168 passed (after hook-process test timeout hardening;
+  see flake note below)
+- `blood test desktop`: 183/183 passed
+- `blood check cli`: passed
+- `blood check tuiapp`: passed
+- `blood check desktop`: passed
+
+A Windows CI failure in commit 942c4d1 exposed a path-comparison issue in
+canonical project hook editability. The comparison is now normalized through
+`std.path.normalize_in`, so Windows drive/separator spellings do not make the
+workspace `.zcode/config.json` incorrectly read-only.
+
+Known boundaries not claimed as complete
+----------------------------------------
+- PermissionRequest execution is synchronous before prompting. ZCode races hook
+  completion with the user broker; Astracode currently waits for hooks first.
+  Auto-allow/deny/modify behavior is real, but timing/cancellation parity is not.
+- `permissionUpdates`/`updatedPermissions` are not yet applied to persistent or
+  session permission rules. `updatedInput` is implemented.
+- Malformed hook JSON output is parsed best-effort rather than rejected through
+  ZCode's full schema validation; a wrong hookSpecificOutput event is ignored
+  rather than surfaced as a structured hook execution error.
+- `riskLevel` is currently the compatibility value `medium`, and requestId is
+  synthesized as `permission-request-<toolCallId>` because Astracode does not yet
+  have ZCode's permission-service risk/rule identity pipeline.
+- Hook payloads do not yet include traceId/turnId/sideEffectScope because the
+  Astracode runtime does not yet carry those identifiers end to end.
+- PermissionRequest hooks are trusted/discovery-filtered through the canonical
+  hook trust system; untrusted project hooks remain disabled.
+- Stop continuation is represented as a user-role context message in Astracode's
+  simpler ChatMessage model rather than ZCode's metadata-tagged system-reminder
+  attachment. The provider-visible text shape and continuation behavior match,
+  but persistence/UI metadata do not yet.
+- Multiple Stop hook additional contexts are merged into one numbered context
+  body rather than preserving separate upstream context entries.
+- PreToolUse still runs inside ConfiguredHostTools after permission approval;
+  moving the whole hook flow before permission evaluation is a separate
+  architectural migration.
+- POSIX process hooks use `/usr/bin/env` to preserve exact argv. Windows
+  exact-argv process launching remains a documented platform boundary.
+- Full-suite parallel runs exposed a real runtime bug and a test-isolation
+  hazard. POSIX process hooks may exit without consuming stdin; writing the
+  JSON payload could then lose a broken-pipe race and incorrectly discard the
+  hook result. The runner now treats stdin write failure as non-fatal, closes
+  stdin, and still collects the child result. Tests also use isolated
+  virtual/real config homes and less scheduler-sensitive timeouts.

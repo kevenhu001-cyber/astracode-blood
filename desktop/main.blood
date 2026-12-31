@@ -21341,7 +21341,7 @@ fn desktop_agent_worker(
     ui_sink: std.sync.Sink<Msg>,
     cancel_ch: std.sync.Channel<u64>,
     steer_ch: std.sync.Channel<str>,
-) needs { core.ModelProvider, core.ToolExecutor, core.PermissionBroker, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
+) needs { core.ModelProvider, core.ToolExecutor, core.PermissionBroker, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
     loop {
         let req = req_ch.recv() catch {
             std.sync.ChannelClosed { .. } => break,
@@ -21447,7 +21447,7 @@ fn desktop_agent_worker(
                 std.sync.Sink.release(move forward_sink)
             }
             let result: std.Result<core.AgentRunResult, core.AgentError> = try {
-                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs_for_mode(req.permission_mode.clone()), max_turns: 16, system_prompt: core.compose_system_prompt_with_session_context(req.workspace, req.config_root, req.system_extra, req.session_context), permission_mode: req.permission_mode.clone(), plan_return_mode: req.plan_return_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone(), plan_reference: core.workspace_plan_path(req.workspace, req.session_id), plan_content: core.load_workspace_plan(req.workspace, req.session_id) }, cancel_ch, req.run_id, steer_ch, event_sink)?)
+                .Ok(core.run_agent_with_control(req.workspace, req.model_id, req.messages.clone(), core.AgentRunOptions { tools: core.host_tool_specs_for_mode(req.permission_mode.clone()), max_turns: 16, system_prompt: core.compose_system_prompt_with_session_context(req.workspace, req.config_root, req.system_extra, req.session_context), permission_mode: req.permission_mode.clone(), plan_return_mode: req.plan_return_mode.clone(), input_cost_per_million: req.input_cost_per_million, output_cost_per_million: req.output_cost_per_million, context_token_limit: (req.context_window * 8u64) / 10u64, reasoning_effort: req.reasoning_effort.clone(), plan_reference: core.workspace_plan_path(req.workspace, req.session_id), plan_content: core.load_workspace_plan(req.workspace, req.session_id), hook_config_root: req.config_root.clone(), session_id: req.session_id.clone() }, cancel_ch, req.run_id, steer_ch, event_sink)?)
             } catch {
                 err => .Err(err),
             }
@@ -28067,7 +28067,7 @@ fn launch_with_router(move state: DesktopState, move config: core.AstraConfig) -
     let router_config = std.sync.Shared.new_mutex<core.AstraConfig>(config)
     let ui_router_config = std.sync.Shared.share<std.sync.Mutex<core.AstraConfig>>(router_config)
     let perm = PermissionUi { requests: move permission_requests, response_sink: permission_response_sink, ends: ui_ends, router_config: ui_router_config }
-    provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move ends), core.LiveCatalogSyncer, core.RouterProvider(move router_config) } {
+    provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move ends, core.config_home()), core.LiveCatalogSyncer, core.RouterProvider(move router_config) } {
         run_ui(move state, move perm)
     }
 }
@@ -28099,7 +28099,7 @@ pub fn main() -> u8 {
         if selected is .Err(err) {
             let policy = core.PermissionPolicy { mode: "readonly" }
             let parts = readonly_permission_ui()
-            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
+            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1, core.config_home()), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
                 return run_ui(move state, move parts.0)
             }
         }
@@ -28112,7 +28112,7 @@ pub fn main() -> u8 {
         if key_result is .Err(err) {
             let policy = core.PermissionPolicy { mode: "readonly" }
             let parts = readonly_permission_ui()
-            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
+            provide { core.ConfiguredHostTools(core.config_home(), 0u64), core.ChannelPermissions(move parts.1, core.config_home()), core.LiveCatalogSyncer, core.UnavailableProvider(err.message) } {
                 return run_ui(move state, move parts.0)
             }
         }
