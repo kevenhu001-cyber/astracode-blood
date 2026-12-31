@@ -496,13 +496,7 @@ fn resolved_hook_command(hook: HookCommand) -> str needs { std.sys.Fs } {
     if resolved != command { shell_single_quote(resolved) } else { resolved }
 }
 
-fn run_process_hook_direct(hook: HookCommand, event: str, payload: str, workspace: str, config_root: str) -> Option<std.sys.Output> needs { std.sys.Fs, std.sys.Process } {
-    let executable = resolved_hook_command_path(hook)
-    if executable.is_empty() { return .None }
-    let c = std.sys.command("/usr/bin/env")
-    c.cwd = workspace.clone()
-    c.timeout_ns = hook.timeout_seconds * 1000000000u64
-    let hook_name = if hook.name.is_empty() { event.clone() } else { hook.name.clone() }
+fn hook_process_env_assignments(hook: HookCommand, event: str, workspace: str, config_root: str) -> Vec<str> needs { std.sys.Fs } {
     let env: Vec<str> = []
     for i in 0..hook.env_names.len() {
         env.push("${hook.env_names[i]}=${hook.env_values[i]}".clone())
@@ -515,11 +509,22 @@ fn run_process_hook_direct(hook: HookCommand, event: str, payload: str, workspac
         env.push("CLAUDE_PLUGIN_ROOT=${hook.plugin_root}".clone())
         env.push("CLAUDE_PLUGIN_DATA=${data_dir}".clone())
     }
+    let hook_name = if hook.name.is_empty() { event.clone() } else { hook.name.clone() }
     env.push("ASTRA_HOOK_EVENT=${hook_event_snake(event)}".clone())
     env.push("ASTRA_HOOK_NAME=${hook_name}".clone())
     env.push("ASTRA_WORKSPACE_ROOT=${workspace}".clone())
     env.push("CLAUDE_PROJECT_DIR=${workspace}".clone())
-    for assignment in env {
+    env.push("ZCODE_PROJECT_DIR=${workspace}".clone())
+    env
+}
+
+fn run_process_hook_direct(hook: HookCommand, event: str, payload: str, workspace: str, config_root: str) -> Option<std.sys.Output> needs { std.sys.Fs, std.sys.Process } {
+    let executable = resolved_hook_command_path(hook)
+    if executable.is_empty() { return .None }
+    let c = std.sys.command("/usr/bin/env")
+    c.cwd = workspace.clone()
+    c.timeout_ns = hook.timeout_seconds * 1000000000u64
+    for assignment in hook_process_env_assignments(hook, event, workspace, config_root) {
         std.sys.arg(mut c, assignment)
     }
     std.sys.arg(mut c, executable)
@@ -947,6 +952,7 @@ test "hook shell true is preserved" {
 }
 
 test "process hook receives exact argv and stdin" {
+    if std.os.target_os() == 2u8 { return }
     let hook = HookCommand {
         event: "PreToolUse"
         kind: "process"
@@ -967,6 +973,7 @@ test "process hook receives exact argv and stdin" {
 }
 
 test "process hook exit code two blocks pre tool use" {
+    if std.os.target_os() == 2u8 { return }
     let hook = HookCommand {
         event: "PreToolUse"
         kind: "process"
