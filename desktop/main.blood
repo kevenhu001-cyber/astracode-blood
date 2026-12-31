@@ -94,6 +94,20 @@ struct DesktopTerminalTab {
 struct DesktopState {
     theme: ui.tokens.Theme = .Dark
     theme_preference: str = "auto"
+    ui_font_size_px: u64 = 14u64
+    code_light_theme: str = "github-light"
+    code_dark_theme: str = "github-dark"
+    code_show_line_numbers: bool = true
+    code_wrap_long_lines: bool = false
+    code_font_size_px: u64 = 12u64
+    appearance_ui_font_size_edit: ui.TextField = ui.TextField {}
+    appearance_code_font_size_edit: ui.TextField = ui.TextField {}
+    appearance_select_menu_open: bool = false
+    appearance_select_kind: str = ""
+    appearance_select_x: f32 = 0.0
+    appearance_select_y: f32 = 0.0
+    appearance_select_w: f32 = 0.0
+    appearance_select_h: f32 = 0.0
     workspace: str = "."
     workspace_branch: str = ""
     workspace_upstream: str = ""
@@ -902,6 +916,17 @@ enum Msg {
     BehaviorReplyLanguage { change: ui.FieldChange }
     CommitBehaviorReplyLanguage
     ResetBehaviorReplyLanguage
+    AppearanceUiFontSize { change: ui.FieldChange }
+    AppearanceCodeFontSize { change: ui.FieldChange }
+    CommitAppearanceUiFontSize
+    ResetAppearanceUiFontSize
+    CommitAppearanceCodeFontSize
+    ResetAppearanceCodeFontSize
+    ToggleAppearanceLineNumbers
+    ToggleAppearanceWrapLongLines
+    ToggleAppearanceSelectMenu { kind: str, x: f32, y: f32, w: f32, h: f32 }
+    CloseAppearanceSelectMenu
+    SelectAppearanceValue { kind: str, value: str }
     ToggleBehaviorTotalTokens
     ToggleBehaviorShowReasoning
     ToggleBehaviorShowTodos
@@ -1417,6 +1442,14 @@ fn workspace_path_changed(move change: ui.FieldChange) -> Msg {
 
 fn behavior_reply_language_changed(move change: ui.FieldChange) -> Msg {
     .BehaviorReplyLanguage { change: move change }
+}
+
+fn appearance_ui_font_size_changed(move change: ui.FieldChange) -> Msg {
+    .AppearanceUiFontSize { change: move change }
+}
+
+fn appearance_code_font_size_changed(move change: ui.FieldChange) -> Msg {
+    .AppearanceCodeFontSize { change: move change }
 }
 
 fn settings_base_url_changed(move change: ui.FieldChange) -> Msg {
@@ -2516,6 +2549,30 @@ fn ztheme(theme: ui.tokens.Theme) -> ZCodeTheme {
     if theme is .Dark { zcode_theme_zai_dark() } else { zcode_theme_zai_light() }
 }
 
+fn ztheme_scaled(theme: ui.tokens.Theme, ui_font_size_px: u64) -> ZCodeTheme {
+    let z = ztheme(theme)
+    let base = ui_font_size_px.to_f32()
+    z.text_ui_settings_title = base + 10.0
+    z.text_ui_settings_title_lg = base + 16.0
+    z.text_ui_xl = base + 4.0
+    z.text_ui_lg = base + 2.0
+    z.text_ui_base = base
+    z.text_ui_caption = base - 1.0
+    z.text_ui_sm = base - 2.0
+    z.text_ui_xs = base - 4.0
+    z.text_ui_settings_title_line_height = z.text_ui_settings_title * 1.3333334
+    z.text_ui_settings_title_lg_line_height = z.text_ui_settings_title_lg * 1.2
+    z
+}
+
+fn ztheme_ui(s: DesktopState) -> ZCodeTheme {
+    ztheme_scaled(s.theme, s.ui_font_size_px)
+}
+
+fn active_code_syntax_theme(s: DesktopState) -> str {
+    if s.theme is .Dark { s.code_dark_theme.clone() } else { s.code_light_theme.clone() }
+}
+
 fn zcode_text_over(bg: ui.Color, fg: ui.Color) -> ui.Color {
     ui.Color.over_srgb(bg, fg, fg.a)
 }
@@ -2685,7 +2742,7 @@ fn zcode_icon_label_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon:
 }
 
 fn zcode_icon_label_button_with_radius(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, radius_override: f32, width_override: f32, move msg: Msg) {
-    let spec = zcode_button_spec(ztheme(s.theme), variant, size)
+    let spec = zcode_button_spec(ztheme_ui(s), variant, size)
     spec.border = zcode_button_border_over_background(s.theme, spec.border)
     spec.hover_border = zcode_button_border_over_background(s.theme, spec.hover_border)
     if radius_override > 0.0 { spec.radius = radius_override }
@@ -2713,7 +2770,7 @@ fn zcode_icon_label_button_enabled(mut v: ui.View<Msg>, key: str, s: DesktopStat
     if enabled {
         zcode_icon_label_button(mut v, key, s, icon, label, variant, size, move msg)
     } else {
-        let spec = zcode_button_spec(ztheme(s.theme), variant, size)
+        let spec = zcode_button_spec(ztheme_ui(s), variant, size)
         let st = v.style(ui.Style {
             pad: ui.Insets { left: spec.icon_start_pad_x + spec.border_w, right: spec.pad_x + spec.border_w }
             radius: spec.radius
@@ -2735,7 +2792,7 @@ fn zcode_button_border_over_background(theme: ui.tokens.Theme, border: ui.Color)
 }
 
 fn zcode_icon_only_button_sized(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, variant: str, size: str, icon_size: f32, move msg: Msg) {
-    let spec = zcode_button_spec(ztheme(s.theme), variant, size)
+    let spec = zcode_button_spec(ztheme_ui(s), variant, size)
     spec.border = zcode_button_border_over_background(s.theme, spec.border)
     spec.hover_border = zcode_button_border_over_background(s.theme, spec.hover_border)
     let id = v.scope_id().child(key)
@@ -5958,15 +6015,18 @@ fn plain_diff_line_content(line: str) -> str {
     }
 }
 
-fn tool_diff_rows(mut v: ui.View<Msg>, key: str, lines: [str], path: str, theme: ui.tokens.Theme) {
+fn tool_diff_rows(mut v: ui.View<Msg>, key: str, lines: [str], path: str, theme: ui.tokens.Theme, s: DesktopState) {
     let t = chrome_theme(theme)
     let z = ztheme(theme)
     let spec = zcode_inline_diff_spec()
-    let number_font = ui.Font.aligned(spec.font_size, ui.FACE_MONO, .Right)
-    number_font.line_height = spec.line_height
+    let syntax_theme = active_code_syntax_theme(s)
+    let code_font_size = s.code_font_size_px.to_f32()
+    let code_line_height = code_font_size * (spec.line_height / spec.font_size)
+    let number_font = ui.Font.aligned(code_font_size, ui.FACE_MONO, .Right)
+    number_font.line_height = code_line_height
     number_font.trim_line_height = false
-    let code_font = ui.Font.sized(spec.font_size, ui.FACE_MONO)
-    code_font.line_height = spec.line_height
+    let code_font = ui.Font.sized(code_font_size, ui.FACE_MONO)
+    code_font.line_height = code_line_height
     code_font.trim_line_height = false
     for i in 0..lines.len() {
         let raw = lines[i]
@@ -5978,17 +6038,19 @@ fn tool_diff_rows(mut v: ui.View<Msg>, key: str, lines: [str], path: str, theme:
         let gutter_bg = if is_add { ui.Color.mix_srgb(z.background, z.diff_added, spec.added_gutter_alpha) } else if is_del { ui.Color.mix_srgb(z.background, z.diff_removed, spec.removed_gutter_alpha) } else { z.background }
         let bar = if is_add || is_del { change_color } else { ui.Color.clear() }
         let number_color = if is_add || is_del { change_color } else { z.foreground_subtlest }
-        v.row("${key}-line-$i", ui.Box { w: .Fill, h: .Fixed(spec.line_height), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.zero() }) }) { mut v =>
+        v.row("${key}-line-$i", ui.Box { w: .Fill, h: .Fixed(code_line_height), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.zero() }) }) { mut v =>
             v.col("${key}-bar-anchor-$i", ui.Box { w: .Fixed(0.0), h: .Fixed(spec.line_height), pad: ui.Insets.zero(), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 v.rect("${key}-bar-$i", ui.Box { w: .Fixed(spec.change_bar_width), h: .Fill, style: v.style(ui.Style { bg: .Some(bar), pad: ui.Insets.zero() }) })
             }
-            v.row("${key}-gutter-$i", ui.Box { w: .Fixed(spec.gutter_width - spec.gutter_border_width), h: .Fill, align: .End, pad: ui.Insets.xy(spec.gutter_padding_x, 0.0), style: v.style(ui.Style { bg: .Some(gutter_bg), border_w: 0.0, pad: ui.Insets.xy(spec.gutter_padding_x, 0.0) }) }) { mut v =>
-                v.text("${key}-number-$i", "${i + 1u64}", v.style(ui.Style { color: .Some(number_color), font: number_font }))
+            if s.code_show_line_numbers {
+                v.row("${key}-gutter-$i", ui.Box { w: .Fixed(spec.gutter_width - spec.gutter_border_width), h: .Fill, align: .End, pad: ui.Insets.xy(spec.gutter_padding_x, 0.0), style: v.style(ui.Style { bg: .Some(gutter_bg), border_w: 0.0, pad: ui.Insets.xy(spec.gutter_padding_x, 0.0) }) }) { mut v =>
+                    v.text("${key}-number-$i", "${i + 1u64}", v.style(ui.Style { color: .Some(number_color), font: number_font }))
+                }
+                v.rect("${key}-gutter-separator-$i", ui.Box { w: .Fixed(spec.gutter_border_width), h: .Fill, style: v.style(ui.Style { bg: .Some(zcode_border_over(theme, gutter_bg, false)), pad: ui.Insets.zero() }) })
             }
-            v.rect("${key}-gutter-separator-$i", ui.Box { w: .Fixed(spec.gutter_border_width), h: .Fill, style: v.style(ui.Style { bg: .Some(zcode_border_over(theme, gutter_bg, false)), pad: ui.Insets.zero() }) })
             v.spacer("${key}-content-pad-$i", .Fixed(spec.code_padding_x), .Fixed(1.0))
             if file_preview_syntax_enabled(path) {
-                syntax_highlighted_text_font(mut v, "${key}-code-$i", if content.is_empty() { " " } else { content }, t.text, theme, false, 0u64, 0u64, ui.Color.clear(), true, code_font)
+                syntax_highlighted_text_font(mut v, "${key}-code-$i", if content.is_empty() { " " } else { content }, t.text, syntax_theme, false, 0u64, 0u64, ui.Color.clear(), true, code_font)
             } else {
                 v.text("${key}-code-$i", if content.is_empty() { " " } else { content }, v.style(ui.Style { color: .Some(t.text), font: code_font }))
             }
@@ -5996,38 +6058,38 @@ fn tool_diff_rows(mut v: ui.View<Msg>, key: str, lines: [str], path: str, theme:
     }
 }
 
-fn tool_diff_panel_height(line_count: u64) -> f32 {
+fn tool_diff_panel_height(line_count: u64, font_size: f32) -> f32 {
     let spec = zcode_inline_diff_spec()
     let border_h = spec.panel_border_width * 2.0
-    let content_h = line_count.to_f32() * spec.line_height
+    let content_h = line_count.to_f32() * font_size * (spec.line_height / spec.font_size)
     let natural_outer_h = content_h + border_h
     if natural_outer_h > spec.panel_max_height { spec.panel_max_height } else { natural_outer_h }
 }
 
-fn tool_diff_detail(mut v: ui.View<Msg>, key: str, diff: str, path: str, theme: ui.tokens.Theme) {
+fn tool_diff_detail(mut v: ui.View<Msg>, key: str, diff: str, path: str, theme: ui.tokens.Theme, s: DesktopState) {
     let lines = plain_diff_preview_lines(diff)
     let spec = zcode_inline_diff_spec()
     let border_h = spec.panel_border_width * 2.0
     let content_h = lines.len().to_f32() * spec.line_height
-    let panel_h = tool_diff_panel_height(lines.len())
+    let panel_h = tool_diff_panel_height(lines.len(), s.code_font_size_px.to_f32())
     v.col(key, ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: spec.content_top_padding, right: 0.0, bottom: spec.panel_margin_bottom }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
         let z = ztheme(theme)
         let panel_style = v.style(ui.Style { bg: .Some(z.card), radius: spec.panel_radius, border_w: spec.panel_border_width, border: .Some(zcode_border_over(theme, z.card, false)), clip_children: true })
         if content_h + border_h > spec.panel_max_height {
             v.scroll("${key}-preview-scroll", ui.Box { w: .Fill, h: .Fixed(panel_h), pad: ui.Insets.xy(spec.panel_border_width, spec.panel_border_width), style: panel_style }) { mut v =>
-                tool_diff_rows(mut v, "${key}-rows", lines, path, theme)
+                tool_diff_rows(mut v, "${key}-rows", lines, path, theme, s)
             }
         } else {
             v.col("${key}-preview", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(spec.panel_border_width, spec.panel_border_width), style: panel_style }) { mut v =>
-                tool_diff_rows(mut v, "${key}-rows", lines, path, theme)
+                tool_diff_rows(mut v, "${key}-rows", lines, path, theme, s)
             }
         }
     }
 }
 
-fn tool_diff_detail_outer_height(diff: str) -> f32 {
+fn tool_diff_detail_outer_height(diff: str, font_size: f32) -> f32 {
     let spec = zcode_inline_diff_spec()
-    spec.content_top_padding + tool_diff_panel_height(plain_diff_preview_lines(diff).len()) + spec.panel_margin_bottom
+    spec.content_top_padding + tool_diff_panel_height(plain_diff_preview_lines(diff).len(), font_size) + spec.panel_margin_bottom
 }
 
 fn zcode_subtle_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
@@ -7642,7 +7704,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             }
             v.spring_size()
         } else if !diff_text.is_empty() && can_expand {
-            let natural_detail_h = tool_diff_detail_outer_height(diff_text)
+            let natural_detail_h = tool_diff_detail_outer_height(diff_text, s.code_font_size_px.to_f32())
             let collapse_duration = zcode_tool_summary_spec().collapse_duration_ms / 1000.0
             let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
             let target_detail_opacity = if expanded { 1.0 } else { 0.0001 }
@@ -7654,7 +7716,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 animate: true
             }) }) { mut v =>
                 if expanded || detail_closing {
-                    tool_diff_detail(mut v, "${key}-detail", diff_text, primary, theme)
+                    tool_diff_detail(mut v, "${key}-detail", diff_text, primary, theme, s)
                 }
             }
             v.spring_size()
@@ -7795,7 +7857,7 @@ fn tool_detail_estimated_height(info: ToolMessageInfo) -> f32 {
     let output_json = json_object_tail(info.output)
     let diff_text = core.json_field_or_empty(output_json, "diff")
     if !diff_text.is_empty() {
-        return tool_diff_detail_outer_height(diff_text)
+        return tool_diff_detail_outer_height(diff_text, 12.0)
     }
     if tool_is_skill_family(info.name) {
         let spec = zcode_skill_tool_spec()
@@ -8768,7 +8830,7 @@ fn section_label(mut v: ui.View<Msg>, key: str, label: str, theme: ui.tokens.The
     let z = ztheme(theme)
     let large_title = v.width() >= 1024.0
     let title_size = if large_title { z.text_ui_settings_title_lg } else { z.text_ui_settings_title }
-    let title_font = ui.Font.sized(title_size, FONT_SEMIBOLD)
+    let title_font = ui.Font.sized(title_size, ui.FACE_BOLD)
     title_font.line_height = if large_title { z.text_ui_settings_title_lg_line_height } else { z.text_ui_settings_title_line_height }
     title_font.trim_line_height = false
     title_font.letter_spacing = title_size * zcode_settings_frame_spec().title_letter_spacing_em
@@ -9071,7 +9133,7 @@ fn icon_fallback(icon: u64) -> str {
 fn app_icon_alpha(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32, browser_alpha: f32) {
     let image = themed_icon_id(s, icon)
     if !image.is_none() {
-        let alpha = browser_icon_opacity(ztheme(s.theme).background, s.theme, browser_alpha)
+        let alpha = browser_icon_opacity(ztheme_ui(s).background, s.theme, browser_alpha)
         v.image_styled(key, ui.Size { w: size, h: size }, image, v.style(ui.Style { opacity: alpha }))
     } else {
         let t = chrome_theme(s.theme)
@@ -9086,10 +9148,10 @@ fn app_icon(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32
 fn app_icon_tool_summary_alpha(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32, browser_alpha: f32) {
     let image = themed_icon_id(s, icon)
     if !image.is_none() {
-        let alpha = browser_icon_opacity(ztheme(s.theme).background, s.theme, browser_alpha)
+        let alpha = browser_icon_opacity(ztheme_ui(s).background, s.theme, browser_alpha)
         v.image_styled(key, ui.Size { w: size, h: size }, image, v.style(ui.Style { opacity: alpha }))
     } else {
-        v.text(key, icon_fallback(icon), v.style(ui.Style { color: .Some(zcode_subtle_over(s.theme, ztheme(s.theme).background)), font: ui.Font.aligned(size, FONT_REGULAR, .Center) }))
+        v.text(key, icon_fallback(icon), v.style(ui.Style { color: .Some(zcode_subtle_over(s.theme, ztheme_ui(s).background)), font: ui.Font.aligned(size, FONT_REGULAR, .Center) }))
     }
 }
 
@@ -12610,7 +12672,7 @@ fn catalog_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.CatalogModelIn
 }
 
 fn settings_back_button(mut v: ui.View<Msg>, key: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         pad: ui.Insets.xy(6.0, 6.0)
@@ -12631,7 +12693,7 @@ fn settings_back_button(mut v: ui.View<Msg>, key: str, s: DesktopState) {
 }
 
 fn settings_search_trigger(mut v: ui.View<Msg>, key: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         pad: ui.Insets.xy(6.0, 0.0)
@@ -12814,7 +12876,7 @@ fn refresh_command_skills(mut s: DesktopState) needs { std.sys.Fs } {
 }
 
 fn settings_nav_group_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_settings_frame_spec()
     v.row(key, ui.Box { w: .Fill, h: .Fixed(20.0), align: .End, pad: ui.Insets.xy(spec.nav_group_label_padding_x, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.text("${key}-text", label, v.style(ui.Style { color: .Some(z.remote_foreground_muted), font: ui.Font.sized(z.text_ui_sm, FONT_MEDIUM), text_trim: .Cap }))
@@ -12823,7 +12885,7 @@ fn settings_nav_group_label(mut v: ui.View<Msg>, key: str, label: str, s: Deskto
 
 fn settings_nav_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, section: str, s: DesktopState) {
     let active = s.settings_section == section
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let id = v.scope_id().child(key)
     let spec = zcode_settings_frame_spec()
     let fg = if active { z.foreground } else { z.remote_foreground_muted }
@@ -13451,8 +13513,14 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Inherit system terminal profile", section: "terminal", section_label: "Terminal", keywords: "inherit system terminal profile path proxy kubeconfig locale login shell" })
     entries.push(SettingsSearchEntry { title: "Workspace Search Scope", section: "workspace-search", section_label: "Workspace Search Scope", keywords: "workspace search scope ignore rules gitignore file search mention command center", is_section: true })
     entries.push(SettingsSearchEntry { title: "Sync from .gitignore", section: "workspace-search", section_label: "Workspace Search Scope", keywords: "sync gitignore restore default rules reveal ignore editor" })
-    entries.push(SettingsSearchEntry { title: "Appearance", section: "appearance", section_label: "Appearance", keywords: "appearance theme light dark auto", is_section: true })
-    entries.push(SettingsSearchEntry { title: "Theme", section: "appearance", section_label: "Appearance", keywords: "theme auto light dark neutral surfaces" })
+    entries.push(SettingsSearchEntry { title: "Appearance", section: "appearance", section_label: "Appearance", keywords: "appearance interface code preview theme font", is_section: true })
+    entries.push(SettingsSearchEntry { title: "App theme", section: "appearance", section_label: "Appearance", keywords: "app theme light dark system follow interface" })
+    entries.push(SettingsSearchEntry { title: "UI font size", section: "appearance", section_label: "Appearance", keywords: "ui font size interface text icons layout dimensions" })
+    entries.push(SettingsSearchEntry { title: "Light code theme", section: "appearance", section_label: "Appearance", keywords: "light code theme highlighting syntax github vitesse min catppuccin" })
+    entries.push(SettingsSearchEntry { title: "Dark code theme", section: "appearance", section_label: "Appearance", keywords: "dark code theme highlighting syntax github vitesse min catppuccin" })
+    entries.push(SettingsSearchEntry { title: "Show line numbers", section: "appearance", section_label: "Appearance", keywords: "show line numbers code diff views gutter" })
+    entries.push(SettingsSearchEntry { title: "Wrap long lines", section: "appearance", section_label: "Appearance", keywords: "wrap long lines code automatically" })
+    entries.push(SettingsSearchEntry { title: "Code font size", section: "appearance", section_label: "Appearance", keywords: "code font size blocks file previews diff views" })
     entries
 }
 
@@ -13704,7 +13772,7 @@ fn subagent_idle_face(mut v: ui.View<Msg>, key: str, color_name: str, size: f32)
 
 fn subagent_avatar(mut v: ui.View<Msg>, key: str, agent: core.AgentDef, s: DesktopState) {
     let spec = zcode_subagents_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let color_name = subagent_generated_color(agent.name, agent.color)
     v.row(key, ui.Box { w: .Fixed(spec.avatar_box_size), h: .Fixed(spec.avatar_box_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.avatar_box_radius, bg: .Some(z.background) }) }) { mut v =>
         subagent_idle_face(mut v, "$key-face", color_name, spec.face_size)
@@ -13713,7 +13781,7 @@ fn subagent_avatar(mut v: ui.View<Msg>, key: str, agent: core.AgentDef, s: Deskt
 
 fn subagent_badge(mut v: ui.View<Msg>, key: str, label: str, parent_bg: ui.Color, s: DesktopState) {
     let spec = zcode_subagents_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let fill = zcode_surface_over(s.theme, parent_bg)
     let ring = zcode_border_over(s.theme, fill, false)
     let font = subagents_css_font(spec.badge_font, FONT_REGULAR)
@@ -13913,7 +13981,7 @@ priv fn agent_prompt_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.
 }
 
 fn agent_form_prompt_editor(mut v: ui.View<Msg>, s: DesktopState, invalid: bool) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_subagents_spec()
     let line_count = if s.agent_edit_prompt_lines.len() == 0u64 { 1u64 } else { s.agent_edit_prompt_lines.len() }
     let line_height = spec.prompt_line_height
@@ -13955,7 +14023,7 @@ fn subagents_css_text_width(text: str, size: f32) -> f32 {
 
 
 fn subagent_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool, open: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let wrap_key = "${key}-wrap"
     v.row(wrap_key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -13986,7 +14054,7 @@ fn subagent_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool,
 }
 
 fn subagent_scope_static_trigger(mut v: ui.View<Msg>, scope: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let border = zcode_border_over(s.theme, z.background, false)
     let st = v.style(ui.Style {
         radius: 999.0
@@ -14030,7 +14098,7 @@ fn subagent_description_lines(mut v: ui.View<Msg>, text: str, avail_width: f32, 
 }
 
 fn subagent_search_input(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_subagents_spec()
     let input_spec = zcode_commands_spec()
     v.row("subagents-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(input_spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: input_spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
@@ -14055,7 +14123,7 @@ fn subagent_search_input(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn subagent_list_row(mut v: ui.View<Msg>, agent: core.AgentDef, index: u64, list_bg: ui.Color, s: DesktopState) {
     let spec = zcode_subagents_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let editable = agent.trusted && !agent.builtin && !agent.path.is_empty() && agent.plugin_name.is_empty()
     let row_key = "subagent-row-$index"
     let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
@@ -14104,7 +14172,7 @@ fn subagent_list_row(mut v: ui.View<Msg>, agent: core.AgentDef, index: u64, list
 
 fn subagent_group_section(mut v: ui.View<Msg>, s: DesktopState, group: str, plugin_name: str, title: str) {
     let spec = zcode_subagents_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
     let count = subagent_group_count(s, group, plugin_name)
     if count == 0u64 && group != "user" { return }
@@ -14156,7 +14224,7 @@ fn subagent_group_section(mut v: ui.View<Msg>, s: DesktopState, group: str, plug
 
 fn subagents_empty_panel(mut v: ui.View<Msg>, s: DesktopState) {
     let spec = zcode_subagents_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     v.col("subagents-empty", ui.Box { w: .Fill, align: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x, spec.empty_pad_y), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)) }) }) { mut v =>
         v.col("subagents-empty-text", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
             v.text("subagents-empty-title", zcode_subagents_empty_label(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_MEDIUM) }))
@@ -14167,7 +14235,7 @@ fn subagents_empty_panel(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn subagents_search_empty(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     v.col("subagents-search-empty", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(16.0, 40.0) }) { mut v =>
         v.text("subagents-search-empty-title", zcode_subagents_empty_label(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(z.text_ui_base, FONT_MEDIUM) }))
     }
@@ -14204,7 +14272,7 @@ fn agent_tools_mode_label(custom: bool) -> str {
 }
 
 fn agent_tools_select_trigger(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let hooks_spec = zcode_hooks_spec()
     let font = subagents_css_font(z.text_ui_base, FONT_REGULAR)
     let label = agent_tools_mode_label(s.agent_tools_custom)
@@ -14259,7 +14327,7 @@ fn agent_model_menu_index(options: Vec<str>, current: str) -> u64 {
 }
 
 fn agent_model_select_trigger(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let font = subagents_css_font(z.text_ui_base, FONT_REGULAR)
     let label = agent_model_current_label(s)
     let css_text_w = subagents_css_text_width(label, z.text_ui_base)
@@ -14289,7 +14357,7 @@ fn agent_model_select_trigger(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn agent_model_menu_item(mut v: ui.View<Msg>, key: str, model: str, selected: bool, highlighted: bool, item_h: f32, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.form_select_item_gap, pad: ui.Insets.xy(spec.form_select_item_pad_x, spec.form_select_item_pad_y), style: v.style(ui.Style { radius: spec.form_select_item_radius, bg: .Some(if highlighted { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         v.text("${key}-label", model.clone(), v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(spec.form_select_item_font, FONT_REGULAR), text_trim: .Cap }))
@@ -14305,7 +14373,7 @@ fn agent_model_menu_item(mut v: ui.View<Msg>, key: str, model: str, selected: bo
 
 fn agent_model_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
     if !s.agent_model_menu_open { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     let options = agent_model_options(s)
     let item_h = spec.form_select_item_height
@@ -14349,7 +14417,7 @@ fn agent_model_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f3
 }
 
 fn agent_tools_menu_item(mut v: ui.View<Msg>, key: str, label: str, custom: bool, selected: bool, highlighted: bool, item_h: f32, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.form_select_item_gap, pad: ui.Insets.xy(spec.form_select_item_pad_x, spec.form_select_item_pad_y), style: v.style(ui.Style { radius: spec.form_select_item_radius, bg: .Some(if highlighted { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: subagents_css_font(spec.form_select_item_font, FONT_REGULAR), text_trim: .Cap }))
@@ -14365,7 +14433,7 @@ fn agent_tools_menu_item(mut v: ui.View<Msg>, key: str, label: str, custom: bool
 
 fn agent_tools_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
     if !s.agent_tools_menu_open { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     let item_h = spec.form_select_item_height
     let menu_pad = spec.form_select_menu_padding
@@ -14408,7 +14476,7 @@ fn agent_tools_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f3
 
 fn subagent_color_radio(mut v: ui.View<Msg>, s: DesktopState) {
     let spec = zcode_subagents_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let colors = zcode_subagents_color_order()
     let selected_index = 0u64
     for i in 0..colors.len() {
@@ -14441,7 +14509,7 @@ fn subagent_tool_selected(s: DesktopState, tool: str) -> bool {
 
 fn subagent_tool_checkbox(mut v: ui.View<Msg>, s: DesktopState, tool: str, column_width: f32) {
     let spec = zcode_subagents_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let checked = subagent_tool_selected(s, tool)
     let key = "subagent-tool-$tool"
     v.row(key, ui.Box { w: .Fixed(column_width), h: .Fixed(32.0), align: .Center, gap: spec.checkbox_gap, pad: ui.Insets.xy(spec.checkbox_pad_x, spec.checkbox_pad_y), style: v.style(ui.Style { radius: spec.checkbox_radius, bg: .Some(ui.Color.clear()), hover_bg: .Some(zcode_hover_over(s.theme, z.card)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
@@ -14465,12 +14533,12 @@ fn subagent_tool_checkbox(mut v: ui.View<Msg>, s: DesktopState, tool: str, colum
 }
 
 fn subagent_form_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     v.text(key, label, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: subagents_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
 }
 
 fn subagent_input_style(mut v: ui.View<Msg>, s: DesktopState, empty: bool, invalid: bool) -> ui.StyleId {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_subagents_spec()
     v.style(ui.Style {
         color: .Some(if empty { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
@@ -14486,12 +14554,12 @@ fn subagent_input_style(mut v: ui.View<Msg>, s: DesktopState, empty: bool, inval
 }
 
 fn subagent_validation_text(mut v: ui.View<Msg>, key: str, text: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     v.text(key, text, v.style(ui.Style { color: .Some(z.destructive), font: subagents_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
 }
 
 fn agent_form_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_subagents_spec()
     let editing = !s.agent_editing_path.is_empty()
     let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
@@ -14610,7 +14678,7 @@ fn agent_form_content(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn subagent_form_text_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, s: DesktopState, move msg: Msg) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_button_spec(z, variant, "lg")
     // ZCode buttons use bg-clip-padding: even a transparent 1px border reserves
     // the outer edge. The form action row sits on the uniform panel surface, so
@@ -14654,7 +14722,7 @@ fn agent_delete_cancel_focus_id() -> ui.Id {
 
 fn agent_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if s.agent_confirm_delete_path.is_empty() { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
     let main_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.confirm_overlay_alpha))
@@ -14716,7 +14784,7 @@ fn agents_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
         agent_form_content(mut v, s)
         return
     }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_subagents_spec()
     let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
     let total_count = 0u64
@@ -14994,7 +15062,7 @@ fn hook_target_text(hook: core.HookCommand) -> str {
 }
 
 fn hook_search_input(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     v.row("hooks-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         app_icon(mut v, "hooks-search-icon", s, ICON_LUCIDE_SEARCH, 16.0)
@@ -15017,7 +15085,7 @@ fn hook_search_input(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn hook_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str, show_create: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x + spec.empty_border_width, spec.empty_pad_y + spec.empty_border_width), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.col("${key}-copy", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
@@ -15035,7 +15103,7 @@ fn hook_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str,
 }
 
 fn hook_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, kind: str, open: bool, disabled: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let id = v.scope_id().child(key)
     let border = zcode_border_over(s.theme, z.background, false)
@@ -15116,7 +15184,7 @@ fn apply_hook_menu_selection(mut s: DesktopState, kind: str, value: str) {
 }
 
 fn hook_select_trigger(mut v: ui.View<Msg>, key: str, label: str, kind: str, width: f32, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     let open = s.hook_menu_kind == kind
     let id = v.scope_id().child(key).child("${key}-hit")
@@ -15179,7 +15247,7 @@ fn hook_matches_query(hook: core.HookCommand, query: str) -> bool {
 }
 
 fn hook_row(mut v: ui.View<Msg>, key: str, hook: core.HookCommand, index: u64, content_w: f32, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     let readonly = !hook.plugin_name.is_empty()
     v.stack(key, ui.Box { w: .Fill, h: .Hug }) { mut v =>
@@ -15221,7 +15289,7 @@ fn hook_row(mut v: ui.View<Msg>, key: str, hook: core.HookCommand, index: u64, c
 }
 
 fn hook_list_box(mut v: ui.View<Msg>, key: str, indexes: Vec<u64>, content_w: f32, s: DesktopState, plugin: bool) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     v.col(key, ui.Box { w: .Fixed(content_w), style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true }) }) { mut v =>
         for row_i in 0..indexes.len() {
@@ -15237,7 +15305,7 @@ fn hook_list_box(mut v: ui.View<Msg>, key: str, indexes: Vec<u64>, content_w: f3
 }
 
 fn hook_input(mut v: ui.View<Msg>, key: str, label: str, placeholder: str, field: ui.TextField, width: f32, input_width: f32, mono: bool, s: DesktopState, mode: str, hint: str) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     v.col(key, ui.Box { w: .Fixed(width), gap: spec.form_field_gap }) { mut v =>
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, spec.form_label_line_height), text_trim: .Cap }))
@@ -15261,7 +15329,7 @@ fn hook_input(mut v: ui.View<Msg>, key: str, label: str, placeholder: str, field
 
 
 fn hook_delete_link(mut v: ui.View<Msg>, key: str, source_index: u64, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
@@ -15280,7 +15348,7 @@ fn hook_delete_link(mut v: ui.View<Msg>, key: str, source_index: u64, s: Desktop
 }
 
 fn hook_form_content(mut v: ui.View<Msg>, s: DesktopState, content_w: f32) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     let editing = !s.hook_editing_source.is_empty()
     v.col("hooks-form-root", ui.Box { w: .Fixed(content_w), gap: spec.form_root_gap, pad: ui.Insets { top: spec.section_gap * 2.0 + 1.0 } }) { mut v =>
@@ -15375,7 +15443,7 @@ fn hook_menu_label_for(kind: str, value: str, workspace: str) -> str {
 }
 
 fn hook_menu_item(mut v: ui.View<Msg>, key: str, kind: str, value: str, selected: bool, highlighted: bool, item_h: f32, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.form_select_item_gap, pad: ui.Insets.xy(spec.form_select_item_pad_x, spec.form_select_item_pad_y), style: v.style(ui.Style { radius: spec.form_select_item_radius, bg: .Some(if highlighted { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         v.text("${key}-label", hook_menu_label_for(kind, value, s.workspace), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.form_select_item_font, FONT_REGULAR), text_trim: .Cap }))
@@ -15395,7 +15463,7 @@ fn hook_menu_item(mut v: ui.View<Msg>, key: str, kind: str, value: str, selected
 }
 
 fn hook_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, open: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let item_id = v.scope_id().child(key)
     let item_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
@@ -15424,7 +15492,7 @@ fn hook_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, 
 }
 
 fn hook_scope_submenu(mut v: ui.View<Msg>, key: str, kind: str, selected_scope: str, workspace: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
     let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + item_h
@@ -15434,7 +15502,7 @@ fn hook_scope_submenu(mut v: ui.View<Msg>, key: str, kind: str, selected_scope: 
 }
 
 fn hook_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32, kind: str) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let form = kind == "form-scope"
     let selected_scope = if form { s.hook_edit_scope.clone() } else { s.hook_scope_filter.clone() }
@@ -15498,7 +15566,7 @@ fn hook_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, view
         hook_scope_menu_overlay(mut v, s, viewport_w, viewport_h, s.hook_menu_kind)
         return
     }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     let kind = s.hook_menu_kind.clone()
     let values = hook_select_values(kind)
@@ -15551,7 +15619,7 @@ fn hook_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, view
 }
 
 fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     let command_shell_spec = zcode_commands_spec()
     let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
@@ -15837,7 +15905,7 @@ fn command_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool,
 }
 
 fn command_form_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     v.text(key, label, v.style(ui.Style { color: .Some(zcode_text_over(z.panel, z.foreground_subtle)), font: commands_css_font(spec.form_label_font, FONT_MEDIUM), text_trim: .Cap }))
 }
@@ -15847,7 +15915,7 @@ fn command_scope_label(scope: str, workspace: str) -> str {
 }
 
 fn command_scope_radio_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, selected: bool, s: DesktopState, move msg: Msg) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let item_id = v.scope_id().child(key)
     let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
@@ -15871,7 +15939,7 @@ fn command_scope_radio_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str
 }
 
 fn command_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, open: bool, skill: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let item_id = v.scope_id().child(key)
     let item_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
@@ -15900,7 +15968,7 @@ fn command_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: st
 }
 
 fn command_scope_submenu(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, form: bool, skill: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
     let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + item_h
@@ -15910,7 +15978,7 @@ fn command_scope_submenu(mut v: ui.View<Msg>, key: str, selected_scope: str, wor
 }
 
 fn command_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool, open: bool, skill: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let wrap_key = "${key}-wrap"
     v.row(wrap_key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -16034,7 +16102,7 @@ fn run_skill_import(mut s: DesktopState) needs { std.sys.Fs } {
 fn command_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32, skill: bool) {
     let menu_open = if skill { s.skill_scope_menu_open } else { s.command_scope_menu_open }
     if !menu_open { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let form = if skill { false } else { s.command_scope_menu_form }
     let selected_scope = if skill { s.skill_scope_filter.clone() } else if form { s.command_edit_scope.clone() } else { s.command_scope_filter.clone() }
@@ -16098,7 +16166,7 @@ fn command_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: 
 }
 
 fn command_confirm_dialog_button(mut v: ui.View<Msg>, key: str, label: str, hint: str, destructive: bool, surface: ui.Color, s: DesktopState, move msg: Msg) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let bg = if destructive { z.destructive } else { z.secondary }
     let hover_alpha = if destructive { 0.9 } else { 0.8 }
@@ -16140,7 +16208,7 @@ fn command_delete_cancel_focus_id() -> ui.Id {
 
 fn command_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if s.command_confirm_delete_path.is_empty() { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
     let main_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.confirm_overlay_alpha))
@@ -16198,7 +16266,7 @@ fn command_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn command_delete_link_button(mut v: ui.View<Msg>, key: str, s: DesktopState, move path: str) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
@@ -16217,7 +16285,7 @@ fn command_delete_link_button(mut v: ui.View<Msg>, key: str, s: DesktopState, mo
 }
 
 fn command_search_input(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     v.row("commands-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         app_icon(mut v, "commands-search-icon", s, ICON_LUCIDE_SEARCH, 16.0)
@@ -16240,7 +16308,7 @@ fn command_search_input(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn command_row(mut v: ui.View<Msg>, key: str, command: core.SkillDef, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let editable = !command.scope.starts_with("plugin:")
     v.row(key, ui.Box { w: .Fill, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_pad_x, spec.row_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if editable { z.hover_on_background } else { ui.Color.clear() }), transition: .Curve(motion.SNAP.enter), pad: ui.Insets.zero() }) }) { mut v =>
@@ -16270,7 +16338,7 @@ fn command_row(mut v: ui.View<Msg>, key: str, command: core.SkillDef, s: Desktop
 }
 
 fn command_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str, show_create: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x + spec.empty_border_width, spec.empty_pad_y + spec.empty_border_width), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.col("${key}-copy", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
@@ -16337,7 +16405,7 @@ fn skill_delete_display_name(s: DesktopState, path: str) -> str {
 }
 
 fn skill_search_input(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     v.row("skills-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         app_icon(mut v, "skills-search-icon", s, ICON_LUCIDE_SEARCH, 16.0)
@@ -16360,7 +16428,7 @@ fn skill_search_input(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn skill_delete_icon_button(mut v: ui.View<Msg>, key: str, s: DesktopState, move path: str) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let button = zcode_button_spec(z, "ghost", "icon-sm")
     let id = v.scope_id().child(key)
     let destructive_hover = ui.Color.over_srgb(z.surface_on_background, z.destructive, 0.1)
@@ -16379,7 +16447,7 @@ fn skill_delete_icon_button(mut v: ui.View<Msg>, key: str, s: DesktopState, move
 }
 
 fn skill_row(mut v: ui.View<Msg>, key: str, skill: core.SkillDef, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_spec()
     let local = !skill_is_plugin(skill)
     v.row(key, ui.Box { w: .Fill, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_pad_x, spec.row_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(z.hover_on_background), transition: .Curve(motion.SNAP.enter), pad: ui.Insets.zero() }) }) { mut v =>
@@ -16407,7 +16475,7 @@ fn skill_row(mut v: ui.View<Msg>, key: str, skill: core.SkillDef, s: DesktopStat
 }
 
 fn skill_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str, show_actions: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_spec()
     v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x + spec.empty_border_width, spec.empty_pad_y + spec.empty_border_width), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.col("${key}-copy", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
@@ -16426,7 +16494,7 @@ fn skill_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str
 }
 
 fn skill_list_box(mut v: ui.View<Msg>, key: str, items: Vec<core.SkillDef>, content_w: f32, s: DesktopState, plugin: bool, group_index: u64) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_spec()
     v.col(key, ui.Box { w: .Fixed(content_w), gap: 0.0, style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
         for row_i in 0..items.len() {
@@ -16441,7 +16509,7 @@ fn skill_list_box(mut v: ui.View<Msg>, key: str, items: Vec<core.SkillDef>, cont
 
 
 fn skills_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_spec()
     let command_shell_spec = zcode_commands_spec()
     let query = ascii_lower(s.skill_search.value.trim())
@@ -16548,7 +16616,7 @@ fn skills_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
 
 
 fn skill_actions_trigger(mut v: ui.View<Msg>, key: str, s: DesktopState) {
-    let spec = zcode_button_spec(ztheme(s.theme), "outline", "icon-md")
+    let spec = zcode_button_spec(ztheme_ui(s), "outline", "icon-md")
     spec.border = zcode_button_border_over_background(s.theme, spec.border)
     spec.hover_border = zcode_button_border_over_background(s.theme, spec.hover_border)
     let id = v.scope_id().child(key)
@@ -16563,7 +16631,7 @@ fn skill_actions_trigger(mut v: ui.View<Msg>, key: str, s: DesktopState) {
 
 fn skill_actions_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
     if !s.skill_actions_menu_open { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_import_spec()
     let font = commands_css_font(z.text_ui_base, FONT_REGULAR)
     let item_h = spec.menu_item_height
@@ -16630,7 +16698,7 @@ fn string_list_contains(items: Vec<str>, needle: str) -> bool {
 }
 
 fn skill_import_checkbox(mut v: ui.View<Msg>, key: str, checked: bool, partial: bool, enabled: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_import_spec()
     let marked = (checked || partial) && enabled
     let bg = if marked { z.primary } else { ui.Color.clear() }
@@ -16655,7 +16723,7 @@ fn skill_import_result_counts(s: DesktopState) -> (u64, u64, u64) {
 }
 
 fn skill_import_select_trigger(mut v: ui.View<Msg>, key: str, label: str, filled: bool, medium: bool, surface: ui.Color, s: DesktopState, menu_kind: str) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_import_spec()
     let open = (menu_kind == "scope" && s.skill_import_scope_menu_open) || (menu_kind == "mode" && s.skill_import_mode_menu_open)
     let bg = if filled { zcode_surface_over(s.theme, surface) } else { ui.Color.clear() }
@@ -16681,7 +16749,7 @@ fn skill_import_select_trigger(mut v: ui.View<Msg>, key: str, label: str, filled
 }
 
 fn skill_import_target_split_button(mut v: ui.View<Msg>, s: DesktopState, surface: ui.Color) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_button_spec(z, "default", "lg")
     let enabled = skill_import_selected_count(s) > 0u64
     let label = if s.skill_import_target_scope == "project" { zcode_skills_import_target_project_label() } else { zcode_skills_import_target_global_label() }
@@ -16713,7 +16781,7 @@ fn skill_import_target_split_button(mut v: ui.View<Msg>, s: DesktopState, surfac
 }
 
 fn skill_import_menu_item(mut v: ui.View<Msg>, key: str, label: str, enabled: bool, selected: bool, index: u64, s: DesktopState, move msg: Msg) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_import_spec()
     let font = commands_css_font_line_height(z.text_ui_base, FONT_REGULAR, spec.menu_item_line_height)
     v.row(key, ui.Box { w: .Fill, h: .Fixed(spec.menu_item_height), align: .Center, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if s.skill_import_menu_highlight == index { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), opacity: if enabled { 1.0 } else { 0.5 } }) }) { mut v =>
@@ -16731,7 +16799,7 @@ fn snap_half_up(x: f32) -> f32 { std.f32.floor(x + 0.5) }
 fn skill_import_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
     let kind = if s.skill_import_scope_menu_open { "scope" } else if s.skill_import_mode_menu_open { "mode" } else if s.skill_import_target_menu_open { "target" } else { "" }
     if kind.is_empty() { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_import_spec()
     let menu_w = if kind == "target" { spec.target_menu_width } else { spec.menu_min_width }
     let item_h = spec.menu_item_height
@@ -16812,7 +16880,7 @@ fn skill_import_close_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: 
 
 fn skill_import_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.skill_import_open { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_import_spec()
     let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
     let scrim = color_over_srgb_floor(z.background, black, 0.6)
@@ -16988,7 +17056,7 @@ fn skill_import_dialog(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn skill_detail_field(mut v: ui.View<Msg>, key: str, label: str, value: str, mono: bool, width: f32, s: DesktopState) {
     if value.is_empty() { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_spec()
     v.col(key, ui.Box { w: .Fixed(width), gap: 0.0 }) { mut v =>
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(spec.detail_field_label_font, FONT_MEDIUM, spec.detail_field_line_height), text_trim: .Cap }))
@@ -17003,7 +17071,7 @@ fn skill_detail_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     let selected = skill_detail_display(s, s.skill_detail_path)
     if selected is .None { return }
     let .Some(skill) = selected else { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_skills_spec()
     let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
     let scrim = color_over_srgb_floor(z.background, black, 0.6)
@@ -17131,7 +17199,7 @@ fn skill_delete_cancel_focus_id() -> ui.Id {
 
 fn skill_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if s.skill_confirm_delete_path.is_empty() { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
     let main_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.confirm_overlay_alpha))
@@ -17207,7 +17275,7 @@ fn hook_delete_cancel_focus_id() -> ui.Id {
 
 fn hook_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if s.hook_confirm_delete_source.is_empty() { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
     let main_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.confirm_overlay_alpha))
@@ -17265,13 +17333,13 @@ fn hook_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
 
 
 fn command_form_prompt_editor(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     ensure_command_prompt_layout_ids(mut v, s)
 }
 
 fn ensure_command_prompt_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let line_count = if s.command_edit_prompt_lines.len() == 0u64 { 1u64 } else { s.command_edit_prompt_lines.len() }
     let line_height = 22.75
@@ -17293,13 +17361,13 @@ fn ensure_command_prompt_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn hook_form_args_editor(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     ensure_hook_args_layout_ids(mut v, s)
 }
 
 fn ensure_hook_args_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     let line_count = if s.hook_args_lines.len() == 0u64 { 1u64 } else { s.hook_args_lines.len() }
     let line_height = 22.75
@@ -17320,13 +17388,13 @@ fn ensure_hook_args_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 fn hook_form_custom_json_editor(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     ensure_hook_custom_json_layout_ids(mut v, s)
 }
 
 fn ensure_hook_custom_json_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_hooks_spec()
     let line_count = if s.hook_custom_json_lines.len() == 0u64 { 1u64 } else { s.hook_custom_json_lines.len() }
     let line_height = 22.75
@@ -17350,7 +17418,7 @@ fn ensure_hook_custom_json_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
 
 
 fn command_form_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let editing = !s.command_editing_path.is_empty()
     let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
@@ -17415,7 +17483,7 @@ fn zcode_settings_content_inner_width(viewport_w: f32) -> f32 {
 }
 
 fn commands_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     if s.command_form_open || !s.command_editing_path.is_empty() {
         command_form_content(mut v, s)
@@ -17575,12 +17643,12 @@ fn mcp_input_style(mut v: ui.View<Msg>, theme: ui.tokens.Theme, empty: bool) -> 
 }
 
 fn mcp_form_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     v.text(key, label, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: mcp_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
 }
 
 fn mcp_search_input(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_mcp_settings_spec()
     v.row("mcp-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
         app_icon(mut v, "mcp-search-icon", s, ICON_LUCIDE_SEARCH, 16.0)
@@ -17603,7 +17671,7 @@ fn mcp_search_input(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 priv fn mcp_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, form: bool, open: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
@@ -17639,7 +17707,7 @@ fn mcp_type_label(kind: str) -> str {
 }
 
 fn mcp_type_trigger(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_mcp_settings_spec()
     let id = v.scope_id().child("mcp-type-select")
     v.row("mcp-type-select", ui.Box { w: .Fixed(spec.select_width), h: .Fixed(spec.input_height), align: .Center, justify: .SpaceBetween, gap: spec.select_gap, pad: ui.Insets { left: spec.select_pad_left + 1.0, right: spec.select_pad_right + 1.0 }, style: v.style(ui.Style { radius: spec.select_radius, bg: .Some(z.input), border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), focus_for: id }) }) { mut v =>
@@ -17654,7 +17722,7 @@ fn mcp_type_trigger(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn mcp_type_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
     if !s.mcp_type_menu_open { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let menu_w = 220.0
     let item_h = 30.0
     let menu_h = 8.0 + item_h * 2.0 + 2.0
@@ -17686,7 +17754,7 @@ fn mcp_protocol_label(version: str) -> str {
 }
 
 fn mcp_protocol_trigger(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_mcp_settings_spec()
     let id = v.scope_id().child("mcp-protocol-select")
     v.row("mcp-protocol-select", ui.Box { w: .Fixed(spec.select_width), h: .Fixed(spec.input_height), align: .Center, justify: .SpaceBetween, gap: spec.select_gap, pad: ui.Insets { left: spec.select_pad_left + 1.0, right: spec.select_pad_right + 1.0 }, style: v.style(ui.Style { radius: spec.select_radius, bg: .Some(z.input), border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), focus_for: id }) }) { mut v =>
@@ -17701,7 +17769,7 @@ fn mcp_protocol_trigger(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn mcp_protocol_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
     if !s.mcp_protocol_menu_open { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let menu_w = 220.0
     let item_h = 30.0
     let menu_h = 8.0 + item_h * 3.0 + 2.0
@@ -17728,7 +17796,7 @@ fn mcp_protocol_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f
 }
 
 fn mcp_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, open: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let item_id = v.scope_id().child(key)
     let item_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
@@ -17752,7 +17820,7 @@ fn mcp_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, w
 
 fn mcp_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
     if !s.mcp_scope_menu_open { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_commands_spec()
     let selected_scope = if s.mcp_scope_menu_form { s.mcp_edit_scope.clone() } else { s.mcp_scope_filter.clone() }
     let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
@@ -17801,7 +17869,7 @@ fn mcp_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32,
 }
 
 fn mcp_status_color(status: str, enabled: bool, s: DesktopState) -> ui.Color {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     if !enabled { return z.foreground_subtlest }
     if status == "connected" { return zcode_mcp_status_connected_color() }
     if status == "connecting" { return zcode_mcp_status_connecting_color() }
@@ -17810,7 +17878,7 @@ fn mcp_status_color(status: str, enabled: bool, s: DesktopState) -> ui.Color {
 }
 
 fn mcp_row(mut v: ui.View<Msg>, key: str, server: core.McpServerConfig, index: u64, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_mcp_settings_spec()
     let status = if index < s.mcp_status_states.len() { s.mcp_status_states[index].clone() } else { "unknown" }
     let type_label = if server.kind == "stdio" { "stdio" } else { "http" }
@@ -17846,7 +17914,7 @@ fn mcp_row(mut v: ui.View<Msg>, key: str, server: core.McpServerConfig, index: u
 }
 
 fn mcp_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str, actions: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_mcp_settings_spec()
     v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x, spec.empty_pad_y), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over_input(s.theme, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.col("${key}-text", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
@@ -17873,7 +17941,7 @@ fn mcp_form_text_field(mut v: ui.View<Msg>, key: str, label: str, placeholder: s
 
 
 fn mcp_editor_mode_tab(mut v: ui.View<Msg>, key: str, label: str, mode: str, active: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let font = mcp_css_font(z.text_ui_base, FONT_MEDIUM)
     let css_w = mcp_css_text_width(label, z.text_ui_base)
     let text_w = if css_w > 0.0 { css_w } else { v.measure_text(label, font) }
@@ -17885,7 +17953,7 @@ fn mcp_editor_mode_tab(mut v: ui.View<Msg>, key: str, label: str, mode: str, act
 }
 
 fn mcp_editor_mode_tabs(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     v.row("mcp-editor-mode-tabs", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 0.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { radius: 999.0, bg: .Some(z.surface_on_background) }) }) { mut v =>
         mcp_editor_mode_tab(mut v, "mcp-mode-form", zcode_mcp_form_mode_label(), "form", s.mcp_editor_mode == "form", s)
         mcp_editor_mode_tab(mut v, "mcp-mode-json", "JSON", "json", s.mcp_editor_mode == "json", s)
@@ -17893,7 +17961,7 @@ fn mcp_editor_mode_tabs(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn mcp_share_process_row(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_mcp_settings_spec()
     v.col("mcp-share-row", ui.Box { w: .Fill, gap: spec.share_row_gap }) { mut v =>
         v.row("mcp-share-label", ui.Box { w: .Fill, h: .Fixed(z.text_ui_base * 1.5), align: .Center, gap: 8.0 }) { mut v =>
@@ -17905,7 +17973,7 @@ fn mcp_share_process_row(mut v: ui.View<Msg>, s: DesktopState) {
 }
 
 fn mcp_form_content(mut v: ui.View<Msg>, s: DesktopState, content_w: f32) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_mcp_settings_spec()
     let editing = !s.mcp_editing_id.is_empty()
     v.col("mcp-form-view", ui.Box { w: .Fixed(content_w), gap: spec.form_view_gap, pad: ui.Insets { top: 32.0 } }) { mut v =>
@@ -18098,7 +18166,7 @@ priv fn mcp_json_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.toke
 }
 
 fn mcp_json_editor(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_mcp_settings_spec()
     let line_count = if s.mcp_json_lines.len() == 0u64 { 1u64 } else { s.mcp_json_lines.len() }
     let line_height = spec.textarea_line_height
@@ -18181,7 +18249,7 @@ fn mcp_json_draft_from_form(s: DesktopState) -> str {
 }
 
 fn mcp_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_mcp_settings_spec()
     let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
     if s.mcp_form_open {
@@ -18219,7 +18287,7 @@ fn mcp_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                 v.row("mcp-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
                     zcode_icon_only_button(mut v, "mcp-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshMcpServers)
                     let new_label = zcode_mcp_create_action_label()
-                    let button_spec = zcode_button_spec(ztheme(s.theme), "default", "default")
+                    let button_spec = zcode_button_spec(ztheme_ui(s), "default", "default")
                     let css_label_w = mcp_css_text_width(new_label, button_spec.font_size)
                     let new_button_w = css_label_w + button_spec.icon_start_pad_x + button_spec.pad_x + button_spec.icon_size + button_spec.gap + button_spec.border_w * 2.0
                     zcode_icon_label_button_with_radius(mut v, "mcp-new", s, ICON_LUCIDE_PLUS, new_label, "default", "default", 8.0, new_button_w, .NewMcpServer)
@@ -18248,7 +18316,7 @@ fn mcp_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn provider_settings_nav_item(mut v: ui.View<Msg>, index: u64, s: DesktopState) {
     let spec = zcode_provider_settings_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let active = !s.adding_provider && s.provider_manage_index == index
     let enabled = index < s.provider_manage_enabled.len() && s.provider_manage_enabled[index]
     let ready = index < s.provider_manage_ready.len() && s.provider_manage_ready[index]
@@ -18302,7 +18370,7 @@ fn parse_optional_cost_input(text: str) -> (f64, bool) {
 }
 
 fn provider_model_dialog_label(mut v: ui.View<Msg>, key: str, label: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_provider_model_dialog_spec()
     v.text(key, label, v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(spec.label_font, FONT_REGULAR), pad: ui.Insets { bottom: spec.label_margin_bottom } }))
 }
@@ -18336,7 +18404,7 @@ fn provider_model_surface_over_input(theme: ui.tokens.Theme) -> ui.Color {
 }
 
 fn provider_model_row(mut v: ui.View<Msg>, index: u64, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_provider_models_spec()
     let key = "provider-model-row-$index"
     let confirming = s.provider_model_confirm_remove_id == s.provider_model_config_ids[index]
@@ -18358,7 +18426,7 @@ fn provider_model_row(mut v: ui.View<Msg>, index: u64, s: DesktopState) {
 }
 
 fn provider_models_section(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_provider_models_spec()
     let provider_id = selected_managed_provider_id(s)
     if provider_id.is_empty() { return }
@@ -18396,7 +18464,7 @@ fn provider_models_section(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn provider_settings_detail(mut v: ui.View<Msg>, s: DesktopState) {
     let detail_spec = zcode_provider_detail_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let small_st = v.style(ui.Style { color: .Some(z.foreground_subtle), font: markdown_font(detail_spec.label_font, FONT_REGULAR, detail_spec.label_line_height) })
     if s.provider_manage_ids.len() == 0u64 && !s.adding_provider {
             v.col("provider-detail-empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, style: v.style(ui.Style { transition: .Snap }) }) { mut v =>
@@ -18452,7 +18520,7 @@ fn provider_settings_detail(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn provider_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     let spec = zcode_provider_settings_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     v.col("provider-settings-root", ui.Box { w: .Fill, gap: spec.section_gap }) { mut v =>
         v.row("provider-settings-header", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween, gap: spec.header_gap }) { mut v =>
             v.text("provider-settings-description", "Manage custom model providers. Once configured, they can be selected during chat.", v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
@@ -18584,7 +18652,7 @@ fn behavior_line_count(lines: [str]) -> u64 {
 }
 
 fn behavior_settings_text_column(mut v: ui.View<Msg>, key: str, label: str, description: str, lines: [str], s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_behavior_settings_spec()
     let label_font = commands_css_font_line_height(spec.label_font, ui.FACE_MEDIUM, spec.label_line_height)
     let description_font = commands_css_font_line_height(spec.description_font, ui.FACE_REGULAR, spec.description_line_height)
@@ -18613,7 +18681,7 @@ fn behavior_settings_text_column(mut v: ui.View<Msg>, key: str, label: str, desc
 }
 
 fn behavior_switch_row(mut v: ui.View<Msg>, key: str, label: str, description: str, lines: [str], checked: bool, first: bool, s: DesktopState, move msg: Msg) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_behavior_settings_spec()
     if !first {
         v.rect("${key}-separator", ui.Box { w: .Fill, h: .Fixed(spec.row_border_width), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.card, false)), pad: ui.Insets.zero() }) })
@@ -18628,7 +18696,7 @@ fn behavior_switch_row(mut v: ui.View<Msg>, key: str, label: str, description: s
 }
 
 fn behavior_reply_language_row(mut v: ui.View<Msg>, first: bool, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_behavior_settings_spec()
     if !first {
         v.rect("behavior-reply-separator", ui.Box { w: .Fill, h: .Fixed(spec.row_border_width), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.card, false)), pad: ui.Insets.zero() }) })
@@ -18660,7 +18728,7 @@ fn behavior_reply_language_row(mut v: ui.View<Msg>, first: bool, s: DesktopState
 }
 
 fn behavior_settings_group(mut v: ui.View<Msg>, key: str, s: DesktopState, second: bool) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_behavior_settings_spec()
     v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.all(spec.card_border_width), style: v.style(ui.Style {
         radius: spec.card_radius
@@ -18685,14 +18753,14 @@ fn behavior_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
         behavior_settings_group(mut v, "behavior-settings-card-tools", s, false)
         behavior_settings_group(mut v, "behavior-settings-card-stream", s, true)
         if !s.behavior_status.is_empty() {
-            v.text("behavior-settings-status", s.behavior_status, v.style(ui.Style { color: .Some(ztheme(s.theme).destructive), font: commands_css_font(ztheme(s.theme).text_ui_sm, FONT_REGULAR) }))
+            v.text("behavior-settings-status", s.behavior_status, v.style(ui.Style { color: .Some(ztheme_ui(s).destructive), font: commands_css_font(ztheme_ui(s).text_ui_sm, FONT_REGULAR) }))
         }
     }
 }
 
 fn personalization_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     let spec = zcode_personalization_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let body_font = ui.Font.sized(spec.description_font, FONT_REGULAR)
     body_font.line_height = 21.0
     body_font.trim_line_height = false
@@ -18774,7 +18842,7 @@ fn personalization_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn workspace_file_search_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     let spec = zcode_workspace_file_search_spec()
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let body_font = ui.Font.sized(spec.description_font, FONT_MEDIUM)
     body_font.line_height = 21.0
     body_font.trim_line_height = false
@@ -18910,7 +18978,7 @@ fn memory_meta_label(entry: core.MemoryEntry, now_ns: u64) -> str {
 }
 
 fn memory_empty_panel(mut v: ui.View<Msg>, key: str, text: str, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_memory_settings_spec()
     v.col(key, ui.Box { w: .Fill, pad: ui.Insets.xy(spec.empty_padding_x, spec.empty_padding_y), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(z.border), bg: .Some(ui.Color.clear()) }) }) { mut v =>
         v.text("${key}-text", text, v.style(ui.Style { color: .Some(z.foreground_subtle), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
@@ -18918,7 +18986,7 @@ fn memory_empty_panel(mut v: ui.View<Msg>, key: str, text: str, s: DesktopState)
 }
 
 fn memory_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.MemoryEntry, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_memory_settings_spec()
     let confirming = s.confirm_remove_memory_id == entry.id
     let key = "memory-entry-$index"
@@ -18939,7 +19007,7 @@ fn memory_entry_row(mut v: ui.View<Msg>, index: u64, entry: core.MemoryEntry, s:
 }
 
 fn memory_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_memory_settings_spec()
     let query = ascii_lower(s.memory_search.value.trim())
     let visible_count = 0u64
@@ -19004,7 +19072,7 @@ fn memory_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
 
 fn provider_model_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.provider_model_dialog_open { return }
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let spec = zcode_provider_model_dialog_spec()
     let viewport_w = v.width()
     let max_w = viewport_w - spec.panel_viewport_margin
@@ -19101,7 +19169,7 @@ fn provider_model_dialog(mut v: ui.View<Msg>, s: DesktopState) {
 fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     if !s.show_settings { return }
     let t = chrome_theme(s.theme)
-    let z = ztheme(s.theme)
+    let z = ztheme_ui(s)
     let viewport_w = v.width()
     let frame_spec = zcode_settings_frame_spec()
     let settings_nav_w = frame_spec.sidebar_width
@@ -19246,6 +19314,16 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                 }
                                 v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: frame_spec.content_gap, pad: ui.Insets { left: settings_side_pad_left, top: 0.0, right: settings_side_pad_right, bottom: settings_bottom_pad }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
+                    if s.settings_section == "appearance" {
+                        let title_size = z.text_ui_base + 16.0
+                        let title_font = ui.Font.sized(title_size, FONT_SEMIBOLD)
+                        title_font.line_height = title_size * 1.2
+                        title_font.trim_line_height = false
+                        title_font.letter_spacing = title_size * -0.025
+                        v.row("settings-appearance-page-title-line", ui.Box { w: .Fill, h: .Fixed(title_size * 1.2), align: .Start, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                            v.text("settings-appearance-page-title", "Appearance", v.style(ui.Style { color: .Some(z.foreground), font: title_font, text_trim: .Cap }))
+                        }
+                    }
                     if s.settings_section == "model" {
                     section_label(mut v, "settings-model-label", "Model catalog", s.theme)
                     v.col("settings-model-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
@@ -19428,22 +19506,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     v.text("settings-terminal-profile-boundary", "Font family and terminal palette inheritance are not available in Blood terminal yet; app theme colors remain authoritative.", small_st)
                     }
                     if s.settings_section == "appearance" {
-                    section_label(mut v, "settings-theme-label", "Appearance", s.theme)
-                    v.row("settings-theme-row", ui.Box { w: .Fill, align: .Center, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: 12.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }) }) { mut v =>
-                        v.col("settings-theme-copy", ui.Box { gap: 2.0 }) { mut v =>
-                            v.text("settings-theme-title", "Theme", v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
-                            v.text("settings-theme-note", if s.theme_preference == "auto" { "Follow system appearance" } else if s.theme is .Dark { "Neutral dark surfaces" } else { "Neutral light surfaces" }, small_st)
-                        }
-                        v.spacer("settings-theme-fill", .Fill, .Fill)
-                        v.row("theme-segmented", ui.Box { w: .Fixed(270.0), h: .Fixed(36.0), align: .Center, gap: 2.0, pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 10.0 }) }) { mut v =>
-                            settings_theme_choice(mut v, "theme-choice-auto", ICON_SETTINGS, "Auto", "auto", s.theme_preference == "auto", s)
-                            settings_theme_choice(mut v, "theme-choice-light", ICON_SUN, "Light", "light", s.theme_preference == "light", s)
-                            settings_theme_choice(mut v, "theme-choice-dark", ICON_MOON, "Dark", "dark", s.theme_preference == "dark", s)
-                        }
-                    }
-                    }
-                    if s.settings_section == "appearance" {
-                        v.text("settings-version", "Astracode 2.0 • Blood native", small_st)
+                    appearance_settings_content(mut v, s)
                     }
                 }
                 }
@@ -21546,7 +21609,16 @@ fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState, content_wi
         let raw_total = lines.len()
         let total = if raw_total > 1u64 && lines[raw_total - 1u64].is_empty() { raw_total - 1u64 } else { raw_total }
         let end = if total < 800u64 { total } else { 800u64 }
-        let mono_w = v.measure_text("0", ui.Font.sized(12.0, ui.FACE_MONO))
+        let code_font_size = s.code_font_size_px.to_f32()
+        let code_line_height = code_font_size * 1.6666667
+        let syntax_theme = active_code_syntax_theme(s)
+        let mono_font = ui.Font.sized(code_font_size, ui.FACE_MONO)
+        mono_font.line_height = code_line_height
+        mono_font.trim_line_height = false
+        let line_number_font = ui.Font.aligned(code_font_size, ui.FACE_MONO, .Right)
+        line_number_font.line_height = code_line_height
+        line_number_font.trim_line_height = false
+        let mono_w = v.measure_text("0", mono_font)
         let usable_w = content_width - 52.0
         let wrap_units = if mono_w > 0.1 { (usable_w / mono_w).to_u64() } else { 40u64 }
         for i in 0..end {
@@ -21555,29 +21627,33 @@ fn file_manager_preview_content(mut v: ui.View<Msg>, s: DesktopState, content_wi
                 let wrapped = wrap_syntax_line(lines[i], wrap_units)
                 for wrap_i in 0..wrapped.len() {
                     v.row("file-manager-preview-line-$i-wrap$wrap_i", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
-                        v.text("file-manager-preview-line-no-$i-wrap$wrap_i", if wrap_i == 0u64 { file_line_number_label(line_no) } else { " ".clone() }, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+                        if s.code_show_line_numbers {
+                            v.text("file-manager-preview-line-no-$i-wrap$wrap_i", if wrap_i == 0u64 { file_line_number_label(line_no) } else { " ".clone() }, v.style(ui.Style { color: .Some(t.subtle), font: line_number_font }))
+                        }
                         v.row("file-manager-preview-line-syntax-$i-wrap$wrap_i", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
                             if file_preview_syntax_enabled(s.file_preview_path) {
-                                syntax_highlighted_parts(mut v, "code", wrapped[wrap_i].clone(), t.text, s.theme, false, ui.Color.clear())
+                                syntax_highlighted_parts(mut v, "code", wrapped[wrap_i].clone(), t.text, syntax_theme, false, ui.Color.clear(), mono_font)
                             } else {
                                 let plain_text = ""
                                 for part in wrapped[wrap_i] {
                                     let (piece, _) = part
                                     plain_text.push(piece)
                                 }
-                                v.text("plain", plain_text, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+                                v.text("plain", plain_text, v.style(ui.Style { color: .Some(t.text), font: mono_font, text_trim: .Cap }))
                             }
                         }
                     }
                 }
             } else {
                 v.row("file-manager-preview-line-$i", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0, pad: ui.Insets.xy(8.0, 2.0) }) { mut v =>
-                    v.text("file-manager-preview-line-no-$i", file_line_number_label(line_no), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+                    if s.code_show_line_numbers {
+                        v.text("file-manager-preview-line-no-$i", file_line_number_label(line_no), v.style(ui.Style { color: .Some(t.subtle), font: line_number_font }))
+                    }
                     v.row("file-manager-preview-line-syntax-$i", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
                         if file_preview_syntax_enabled(s.file_preview_path) {
-                            syntax_highlighted_segment(mut v, "code", if lines[i].is_empty() { " " } else { lines[i].clone() }, t.text, s.theme, false, ui.Color.clear(), true)
+                            syntax_highlighted_segment(mut v, "code", if lines[i].is_empty() { " " } else { lines[i].clone() }, t.text, syntax_theme, false, ui.Color.clear(), true, mono_font)
                         } else {
-                            v.text("plain", if lines[i].is_empty() { " " } else { lines[i].clone() }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
+                            v.text("plain", if lines[i].is_empty() { " " } else { lines[i].clone() }, v.style(ui.Style { color: .Some(t.text), font: mono_font, text_trim: .Cap }))
                         }
                     }
                 }
@@ -22048,23 +22124,23 @@ fn wrap_syntax_line(line: str, max_units: u64) -> Vec<Vec<(str, u8)>> {
     out
 }
 
-fn syntax_color(kind: u8, base: ui.Color, theme: ui.tokens.Theme) -> ui.Color {
+fn syntax_color(kind: u8, base: ui.Color, syntax_theme: str) -> ui.Color {
     if kind == 1u8 {
-        if theme is .Dark { ui.Color.from_rgb(0xff7b72u32, 1.0) } else { ui.Color.from_rgb(0xcf222eu32, 1.0) }
+        zcode_appearance_syntax_keyword(syntax_theme)
     } else if kind == 2u8 {
-        if theme is .Dark { ui.Color.from_rgb(0xa5d6ffu32, 1.0) } else { ui.Color.from_rgb(0x0a3069u32, 1.0) }
+        zcode_appearance_syntax_string(syntax_theme)
     } else if kind == 3u8 {
-        if theme is .Dark { ui.Color.from_rgb(0x8b949eu32, 1.0) } else { ui.Color.from_rgb(0x6e7781u32, 1.0) }
+        zcode_appearance_syntax_comment(syntax_theme)
     } else if kind == 4u8 {
-        if theme is .Dark { ui.Color.from_rgb(0x79c0ffu32, 1.0) } else { ui.Color.from_rgb(0x0550aeu32, 1.0) }
+        zcode_appearance_syntax_number(syntax_theme)
     } else if kind == 5u8 {
-        if theme is .Dark { ui.Color.from_rgb(0xffa657u32, 1.0) } else { ui.Color.from_rgb(0x953800u32, 1.0) }
+        zcode_appearance_syntax_type(syntax_theme)
     } else {
         base
     }
 }
 
-fn syntax_highlighted_parts_font(mut v: ui.View<Msg>, key: str, parts: Vec<(str, u8)>, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color, mono_font: ui.Font) {
+fn syntax_highlighted_parts_font(mut v: ui.View<Msg>, key: str, parts: Vec<(str, u8)>, base: ui.Color, syntax_theme: str, highlighted: bool, highlight_fill: ui.Color, mono_font: ui.Font) {
     let fill = if highlighted { highlight_fill } else { ui.Color.clear() }
     let natural_w = 0.0
     for part in parts {
@@ -22076,13 +22152,13 @@ fn syntax_highlighted_parts_font(mut v: ui.View<Msg>, key: str, parts: Vec<(str,
         }
         for j in 0..parts.len() {
             let (part, kind) = parts[j]
-            v.text("part$j", part, v.style(ui.Style { color: .Some(syntax_color(kind, base, theme)), font: mono_font, text_trim: .Cap }))
+            v.text("part$j", part, v.style(ui.Style { color: .Some(syntax_color(kind, base, syntax_theme)), font: mono_font, text_trim: .Cap }))
         }
     }
 }
 
-fn syntax_highlighted_parts(mut v: ui.View<Msg>, key: str, parts: Vec<(str, u8)>, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color) {
-    syntax_highlighted_parts_font(mut v, key, parts, base, theme, highlighted, highlight_fill, ui.Font.sized(12.0, ui.FACE_MONO))
+fn syntax_highlighted_parts(mut v: ui.View<Msg>, key: str, parts: Vec<(str, u8)>, base: ui.Color, syntax_theme: str, highlighted: bool, highlight_fill: ui.Color, mono_font: ui.Font) {
+    syntax_highlighted_parts_font(mut v, key, parts, base, syntax_theme, highlighted, highlight_fill, mono_font)
 }
 
 fn plain_syntax_parts(line: str) -> Vec<(str, u8)> {
@@ -22091,35 +22167,35 @@ fn plain_syntax_parts(line: str) -> Vec<(str, u8)> {
     out
 }
 
-fn syntax_highlighted_segment(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlighted: bool, highlight_fill: ui.Color, syntax_enabled: bool) {
+fn syntax_highlighted_segment(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, syntax_theme: str, highlighted: bool, highlight_fill: ui.Color, syntax_enabled: bool, mono_font: ui.Font) {
     let parts = if syntax_enabled { syntax_tokens(line) } else { plain_syntax_parts(line) }
-    syntax_highlighted_parts(mut v, key, parts, base, theme, highlighted, highlight_fill)
+    syntax_highlighted_parts(mut v, key, parts, base, syntax_theme, highlighted, highlight_fill, mono_font)
 }
 
-priv fn syntax_highlighted_text_font(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlight_changed: bool, change_prefix: u64, change_suffix: u64, change_fill: ui.Color, syntax_enabled: bool, mono_font: ui.Font) {
+priv fn syntax_highlighted_text_font(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, syntax_theme: str, highlight_changed: bool, change_prefix: u64, change_suffix: u64, change_fill: ui.Color, syntax_enabled: bool, mono_font: ui.Font) {
     let valid_highlight = highlight_changed && change_prefix <= line.len && change_suffix <= line.len && change_prefix + change_suffix < line.len
     v.row(key, ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 0.0, style: v.style(ui.Style { clip_children: true, pad: ui.Insets.zero() }) }) { mut v =>
         if !valid_highlight {
             let parts = if syntax_enabled { syntax_tokens(line) } else { plain_syntax_parts(line) }
-            syntax_highlighted_parts_font(mut v, "all", parts, base, theme, false, ui.Color.clear(), mono_font)
+            syntax_highlighted_parts_font(mut v, "all", parts, base, syntax_theme, false, ui.Color.clear(), mono_font)
         } else {
             let mid_end = line.len - change_suffix
             if change_prefix > 0u64 {
                 let parts = if syntax_enabled { syntax_tokens(line[0u64..change_prefix].clone()) } else { plain_syntax_parts(line[0u64..change_prefix].clone()) }
-                syntax_highlighted_parts_font(mut v, "prefix", parts, base, theme, false, ui.Color.clear(), mono_font)
+                syntax_highlighted_parts_font(mut v, "prefix", parts, base, syntax_theme, false, ui.Color.clear(), mono_font)
             }
             let changed_parts = if syntax_enabled { syntax_tokens(line[change_prefix..mid_end].clone()) } else { plain_syntax_parts(line[change_prefix..mid_end].clone()) }
-            syntax_highlighted_parts_font(mut v, "changed", changed_parts, base, theme, true, change_fill, mono_font)
+            syntax_highlighted_parts_font(mut v, "changed", changed_parts, base, syntax_theme, true, change_fill, mono_font)
             if change_suffix > 0u64 {
                 let parts = if syntax_enabled { syntax_tokens(line[mid_end..line.len].clone()) } else { plain_syntax_parts(line[mid_end..line.len].clone()) }
-                syntax_highlighted_parts_font(mut v, "suffix", parts, base, theme, false, ui.Color.clear(), mono_font)
+                syntax_highlighted_parts_font(mut v, "suffix", parts, base, syntax_theme, false, ui.Color.clear(), mono_font)
             }
         }
     }
 }
 
-fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, theme: ui.tokens.Theme, highlight_changed: bool, change_prefix: u64, change_suffix: u64, change_fill: ui.Color, syntax_enabled: bool) {
-    syntax_highlighted_text_font(mut v, key, line, base, theme, highlight_changed, change_prefix, change_suffix, change_fill, syntax_enabled, ui.Font.sized(12.0, ui.FACE_MONO))
+fn syntax_highlighted_text(mut v: ui.View<Msg>, key: str, line: str, base: ui.Color, syntax_theme: str, highlight_changed: bool, change_prefix: u64, change_suffix: u64, change_fill: ui.Color, syntax_enabled: bool, mono_font: ui.Font) {
+    syntax_highlighted_text_font(mut v, key, line, base, syntax_theme, highlight_changed, change_prefix, change_suffix, change_fill, syntax_enabled, mono_font)
 }
 
 fn ascii_text(text: str) -> bool {
@@ -22320,17 +22396,19 @@ fn review_file_section(mut v: ui.View<Msg>, s: DesktopState, chunk: str, file_in
             ui.Color.clear()
         }
         let change_bar = if is_add { diff_addition_bar(s.theme) } else if is_del { diff_deletion_bar(s.theme) } else { ui.Color.clear() }
-        v.row("dlrow-$file_index-$i", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.xy(0.0, 0.0), radius: 0.0 }) }) { mut v =>
+        v.row("dlrow-$file_index-$i", ui.Box { w: .Fill, h: .Fixed(s.code_font_size_px.to_f32() * 1.6666667), align: .Center, style: v.style(ui.Style { bg: .Some(line_bg), pad: ui.Insets.xy(0.0, 0.0), radius: 0.0 }) }) { mut v =>
             v.rect("dlbar-$file_index-$i", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(change_bar), pad: ui.Insets.zero() }) })
             let display_no = if is_add { new_no.clone() } else { old_no.clone() }
-            v.row("dlgutter-$file_index-$i", ui.Box { w: .Fixed(48.0), h: .Fill, align: .End, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(gutter_bg), pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
-                v.text("dlno-$file_index-$i", display_no, v.style(ui.Style { color: .Some(if display_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right) }))
+            if s.code_show_line_numbers {
+                v.row("dlgutter-$file_index-$i", ui.Box { w: .Fixed(48.0), h: .Fill, align: .End, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(gutter_bg), pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
+                    v.text("dlno-$file_index-$i", display_no, v.style(ui.Style { color: .Some(if display_no.is_empty() { t.subtle } else { color }), font: ui.Font.aligned(s.code_font_size_px.to_f32(), ui.FACE_MONO, .Right) }))
+                }
             }
             v.spacer("dlcontentpad-$file_index-$i", .Fixed(12.0), .Fixed(1.0))
             let paired = paired_diff_content(diff_lines, i)
             let affixes = if paired.0 { changed_affixes(display_line, paired.1) } else { (0u64, 0u64) }
             let inline_fill = if is_add { diff_addition_inline_fill(s.theme) } else { diff_deletion_inline_fill(s.theme) }
-            syntax_highlighted_text(mut v, "dl-$file_index-$i", display_line, t.text, s.theme, paired.0 && (is_add || is_del), affixes.0, affixes.1, inline_fill, file_preview_syntax_enabled(path))
+            syntax_highlighted_text(mut v, "dl-$file_index-$i", display_line, t.text, active_code_syntax_theme(s), paired.0 && (is_add || is_del), affixes.0, affixes.1, inline_fill, file_preview_syntax_enabled(path), ui.Font.sized(s.code_font_size_px.to_f32(), ui.FACE_MONO))
         }
     }
 }
@@ -22719,7 +22797,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 }
                 if s.sidebar_view_menu_open {
                     v.col("sidebar-view-menu-inline", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 8.0 } }) { mut v =>
-                        v.col("sidebar-view-menu-card", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets.all(4.0), style: v.style(ui.Style { bg: .Some(ztheme(s.theme).menu), radius: 8.0, border_w: 0.5, border: .Some(ztheme(s.theme).border), shadow_blur: 12.0, shadow_dy: 6.0, shadow_alpha: 0.18, fade_enter: true, enter_dy: -4.0 }) }) { mut v =>
+                        v.col("sidebar-view-menu-card", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: ui.Insets.all(4.0), style: v.style(ui.Style { bg: .Some(ztheme_ui(s).menu), radius: 8.0, border_w: 0.5, border: .Some(ztheme_ui(s).border), shadow_blur: 12.0, shadow_dy: 6.0, shadow_alpha: 0.18, fade_enter: true, enter_dy: -4.0 }) }) { mut v =>
                             sidebar_view_menu_item(mut v, "sidebar-view-projects", ICON_FOLDER, "Projects", "projects", s)
                             sidebar_view_menu_item(mut v, "sidebar-view-timeline", ICON_CLOCK, "Recently updated", "timeline", s)
                         }
@@ -22953,7 +23031,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                 let logo_top = if logo_top_raw < 0.0 { 0.0 } else { logo_top_raw }
                 let logo_scale = logo_w / draft_spec.logo_source_width
                 let logo_dark = s.theme is .Dark
-                let logo_ink = ztheme(s.theme).foreground_subtlest.scale_alpha(0.7)
+                let logo_ink = ztheme_ui(s).foreground_subtlest.scale_alpha(0.7)
                 v.stack("draft-empty-visual-stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.col("draft-logo-layer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                         v.spacer("draft-logo-top-space", .Fixed(1.0), .Fixed(logo_top))
@@ -23300,6 +23378,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     mcp_scope_menu_overlay(mut v, s, viewport_w, viewport_h)
     mcp_type_menu_overlay(mut v, s, viewport_w, viewport_h)
     mcp_protocol_menu_overlay(mut v, s, viewport_w, viewport_h)
+    appearance_select_menu_overlay(mut v, s, viewport_w, viewport_h)
     hook_menu_overlay(mut v, s, viewport_w, viewport_h)
     agent_tools_menu_overlay(mut v, s, viewport_w, viewport_h)
     agent_model_menu_overlay(mut v, s, viewport_w, viewport_h)
@@ -24439,7 +24518,7 @@ fn service_file_preview_image_upload(mut sh: ui.Window, mut s: DesktopState) -> 
 fn load_file_preview(mut s: DesktopState, path: str, line: u64, col: u64) needs { std.sys.Fs } {
     if s.file_preview_path != path {
         s.file_preview_markdown_mode = "preview"
-        s.file_preview_wrap_long_lines = false
+        s.file_preview_wrap_long_lines = s.code_wrap_long_lines
         s.file_preview_menu_open = false
     }
     s.file_preview_image_pixels.clear()
@@ -25235,6 +25314,44 @@ fn reveal_file_tree_directory(mut s: DesktopState, dir: str) {
             let _ = s.file_tree_collapsed_dirs.remove(existing) catch { std.NotFound {} => "" }
         }
     }
+}
+
+
+fn appearance_clamp_u64(value: u64, min_value: u64, max_value: u64) -> u64 {
+    if value < min_value { return min_value }
+    if value > max_value { return max_value }
+    value
+}
+
+fn appearance_valid_code_theme(key: str, fallback: str) -> str {
+    if zcode_appearance_theme_index_for_key(key) < zcode_appearance_theme_option_count() { key.clone() } else { fallback.clone() }
+}
+
+fn appearance_clamped_font_size(text: str, min_value: u64, max_value: u64, fallback: u64) -> u64 {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return fallback }
+    let parsed = std.num.parse_f64(trimmed) catch { _ => -1.0e100 }
+    if parsed == -1.0e100 || !std.f32.is_finite(parsed.to_f32()) { return fallback }
+    let rounded = (parsed + 0.5).to_u64()
+    if rounded < min_value { return min_value }
+    if rounded > max_value { return max_value }
+    rounded
+}
+
+fn persist_appearance_preferences(s: DesktopState) needs { std.sys.Fs } {
+    let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+    updated.ui_font_size_px = s.ui_font_size_px
+    updated.code_light_theme = s.code_light_theme.clone()
+    updated.code_dark_theme = s.code_dark_theme.clone()
+    updated.code_show_line_numbers = s.code_show_line_numbers
+    updated.code_wrap_long_lines = s.code_wrap_long_lines
+    updated.code_font_size_px = s.code_font_size_px
+    core.save_config_at(s.config_root, updated) catch { _ => () }
+}
+
+fn close_appearance_select_menu(mut s: DesktopState) {
+    s.appearance_select_menu_open = false
+    s.appearance_select_kind.clear()
 }
 
 fn on(
@@ -29818,6 +29935,73 @@ fn on(
             s.reply_language_edit.set(s.reply_language)
             s.behavior_status = ""
         }
+        .AppearanceUiFontSize { change } => {
+            let _ = s.appearance_ui_font_size_edit.apply_change(change)
+        }
+        .AppearanceCodeFontSize { change } => {
+            let _ = s.appearance_code_font_size_edit.apply_change(change)
+        }
+        .CommitAppearanceUiFontSize => {
+            let next = appearance_clamped_font_size(s.appearance_ui_font_size_edit.value, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64(), s.ui_font_size_px)
+            s.ui_font_size_px = next
+            s.appearance_ui_font_size_edit.set("$next")
+            persist_appearance_preferences(s)
+            cmds.focus(ui.Id.none())
+        }
+        .ResetAppearanceUiFontSize => {
+            s.appearance_ui_font_size_edit.set("${s.ui_font_size_px}")
+        }
+        .CommitAppearanceCodeFontSize => {
+            let next = appearance_clamped_font_size(s.appearance_code_font_size_edit.value, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64(), s.code_font_size_px)
+            s.code_font_size_px = next
+            s.appearance_code_font_size_edit.set("$next")
+            persist_appearance_preferences(s)
+            cmds.focus(ui.Id.none())
+        }
+        .ResetAppearanceCodeFontSize => {
+            s.appearance_code_font_size_edit.set("${s.code_font_size_px}")
+        }
+        .ToggleAppearanceLineNumbers => {
+            s.code_show_line_numbers = !s.code_show_line_numbers
+            persist_appearance_preferences(s)
+        }
+        .ToggleAppearanceWrapLongLines => {
+            s.code_wrap_long_lines = !s.code_wrap_long_lines
+            s.file_preview_wrap_long_lines = s.code_wrap_long_lines
+            persist_appearance_preferences(s)
+        }
+        .ToggleAppearanceSelectMenu { kind, x, y, w, h } => {
+            if s.appearance_select_menu_open && s.appearance_select_kind == kind {
+                close_appearance_select_menu(mut s)
+            } else {
+                s.appearance_select_menu_open = true
+                s.appearance_select_kind = kind.clone()
+                s.appearance_select_x = x
+                s.appearance_select_y = y
+                s.appearance_select_w = w
+                s.appearance_select_h = h
+                queue_popover_motion(mut s, "appearance-select-menu")
+            }
+        }
+        .CloseAppearanceSelectMenu => {
+            close_appearance_select_menu(mut s)
+        }
+        .SelectAppearanceValue { kind, value } => {
+            close_appearance_select_menu(mut s)
+            if kind == "app" {
+                apply_desktop_theme(mut s, value)
+            } else if kind == "light-code" {
+                if zcode_appearance_theme_index_for_key(value) < zcode_appearance_theme_option_count() {
+                    s.code_light_theme = value.clone()
+                    persist_appearance_preferences(s)
+                }
+            } else if kind == "dark-code" {
+                if zcode_appearance_theme_index_for_key(value) < zcode_appearance_theme_option_count() {
+                    s.code_dark_theme = value.clone()
+                    persist_appearance_preferences(s)
+                }
+            }
+        }
         .ToggleBehaviorTotalTokens => {
             s.total_tokens_reminder_enabled = !s.total_tokens_reminder_enabled
             let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
@@ -30735,8 +30919,10 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
     state.reply_language_edit.set(config.reply_language)
+    state.appearance_ui_font_size_edit.set("${state.ui_font_size_px}")
+    state.appearance_code_font_size_edit.set("${state.code_font_size_px}")
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
@@ -32974,6 +33160,16 @@ test "settings sections use distinct transition keys" {
     assert settings_body_key("model") != settings_body_key("appearance")
 }
 
+test "appearance font size commit matches upstream clamping" {
+    assert appearance_clamped_font_size("", 12u64, 20u64, 14u64) == 14u64
+    assert appearance_clamped_font_size("not-a-number", 12u64, 20u64, 14u64) == 14u64
+    assert appearance_clamped_font_size("14.5", 12u64, 20u64, 14u64) == 15u64
+    assert appearance_clamped_font_size("99", 12u64, 20u64, 14u64) == 20u64
+    assert appearance_clamped_font_size("-5", 12u64, 20u64, 14u64) == 12u64
+    assert appearance_valid_code_theme("github-light", "github-dark") == "github-light"
+    assert appearance_valid_code_theme("missing-theme", "github-dark") == "github-dark"
+}
+
 test "draft prompt waterfall staggers zcode chip entrances" {
     assert waterfall_progress(1_000_000_000u64, 1_000_000_000u64, 0u64) == 0.0
     assert waterfall_progress(1_000_000_000u64, 1_100_000_000u64, 0u64) > 0.20
@@ -33412,7 +33608,7 @@ test "zcode inline diff spec carries exact row and panel contract" {
 test "inline diff detail height uses generated line box and margins" {
     let diff = "@@\n context\n+added\n-removed"
     let expected = 8.0 + 3.0 * 19.5 + 2.0 + 8.0
-    assert tool_diff_detail_outer_height(diff) == expected
+    assert tool_diff_detail_outer_height(diff, 12.0) == expected
 }
 
 test "inline diff detail height caps at generated border-box maximum" {
@@ -33420,7 +33616,7 @@ test "inline diff detail height caps at generated border-box maximum" {
     for i in 0..20u64 {
         diff.push("\n+added")
     }
-    assert tool_diff_detail_outer_height(diff) == 8.0 + 240.0 + 8.0
+    assert tool_diff_detail_outer_height(diff, 12.0) == 8.0 + 240.0 + 8.0
 }
 
 test "tool detail unmount delay uses the owning generated spec" {

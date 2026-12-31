@@ -1551,3 +1551,24 @@ ${sourceEntries.map(([agent, projectPath, globalPath]) => `  { agent: "${agent}"
     if (source.projectPath.length) assert.ok(bloodCore.includes(source.projectPath.join('/')), `missing project root for ${source.agent}`);
   }
 });
+
+test('appearance generated artifact preserves source-extracted bounds themes and exact shiki colors', () => {
+  const artifact = fs.readFileSync(path.join(here, '../../../desktop/zcode_appearance_settings_generated.blood'), 'utf8');
+  const report = JSON.parse(fs.readFileSync(path.join(here, '../reports/appearance-settings-report.json'), 'utf8'));
+  assert.match(artifact, /pub min_ui_font_size: f32 = 12\.0/);
+  assert.match(artifact, /pub max_ui_font_size: f32 = 20\.0/);
+  assert.match(artifact, /pub default_code_font_size: f32 = 12\.0/);
+  assert.match(artifact, /pub fn zcode_appearance_theme_index_for_key[\s\S]*zcode_appearance_theme_option_count\(\)\n}/);
+  assert.match(artifact, /github-light-high-contrast/);
+  assert.match(artifact, /catppuccin-mocha/);
+  assert.match(artifact, /if theme == "github-light"[\s\S]*out\.push\(\("const", 0xd73a49u32\)\)/);
+  assert.match(artifact, /if theme == "github-dark"[\s\S]*out\.push\(\("const", 0xf97583u32\)\)/);
+  assert.equal(report.extractedSpec.minUiFontSize, 12);
+  assert.equal(report.extractedSpec.maxUiFontSize, 20);
+  assert.equal(report.extractedSpec.defaultUiFontSize, 14);
+  assert.equal(report.extractedSpec.minCodeFontSize, 12);
+  assert.equal(report.extractedSpec.maxCodeFontSize, 20);
+  assert.equal(report.extractedSpec.defaultCodeFontSize, 12);
+  assert.equal(report.themeOptions.length, 10);
+  assert.ok(!report.unsupported.some((item) => item.reason.includes('required')));
+});

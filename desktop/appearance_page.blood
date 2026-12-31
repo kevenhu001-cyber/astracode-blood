@@ -1,0 +1,394 @@
+namespace desktop
+
+priv const APPEARANCE_ICON_SUN: u64 = 25u64
+priv const APPEARANCE_ICON_MOON: u64 = 26u64
+priv const APPEARANCE_ICON_MONITOR: u64 = 104u64
+priv const APPEARANCE_ICON_CHEVRON_DOWN: u64 = 103u64
+priv const APPEARANCE_ICON_CHECK: u64 = 109u64
+priv const APPEARANCE_ICON_NONE: u64 = 999u64
+
+fn appearance_system_face(weight: u8) -> u8 {
+    if weight == FONT_SEMIBOLD || weight == FONT_BOLD { return ui.FACE_BOLD }
+    ui.FACE_REGULAR
+}
+
+fn appearance_label_font(z: ZCodeTheme, weight: u8) -> ui.Font {
+    let font = ui.Font.sized(z.text_ui_base, appearance_system_face(weight))
+    font.line_height = z.text_ui_base * 1.625
+    font.trim_line_height = false
+    font
+}
+
+fn appearance_heading_font(z: ZCodeTheme) -> ui.Font {
+    let font = ui.Font.sized(z.text_ui_lg, ui.FACE_BOLD)
+    font.line_height = z.text_ui_lg * 1.5
+    font.trim_line_height = false
+    font
+}
+
+fn appearance_preview_title_font(z: ZCodeTheme) -> ui.Font {
+    let font = ui.Font.sized(z.text_ui_base, ui.FACE_BOLD)
+    font.line_height = z.text_ui_base * 1.5
+    font.trim_line_height = false
+    font
+}
+
+fn appearance_section_header(mut v: ui.View<Msg>, key: str, title: str, description: str, preview: bool, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_appearance_settings_spec()
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: spec.section_description_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        let title_font = if preview { appearance_preview_title_font(z) } else { appearance_heading_font(z) }
+        v.row("${key}-title-line", ui.Box { w: .Fill, h: .Fixed(title_font.line_height), align: .Start, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.text("${key}-title", title, v.style(ui.Style { color: .Some(z.foreground), font: title_font, text_trim: .Cap }))
+        }
+        let desc_font = ui.Font.sized(z.text_ui_base, ui.FACE_REGULAR)
+        desc_font.line_height = spec.section_description_line_height
+        desc_font.trim_line_height = false
+        v.row("${key}-description-line", ui.Box { w: .Fill, h: .Fixed(spec.section_description_line_height), align: .Start, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.text("${key}-description", description, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: desc_font, text_trim: .Cap }))
+        }
+    }
+}
+
+fn appearance_row_height(s: DesktopState) -> f32 {
+    let z = ztheme_ui(s)
+    let spec = zcode_appearance_settings_spec()
+    z.text_ui_base * 1.625 + spec.description_gap + spec.description_line_height + spec.row_padding_y * 2.0
+}
+
+fn appearance_text_column(mut v: ui.View<Msg>, key: str, label: str, description: str, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_appearance_settings_spec()
+    v.col("${key}-copy", ui.Box { w: .Fill, h: .Hug, gap: spec.description_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: appearance_label_font(z, FONT_MEDIUM), text_trim: .Cap }))
+        let desc_font = ui.Font.sized(z.text_ui_base, ui.FACE_REGULAR)
+        desc_font.line_height = spec.description_line_height
+        desc_font.trim_line_height = false
+        v.text("${key}-description", description, v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: desc_font, text_trim: .Cap }))
+    }
+}
+
+fn appearance_row_begin(mut v: ui.View<Msg>, key: str, first: bool, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_appearance_settings_spec()
+    if !first {
+        v.rect("${key}-separator", ui.Box { w: .Fill, h: .Fixed(spec.row_border_width), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.card, false)), pad: ui.Insets.zero() }) })
+    }
+}
+
+fn appearance_select_label(kind: str, s: DesktopState) -> str {
+    if kind == "app" {
+        if s.theme_preference == "light" { return zcode_appearance_theme_light_label() }
+        if s.theme_preference == "dark" { return zcode_appearance_theme_dark_label() }
+        return zcode_appearance_theme_system_label()
+    }
+    let key = if kind == "light-code" { s.code_light_theme.clone() } else { s.code_dark_theme.clone() }
+    zcode_appearance_theme_label_for_key(key)
+}
+
+fn appearance_select_trigger(mut v: ui.View<Msg>, key: str, kind: str, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_appearance_settings_spec()
+    let id = v.scope_id().child(key)
+    let open = s.appearance_select_menu_open && s.appearance_select_kind == kind
+    let font = ui.Font.sized(z.text_ui_base, ui.FACE_REGULAR)
+    font.line_height = z.text_ui_base * 1.625
+    font.trim_line_height = false
+    v.row(key, ui.Box { w: .Fixed(spec.control_width), h: .Fixed(spec.select_height), align: .Center, justify: .SpaceBetween, gap: spec.select_gap, pad: ui.Insets { left: spec.select_pad_left + 1.0, right: spec.select_pad_right + 1.0 }, style: v.style(ui.Style { radius: spec.select_radius, bg: .Some(z.input), border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, open)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), focus_for: id }) }) { mut v =>
+        if kind == "app" {
+            v.row("${key}-value", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: spec.select_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                let mode_icon = if s.theme_preference == "light" { APPEARANCE_ICON_SUN } else if s.theme_preference == "dark" { APPEARANCE_ICON_MOON } else { APPEARANCE_ICON_MONITOR }
+                app_icon(mut v, "${key}-mode-icon", s, mode_icon, spec.select_icon_size)
+                v.text("${key}-label", appearance_select_label(kind, s), v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+            }
+        } else {
+            v.text("${key}-label", appearance_select_label(kind, s), v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+        }
+        app_icon_tool_summary_alpha(mut v, "${key}-chevron", s, APPEARANCE_ICON_CHEVRON_DOWN, spec.select_indicator_size, 0.6)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleAppearanceSelectMenu { kind: kind.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h }),
+        _ => .Pass,
+    })
+}
+
+fn appearance_select_row(mut v: ui.View<Msg>, key: str, kind: str, label: str, description: str, first: bool, s: DesktopState) {
+    let spec = zcode_appearance_settings_spec()
+    appearance_row_begin(mut v, key, first, s)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(appearance_row_height(s)), align: .Center, gap: spec.row_grid_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        appearance_text_column(mut v, key, label, description, s)
+        v.row("${key}-control", ui.Box { w: .Fixed(spec.control_width), h: .Hug, align: .Center, justify: .End, gap: spec.control_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            appearance_select_trigger(mut v, "${key}-select", kind, s)
+        }
+    }
+}
+
+fn appearance_number_input_row(mut v: ui.View<Msg>, key: str, label: str, description: str, first: bool, ui_font: bool, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_appearance_settings_spec()
+    appearance_row_begin(mut v, key, first, s)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(appearance_row_height(s)), align: .Center, gap: spec.row_grid_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        appearance_text_column(mut v, key, label, description, s)
+        v.row("${key}-control", ui.Box { w: .Fixed(spec.control_width), h: .Hug, align: .Center, justify: .End, gap: spec.control_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.stack("${key}-input-wrap", ui.Box { w: .Fixed(spec.number_input_width), h: .Fixed(spec.number_input_height), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+                let font = ui.Font.aligned(z.text_ui_base, ui.FACE_REGULAR, .Right)
+                font.line_height = z.text_ui_base * 1.625
+                font.trim_line_height = false
+                let st = v.style(ui.Style {
+                    color: .Some(z.foreground)
+                    font
+                    bg: .Some(z.input)
+                    radius: spec.number_input_radius
+                    border_w: 1.0
+                    border: .Some(zcode_border_over_input(s.theme, false))
+                    hover_border: .Some(zcode_border_over_input(s.theme, true))
+                    pad: ui.Insets { left: spec.number_input_pad_x, right: spec.number_input_pad_right, top: spec.number_input_pad_y, bottom: spec.number_input_pad_y }
+                    transition: .Curve(motion.SNAP.enter)
+                })
+                if ui_font {
+                    v.text_field("${key}-input", "", s.appearance_ui_font_size_edit, .{ w: .Fill, h: .Fill, style: st }, |move c| appearance_ui_font_size_changed(move c))
+                } else {
+                    v.text_field("${key}-input", "", s.appearance_code_font_size_edit, .{ w: .Fill, h: .Fill, style: st }, |move c| appearance_code_font_size_changed(move c))
+                }
+                v.on_input(|move e| match move e {
+                    ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(if ui_font { Msg.CommitAppearanceUiFontSize } else { Msg.CommitAppearanceCodeFontSize }),
+                    ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => .Send(if ui_font { Msg.ResetAppearanceUiFontSize } else { Msg.ResetAppearanceCodeFontSize }),
+                    ui.InputEvent { kind: .Blur, .. } => .Send(if ui_font { Msg.CommitAppearanceUiFontSize } else { Msg.CommitAppearanceCodeFontSize }),
+                    _ => .Pass,
+                })
+                v.row("${key}-px-overlay", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: spec.px_right }, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), pad: ui.Insets { right: spec.px_right } }) }) { mut v =>
+                    let px_font = ui.Font.sized(z.text_ui_lg, ui.FACE_REGULAR)
+                    px_font.line_height = z.text_ui_lg * 1.5
+                    px_font.trim_line_height = false
+                    v.text("${key}-px", "px", v.style(ui.Style { color: .Some(zcode_text_over(z.input, z.foreground_subtle)), font: px_font, text_trim: .Cap }))
+                }
+            }
+        }
+    }
+}
+
+fn appearance_switch_row(mut v: ui.View<Msg>, key: str, label: str, description: str, first: bool, checked: bool, s: DesktopState, move msg: Msg) {
+    let spec = zcode_appearance_settings_spec()
+    appearance_row_begin(mut v, key, first, s)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(appearance_row_height(s)), align: .Center, gap: spec.row_grid_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        appearance_text_column(mut v, key, label, description, s)
+        v.row("${key}-control", ui.Box { w: .Fixed(spec.control_width), h: .Hug, align: .Center, justify: .End, gap: spec.control_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            zcode_switch(mut v, "${key}-switch", checked, s.theme, move msg)
+        }
+    }
+}
+
+fn appearance_card(mut v: ui.View<Msg>, key: str, interface_card: bool, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_appearance_settings_spec()
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.all(spec.card_border_width), style: v.style(ui.Style { radius: spec.card_radius, bg: .Some(z.card), border_w: spec.card_border_width, border: .Some(zcode_border_over(s.theme, z.card, false)), clip_children: true }) }) { mut v =>
+        if interface_card {
+            appearance_select_row(mut v, "${key}-app-theme", "app", zcode_appearance_app_theme_label(), zcode_appearance_app_theme_description_label(), true, s)
+            appearance_number_input_row(mut v, "${key}-ui-font", zcode_appearance_ui_font_size_label(), zcode_appearance_ui_font_size_description_label(), false, true, s)
+        } else {
+            appearance_select_row(mut v, "${key}-light-theme", "light-code", zcode_appearance_light_theme_label(), zcode_appearance_light_theme_description_label(), true, s)
+            appearance_select_row(mut v, "${key}-dark-theme", "dark-code", zcode_appearance_dark_theme_label(), zcode_appearance_dark_theme_description_label(), false, s)
+            appearance_switch_row(mut v, "${key}-line-numbers", zcode_appearance_show_line_numbers_label(), zcode_appearance_show_line_numbers_description_label(), false, s.code_show_line_numbers, s, .ToggleAppearanceLineNumbers)
+            appearance_switch_row(mut v, "${key}-wrap-lines", zcode_appearance_wrap_long_lines_label(), zcode_appearance_wrap_long_lines_description_label(), false, s.code_wrap_long_lines, s, .ToggleAppearanceWrapLongLines)
+            appearance_number_input_row(mut v, "${key}-code-font", zcode_appearance_font_size_label(), zcode_appearance_font_size_description_label(), false, false, s)
+        }
+    }
+}
+
+fn appearance_preview_badge(mut v: ui.View<Msg>, key: str, active: bool, label: str, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_appearance_settings_spec()
+    let font = ui.Font.sized(z.text_ui_xs, ui.FACE_REGULAR)
+    font.line_height = z.text_ui_xs * 1.5
+    font.trim_line_height = false
+    let bg = if active { zcode_surface_over_floor(s.theme, z.card) } else { zcode_surface_over(s.theme, z.card) }
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, pad: ui.Insets.xy(spec.preview_badge_pad_x, spec.preview_badge_pad_y), style: v.style(ui.Style { radius: spec.preview_badge_radius, bg: .Some(bg) }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { z.foreground } else { zcode_text_over(z.card, z.foreground_subtle) }), font, text_trim: .Cap }))
+    }
+}
+
+fn appearance_preview_code_content_height(s: DesktopState) -> f32 {
+    zcode_appearance_preview_line_count().to_f32() * 20.0 + 15.0 + 12.0
+}
+
+fn appearance_preview_max_chars(theme: str) -> u64 {
+    let max_chars = 0u64
+    let lines = zcode_appearance_preview_line_count()
+    for line in 0..lines {
+        let tokens = zcode_appearance_preview_line_tokens(theme, line)
+        let chars = 0u64
+        for token_i in 0..tokens.len() {
+            let (text, _) = tokens[token_i]
+            chars += text.len()
+        }
+        if chars > max_chars { max_chars = chars }
+    }
+    max_chars
+}
+
+fn appearance_preview_body_height(s: DesktopState) -> f32 {
+    appearance_preview_code_content_height(s) + 16.0
+}
+
+fn appearance_preview_card_height(s: DesktopState) -> f32 {
+    appearance_preview_body_height(s) + 69.0
+}
+
+fn appearance_preview_code(mut v: ui.View<Msg>, key: str, mode: str, syntax_theme: str, s: DesktopState) {
+    let light = mode == "light"
+    let surface = if light { ui.Color.from_rgb(0xf8f8f8u32, 1.0) } else { ui.Color.from_rgb(0x161616u32, 1.0) }
+    let ring_ink = if light { ui.Color.from_rgb(0x000000u32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
+    let ring = ui.Color.over_srgb(surface, ring_ink, if light { 0.05 } else { 0.08 })
+    let font_size = s.code_font_size_px.to_f32()
+    // @pierre/diffs keeps its default 20px line box independent of the configured glyph size.
+    let line_height = 20.0
+    let fg = zcode_appearance_syntax_foreground(syntax_theme)
+    let number_color = ui.Color.mix_srgb(surface, fg, 0.65)
+    v.col(key, ui.Box { w: .Fill, h: .Fixed(appearance_preview_code_content_height(s)), pad: ui.Insets.zero(), style: v.style(ui.Style { radius: 12.0, bg: .Some(surface), border_w: 1.0, border: .Some(ring), clip_children: true }) }) { mut v =>
+        let preview_render_key = "$syntax_theme-${s.code_font_size_px}-${s.code_show_line_numbers}"
+        v.col("${key}-inner-$preview_render_key", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets { left: 8.0, right: 8.0, bottom: 12.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            let mono = ui.Font.sized(font_size, ui.FACE_MONO)
+            mono.line_height = line_height
+            mono.trim_line_height = false
+            let number_font = ui.Font.aligned(font_size, ui.FACE_MONO, .Right)
+            number_font.line_height = line_height
+            number_font.trim_line_height = false
+            let gutter_w = if s.code_show_line_numbers { font_size * 2.40625 + 1.90625 } else { 0.0 }
+            let lines = zcode_appearance_preview_line_count()
+            for line in 0..lines {
+                v.row("${key}-line-$line", ui.Box { w: .Fixed(gutter_w + font_size * 1.8 + appearance_preview_max_chars(syntax_theme).to_f32() * font_size * 0.66), h: .Fixed(line_height), align: .Center, gap: 0.0, pad: ui.Insets { right: font_size * 0.6 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    if s.code_show_line_numbers {
+                        let _ = v.paint_text("${line + 1u64}", ui.PaintText {
+                            at: ui.Rect.new(0.0, 0.0, gutter_w - font_size * 0.6, line_height),
+                            color: number_color,
+                            font: number_font,
+                        })
+                    }
+                    let x = gutter_w + font_size * 0.6
+                    let tokens = zcode_appearance_preview_line_tokens(syntax_theme, line)
+                    for token_i in 0..tokens.len() {
+                        let (text, color_hex) = tokens[token_i]
+                        let token_w = v.measure_text(text, mono)
+                        let _ = v.paint_text(text, ui.PaintText {
+                            at: ui.Rect.new(x, 0.0, token_w + 2.0, line_height),
+                            color: ui.Color.from_rgb(color_hex, 1.0),
+                            font: mono,
+                        })
+                        x += token_w
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn appearance_preview_card(mut v: ui.View<Msg>, key: str, mode: str, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_appearance_settings_spec()
+    let light = mode == "light"
+    let syntax_theme = if light { s.code_light_theme.clone() } else { s.code_dark_theme.clone() }
+    let active = (s.theme is .Dark) == !light
+    v.col(key, ui.Box { w: .Fill, h: .Fixed(appearance_preview_card_height(s)), gap: 0.0, pad: ui.Insets.all(1.0), style: v.style(ui.Style { radius: spec.preview_card_radius, bg: .Some(z.card), border_w: 1.0, border: .Some(zcode_border_over(s.theme, z.card, false)), clip_children: true }) }) { mut v =>
+        v.row("${key}-header", ui.Box { w: .Fill, h: .Fixed(66.0), align: .Center, justify: .SpaceBetween, gap: spec.preview_header_gap, pad: ui.Insets.xy(spec.preview_header_pad_x, spec.preview_header_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.col("${key}-heading", ui.Box { w: .Hug, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.text("${key}-title", if light { zcode_appearance_preview_light_label() } else { zcode_appearance_preview_dark_label() }, v.style(ui.Style { color: .Some(z.foreground), font: appearance_preview_title_font(z), text_trim: .Cap }))
+                let theme_font = ui.Font.sized(z.text_ui_base, ui.FACE_REGULAR)
+                theme_font.line_height = z.text_ui_base * 1.5
+                theme_font.trim_line_height = false
+                v.text("${key}-theme-name", zcode_appearance_theme_label_for_key(syntax_theme), v.style(ui.Style { color: .Some(zcode_text_over(z.card, z.foreground_subtle)), font: theme_font, text_trim: .Cap }))
+            }
+            appearance_preview_badge(mut v, "${key}-badge", active, if active { zcode_appearance_preview_active_label() } else if light { zcode_appearance_preview_badge_light_label() } else { zcode_appearance_preview_badge_dark_label() }, s)
+        }
+        v.rect("${key}-header-border", ui.Box { w: .Fill, h: .Fixed(spec.preview_header_border_width), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.card, false)), pad: ui.Insets.zero() }) })
+        v.col("${key}-body", ui.Box { w: .Fill, h: .Fixed(appearance_preview_body_height(s)), pad: ui.Insets.all(spec.preview_body_pad), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            appearance_preview_code(mut v, "${key}-code", mode, syntax_theme, s)
+        }
+    }
+}
+
+fn appearance_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let spec = zcode_appearance_settings_spec()
+    v.col("appearance-root", ui.Box { w: .Fill, h: .Hug, gap: 32.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("appearance-interface-section", ui.Box { w: .Fill, h: .Hug, gap: spec.section_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            appearance_section_header(mut v, "appearance-interface-header", zcode_appearance_interface_title_label(), zcode_appearance_interface_description_label(), false, s)
+            appearance_card(mut v, "appearance-interface-card", true, s)
+        }
+        v.col("appearance-code-outer", ui.Box { w: .Fill, h: .Hug, gap: spec.code_outer_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.col("appearance-code-section", ui.Box { w: .Fill, h: .Hug, gap: spec.section_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                appearance_section_header(mut v, "appearance-code-header", zcode_appearance_code_title_label(), zcode_appearance_code_description_label(), false, s)
+                appearance_card(mut v, "appearance-code-card", false, s)
+            }
+            v.col("appearance-preview-section", ui.Box { w: .Fill, h: .Hug, gap: spec.preview_section_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                appearance_section_header(mut v, "appearance-preview-header", zcode_appearance_preview_title_label(), zcode_appearance_preview_description_label(), true, s)
+                v.row("appearance-preview-grid", ui.Box { w: .Fill, h: .Hug, gap: spec.preview_grid_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    appearance_preview_card(mut v, "appearance-preview-light", "light", s)
+                    appearance_preview_card(mut v, "appearance-preview-dark", "dark", s)
+                }
+            }
+        }
+    }
+}
+
+fn appearance_menu_item(mut v: ui.View<Msg>, key: str, kind: str, value: str, label: str, icon: u64, selected: bool, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let font = ui.Font.sized(z.text_ui_base, ui.FACE_REGULAR)
+    font.line_height = z.text_ui_base * 1.625
+    font.trim_line_height = false
+    let item_h = z.text_ui_base * 1.625 + 8.0
+    let id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(if selected { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter), focus_for: id }) }) { mut v =>
+        if icon != APPEARANCE_ICON_NONE {
+            app_icon(mut v, "${key}-icon", s, icon, 16.0)
+        }
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fixed(1.0))
+        if selected {
+            app_icon_tool_summary_alpha(mut v, "${key}-check", s, APPEARANCE_ICON_CHECK, 16.0, 0.7)
+        }
+    }
+    v.on_click(.SelectAppearanceValue { kind: kind.clone(), value: value.clone() })
+}
+
+fn appearance_select_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if !s.appearance_select_menu_open { return }
+    let z = ztheme_ui(s)
+    let menu_w = s.appearance_select_w
+    let item_h = z.text_ui_base * 1.625 + 8.0
+    let item_step = item_h + 2.0
+    let count = if s.appearance_select_kind == "app" { 3.0 } else { zcode_appearance_theme_option_count().to_f32() }
+    let menu_h = 10.0 + count * item_h + (count - 1.0) * 2.0
+    let selected_index = if s.appearance_select_kind == "app" {
+        if s.theme_preference == "auto" { 0.0 } else if s.theme_preference == "dark" { 1.0 } else { 2.0 }
+    } else {
+        let key = if s.appearance_select_kind == "light-code" { s.code_light_theme.clone() } else { s.code_dark_theme.clone() }
+        zcode_appearance_theme_index_for_key(key).to_f32()
+    }
+    let raw_x = s.appearance_select_x
+    let aligned_y = s.appearance_select_y - 5.0 - selected_index * item_step + 0.375
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let menu_y = if aligned_y + menu_h > viewport_h - 8.0 { if viewport_h - menu_h - 8.0 < 8.0 { 8.0 } else { viewport_h - menu_h - 8.0 } } else if aligned_y < 8.0 { 8.0 } else { aligned_y }
+    v.stack("appearance-select-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("appearance-select-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_click(.CloseAppearanceSelectMenu)
+        v.col("appearance-select-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("appearance-select-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("appearance-select-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("appearance-select-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("appearance-select-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: 2.0, pad: ui.Insets.all(5.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(z.menu), border_w: 1.0, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "appearance-select-menu"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    if s.appearance_select_kind == "app" {
+                        appearance_menu_item(mut v, "appearance-app-system", "app", "auto", zcode_appearance_theme_system_label(), APPEARANCE_ICON_MONITOR, s.theme_preference == "auto", s)
+                        appearance_menu_item(mut v, "appearance-app-dark", "app", "dark", zcode_appearance_theme_dark_label(), APPEARANCE_ICON_MOON, s.theme_preference == "dark", s)
+                        appearance_menu_item(mut v, "appearance-app-light", "app", "light", zcode_appearance_theme_light_label(), APPEARANCE_ICON_SUN, s.theme_preference == "light", s)
+                    } else {
+                        let selected_key = if s.appearance_select_kind == "light-code" { s.code_light_theme.clone() } else { s.code_dark_theme.clone() }
+                        for i in 0..zcode_appearance_theme_option_count() {
+                            let value = zcode_appearance_theme_option_key(i)
+                            appearance_menu_item(mut v, "appearance-code-theme-$i", s.appearance_select_kind.clone(), value, zcode_appearance_theme_option_label(i), APPEARANCE_ICON_NONE, value == selected_key, s)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

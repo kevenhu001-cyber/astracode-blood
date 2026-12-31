@@ -1,0 +1,68 @@
+ZCode Appearance settings migration validation
+
+Static real-window measurement (ZCode Electron DOM/screenshot vs Blood X11 window):
+note: border-box vertical edge comparisons allow exactly 1 device pixel because Chromium and the Blood GPU sampler rasterize fractional border positions differently; widths, pitches, colors, surfaces, and text ink remain strict
+appearance validate 37/37 passed
+PASS interface_card_border got= (64, 64, 64) expected= (64, 64, 64) tol= 0.0
+PASS interface_card_surface got= (43, 43, 43) expected= (43, 43, 43) tol= 0.0
+PASS select_left_border got= (64, 64, 64) expected= (64, 64, 64) tol= 0.0
+PASS select_right_border got= (64, 64, 64) expected= (64, 64, 64) tol= 0.0
+PASS select_surface got= (43, 43, 43) expected= (43, 43, 43) tol= 0.0
+PASS ui_input_left_border got= (64, 64, 64) expected= (64, 64, 64) tol= 0.0
+PASS ui_input_surface got= (43, 43, 43) expected= (43, 43, 43) tol= 0.0
+PASS code_card_border got= (64, 64, 64) expected= (64, 64, 64) tol= 0.0
+PASS code_card_surface got= (43, 43, 43) expected= (43, 43, 43) tol= 0.0
+PASS light_preview_surface got= (248, 248, 248) expected= (248, 248, 248) tol= 0.0
+PASS dark_preview_surface got= (22, 22, 22) expected= (22, 22, 22) tol= 0.0
+PASS switch_checked_track_center got= (255, 255, 255) expected= (255, 255, 255) tol= 1
+PASS switch_checked_thumb_center got= (0, 0, 0) expected= (0, 0, 0) tol= 1
+PASS switch_unchecked_track_center got= (107, 107, 107) expected= (107, 107, 107) tol= 1
+PASS switch_unchecked_thumb_center got= (0, 0, 0) expected= (0, 0, 0) tol= 1
+PASS light_keyword got= 5 expected= 5 tol= 0.0
+PASS light_variable got= 16 expected= 5 tol= 0.0
+PASS light_type got= 9 expected= 5 tol= 0.0
+PASS light_string got= 40 expected= 5 tol= 0.0
+PASS light_number got= 16 expected= 5 tol= 0.0
+PASS dark_keyword got= 5 expected= 5 tol= 0.0
+PASS dark_variable got= 16 expected= 5 tol= 0.0
+PASS dark_type got= 9 expected= 5 tol= 0.0
+PASS dark_string got= 40 expected= 5 tol= 0.0
+PASS dark_number got= 16 expected= 5 tol= 0.0
+PASS select_border_box_width got= 192 expected= 192 tol= 0
+PASS ui_input_border_width got= 112 expected= 112 tol= 0
+PASS select_vertical_edges_top_vs_zcode got= 206.3913043478261 expected= 207.0 tol= 1.0
+PASS select_vertical_edges_bottom_vs_zcode got= 237.3913043478261 expected= 238.0 tol= 1.0
+PASS select_vertical_edges_pitch got= 31.0 expected= 31.0 tol= 0.35
+PASS ui_input_vertical_edges_top_vs_zcode got= 284.0 expected= 285.0 tol= 1.0
+PASS ui_input_vertical_edges_bottom_vs_zcode got= 311.0 expected= 312.0 tol= 1.0
+PASS ui_input_vertical_edges_pitch got= 27.0 expected= 27.0 tol= 0.35
+PASS light_first_line_ink_min_x_vs_zcode got= 407 expected= 406 tol= 1.0
+PASS light_first_line_ink_min_y_vs_zcode got= 982 expected= 982 tol= 1.0
+PASS dark_first_line_ink_min_x_vs_zcode got= 831 expected= 830 tol= 1.0
+PASS dark_first_line_ink_min_y_vs_zcode got= 982 expected= 982 tol= 1.0
+
+Real X11 behavior probe:
+appearance behavior 19/19 passed
+PASS app theme select persists light light
+PASS app theme select persists dark dark
+PASS light code theme persists selection github-dark
+PASS light code theme restores github light github-light
+PASS line numbers switch persists false False
+PASS hidden line numbers match upstream first-line geometry (376, 626)
+PASS line numbers switch restores true True
+PASS wrap switch persists true True
+PASS wrap switch restores false False
+PASS ui font size commits 18 18
+PASS ui font size restores 14 14
+PASS code font size commits 16 16
+PASS code font size 16 visibly enlarges preview ink (252, 954) -> (281, 1371)
+PASS code font size 16 matches upstream horizontal clipping width 281 vs 282
+PASS code font size 16 keeps upstream fixed 20px line grid (64, 64, 64)/(64, 64, 64) (245, 245, 245)/(245, 245, 245)
+PASS code font size clamps to upstream max 20 20
+PASS code font size restores 12 12
+PASS negative code font size clamps to upstream min 12 12
+PASS code font size remains 12 after clamp case 12
+
+Supplemental live ZCode measurements: @pierre/diffs keeps font-size-independent 20px line boxes; at code font 16 the upstream preview remains 374x115 with line-height 20px, while glyph width/horizontal clipping grows. Blood reproduces that fixed line grid and uses explicit paint-text widths to clip rather than ellipsize tokens.
+
+Boundary: Blood implements the appearance surface natively without Chromium/WebView. Exact source-extracted Tailwind geometry, colors, theme tokens, font bounds, menu geometry, switch states, Shiki colors, and preview text are validated. The one-device-pixel edge tolerance is limited to fractional border rasterization; widths, pitches, surfaces, colors, and text ink remain strict. Horizontal overflow arrows/scrolling inside the code preview, full Radix keyboard typeahead/collision behavior, exit animation, exact Chromium shadow kernel, and bit-identical SVG/font antialiasing are not yet implemented and are tracked in tools/zcode-ui-port/reports/appearance-settings-report.json.
