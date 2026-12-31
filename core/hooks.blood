@@ -6,6 +6,12 @@ pub struct HookCommand {
     pub matcher: str = "",
     pub kind: str = "command",
     pub command: str = "",
+    pub args: Vec<str> = [],
+    pub async_command: bool = false,
+    pub shell: str = "",
+    pub shell_default: bool = false,
+    pub status_message: str = "",
+    pub custom_json: str = "",
     pub url: str = "",
     pub timeout_seconds: u64 = 5,
     pub enabled: bool = true,
@@ -129,6 +135,10 @@ fn hook_timeout_seconds(handler: view std.json.Value, event: str) -> u64 {
         let configured = x.as_u64() ?? 0u64
         if configured > 0u64 { return configured }
     }
+    if handler.get_view("timeoutMs") is .Some(x) {
+        let configured_ms = x.as_u64() ?? 0u64
+        if configured_ms > 0u64 { return (configured_ms + 999u64) / 1000u64 }
+    }
     if event == "PostToolUse" { 600u64 } else if event == "UserPromptSubmit" { 30u64 } else { 5u64 }
 }
 
@@ -180,6 +190,55 @@ fn parse_hook_env(handler: view std.json.Value, mut names: Vec<str>, mut values:
     }
 }
 
+
+fn parse_hook_args(handler: view std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if handler.get_view("args") is .Some(items) {
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(item) {
+                if item.as_str() is .Some(text) && !text.is_empty() { out.push(text.clone()) }
+            }
+        }
+    }
+    out
+}
+
+fn hook_shell_text(handler: view std.json.Value) -> str {
+    if handler.get_view("shell") is .Some(x) {
+        if x.as_str() is .Some(text) { return text.clone() }
+    }
+    ""
+}
+
+fn hook_shell_default(handler: view std.json.Value) -> bool {
+    if handler.get_view("shell") is .Some(x) {
+        if x.as_bool() is .Some(value) { return value }
+    }
+    false
+}
+
+fn hook_known_field(key: str) -> bool {
+    key == "type" || key == "command" || key == "args" || key == "async" || key == "shell" ||
+    key == "statusMessage" || key == "timeout" || key == "timeoutMs" || key == "enabled" ||
+    key == "url" || key == "env"
+}
+
+fn hook_custom_json(handler: view std.json.Value) -> str {
+    if !(handler is std.json.Value.Object { .. }) { return "" }
+    let out = jobject()
+    let count = 0u64
+    for i in 0..object_len(handler) {
+        let key = object_key_at(handler, i)
+        if hook_known_field(key) { continue }
+        if object_value_at(handler, i) is .Some(value) {
+            jput_value(mut out, key, value.to_owned())
+            count += 1u64
+        }
+    }
+    if count == 0u64 { return "" }
+    jencode(jdone(move out))
+}
+
 fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
     let root = std.json.Value.parse(text) catch { _ => return }
     if root.get_view("hooks") is .Some(events) {
@@ -197,15 +256,15 @@ fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
                                     let env_values: Vec<str> = []
                                     parse_hook_env(handler, mut env_names, mut env_values)
                                     let kind = hook_str(handler, "type")
-                                    if kind == "command" {
+                                    if kind == "command" || kind == "process" {
                                         let command = hook_str(handler, "command")
                                         if !command.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, command, timeout_seconds: hook_timeout_seconds(handler, event), enabled: hook_bool(handler, "enabled", true), source: source.clone(), env_names: move env_names, env_values: move env_values })
+                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, command, args: parse_hook_args(handler), async_command: hook_bool(handler, "async", false), shell: hook_shell_text(handler), shell_default: hook_shell_default(handler), status_message: hook_str(handler, "statusMessage"), custom_json: hook_custom_json(handler), timeout_seconds: hook_timeout_seconds(handler, event), enabled: hook_bool(handler, "enabled", true), source: source.clone(), env_names: move env_names, env_values: move env_values })
                                         }
                                     } else if kind == "http" {
                                         let url = hook_str(handler, "url")
                                         if !url.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, url, timeout_seconds: hook_timeout_seconds(handler, event), enabled: hook_bool(handler, "enabled", true), source: source.clone(), env_names: move env_names, env_values: move env_values })
+                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, url, custom_json: hook_custom_json(handler), timeout_seconds: hook_timeout_seconds(handler, event), enabled: hook_bool(handler, "enabled", true), source: source.clone(), env_names: move env_names, env_values: move env_values })
                                         }
                                     }
                                 }
@@ -411,7 +470,7 @@ fn hook_source_dir(hook: HookCommand) -> str {
     std.path.parent_in(std.path.host_flavor(), hook.source) catch { _ => "" }
 }
 
-fn resolved_hook_command(hook: HookCommand) -> str needs { std.sys.Fs } {
+fn resolved_hook_command_path(hook: HookCommand) -> str needs { std.sys.Fs } {
     let command = hook.command.trim()
     if command.is_empty() || command.starts_with("/") { return command.clone() }
     let simple_path = true
@@ -428,7 +487,64 @@ fn resolved_hook_command(hook: HookCommand) -> str needs { std.sys.Fs } {
     } catch {
         err => .Err(err),
     }
-    if exists is .Ok(true) { shell_single_quote(candidate) } else { command.clone() }
+    if exists is .Ok(true) { candidate.clone() } else { command.clone() }
+}
+
+fn resolved_hook_command(hook: HookCommand) -> str needs { std.sys.Fs } {
+    let command = hook.command.trim()
+    let resolved = resolved_hook_command_path(hook)
+    if resolved != command { shell_single_quote(resolved) } else { resolved }
+}
+
+fn run_process_hook_direct(hook: HookCommand, event: str, payload: str, workspace: str, config_root: str) -> Option<std.sys.Output> needs { std.sys.Fs, std.sys.Process } {
+    let executable = resolved_hook_command_path(hook)
+    if executable.is_empty() { return .None }
+    let c = std.sys.command("/usr/bin/env")
+    c.cwd = workspace.clone()
+    c.timeout_ns = hook.timeout_seconds * 1000000000u64
+    let hook_name = if hook.name.is_empty() { event.clone() } else { hook.name.clone() }
+    let env: Vec<str> = []
+    for i in 0..hook.env_names.len() {
+        env.push("${hook.env_names[i]}=${hook.env_values[i]}".clone())
+    }
+    if !hook.plugin_root.is_empty() {
+        let data_dir = plugin_hook_data_dir(config_root, hook.plugin_name)
+        std.sys.Fs.make_dir_all(data_dir) catch { _ => () }
+        env.push("ASTRA_PLUGIN_ROOT=${hook.plugin_root}".clone())
+        env.push("ASTRA_PLUGIN_DATA=${data_dir}".clone())
+        env.push("CLAUDE_PLUGIN_ROOT=${hook.plugin_root}".clone())
+        env.push("CLAUDE_PLUGIN_DATA=${data_dir}".clone())
+    }
+    env.push("ASTRA_HOOK_EVENT=${hook_event_snake(event)}".clone())
+    env.push("ASTRA_HOOK_NAME=${hook_name}".clone())
+    env.push("ASTRA_WORKSPACE_ROOT=${workspace}".clone())
+    env.push("CLAUDE_PROJECT_DIR=${workspace}".clone())
+    for assignment in env {
+        std.sys.arg(mut c, assignment)
+    }
+    std.sys.arg(mut c, executable)
+    for arg in hook.args {
+        std.sys.arg(mut c, arg)
+    }
+    let child = std.sys.spawn_stdin(c) catch { _ => return .None }
+    let write_failed = false
+    child.write_all(std.bytes.of_str(payload)) catch { _ => write_failed = true }
+    if write_failed {
+        std.sys.PipeChild.abort(move child)
+        return .None
+    }
+    child.close_stdin()
+    let ran = std.sys.PipeChild.close(move child) catch { _ => return .None }
+    .Some(ran)
+}
+
+fn hook_process_decision(ran: std.sys.Output, event: str, move decision: HookDecision) -> HookDecision {
+    let code = hook_exit_code(ran)
+    if (event == "PreToolUse" || event == "UserPromptSubmit") && code == 2i64 {
+        decision.allowed = false
+        decision.reason = ran.stderr.clone()
+    }
+    parse_hook_decision(ran.stdout, move decision)
 }
 
 fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint: str, workspace: str, config_root: str) -> HookDecision needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } {
@@ -442,6 +558,12 @@ fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint
         let body = response.text() catch { _ => return decision }
         return parse_hook_decision(body, move decision)
     }
+    if hook.kind == "process" && std.os.target_os() != 2u8 {
+        if run_process_hook_direct(hook, event, payload, workspace, config_root) is .Some(ran) {
+            return hook_process_decision(ran, event, move decision)
+        }
+        return decision
+    }
     let dir = std.path.join(config_root, "tmp")
     std.sys.Fs.make_dir_all(dir) catch { _ => return decision }
     let payload_path = std.path.join(dir, "hook-${hex64(std.sys.Clock.now())}-$fingerprint.json")
@@ -449,7 +571,8 @@ fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint
     let cmd = if std.os.target_os() == 2u8 {
         std.sys.Command.win_shell("cmd.exe", "type \"${payload_path}\" | ${hook.command}")
     } else {
-        let c = std.sys.command("/bin/sh")
+        let shell_executable = if hook.shell.is_empty() { "/bin/sh" } else { hook.shell.clone() }
+        let c = std.sys.command(shell_executable)
         std.sys.arg(mut c, "-c")
         std.sys.arg(mut c, "cat \"$1\" | eval \"$2\"")
         std.sys.arg(mut c, "astra-hook")
@@ -466,6 +589,14 @@ fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint
         }
         hook_command.push("export ASTRA_HOOK_EVENT=${shell_single_quote(hook_event_snake(event))} ASTRA_HOOK_NAME=${shell_single_quote(hook_name)} ASTRA_WORKSPACE_ROOT=${shell_single_quote(workspace)} CLAUDE_PROJECT_DIR=${shell_single_quote(workspace)}; ")
         hook_command.push(resolved_hook_command(hook))
+        if hook.kind == "process" {
+            for arg in hook.args {
+                hook_command.push(" ${shell_single_quote(arg)}")
+            }
+        }
+        if hook.kind == "command" && hook.async_command {
+            hook_command.push(" >/dev/null 2>&1 &")
+        }
         std.sys.arg(mut c, hook_command)
         c
     }
@@ -706,6 +837,30 @@ test "hook json discovery parses http handlers" {
     assert hooks[0].url == "http://127.0.0.1/hook"
 }
 
+
+test "hook json discovery parses process argv metadata" {
+    let hooks: Vec<HookCommand> = []
+    parse_hook_file("{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"shell\",\"hooks\":[{\"type\":\"process\",\"command\":\"python3\",\"args\":[\"hook.py\",\"--strict\"],\"timeoutMs\":2500,\"statusMessage\":\"Checking\"}]}]}}", "test", mut hooks)
+    assert hooks.len() == 1u64
+    assert hooks[0].kind == "process"
+    assert hooks[0].command == "python3"
+    assert hooks[0].args.len() == 2u64
+    assert hooks[0].args[0] == "hook.py"
+    assert hooks[0].args[1] == "--strict"
+    assert hooks[0].timeout_seconds == 3u64
+    assert hooks[0].status_message == "Checking"
+}
+
+test "hook json discovery parses shell command metadata" {
+    let hooks: Vec<HookCommand> = []
+    parse_hook_file("{\"hooks\":{\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo done\",\"async\":true,\"shell\":\"/bin/bash\",\"timeout\":4}]}]}}", "test", mut hooks)
+    assert hooks.len() == 1u64
+    assert hooks[0].kind == "command"
+    assert hooks[0].async_command
+    assert hooks[0].shell == "/bin/bash"
+    assert hooks[0].timeout_seconds == 4u64
+}
+
 test "user prompt hook discovery payload and matcher semantics" {
     let hooks: Vec<HookCommand> = []
     parse_hook_file("{\"hooks\":{\"beforeSubmitPrompt\":[{\"matcher\":\"ignored\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo prompt\"}]}]}}", "prompts.json", mut hooks)
@@ -762,4 +917,67 @@ test "hook decision parses nested rewrite and replacement" {
     assert decision.updated_input_json.contains("safe.txt")
     assert decision.replacement_output == "redacted"
     assert decision.context == "note"
+}
+
+
+test "hook parser preserves custom fields" {
+    let parsed = "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"process\",\"command\":\"run\",\"args\":[\"a\"],\"customKey\":\"value\",\"nested\":{\"x\":1},\"timeoutMs\":2500}]}]}}"
+    let hooks: Vec<HookCommand> = []
+    parse_hook_file(parsed, "hooks.json", mut hooks)
+    assert hooks.len() == 1u64
+    assert hooks[0].custom_json.contains("\"customKey\":\"value\"")
+    assert hooks[0].custom_json.contains("\"nested\":{\"x\":1}")
+}
+
+
+test "hook custom shell text is parsed" {
+    let parsed = "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo ok\",\"shell\":\"/bin/bash\"}]}]}}"
+    let hooks: Vec<HookCommand> = []
+    parse_hook_file(parsed, "hooks.json", mut hooks)
+    assert hooks.len() == 1u64
+    assert hooks[0].shell == "/bin/bash"
+}
+
+test "hook shell true is preserved" {
+    let parsed = "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo ok\",\"shell\":true}]}]}}"
+    let hooks: Vec<HookCommand> = []
+    parse_hook_file(parsed, "hooks.json", mut hooks)
+    assert hooks.len() == 1u64
+    assert hooks[0].shell_default
+}
+
+test "process hook receives exact argv and stdin" {
+    let hook = HookCommand {
+        event: "PreToolUse"
+        kind: "process"
+        command: "/bin/sh"
+        args: ["-c", "cat; printf '%s\n%s\n' \"$1\" \"$2\"", "hook", "a b", "--x=1"]
+    }
+    let payload = "{\"hook_event_name\":\"PreToolUse\"}"
+    let result = provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        run_process_hook_direct(hook, "PreToolUse", payload, "/tmp", "/tmp")
+    }
+    if result is .Some(out) {
+        assert out.stdout == "{\"hook_event_name\":\"PreToolUse\"}a b
+--x=1
+"
+    } else {
+        assert false
+    }
+}
+
+test "process hook exit code two blocks pre tool use" {
+    let hook = HookCommand {
+        event: "PreToolUse"
+        kind: "process"
+        command: "/bin/sh"
+        args: ["-c", "printf blocked >&2; exit 2"]
+        timeout_seconds: 3u64
+    }
+    let call = ToolCall { id: "t1", name: "shell", arguments_json: "{\"command\":\"echo hi\"}" }
+    let decision = provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        run_one_hook(hook, "PreToolUse", call, "/tmp", "/tmp", "", false)
+    }
+    assert !decision.allowed
+    assert decision.reason == "blocked"
 }

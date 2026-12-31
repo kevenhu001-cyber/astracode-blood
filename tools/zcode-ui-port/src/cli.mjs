@@ -42,6 +42,7 @@ import { writeGeneratedEditTool } from './editToolBloodgen.mjs';
 import { writeGeneratedPermission } from './permissionBloodgen.mjs';
 import { writeGeneratedCommands } from './commandsBloodgen.mjs';
 import { writeGeneratedSkills } from './skillsBloodgen.mjs';
+import { writeGeneratedHooks } from './hooksBloodgen.mjs';
 import { writeGeneratedSkillsImport } from './skillsImportBloodgen.mjs';
 import { writeGeneratedSkillCreator } from './generateSkillCreator.mjs';
 
@@ -726,6 +727,29 @@ function extractCommands() {
 }
 
 
+function extractHooks() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_hooks_generated.blood')));
+  const generated = writeGeneratedHooks(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/hooks-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    labels: generated.labels,
+    hookEvents: generated.hookEvents,
+    semantics: generated.semantics,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`hooks: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
+
 function extractSkills() {
   const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
   const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_skills_generated.blood')));
@@ -823,6 +847,7 @@ if (command === 'all') {
   extractPermissionDialog();
   extractCommands();
   extractSkills();
+  extractHooks();
   extractSettingsFrame();
 } else {
   if (command === 'tokens') extractTokens();
@@ -859,9 +884,10 @@ if (command === 'all') {
   if (command === 'permission-dialog') extractPermissionDialog();
   if (command === 'commands') extractCommands();
   if (command === 'skills') extractSkills();
+  if (command === 'hooks') extractHooks();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'skills', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'skills', 'hooks', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

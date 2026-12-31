@@ -441,16 +441,46 @@ struct DesktopState {
     hook_defs: Vec<core.HookCommand> = []
     hook_workspace_trusted: bool = false
     hook_status: str = ""
+    hook_search: ui.TextField = ui.TextField {}
+    hook_scope_filter: str = "user"
+    hook_form_open: bool = false
+    hook_menu_kind: str = ""
+    hook_menu_x: f32 = 0.0
+    hook_menu_y: f32 = 0.0
+    hook_menu_w: f32 = 0.0
+    hook_menu_h: f32 = 0.0
+    hook_menu_highlight: u64 = 0
+    hook_menu_typeahead: str = ""
+    hook_menu_typeahead_ns: u64 = 0
+    hook_menu_focus: ui.Id = ui.Id.none()
+    hook_scope_projects_open: bool = false
     hook_edit_name: ui.TextField = ui.TextField {}
     hook_edit_matcher: ui.TextField = ui.TextField {}
     hook_edit_target: ui.TextField = ui.TextField {}
     hook_edit_timeout: ui.TextField = ui.TextField {}
+    hook_edit_status: ui.TextField = ui.TextField {}
+    hook_edit_shell: ui.TextField = ui.TextField {}
+    hook_edit_shell_default: bool = false
+    hook_edit_env_names: Vec<str> = []
+    hook_edit_env_values: Vec<str> = []
+    hook_edit_args: Vec<str> = []
+    hook_args_text: str = ""
+    hook_args_lines: Vec<ui.TextField> = []
+    hook_args_active_line: u64 = 0
+    hook_custom_json_text: str = ""
+    hook_custom_json_lines: Vec<ui.TextField> = []
+    hook_custom_json_active_line: u64 = 0
+    hook_custom_json_error: str = ""
+    hook_edit_async: bool = false
+    hook_advanced_open: bool = false
+    hook_editing_index: u64 = 0u64
     hook_edit_event: str = "PreToolUse"
-    hook_edit_kind: str = "command"
-    hook_edit_scope: str = "workspace"
+    hook_edit_kind: str = "process"
+    hook_edit_scope: str = "user"
     hook_edit_enabled: bool = true
     hook_editing_source: str = ""
     hook_confirm_delete_source: str = ""
+    hook_delete_return_focus: ui.Id = ui.Id.none()
     agent_edit_name: ui.TextField = ui.TextField {}
     agent_edit_description: ui.TextField = ui.TextField {}
     agent_edit_tools: ui.TextField = ui.TextField {}
@@ -622,6 +652,18 @@ enum Msg {
     MergeCommandPromptLine { line: u64, forward: bool, target: ui.Id }
     MoveCommandPromptLine { line: u64, forward: bool, target: ui.Id }
     PasteCommandPrompt { line: u64 }
+    HookArgsLine { line: u64, change: ui.FieldChange }
+    InsertHookArgsNewline { line: u64, target: ui.Id }
+    FocusHookArgsLine { line: u64, target: ui.Id }
+    MergeHookArgsLine { line: u64, forward: bool, target: ui.Id }
+    MoveHookArgsLine { line: u64, forward: bool, target: ui.Id }
+    PasteHookArgs { line: u64 }
+    HookCustomJsonLine { line: u64, change: ui.FieldChange }
+    InsertHookCustomJsonNewline { line: u64, target: ui.Id }
+    FocusHookCustomJsonLine { line: u64, target: ui.Id }
+    MergeHookCustomJsonLine { line: u64, forward: bool, target: ui.Id }
+    MoveHookCustomJsonLine { line: u64, forward: bool, target: ui.Id }
+    PasteHookCustomJson { line: u64 }
     CommandSearch { change: ui.FieldChange }
     CommandSearchClear
     ToggleCommandScopeMenu { form: bool, x: f32, y: f32, w: f32, h: f32 }
@@ -673,19 +715,38 @@ enum Msg {
     OpenCommandFile { path: str }
     ToggleCommandEnabled { path: str }
     ToggleWorkspaceHookTrust
+    HookSearch { change: ui.FieldChange }
+    HookSearchClear
+    NewHook
+    CancelHookForm
+    ToggleHookRowEnabled { index: u64 }
+    ToggleHookMenu { kind: str, x: f32, y: f32, w: f32, h: f32, focus: ui.Id }
+    CloseHookMenu
+    HookMenuMove { forward: bool }
+    HookMenuAccept
+    HookMenuTypeahead { text: str }
+    OpenHookScopeProjects
+    SelectHookMenuItem { kind: str, value: str }
     CopyHookCommand { command: str }
     OpenHookSource { source: str }
     HookEditName { change: ui.FieldChange }
     HookEditMatcher { change: ui.FieldChange }
     HookEditTarget { change: ui.FieldChange }
     HookEditTimeout { change: ui.FieldChange }
+    HookEditStatus { change: ui.FieldChange }
+    HookEditShell { change: ui.FieldChange }
+    ToggleHookAsync
+    ToggleHookAdvanced
+    RefreshHooks
     CycleHookEvent
     CycleHookKind
     CycleHookScope
     ToggleHookEnabled
     SaveHook
     EditHook { index: u64 }
-    DeleteHook { index: u64 }
+    DeleteHook { index: u64, return_focus: ui.Id }
+    CancelHookDelete
+    ConfirmHookDelete
     ClearHookForm
     AgentEditName { change: ui.FieldChange }
     AgentEditDescription { change: ui.FieldChange }
@@ -1131,7 +1192,8 @@ priv const ICON_LUCIDE_EXTERNAL_LINK: u64 = 112u64
 priv const ICON_LUCIDE_ELLIPSIS: u64 = 113u64
 priv const ICON_LUCIDE_SQUARE_ARROW_RIGHT_ENTER: u64 = 114u64
 priv const ICON_LUCIDE_IMPORT: u64 = 115u64
-priv const ICON_COUNT: u64 = 116u64
+priv const ICON_LUCIDE_ANCHOR: u64 = 116u64
+priv const ICON_COUNT: u64 = 117u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1306,12 +1368,24 @@ fn command_prompt_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
     .CommandPromptLine { line, change: move change }
 }
 
+fn hook_args_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
+    .HookArgsLine { line, change: move change }
+}
+
+fn hook_custom_json_line_changed(line: u64, move change: ui.FieldChange) -> Msg {
+    .HookCustomJsonLine { line, change: move change }
+}
+
 fn command_search_changed(move change: ui.FieldChange) -> Msg {
     .CommandSearch { change: move change }
 }
 
 fn skill_search_changed(move change: ui.FieldChange) -> Msg {
     .SkillSearch { change: move change }
+}
+
+fn hook_search_changed(move change: ui.FieldChange) -> Msg {
+    .HookSearch { change: move change }
 }
 
 fn hook_edit_name_changed(move change: ui.FieldChange) -> Msg {
@@ -1328,6 +1402,14 @@ fn hook_edit_target_changed(move change: ui.FieldChange) -> Msg {
 
 fn hook_edit_timeout_changed(move change: ui.FieldChange) -> Msg {
     .HookEditTimeout { change: move change }
+}
+
+fn hook_edit_status_changed(move change: ui.FieldChange) -> Msg {
+    .HookEditStatus { change: move change }
+}
+
+fn hook_edit_shell_changed(move change: ui.FieldChange) -> Msg {
+    .HookEditShell { change: move change }
 }
 
 fn agent_edit_name_changed(move change: ui.FieldChange) -> Msg {
@@ -2343,6 +2425,21 @@ fn linear_alpha_for_srgb_black_over(bg: ui.Color, alpha: f32) -> f32 {
     ui.clamp01(1.0 - target_linear / bg.r)
 }
 
+fn linear_alpha_for_srgb_tint_over(bg: ui.Color, fg: ui.Color, alpha: f32) -> f32 {
+    let delta = fg.r - bg.r
+    if delta >= -0.00001 && delta <= 0.00001 { return alpha }
+    let bg_encoded = ui.linear_to_srgb_u8(bg.r).to_f32()
+    let fg_encoded = ui.linear_to_srgb_u8(fg.r).to_f32()
+    let target = (bg_encoded * (1.0 - alpha) + fg_encoded * alpha + 0.5).to_u8()
+    let target_linear = srgb_encoded_to_linear01(target)
+    ui.clamp01((target_linear - bg.r) / delta)
+}
+
+fn browser_icon_opacity(bg: ui.Color, theme: ui.tokens.Theme, alpha: f32) -> f32 {
+    let icon_ink = ui.Color.from_rgb(if theme is .Dark { 0xedededu32 } else { 0x181818u32 }, 1.0)
+    linear_alpha_for_srgb_tint_over(bg, icon_ink, alpha)
+}
+
 fn zcode_button_with_spec(mut v: ui.View<Msg>, key: str, label: str, width: f32, spec: ZCodeButtonSpec, move msg: Msg) {
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
@@ -2368,30 +2465,47 @@ fn zcode_button_with_spec(mut v: ui.View<Msg>, key: str, label: str, width: f32,
     }
 }
 
-fn zcode_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, size: str, theme: ui.tokens.Theme, move msg: Msg) {
-    zcode_button_with_spec(mut v, key, label, width, zcode_button_spec(ztheme(theme), variant, size), move msg)
+fn zcode_button_clip_spec(mut spec: ZCodeButtonSpec, parent_bg: ui.Color) -> ZCodeButtonSpec {
+    if spec.border.a <= 0.0 { spec.border = parent_bg }
+    if spec.hover_border.a <= 0.0 { spec.hover_border = parent_bg }
+    spec
 }
 
-fn zcode_button_enabled(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, size: str, theme: ui.tokens.Theme, enabled: bool, move msg: Msg) {
+fn zcode_button_on(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, size: str, theme: ui.tokens.Theme, parent_bg: ui.Color, move msg: Msg) {
     let spec = zcode_button_spec(ztheme(theme), variant, size)
+    zcode_button_with_spec(mut v, key, label, width, zcode_button_clip_spec(mut spec, parent_bg), move msg)
+}
+
+fn zcode_button(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, size: str, theme: ui.tokens.Theme, move msg: Msg) {
+    zcode_button_on(mut v, key, label, width, variant, size, theme, ztheme(theme).background, move msg)
+}
+
+fn zcode_button_enabled_on(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, size: str, theme: ui.tokens.Theme, parent_bg: ui.Color, enabled: bool, move msg: Msg) {
+    let spec = zcode_button_clip_spec(mut zcode_button_spec(ztheme(theme), variant, size), parent_bg)
     if enabled {
         zcode_button_with_spec(mut v, key, label, width, spec, move msg)
     } else {
+        let disabled_bg = if spec.bg.a <= 0.0 { spec.bg } else { ui.Color.over_srgb(parent_bg, spec.bg, 0.5) }
+        let disabled_fg = ui.Color.over_srgb(parent_bg, spec.fg, 0.5)
+        let disabled_border = if spec.border.a <= 0.0 { spec.border } else { ui.Color.over_srgb(parent_bg, spec.border, spec.border.a * 0.5) }
         let st = v.style(ui.Style {
             font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center)
             pad: ui.Insets.xy(spec.pad_x + spec.border_w, 0.0)
             radius: spec.radius
-            bg: .Some(spec.bg)
-            color: .Some(spec.fg)
+            bg: .Some(disabled_bg)
+            color: .Some(disabled_fg)
             border_w: spec.border_w
-            border: .Some(spec.border)
-            opacity: 0.5
+            border: .Some(disabled_border)
         })
         let box_w = if spec.width > 0.0 { ui.Sizing.Fixed { pt: spec.width } } else if width > 0.0 { ui.Sizing.Fixed { pt: width } } else { ui.Sizing.Hug }
         v.row("$key-disabled", ui.Box { w: box_w, h: .Fixed(spec.height), align: .Center, justify: .Center, style: st }) { mut v =>
-            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(spec.fg), font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center), text_trim: .Cap }))
+            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(disabled_fg), font: ui.Font.aligned(spec.font_size, FONT_REGULAR, .Center), text_trim: .Cap }))
         }
     }
+}
+
+fn zcode_button_enabled(mut v: ui.View<Msg>, key: str, label: str, width: f32, variant: str, size: str, theme: ui.tokens.Theme, enabled: bool, move msg: Msg) {
+    zcode_button_enabled_on(mut v, key, label, width, variant, size, theme, ztheme(theme).background, enabled, move msg)
 }
 
 fn zcode_icon_label_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, label: str, variant: str, size: str, move msg: Msg) {
@@ -2444,7 +2558,7 @@ fn zcode_icon_label_button_enabled(mut v: ui.View<Msg>, key: str, s: DesktopStat
 }
 
 fn zcode_button_border_over_background(theme: ui.tokens.Theme, border: ui.Color) -> ui.Color {
-    if border.a <= 0.0 { return border }
+    if border.a <= 0.0 { return ztheme(theme).background }
     color_over_srgb_floor(ztheme(theme).background, border, border.a)
 }
 
@@ -4080,6 +4194,234 @@ priv fn command_prompt_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: u
         _ => .Pass,
     })
 }
+
+
+fn ensure_hook_args_lines(mut s: DesktopState) {
+    if s.hook_args_lines.len() == 0u64 {
+        let field = ui.TextField {}
+        s.hook_args_lines.push(field)
+    }
+}
+
+fn rebuild_hook_args_lines(mut s: DesktopState) {
+    s.hook_args_lines.clear()
+    for line in split_exact_lines(s.hook_args_text) {
+        let field = ui.TextField {}
+        field.set(line)
+        s.hook_args_lines.push(field)
+    }
+    ensure_hook_args_lines(mut s)
+    if s.hook_args_active_line >= s.hook_args_lines.len() { s.hook_args_active_line = s.hook_args_lines.len() - 1u64 }
+}
+
+fn set_hook_args_text(mut s: DesktopState, text: str) {
+    s.hook_args_text = text.clone()
+    rebuild_hook_args_lines(mut s)
+}
+
+fn recompute_hook_args_from_lines(mut s: DesktopState) {
+    ensure_hook_args_lines(mut s)
+    s.hook_args_text = join_composer_lines(s.hook_args_lines)
+}
+
+fn paste_text_into_hook_args(mut s: DesktopState, paste: str, line: u64) {
+    let normalized = std.text.replace(paste, "\r\n", "\n")
+    normalized = std.text.replace(normalized, "\r", "\n")
+    if normalized.is_empty() { return }
+    ensure_hook_args_lines(mut s)
+    let line_index = if line < s.hook_args_lines.len() { line } else { 0u64 }
+    if !normalized.contains("\n") {
+        let _ = s.hook_args_lines[line_index].paste(normalized)
+        s.hook_args_active_line = line_index
+        recompute_hook_args_from_lines(mut s)
+        return
+    }
+
+    let source_lines: Vec<str> = []
+    for f in s.hook_args_lines { source_lines.push(f.value.clone()) }
+    let current = s.hook_args_lines[line_index].clone()
+    let start = current.selection.start()
+    let end = current.selection.end()
+    let before = current.value[0u64..start].clone()
+    let after = current.value[end..current.value.len()].clone()
+    let paste_lines = split_exact_lines(normalized)
+    let replacement: Vec<str> = []
+    replacement.push("$before${paste_lines[0u64]}")
+    if paste_lines.len() > 2u64 {
+        for mid in 1..(paste_lines.len() - 1u64) {
+            replacement.push(paste_lines[mid].clone())
+        }
+    }
+    let last_index = paste_lines.len() - 1u64
+    replacement.push("${paste_lines[last_index]}$after")
+    let parts: Vec<str> = []
+    for i in 0..source_lines.len() {
+        if i == line_index {
+            for part in replacement { parts.push(part.clone()) }
+        } else {
+            parts.push(source_lines[i].clone())
+        }
+    }
+    let target_line = line_index + last_index
+    let target_caret = paste_lines[last_index].len()
+    s.hook_args_active_line = target_line
+    set_hook_args_text(mut s, join_text_lines(parts))
+    if target_line < s.hook_args_lines.len() {
+        s.hook_args_lines[target_line].select(target_caret, target_caret)
+    }
+}
+
+priv fn hook_args_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, line: u64, line_count: u64, at_start: bool, at_end: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id) {
+    let key = "line-$line"
+    let z = ztheme(theme)
+    let line_height = 22.75
+    let font = ui.Font.sized(14.0, ui.FACE_MONO)
+    font.line_height = line_height
+    font.trim_line_height = false
+    let st = v.style(ui.Style {
+        color: .Some(if f.value.is_empty() && !placeholder.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+        font
+        pad: ui.Insets.zero()
+        radius: 0.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
+        focus_for: focus_owner
+    })
+    v.text_field(key, placeholder, f, .{ h: .Fixed { pt: line_height }, style: st }, |move c| hook_args_line_changed(line, move c))
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteHookArgs { line }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if line + 1u64 < line_count { .Send(Msg.MoveHookArgsLine { line, forward: true, target: down_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if line > 0u64 { .Send(Msg.MoveHookArgsLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergeHookArgsLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergeHookArgsLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.InsertHookArgsNewline { line, target: newline_target }),
+        _ => .Pass,
+    })
+}
+
+fn ensure_hook_custom_json_lines(mut s: DesktopState) {
+    while s.hook_custom_json_lines.len() < 3u64 {
+        let field = ui.TextField {}
+        s.hook_custom_json_lines.push(field)
+    }
+}
+
+fn rebuild_hook_custom_json_lines(mut s: DesktopState) {
+    s.hook_custom_json_lines.clear()
+    for line in split_exact_lines(s.hook_custom_json_text) {
+        let field = ui.TextField {}
+        field.set(line)
+        s.hook_custom_json_lines.push(field)
+    }
+    ensure_hook_custom_json_lines(mut s)
+    if s.hook_custom_json_active_line >= s.hook_custom_json_lines.len() { s.hook_custom_json_active_line = s.hook_custom_json_lines.len() - 1u64 }
+}
+
+fn set_hook_custom_json_text(mut s: DesktopState, text: str) {
+    s.hook_custom_json_text = text.clone()
+    rebuild_hook_custom_json_lines(mut s)
+}
+
+fn join_hook_custom_json_lines(lines: Vec<ui.TextField>) -> str {
+    let end = lines.len()
+    while end > 1u64 && lines[end - 1u64].value.is_empty() { end -= 1u64 }
+    let out: str = ""
+    for i in 0..end {
+        if i > 0u64 { out.push("\n") }
+        out.push(lines[i].value)
+    }
+    out
+}
+
+fn recompute_hook_custom_json_from_lines(mut s: DesktopState) {
+    ensure_hook_custom_json_lines(mut s)
+    s.hook_custom_json_text = join_hook_custom_json_lines(s.hook_custom_json_lines)
+    s.hook_custom_json_error = ""
+}
+
+fn paste_text_into_hook_custom_json(mut s: DesktopState, paste: str, line: u64) {
+    let normalized = std.text.replace(paste, "\r\n", "\n")
+    normalized = std.text.replace(normalized, "\r", "\n")
+    if normalized.is_empty() { return }
+    ensure_hook_custom_json_lines(mut s)
+    let line_index = if line < s.hook_custom_json_lines.len() { line } else { 0u64 }
+    if !normalized.contains("\n") {
+        let _ = s.hook_custom_json_lines[line_index].paste(normalized)
+        s.hook_custom_json_active_line = line_index
+        recompute_hook_custom_json_from_lines(mut s)
+        return
+    }
+
+    let source_lines: Vec<str> = []
+    for f in s.hook_custom_json_lines { source_lines.push(f.value.clone()) }
+    let current = s.hook_custom_json_lines[line_index].clone()
+    let start = current.selection.start()
+    let end = current.selection.end()
+    let before = current.value[0u64..start].clone()
+    let after = current.value[end..current.value.len()].clone()
+    let paste_lines = split_exact_lines(normalized)
+    let replacement: Vec<str> = []
+    replacement.push("$before${paste_lines[0u64]}")
+    if paste_lines.len() > 2u64 {
+        for mid in 1..(paste_lines.len() - 1u64) {
+            replacement.push(paste_lines[mid].clone())
+        }
+    }
+    let last_index = paste_lines.len() - 1u64
+    replacement.push("${paste_lines[last_index]}$after")
+    let parts: Vec<str> = []
+    for i in 0..source_lines.len() {
+        if i == line_index {
+            for part in replacement { parts.push(part.clone()) }
+        } else {
+            parts.push(source_lines[i].clone())
+        }
+    }
+    let target_line = line_index + last_index
+    let target_caret = paste_lines[last_index].len()
+    s.hook_custom_json_active_line = target_line
+    set_hook_custom_json_text(mut s, join_text_lines(parts))
+    if target_line < s.hook_custom_json_lines.len() {
+        s.hook_custom_json_lines[target_line].select(target_caret, target_caret)
+    }
+}
+
+priv fn hook_custom_json_input_line(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, line: u64, line_count: u64, at_start: bool, at_end: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id) {
+    let key = "line-$line"
+    let z = ztheme(theme)
+    let line_height = 22.75
+    let font = ui.Font.sized(14.0, ui.FACE_MONO)
+    font.line_height = line_height
+    font.trim_line_height = false
+    let st = v.style(ui.Style {
+        color: .Some(if f.value.is_empty() && !placeholder.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+        font
+        pad: ui.Insets.zero()
+        radius: 0.0
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        pressed_bg: .Some(ui.Color.clear())
+        border: .Some(ui.Color.clear())
+        hover_border: .Some(ui.Color.clear())
+        pressed_border: .Some(ui.Color.clear())
+        focus_for: focus_owner
+    })
+    v.text_field(key, placeholder, f, .{ h: .Fixed { pt: line_height }, style: st }, |move c| hook_custom_json_line_changed(line, move c))
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteHookCustomJson { line }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if line + 1u64 < line_count { .Send(Msg.MoveHookCustomJsonLine { line, forward: true, target: down_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if line > 0u64 { .Send(Msg.MoveHookCustomJsonLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergeHookCustomJsonLine { line, forward: false, target: up_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergeHookCustomJsonLine { line, forward: true, target: self_id }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.InsertHookCustomJsonNewline { line, target: newline_target }),
+        _ => .Pass,
+    })
+}
+
 
 fn workspace_ignore_input_fill(theme: ui.tokens.Theme) -> ui.Color {
     let z = ztheme(theme)
@@ -8239,26 +8581,33 @@ fn icon_fallback(icon: u64) -> str {
     }
 }
 
-fn app_icon(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32) {
+fn app_icon_alpha(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32, browser_alpha: f32) {
     let image = themed_icon_id(s, icon)
     if !image.is_none() {
-        v.image(key, ui.Size { w: size, h: size }, image)
+        let alpha = browser_icon_opacity(ztheme(s.theme).background, s.theme, browser_alpha)
+        v.image_styled(key, ui.Size { w: size, h: size }, image, v.style(ui.Style { opacity: alpha }))
     } else {
         let t = chrome_theme(s.theme)
         v.text(key, icon_fallback(icon), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.aligned(size, FONT_REGULAR, .Center) }))
     }
 }
 
-fn app_icon_tool_summary(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32) {
+fn app_icon(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32) {
+    app_icon_alpha(mut v, key, s, icon, size, 1.0)
+}
+
+fn app_icon_tool_summary_alpha(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32, browser_alpha: f32) {
     let image = themed_icon_id(s, icon)
     if !image.is_none() {
-        // Browser uses neutral-300 at 60% opacity; Blood composites in linear space,
-        // so the same perceptual core color needs a smaller source opacity.
-        let alpha = if s.theme is .Dark { 0.28 } else { 0.697 }
+        let alpha = browser_icon_opacity(ztheme(s.theme).background, s.theme, browser_alpha)
         v.image_styled(key, ui.Size { w: size, h: size }, image, v.style(ui.Style { opacity: alpha }))
     } else {
         v.text(key, icon_fallback(icon), v.style(ui.Style { color: .Some(zcode_subtle_over(s.theme, ztheme(s.theme).background)), font: ui.Font.aligned(size, FONT_REGULAR, .Center) }))
     }
+}
+
+fn app_icon_tool_summary(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32) {
+    app_icon_tool_summary_alpha(mut v, key, s, icon, size, 0.3)
 }
 
 fn app_icon_inverted(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, size: f32) {
@@ -12816,7 +13165,40 @@ fn hook_count_for_source(s: DesktopState, source: str) -> u64 {
     count
 }
 
-fn hook_json(event: str, matcher: str, kind: str, target: str, timeout_seconds: u64, enabled: bool) -> str {
+fn hook_json_array(items: Vec<str>) -> str {
+    let out = "[".clone()
+    for i in 0..items.len() {
+        if i > 0u64 { out.push(", ") }
+        out.push(core.json_quote(items[i]))
+    }
+    out.push("]")
+    out
+}
+
+fn hook_json_reserved_custom_key(key: str) -> bool {
+    key == "type" || key == "command" || key == "args" || key == "async" || key == "shell" ||
+    key == "statusMessage" || key == "timeout" || key == "timeoutMs" || key == "enabled" ||
+    key == "url" || key == "env"
+}
+
+fn hook_json_custom_fields_text(custom_json: str) -> str {
+    let text = custom_json.trim()
+    if text.is_empty() { return "" }
+    let parsed = std.json.Value.parse(text) catch { _ => return "" }
+    if !(parsed is std.json.Value.Object { .. }) { return "" }
+    let out = "".clone()
+    for i in 0..fallback_json_object_len(parsed) {
+        let key = fallback_json_object_key_at(parsed, i)
+        if hook_json_reserved_custom_key(key) { continue }
+        if fallback_json_object_value_at(parsed, i) is .Some(value) {
+            if !out.is_empty() { out.push(", ") }
+            out.push("${core.json_quote(key)}: ${core.jencode(value.to_owned())}")
+        }
+    }
+    out
+}
+
+fn hook_json_fields(event: str, matcher: str, kind: str, target: str, args: Vec<str>, async_command: bool, shell: str, shell_default: bool, env_names: Vec<str>, env_values: Vec<str>, status_message: str, timeout_seconds: u64, enabled: bool, custom_json: str) -> str {
     let quoted_event = core.json_quote(event)
     let quoted_matcher = core.json_quote(matcher)
     let quoted_kind = core.json_quote(kind)
@@ -12824,17 +13206,80 @@ fn hook_json(event: str, matcher: str, kind: str, target: str, timeout_seconds: 
     let quoted_target_key = core.json_quote(target_key)
     let quoted_target = core.json_quote(target)
     let enabled_text = if enabled { "true" } else { "false" }
-    let out = "{\n  \"hooks\": {\n    $quoted_event: [\n      {\n        \"matcher\": $quoted_matcher,\n        \"hooks\": [\n          { \"type\": $quoted_kind, $quoted_target_key: $quoted_target, \"timeout\": $timeout_seconds, \"enabled\": $enabled_text }\n        ]\n      }\n    ]\n  }\n}\n"
+    let timeout_key = if kind == "process" { "timeoutMs" } else { "timeout" }
+    let timeout_value = if kind == "process" { timeout_seconds * 1000u64 } else { timeout_seconds }
+    let custom_fields = hook_json_custom_fields_text(custom_json)
+    let fields = "{ ".clone()
+    if !custom_fields.is_empty() {
+        fields.push(custom_fields)
+        fields.push(", ")
+    }
+    fields.push("\"type\": $quoted_kind, $quoted_target_key: $quoted_target")
+    if kind == "process" && args.len() > 0u64 {
+        fields.push(", \"args\": ${hook_json_array(args)}")
+    }
+    if kind == "command" && async_command {
+        fields.push(", \"async\": true")
+    }
+    if kind == "command" && !shell.is_empty() {
+        fields.push(", \"shell\": ${core.json_quote(shell)}")
+    } else if kind == "command" && shell_default {
+        fields.push(", \"shell\": true")
+    }
+    if env_names.len() > 0u64 {
+        fields.push(", \"env\": { ")
+        for i in 0..env_names.len() {
+            if i > 0u64 { fields.push(", ") }
+            fields.push("${core.json_quote(env_names[i])}: ${core.json_quote(env_values[i])}")
+        }
+        fields.push(" }")
+    }
+    if !status_message.is_empty() {
+        fields.push(", \"statusMessage\": ${core.json_quote(status_message)}")
+    }
+    fields.push(", \"$timeout_key\": $timeout_value, \"enabled\": $enabled_text }")
+    let out = "{\n  \"hooks\": {\n    $quoted_event: [\n      {\n        \"matcher\": $quoted_matcher,\n        \"hooks\": [\n          $fields\n        ]\n      }\n    ]\n  }\n}\n"
     out
 }
 
+fn hook_json(event: str, matcher: str, kind: str, target: str, timeout_seconds: u64, enabled: bool) -> str {
+    hook_json_fields(event, matcher, kind, target, [], false, "", false, [], [], "", timeout_seconds, enabled, "")
+}
+
+fn hook_json_from_hook(hook: core.HookCommand, enabled: bool) -> str {
+    hook_json_fields(hook.event, hook.matcher, hook.kind, hook_target_text(hook), hook.args, hook.async_command, hook.shell, hook.shell_default, hook.env_names, hook.env_values, hook.status_message, hook.timeout_seconds, enabled, hook.custom_json)
+}
+
 fn next_hook_event(event: str) -> str {
-    if event == "SessionStart" { return "SessionEnd".clone() }
-    if event == "SessionEnd" { return "PreToolUse".clone() }
-    if event == "PreToolUse" { return "PostToolUse".clone() }
-    if event == "PostToolUse" { return "PostToolUseFailure".clone() }
-    if event == "PostToolUseFailure" { return "UserPromptSubmit".clone() }
-    "SessionStart".clone()
+    for i in 0..7u64 {
+        if event == zcode_hook_event_at(i) { return zcode_hook_event_at((i + 1u64) % 7u64) }
+    }
+    zcode_hook_event_at(0u64)
+}
+
+
+fn hook_args_from_multiline(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let arg = line.trim()
+        if !arg.is_empty() { out.push(arg.clone()) }
+    }
+    out
+}
+
+fn hook_custom_json_validation_error(text: str) -> str {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return "" }
+    let parsed: std.Result<std.json.Value, std.json.Bad> = try {
+        .Ok(std.json.Value.parse(trimmed)?)
+    } catch {
+        err => .Err(err),
+    }
+    if parsed is .Err(_) { return zcode_hooks_custom_json_parse_error_label() }
+    if parsed is .Ok(value) && !(value is std.json.Value.Object { .. }) {
+        return zcode_hooks_custom_json_object_error_label()
+    }
+    ""
 }
 
 fn clear_hook_form(mut s: DesktopState) {
@@ -12842,104 +13287,699 @@ fn clear_hook_form(mut s: DesktopState) {
     s.hook_edit_matcher.set("")
     s.hook_edit_target.set("")
     s.hook_edit_timeout.set("")
+    s.hook_edit_status.set("")
+    s.hook_edit_shell.set("")
+    s.hook_edit_shell_default = false
+    s.hook_edit_env_names.clear()
+    s.hook_edit_env_values.clear()
+    s.hook_edit_args = []
+    set_hook_args_text(mut s, "")
+    set_hook_custom_json_text(mut s, "")
+    s.hook_custom_json_error = ""
+    s.hook_edit_async = false
+    s.hook_advanced_open = false
     s.hook_edit_event = "PreToolUse".clone()
-    s.hook_edit_kind = "command".clone()
-    s.hook_edit_scope = "workspace".clone()
+    s.hook_edit_kind = "process".clone()
+    s.hook_edit_scope = "user".clone()
     s.hook_edit_enabled = true
     s.hook_editing_source = ""
+    s.hook_editing_index = 0u64
 }
 
 fn hook_target_text(hook: core.HookCommand) -> str {
     if hook.kind == "http" { hook.url.clone() } else { hook.command.clone() }
 }
 
-fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
-    let t = chrome_theme(s.theme)
-    let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
-    v.row("settings-hooks-trust", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
-        v.col("settings-hooks-trust-copy", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-            v.text("settings-hooks-trust-title", if s.hook_workspace_trusted { "Workspace hooks trusted" } else { "Workspace hooks not trusted" }, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD) }))
-            v.text("settings-hooks-trust-body", if s.hook_workspace_trusted { "Hooks in .astra/hooks and trusted plugins can run for this workspace." } else { "Project hooks are discovered only after you explicitly trust this workspace." }, small_st)
-        }
-        solid_button(mut v, "settings-hooks-trust-button", if s.hook_workspace_trusted { "Untrust workspace" } else { "Trust workspace" }, 150.0, s.theme, .ToggleWorkspaceHookTrust)
-    }
-    v.col("settings-hooks-form", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 12.0 }) }) { mut v =>
-        v.row("settings-hooks-form-top", ui.Box { w: .Fill, align: .End, gap: 8.0 }) { mut v =>
-            v.col("settings-hook-file-wrap", ui.Box { w: .Fixed(180.0), gap: 4.0 }) { mut v =>
-                v.text("settings-hook-file-label", "Hook file", small_st)
-                v.text_field("settings-hook-file", "guard", s.hook_edit_name, .{ style: settings_input_style(mut v, s.theme, s.hook_edit_name.value.is_empty()) }, |move c| hook_edit_name_changed(move c))
-            }
-            v.col("settings-hook-event-wrap", ui.Box { w: .Fixed(150.0), gap: 4.0 }) { mut v =>
-                v.text("settings-hook-event-label", "Event", small_st)
-                secondary_button(mut v, "settings-hook-event", s.hook_edit_event, false, s.theme, .CycleHookEvent)
-            }
-            v.col("settings-hook-kind-wrap", ui.Box { w: .Fixed(96.0), gap: 4.0 }) { mut v =>
-                v.text("settings-hook-kind-label", "Type", small_st)
-                secondary_button(mut v, "settings-hook-kind", s.hook_edit_kind, false, s.theme, .CycleHookKind)
-            }
-            v.col("settings-hook-scope-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                v.text("settings-hook-scope-label", "Scope", small_st)
-                secondary_button(mut v, "settings-hook-scope", s.hook_edit_scope, false, s.theme, .CycleHookScope)
-            }
-        }
-        v.row("settings-hooks-form-middle", ui.Box { w: .Fill, align: .End, gap: 8.0 }) { mut v =>
-            v.col("settings-hook-matcher-wrap", ui.Box { w: .Fixed(220.0), gap: 4.0 }) { mut v =>
-                v.text("settings-hook-matcher-label", "Matcher", small_st)
-                v.text_field("settings-hook-matcher", "shell or *", s.hook_edit_matcher, .{ style: settings_input_style(mut v, s.theme, s.hook_edit_matcher.value.is_empty()) }, |move c| hook_edit_matcher_changed(move c))
-            }
-            v.col("settings-hook-timeout-wrap", ui.Box { w: .Fixed(90.0), gap: 4.0 }) { mut v =>
-                v.text("settings-hook-timeout-label", "Timeout", small_st)
-                v.text_field("settings-hook-timeout", "5", s.hook_edit_timeout, .{ style: settings_input_style(mut v, s.theme, s.hook_edit_timeout.value.is_empty()) }, |move c| hook_edit_timeout_changed(move c))
-            }
-            v.col("settings-hook-target-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                v.text("settings-hook-target-label", if s.hook_edit_kind == "http" { "URL" } else { "Command" }, small_st)
-                v.text_field("settings-hook-target", if s.hook_edit_kind == "http" { "http://127.0.0.1:8080/hook" } else { "echo hook ran" }, s.hook_edit_target, .{ style: settings_input_style(mut v, s.theme, s.hook_edit_target.value.is_empty()) }, |move c| hook_edit_target_changed(move c))
-            }
-        }
-        v.row("settings-hooks-form-actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            solid_button(mut v, "settings-hook-save", if s.hook_editing_source.is_empty() { "Create hook" } else { "Save hook" }, 118.0, s.theme, .SaveHook)
-            v.row("settings-hook-enabled-wrap", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-                zcode_switch(mut v, "settings-hook-enabled-switch", s.hook_edit_enabled, s.theme, .ToggleHookEnabled)
-                v.text("settings-hook-enabled-label", if s.hook_edit_enabled { "enabled" } else { "disabled" }, small_st)
-            }
-            if !s.hook_editing_source.is_empty() || !s.hook_edit_name.value.is_empty() || !s.hook_edit_target.value.is_empty() {
-                secondary_button(mut v, "settings-hook-clear", "Clear", false, s.theme, .ClearHookForm)
-            }
-            v.text("settings-hook-form-note", "Basic shell/HTTP hooks; multi-hook files stay read-only", small_st)
+fn hook_search_input(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    v.row("hooks-search-row", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(spec.search_height), align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 4.0 }, style: v.style(ui.Style { bg: .Some(z.input), radius: spec.search_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        app_icon(mut v, "hooks-search-icon", s, ICON_LUCIDE_SEARCH, 16.0)
+        let search_style = v.style(ui.Style {
+            pad: ui.Insets.xy(0.0, 1.0)
+            bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear())
+            pressed_bg: .Some(ui.Color.clear())
+            border: .Some(ui.Color.clear())
+            hover_border: .Some(ui.Color.clear())
+            pressed_border: .Some(ui.Color.clear())
+            color: .Some(if s.hook_search.value.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+            font: commands_css_font(z.text_ui_base, FONT_REGULAR)
+        })
+        v.text_field("hooks-search-input", zcode_hooks_search_placeholder_label(), s.hook_search, .{ h: .Fixed { pt: spec.search_height - 4.0 }, style: search_style }, |move c| hook_search_changed(move c))
+        if !s.hook_search.value.is_empty() {
+            zcode_icon_only_button_sized(mut v, "hooks-search-clear", s, ICON_LUCIDE_X, "ghost", "icon-sm", 14.0, .HookSearchClear)
         }
     }
-    v.text("settings-hooks-note", "${s.hook_defs.len()} discovered hooks · disabled hooks do not execute; project hooks require workspace trust", small_st)
-    if !s.hook_status.is_empty() {
-        v.text("settings-hooks-status", s.hook_status, small_st)
-    }
-    if s.hook_defs.len() == 0u64 {
-        v.col("settings-hooks-empty", ui.Box { w: .Fill, align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.all(28.0) }) { mut v =>
-            v.text("settings-hooks-empty-title", "No active hooks", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
-            v.text("settings-hooks-empty-body", "Add hook JSON under user hooks or trust a workspace containing .astra/hooks.", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(12.0, FONT_REGULAR) }))
+}
+
+fn hook_empty_panel(mut v: ui.View<Msg>, key: str, title: str, description: str, show_create: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, gap: spec.empty_gap, pad: ui.Insets.xy(spec.empty_pad_x + spec.empty_border_width, spec.empty_pad_y + spec.empty_border_width), style: v.style(ui.Style { radius: spec.empty_radius, border_w: spec.empty_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-copy", ui.Box { align: .Center, gap: spec.empty_text_gap }) { mut v =>
+            v.text("${key}-title", title, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+            if !description.is_empty() {
+                v.text("${key}-description", description, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+            }
+        }
+        if show_create {
+            v.row("${key}-actions", ui.Box { align: .Center, justify: .Center, gap: spec.empty_actions_gap }) { mut v =>
+                zcode_icon_label_button(mut v, "${key}-create", s, ICON_LUCIDE_PLUS, zcode_hooks_add_label(), "default", "lg", .NewHook)
+            }
         }
     }
-    for i in 0..s.hook_defs.len() {
-        let hook = s.hook_defs[i]
-        v.row("settings-hook-row-$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 10.0), style: v.style(ui.Style { bg: .Some(sidebar_fill(s.theme)), radius: 10.0 }) }) { mut v =>
-            v.col("settings-hook-meta-$i", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                v.row("settings-hook-name-line-$i", ui.Box { align: .Center, gap: 7.0 }) { mut v =>
-                    v.text("settings-hook-event-$i", hook.event, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_SEMIBOLD), text_trim: .Cap }))
-                    if !hook.matcher.is_empty() {
-                        v.text("settings-hook-matcher-$i", hook.matcher, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), pad: ui.Insets.xy(5.0, 2.0), radius: 5.0, bg: .Some(hero_default_fill(s.theme)), text_trim: .Cap }))
+}
+
+fn hook_scope_trigger(mut v: ui.View<Msg>, key: str, scope: str, kind: str, open: bool, disabled: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let id = v.scope_id().child(key)
+    let border = zcode_border_over(s.theme, z.background, false)
+    let st = v.style(ui.Style {
+        radius: 999.0
+        bg: .Some(if open && !disabled { zcode_input_half_over(s.theme, z.background) } else { ui.Color.clear() })
+        hover_bg: if disabled { .None } else { .Some(zcode_input_half_over(s.theme, z.background)) }
+        border_w: 1.0
+        border: .Some(if disabled { ui.Color.over_srgb(z.background, border, 0.5) } else { border })
+        hover_border: if disabled { .None } else { .Some(zcode_border_over(s.theme, z.background, true)) }
+        pad: ui.Insets { left: spec.scope_trigger_pad_left + 1.0, right: spec.scope_trigger_pad_right + 1.0 }
+        transition: .Curve(motion.SNAP.enter)
+        focus_for: id
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 4.0, style: st }) { mut v =>
+        app_icon_alpha(mut v, "${key}-scope-icon", s, if scope == "user" { ICON_LUCIDE_MONITOR } else { ICON_LUCIDE_FOLDER }, 16.0, if disabled { 0.5 } else { 1.0 })
+        v.text("${key}-device", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(if disabled { ui.Color.over_srgb(z.background, z.foreground, 0.5) } else { z.foreground }), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-separator", "·", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-scope", command_scope_label(scope, s.workspace), v.style(ui.Style { color: .Some(if disabled { ui.Color.over_srgb(z.background, z.foreground, 0.5) } else { z.foreground }), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        app_icon_tool_summary_alpha(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, 16.0, if disabled { 0.15 } else { 0.3 })
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => if disabled { .Pass } else { .Send(Msg.ToggleHookMenu { kind: kind.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+        _ => .Pass,
+    })
+}
+
+fn hook_kind_label(kind: str) -> str {
+    if kind == "process" { return zcode_hooks_type_process_label() }
+    if kind == "command" { return zcode_hooks_type_command_label() }
+    "HTTP"
+}
+
+fn hook_select_values(kind: str) -> Vec<str> {
+    let values: Vec<str> = []
+    if kind == "event" {
+        for i in 0..7u64 { values.push(zcode_hook_event_at(i)) }
+    } else if kind == "type" {
+        values.push("process".clone())
+        values.push("command".clone())
+    } else {
+        values.push("user".clone())
+        values.push("workspace".clone())
+    }
+    values
+}
+
+fn hook_select_index(values: Vec<str>, selected: str) -> u64 {
+    for i in 0..values.len() {
+        if values[i] == selected { return i }
+    }
+    0u64
+}
+
+fn hook_menu_item_focus_id(index: u64) -> ui.Id {
+    ui.key("root-stack")
+        .child("hook-menu-overlay")
+        .child("hook-menu-positioner")
+        .child("hook-menu-band")
+        .child("hook-menu")
+        .child("hook-menu-item-$index")
+}
+
+fn apply_hook_menu_selection(mut s: DesktopState, kind: str, value: str) {
+    if kind == "event" {
+        s.hook_edit_event = value.clone()
+    } else if kind == "type" {
+        s.hook_edit_kind = value.clone()
+    } else if kind == "form-scope" {
+        s.hook_edit_scope = value.clone()
+    } else if kind == "list-scope" {
+        s.hook_scope_filter = value.clone()
+    }
+    s.hook_menu_kind = ""
+    s.hook_menu_typeahead = ""
+    s.hook_menu_typeahead_ns = 0u64
+    s.hook_scope_projects_open = false
+}
+
+fn hook_select_trigger(mut v: ui.View<Msg>, key: str, label: str, kind: str, width: f32, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    let open = s.hook_menu_kind == kind
+    let id = v.scope_id().child(key).child("${key}-hit")
+    let trigger_h = spec.form_select_trigger_height
+    let fallback_x = s.hook_menu_x
+    let fallback_y = s.hook_menu_y
+    let fallback_w = if s.hook_menu_w > 1.0 { s.hook_menu_w } else { width }
+    let fallback_h = if s.hook_menu_h > 1.0 { s.hook_menu_h } else { trigger_h }
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(trigger_h) }) { mut v =>
+        let hit_style = v.style(ui.Style { radius: spec.form_select_trigger_radius, bg: .Some(z.input), border_w: spec.form_panel_border_width, border: .Some(zcode_border_over_input(s.theme, open)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), focus_for: id, pad: ui.Insets.zero() })
+        v.button_box("${key}-hit", "", .Fill, .Fill, hit_style, .ToggleHookMenu { kind: kind.clone(), x: fallback_x, y: fallback_y, w: fallback_w, h: fallback_h, focus: id })
+        v.on_key(.Down, ui.Mods {}, .ToggleHookMenu { kind: kind.clone(), x: fallback_x, y: fallback_y, w: fallback_w, h: fallback_h, focus: id })
+        v.on_key(.Up, ui.Mods {}, .ToggleHookMenu { kind: kind.clone(), x: fallback_x, y: fallback_y, w: fallback_w, h: fallback_h, focus: id })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { button: .Left, .. }, rect, .. } => .Send(Msg.ToggleHookMenu { kind: kind.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }),
+            ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if open { .Send(Msg.CloseHookMenu) } else { .Pass },
+            ui.InputEvent { kind: .Key { key: .Down, .. }, rect, .. } => if open { .Send(Msg.HookMenuMove { forward: true }) } else { .Send(Msg.ToggleHookMenu { kind: kind.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Key { key: .Up, .. }, rect, .. } => if open { .Send(Msg.HookMenuMove { forward: false }) } else { .Send(Msg.ToggleHookMenu { kind: kind.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Key { key: .Enter, .. }, rect, .. } => if open { .Send(Msg.HookMenuAccept) } else { .Send(Msg.ToggleHookMenu { kind: kind.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Key { key: .Space, .. }, rect, .. } => if open { .Send(Msg.HookMenuAccept) } else { .Send(Msg.ToggleHookMenu { kind: kind.clone(), x: rect.x, y: rect.y, w: rect.w, h: rect.h, focus: id }) },
+            ui.InputEvent { kind: .Text { text }, .. } => if open { .Send(Msg.HookMenuTypeahead { text: text.clone() }) } else { .Pass },
+            _ => .Pass,
+        })
+        v.row("${key}-visual", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, gap: spec.form_select_trigger_gap, pad: ui.Insets { left: spec.form_select_trigger_pad_left + spec.form_select_menu_border_width, right: spec.form_select_trigger_pad_right + spec.form_select_menu_border_width }, style: v.style(ui.Style { pad: ui.Insets.zero() }) }) { mut v =>
+            v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+            app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_DOWN, spec.form_select_chevron_size)
+        }
+    }
+}
+
+fn hook_command_display(hook: core.HookCommand) -> str {
+    let out = hook_target_text(hook)
+    for arg in hook.args {
+        out.push(" $arg")
+    }
+    out
+}
+
+fn hook_scope_of(hook: core.HookCommand) -> str {
+    if hook.source.contains("/.astra/hooks/") || hook.source.contains("\\.astra\\hooks\\") { "workspace".clone() } else { "user".clone() }
+}
+
+fn hook_event_order(event: str) -> u64 {
+    for i in 0..7u64 {
+        if event == zcode_hook_event_at(i) { return i }
+    }
+    7u64
+}
+
+fn hook_matches_scope(hook: core.HookCommand, scope: str) -> bool {
+    if !hook.plugin_name.is_empty() { return true }
+    hook_scope_of(hook) == scope
+}
+
+fn hook_matches_query(hook: core.HookCommand, query: str) -> bool {
+    if query.is_empty() { return true }
+    let command_text = hook_command_display(hook)
+    let haystack = ascii_lower("${hook.event} ${hook.kind} ${hook.matcher} $command_text ${hook.source} ${hook.plugin_name}")
+    haystack.contains(query)
+}
+
+fn hook_row(mut v: ui.View<Msg>, key: str, hook: core.HookCommand, index: u64, content_w: f32, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    let readonly = !hook.plugin_name.is_empty()
+    v.stack(key, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+        let row_id = v.scope_id()
+        let row_hot = v.hover_within(row_id)
+        if !readonly {
+            let hit_style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(z.surface_hover_on_background), pressed_bg: .Some(z.surface_hover_on_background), transition: .Curve(motion.SNAP.enter), pad: ui.Insets.zero() })
+            v.button_box("${key}-hit", "", .Fill, .Fill, hit_style, .EditHook { index })
+        }
+        v.row("${key}-visual", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(spec.row_pad_x, spec.row_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(if readonly { ui.Color.clear() } else { z.surface_hover_on_background }), transition: .Curve(motion.SNAP.enter), pad: ui.Insets.zero() }) }) { mut v =>
+            v.row("${key}-icon-box", ui.Box { w: .Fixed(spec.row_icon_box), h: .Fixed(spec.row_icon_box), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.row_icon_radius, bg: .Some(z.background), pad: ui.Insets.zero() }) }) { mut v =>
+                app_icon_tool_summary(mut v, "${key}-icon", s, ICON_LUCIDE_ANCHOR, spec.row_icon_size)
+            }
+            let copy_id = v.scope_id().child("${key}-copy")
+            v.col("${key}-copy", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { radius: 6.0, focus_for: copy_id }) }) { mut v =>
+                v.row("${key}-title-line", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    v.text("${key}-event", hook.event.clone(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.row_title_font, FONT_MEDIUM) }))
+                }
+                v.row("${key}-command-wrap", ui.Box { w: .Fill, pad: ui.Insets { top: spec.row_command_gap } }) { mut v =>
+                    v.text("${key}-command", ui.tokens.fit(hook_command_display(hook), 116u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtle)), font: commands_css_font(spec.row_command_font, ui.FACE_MONO) }))
+                }
+            }
+            if !readonly {
+                v.row("${key}-actions", ui.Box { w: .Hug, align: .Center, gap: spec.row_action_gap }) { mut v =>
+                    zcode_switch(mut v, "${key}-enabled", hook.enabled, s.theme, .ToggleHookRowEnabled { index })
+                }
+            }
+        }
+        if row_hot && !readonly {
+            let quick_right_pad = spec.row_pad_x + 32.0 + spec.row_action_gap
+            v.row("${key}-quick-actions-position", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { right: quick_right_pad }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+                v.row("${key}-quick-actions", ui.Box { w: .Fixed(56.0), h: .Fixed(32.0), align: .Center, gap: 8.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    zcode_icon_only_button(mut v, "${key}-quick-copy", s, ICON_COPY, "ghost", "icon-sm", .CopyHookCommand { command: hook_target_text(hook) })
+                    zcode_icon_only_button(mut v, "${key}-quick-open", s, ICON_LUCIDE_EXTERNAL_LINK, "ghost", "icon-sm", .OpenHookSource { source: hook.source.clone() })
+                }
+            }
+        }
+    }
+}
+
+fn hook_list_box(mut v: ui.View<Msg>, key: str, indexes: Vec<u64>, content_w: f32, s: DesktopState, plugin: bool) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    v.col(key, ui.Box { w: .Fixed(content_w), style: v.style(ui.Style { radius: spec.list_radius, bg: .Some(z.surface_on_background), clip_children: true }) }) { mut v =>
+        for row_i in 0..indexes.len() {
+            if row_i > 0u64 {
+                v.rect("${key}-separator-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.separator_height), style: v.style(ui.Style { bg: .Some(zcode_border_half_over(s.theme, z.surface_on_background)), pad: ui.Insets.zero() }) })
+            }
+            let hook_index = indexes[row_i]
+            if hook_index < s.hook_defs.len() {
+                hook_row(mut v, "${key}-row-$row_i", s.hook_defs[hook_index].clone(), hook_index, content_w, s)
+            }
+        }
+    }
+}
+
+fn hook_input(mut v: ui.View<Msg>, key: str, label: str, placeholder: str, field: ui.TextField, width: f32, input_width: f32, mono: bool, s: DesktopState, mode: str, hint: str) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    v.col(key, ui.Box { w: .Fixed(width), gap: spec.form_field_gap }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, spec.form_label_line_height), text_trim: .Cap }))
+        let st = v.style(ui.Style {
+            color: .Some(if field.value.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+            font: commands_css_font(z.text_ui_base, if mono { ui.FACE_MONO } else { FONT_REGULAR })
+            bg: .Some(z.input)
+            radius: spec.form_input_radius
+            border_w: spec.form_panel_border_width
+            border: .Some(zcode_border_over_input(s.theme, false))
+            hover_border: .Some(zcode_border_over_input(s.theme, true))
+            pad: ui.Insets.xy(spec.form_input_pad_x, spec.form_input_pad_y)
+            transition: .Curve(motion.SNAP.enter)
+        })
+        v.text_field("${key}-input", placeholder, field, .{ w: .Fixed { pt: input_width }, h: .Fixed { pt: spec.form_input_height }, style: st }, |move c| if mode == "matcher" { hook_edit_matcher_changed(move c) } else if mode == "target" { hook_edit_target_changed(move c) } else if mode == "timeout" { hook_edit_timeout_changed(move c) } else if mode == "status" { hook_edit_status_changed(move c) } else if mode == "shell" { hook_edit_shell_changed(move c) } else { hook_edit_name_changed(move c) })
+        if !hint.is_empty() {
+            v.text("${key}-hint", hint, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+}
+
+
+fn hook_delete_link(mut v: ui.View<Msg>, key: str, source_index: u64, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        color: .Some(z.destructive)
+        hover_color: .Some(z.destructive)
+        pad: ui.Insets.xy(spec.delete_link_pad_x, 0.0)
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        transition: .Curve(motion.SNAP.enter)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(spec.delete_link_height), align: .Center, gap: spec.delete_link_gap, style: st }) { mut v =>
+        app_icon(mut v, "$key-icon", s, ICON_LUCIDE_TRASH_2_DESTRUCTIVE, spec.delete_link_icon_size)
+        v.text("$key-label", zcode_hooks_delete_label(), v.style(ui.Style { color: .Some(z.destructive), font: commands_css_font_line_height(z.text_ui_base, FONT_REGULAR, z.text_ui_base * 1.625), text_trim: .Cap }))
+    }
+    v.on_click(.DeleteHook { index: source_index, return_focus: id })
+}
+
+fn hook_form_content(mut v: ui.View<Msg>, s: DesktopState, content_w: f32) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    let editing = !s.hook_editing_source.is_empty()
+    v.col("hooks-form-root", ui.Box { w: .Fixed(content_w), gap: spec.form_root_gap, pad: ui.Insets { top: spec.section_gap * 2.0 + 1.0 } }) { mut v =>
+        v.col("hooks-form-header", ui.Box { w: .Fixed(content_w), gap: spec.form_header_gap }) { mut v =>
+            v.text("hooks-form-title", if editing { zcode_hooks_edit_label() } else { zcode_hooks_add_label() }, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.form_title_font, FONT_SEMIBOLD), text_trim: .Cap }))
+            v.text("hooks-form-description", zcode_hooks_description_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+        }
+        let inner_w = content_w - (spec.form_panel_padding + spec.form_panel_border_width) * 2.0
+        let field_w = (inner_w - spec.form_matcher_grid_gap) / 2.0
+        v.col("hooks-form-panel", ui.Box { w: .Fixed(content_w), gap: spec.form_panel_gap, pad: ui.Insets.all(spec.form_panel_padding + spec.form_panel_border_width), style: v.style(ui.Style { radius: spec.form_panel_radius, border_w: spec.form_panel_border_width, border: .Some(zcode_border_over(s.theme, z.background, false)), bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.row("hooks-form-top", ui.Box { w: .Fill, align: .Start, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                v.row("hooks-form-selects", ui.Box { w: .Hug, align: .Start, gap: spec.form_select_grid_gap }) { mut v =>
+                    v.col("hooks-form-event-field", ui.Box { w: .Fixed(spec.form_select_width), gap: spec.form_field_gap }) { mut v =>
+                        v.text("hooks-form-event-label", zcode_hooks_event_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, spec.form_label_line_height), text_trim: .Cap }))
+                        hook_select_trigger(mut v, "hooks-form-event-select", s.hook_edit_event, "event", spec.form_select_width, s)
                     }
-                    v.text("settings-hook-kind-$i", hook.kind, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                    v.text("settings-hook-timeout-$i", "${hook.timeout_seconds}s", v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, FONT_REGULAR) }))
-                    if !hook.enabled {
-                        v.text("settings-hook-disabled-$i", "disabled", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xef4444u32, 1.0)), font: ui.Font.sized(11.0, FONT_MEDIUM) }))
+                    v.col("hooks-form-type-field", ui.Box { w: .Fixed(spec.form_select_width), gap: spec.form_field_gap }) { mut v =>
+                        v.text("hooks-form-type-label", zcode_hooks_type_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, spec.form_label_line_height), text_trim: .Cap }))
+                        hook_select_trigger(mut v, "hooks-form-type-select", hook_kind_label(s.hook_edit_kind), "type", spec.form_select_width, s)
                     }
                 }
-                v.text("settings-hook-target-$i", ui.tokens.fit(hook_target_text(hook), 108u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MONO), text_trim: .Cap }))
-                v.text("settings-hook-source-$i", ui.tokens.fit(hook.source, 108u64, ui.tokens.Cut.Left), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
+                v.row("hooks-form-scope-wrap", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    v.text("hooks-form-scope-label", "Scope", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                    hook_scope_trigger(mut v, "hooks-form-scope", s.hook_edit_scope, "form-scope", s.hook_menu_kind == "form-scope", editing, s)
+                }
             }
-            secondary_button(mut v, "settings-hook-edit-$i", "Edit", false, s.theme, .EditHook { index: i })
-            danger_button(mut v, "settings-hook-delete-$i", if s.hook_confirm_delete_source == hook.source { "Confirm" } else { "Delete" }, s.hook_confirm_delete_source == hook.source, s.theme, .DeleteHook { index: i })
-            secondary_button(mut v, "settings-hook-copy-$i", zcode_skills_import_mode_copy_label(), false, s.theme, .CopyHookCommand { command: hook_target_text(hook) })
-            secondary_button(mut v, "settings-hook-open-$i", "Open", false, s.theme, .OpenHookSource { source: hook.source.clone() })
+            v.row("hooks-form-main-grid", ui.Box { w: .Fill, align: .Start, gap: spec.form_matcher_grid_gap }) { mut v =>
+                hook_input(mut v, "hooks-form-matcher", zcode_hooks_matcher_label(), zcode_hooks_matcher_placeholder_label(), s.hook_edit_matcher, field_w, field_w, false, s, "matcher", zcode_hooks_matcher_hint_label())
+                hook_input(mut v, "hooks-form-command", zcode_hooks_command_label(), zcode_hooks_command_placeholder_label(), s.hook_edit_target, field_w, field_w, true, s, "target", "")
+            }
+            if s.hook_edit_kind == "process" {
+                v.col("hooks-form-args-field", ui.Box { w: .Fill, gap: spec.form_field_gap }) { mut v =>
+                    v.text("hooks-form-args-label", zcode_hooks_args_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, spec.form_label_line_height), text_trim: .Cap }))
+                    hook_form_args_editor(mut v, s)
+                    v.text("hooks-form-args-hint", zcode_hooks_args_hint_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                }
+            }
+            if s.hook_edit_kind == "command" {
+                let command_field_w = (inner_w - spec.form_command_options_grid_gap) / 2.0
+                v.row("hooks-form-command-options", ui.Box { w: .Fill, align: .End, gap: spec.form_command_options_grid_gap }) { mut v =>
+                    hook_input(mut v, "hooks-form-shell", zcode_hooks_shell_label(), zcode_hooks_shell_placeholder_label(), s.hook_edit_shell, command_field_w, command_field_w, true, s, "shell", "")
+                    v.row("hooks-form-async-row", ui.Box { w: .Fixed(command_field_w), h: .Fixed(spec.form_input_height + 20.0), align: .End, justify: .SpaceBetween, gap: spec.form_async_gap, pad: ui.Insets { bottom: spec.form_async_pad_bottom } }) { mut v =>
+                        v.text("hooks-form-async-label", zcode_hooks_async_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, spec.form_label_line_height), text_trim: .Cap }))
+                        zcode_switch(mut v, "hooks-form-async-switch", s.hook_edit_async, s.theme, .ToggleHookAsync)
+                    }
+                }
+            }
+            v.col("hooks-form-advanced", ui.Box { w: .Fill, gap: 0.0, style: v.style(ui.Style { border_w: 0.0 }) }) { mut v =>
+                v.rect("hooks-form-advanced-border", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.background, false)), pad: ui.Insets.zero() }) })
+                v.spacer("hooks-form-advanced-gap", .Fixed(1.0), .Fixed(spec.form_advanced_pad_top))
+                v.row("hooks-form-advanced-summary", ui.Box { w: .Fill, h: .Fixed(21.0), align: .Center, gap: 4.0 }) { mut v =>
+                    app_icon_tool_summary(mut v, "hooks-form-advanced-chevron", s, if s.hook_advanced_open { ICON_LUCIDE_CHEVRON_DOWN } else { ICON_LUCIDE_CHEVRON_RIGHT }, 14.0)
+                    v.text("hooks-form-advanced-label", zcode_hooks_advanced_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, spec.form_label_line_height), text_trim: .Cap }))
+                }
+                v.on_click(.ToggleHookAdvanced)
+                if s.hook_advanced_open {
+                    v.col("hooks-form-advanced-body", ui.Box { w: .Fill, gap: spec.form_advanced_body_gap, pad: ui.Insets { top: spec.form_advanced_body_margin_top } }) { mut v =>
+                        v.row("hooks-form-advanced-grid", ui.Box { w: .Fill, align: .Start, gap: spec.form_matcher_grid_gap }) { mut v =>
+                            hook_input(mut v, "hooks-form-timeout", zcode_hooks_timeout_label(), "60", s.hook_edit_timeout, field_w, spec.form_timeout_input_width, false, s, "timeout", zcode_hooks_timeout_hint_label())
+                            hook_input(mut v, "hooks-form-status", zcode_hooks_status_message_label(), zcode_hooks_status_message_placeholder_label(), s.hook_edit_status, field_w, field_w, false, s, "status", "")
+                        }
+                        v.col("hooks-form-custom-json-field", ui.Box { w: .Fill, gap: spec.form_field_gap }) { mut v =>
+                            v.text("hooks-form-custom-json-label", zcode_hooks_custom_json_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font_line_height(z.text_ui_base, FONT_MEDIUM, spec.form_label_line_height), text_trim: .Cap }))
+                            hook_form_custom_json_editor(mut v, s)
+                            let custom_json_error = s.hook_custom_json_error.clone()
+                            if !custom_json_error.is_empty() {
+                                v.text("hooks-form-custom-json-error", custom_json_error, v.style(ui.Style { color: .Some(z.destructive), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                            }
+                        }
+                    }
+                }
+            }
+            v.row("hooks-form-actions", ui.Box { w: .Fill, align: .Center, gap: spec.form_actions_gap, pad: ui.Insets { top: spec.form_actions_pad_top } }) { mut v =>
+                if editing {
+                    hook_delete_link(mut v, "hooks-form-delete", s.hook_editing_index, s)
+                }
+                v.spacer("hooks-form-actions-fill", .Fill, .Fixed(1.0))
+                zcode_button_enabled(mut v, "hooks-form-save", zcode_hooks_save_label(), 0.0, "default", "lg", s.theme, !s.hook_edit_target.value.trim().is_empty() && hook_custom_json_validation_error(s.hook_custom_json_text).is_empty(), .SaveHook)
+                zcode_button(mut v, "hooks-form-cancel", zcode_hooks_cancel_label(), 0.0, "ghost", "lg", s.theme, .CancelHookForm)
+            }
+        }
+        if !s.hook_status.is_empty() {
+            v.text("hooks-form-status", s.hook_status, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+}
+
+fn hook_menu_label_for(kind: str, value: str, workspace: str) -> str {
+    if kind == "type" { return hook_kind_label(value) }
+    if kind == "list-scope" || kind == "form-scope" { return command_scope_label(value, workspace) }
+    value.clone()
+}
+
+fn hook_menu_item(mut v: ui.View<Msg>, key: str, kind: str, value: str, selected: bool, highlighted: bool, item_h: f32, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.form_select_item_gap, pad: ui.Insets.xy(spec.form_select_item_pad_x, spec.form_select_item_pad_y), style: v.style(ui.Style { radius: spec.form_select_item_radius, bg: .Some(if highlighted { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        v.text("${key}-label", hook_menu_label_for(kind, value, s.workspace), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.form_select_item_font, FONT_REGULAR), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fixed(1.0))
+        if selected {
+            app_icon_tool_summary(mut v, "${key}-check", s, ICON_LUCIDE_CHECK, spec.form_select_item_indicator_size)
+        } else {
+            v.spacer("${key}-check-space", .Fixed(spec.form_select_item_indicator_size), .Fixed(1.0))
+        }
+    }
+    v.on_click(.SelectHookMenuItem { kind: kind.clone(), value: value.clone() })
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Text { text }, .. } => .Send(Msg.HookMenuTypeahead { text: text.clone() }),
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, .. } => .Send(Msg.HookMenuTypeahead { text: std.text.from_scalar(ch) }),
+        _ => .Pass,
+    })
+}
+
+fn hook_scope_projects_item(mut v: ui.View<Msg>, key: str, selected_scope: str, workspace: str, open: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let item_id = v.scope_id().child(key)
+    let item_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
+    if item_h < spec.scope_menu_item_min_height { item_h = spec.scope_menu_item_min_height }
+    let workspace_label = path_basename(workspace)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(item_h), align: .Center, gap: spec.scope_menu_item_gap, pad: ui.Insets { left: spec.scope_menu_item_pad_left, right: spec.scope_menu_item_pad_left, top: spec.scope_menu_sub_trigger_pad_y, bottom: spec.scope_menu_sub_trigger_pad_y }, style: v.style(ui.Style { radius: spec.scope_menu_item_radius, bg: .Some(if open { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter), focus_for: item_id }) }) { mut v =>
+        app_icon(mut v, "${key}-icon", s, ICON_LUCIDE_FOLDERS, 16.0)
+        v.text("${key}-label", zcode_commands_projects_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+        v.spacer("${key}-fill", .Fill, .Fixed(1.0))
+        if selected_scope == "workspace" {
+            v.text("${key}-selected", workspace_label, v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+            let check_image = themed_icon_id(s, ICON_LUCIDE_CHECK)
+            if !check_image.is_none() {
+                v.image("${key}-selected-check", ui.Size { w: 16.0, h: 16.0 }, check_image)
+            }
+        } else {
+            v.text("${key}-count", "1", v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+        }
+        app_icon_tool_summary(mut v, "${key}-chevron", s, ICON_LUCIDE_CHEVRON_RIGHT, 16.0)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Move, .. } => .Send(Msg.OpenHookScopeProjects),
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(Msg.OpenHookScopeProjects),
+        _ => .Pass,
+    })
+}
+
+fn hook_scope_submenu(mut v: ui.View<Msg>, key: str, kind: str, selected_scope: str, workspace: str, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
+    let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + item_h
+    v.col("${key}-submenu", ui.Box { w: .Fixed(spec.scope_submenu_width), h: .Fixed(menu_h), gap: spec.scope_menu_gap, pad: ui.Insets.all(spec.scope_menu_pad), style: v.style(ui.Style { radius: spec.scope_menu_radius, bg: .Some(z.menu), border_w: spec.scope_menu_border_width, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "hook-scope"), fade_enter: true, enter_dy: -4.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+        command_scope_radio_item(mut v, "${key}-workspace-option", ICON_LUCIDE_FOLDER, path_basename(workspace), selected_scope == "workspace", s, .SelectHookMenuItem { kind: kind.clone(), value: "workspace".clone() })
+    }
+}
+
+fn hook_scope_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32, kind: str) {
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let form = kind == "form-scope"
+    let selected_scope = if form { s.hook_edit_scope.clone() } else { s.hook_scope_filter.clone() }
+    let item_h = spec.scope_menu_item_pad_y * 2.0 + z.text_ui_base * 1.5
+    let sub_h = spec.scope_menu_sub_trigger_pad_y * 2.0 + z.text_ui_base * 1.5
+    let label_h = spec.scope_menu_label_pad_y * 2.0 + z.text_ui_base * 1.5
+    let menu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + label_h + spec.scope_menu_gap + item_h + spec.scope_menu_gap + sub_h
+    let menu_w = spec.scope_menu_width
+    let raw_x = if form { s.hook_menu_x + s.hook_menu_w - menu_w } else { s.hook_menu_x }
+    let raw_y = s.hook_menu_y + s.hook_menu_h + 2.0
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_y = raw_y
+    if menu_y > max_y { menu_y = s.hook_menu_y - menu_h - 2.0 }
+    if menu_y < 8.0 { menu_y = 8.0 }
+    v.stack("hook-scope-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("hook-scope-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseHookMenu),
+            _ => .Pass,
+        })
+        v.col("hook-scope-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("hook-scope-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("hook-scope-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("hook-scope-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("hook-scope-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: spec.scope_menu_gap, pad: ui.Insets.all(spec.scope_menu_pad), style: v.style(ui.Style { radius: spec.scope_menu_radius, bg: .Some(z.menu), border_w: spec.scope_menu_border_width, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "hook-scope"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    v.row("hook-scope-device-label", ui.Box { w: .Fill, h: .Fixed(label_h), align: .Center, pad: ui.Insets.xy(spec.scope_menu_label_pad_x, spec.scope_menu_label_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        v.text("hook-scope-device-label-text", zcode_commands_local_device_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.menu, z.foreground_subtlest)), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                    }
+                    command_scope_radio_item(mut v, "hook-scope-user-option", ICON_LUCIDE_USER_ROUND, zcode_commands_user_scope_label(), selected_scope == "user", s, .SelectHookMenuItem { kind: kind.clone(), value: "user".clone() })
+                    hook_scope_projects_item(mut v, "hook-scope-projects", selected_scope, s.workspace, s.hook_scope_projects_open, s)
+                }
+            }
+        }
+        if s.hook_scope_projects_open {
+            let submenu_top = spec.scope_menu_pad + label_h + spec.scope_menu_gap + item_h + spec.scope_menu_gap - spec.scope_menu_pad
+            let submenu_w = spec.scope_submenu_width
+            let submenu_item_h = item_h
+            let submenu_h = spec.scope_menu_border_width * 2.0 + spec.scope_menu_pad * 2.0 + submenu_item_h
+            let submenu_raw_x = menu_x + menu_w - 2.0
+            let submenu_left_x = menu_x - submenu_w + 2.0
+            let submenu_x = if submenu_raw_x + submenu_w > viewport_w - 8.0 && submenu_left_x >= 8.0 { submenu_left_x } else { submenu_raw_x }
+            let submenu_raw_y = menu_y + submenu_top
+            let submenu_max_y = viewport_h - submenu_h - 8.0
+            let submenu_y = if submenu_raw_y > submenu_max_y { if submenu_max_y < 8.0 { 8.0 } else { submenu_max_y } } else { submenu_raw_y }
+            v.col("hook-scope-submenu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+                v.spacer("hook-scope-submenu-top", .Fixed(1.0), .Fixed(submenu_y))
+                v.row("hook-scope-submenu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    v.spacer("hook-scope-submenu-left", .Fixed(submenu_x), .Fixed(1.0))
+                    hook_scope_submenu(mut v, "hook-scope", kind, selected_scope, s.workspace, s)
+                }
+            }
+        }
+    }
+}
+
+fn hook_menu_overlay(mut v: ui.View<Msg>, s: DesktopState, viewport_w: f32, viewport_h: f32) {
+    if s.hook_menu_kind.is_empty() { return }
+    if s.hook_menu_kind == "list-scope" || s.hook_menu_kind == "form-scope" {
+        hook_scope_menu_overlay(mut v, s, viewport_w, viewport_h, s.hook_menu_kind)
+        return
+    }
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    let kind = s.hook_menu_kind.clone()
+    let values = hook_select_values(kind)
+    let selected = if kind == "event" { s.hook_edit_event.clone() } else if kind == "type" { s.hook_edit_kind.clone() } else if kind == "form-scope" { s.hook_edit_scope.clone() } else { s.hook_scope_filter.clone() }
+    let selected_index = hook_select_index(values.clone(), selected.clone())
+    let item_h = spec.form_select_item_height
+    let item_step = item_h + spec.form_select_viewport_gap
+    let menu_pad = spec.form_select_menu_padding
+    let menu_border = spec.form_select_menu_border_width
+    let menu_w = if kind == "event" || kind == "type" { if s.hook_menu_w < spec.form_select_width { spec.form_select_width } else { s.hook_menu_w } } else { 224.0 }
+    let menu_h = menu_border * 2.0 + menu_pad * 2.0 + item_h * values.len().to_f32() + spec.form_select_viewport_gap * (values.len() - 1u64).to_f32()
+    let raw_x = if kind == "event" || kind == "type" || kind == "form-scope" { s.hook_menu_x + (s.hook_menu_w - menu_w) / 2.0 } else { s.hook_menu_x }
+    let trigger_center_y = s.hook_menu_y + s.hook_menu_h / 2.0
+    let selected_center_y = menu_border + menu_pad + item_step * selected_index.to_f32() + item_h / 2.0
+    let raw_y = trigger_center_y - selected_center_y
+    let max_x = viewport_w - menu_w - 8.0
+    let menu_x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { if max_x < 8.0 { 8.0 } else { max_x } } else { raw_x }
+    let max_y = viewport_h - menu_h - 8.0
+    let menu_y = if raw_y > max_y { if s.hook_menu_y - menu_h - 2.0 < 8.0 { 8.0 } else { s.hook_menu_y - menu_h - 2.0 } } else { raw_y }
+    v.stack("hook-menu-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.rect("hook-menu-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        v.on_input(|move e| match move e {
+            ui.InputEvent { kind: .Down { .. }, .. } => .Send(Msg.CloseHookMenu),
+            _ => .Pass,
+        })
+        v.col("hook-menu-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) }) { mut v =>
+            v.spacer("hook-menu-top", .Fixed(1.0), .Fixed(menu_y))
+            v.row("hook-menu-band", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("hook-menu-left", .Fixed(menu_x), .Fixed(1.0))
+                v.col("hook-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: spec.form_select_viewport_gap, pad: ui.Insets.all(menu_pad + menu_border), style: v.style(ui.Style { radius: spec.form_select_menu_radius, bg: .Some(z.menu), border_w: menu_border, border: .Some(zcode_border_over(s.theme, z.menu, false)), shadow_blur: 12.0, shadow_dy: 4.0, shadow_alpha: if s.theme is .Dark { 0.24 } else { 0.12 }, scale: popover_scale(s, "hook-menu"), fade_enter: true, enter_dy: -8.0, transition: .Curve(motion.SNAP.enter), overlay: true, blocks_input: true }) }) { mut v =>
+                    v.key(.Escape, ui.Mods {}, .CloseHookMenu)
+                    v.key(.Up, ui.Mods {}, .HookMenuMove { forward: false })
+                    v.key(.Down, ui.Mods {}, .HookMenuMove { forward: true })
+                    v.key(.Enter, ui.Mods {}, .HookMenuAccept)
+                    v.key(.Space, ui.Mods {}, .HookMenuAccept)
+                    v.key(ui.KeyIn.Char { ch: 'p' }, ui.Mods {}, .HookMenuTypeahead { text: "p".clone() })
+                    v.key(ui.KeyIn.Char { ch: 'P' }, ui.Mods {}, .HookMenuTypeahead { text: "p".clone() })
+                    v.key(ui.KeyIn.Char { ch: 's' }, ui.Mods {}, .HookMenuTypeahead { text: "s".clone() })
+                    v.key(ui.KeyIn.Char { ch: 'S' }, ui.Mods {}, .HookMenuTypeahead { text: "s".clone() })
+                    v.key(ui.KeyIn.Char { ch: 'u' }, ui.Mods {}, .HookMenuTypeahead { text: "u".clone() })
+                    v.key(ui.KeyIn.Char { ch: 'U' }, ui.Mods {}, .HookMenuTypeahead { text: "u".clone() })
+                    for i in 0..values.len() {
+                        let value = values[i].clone()
+                        hook_menu_item(mut v, "hook-menu-item-$i", kind, value, value == selected, i == s.hook_menu_highlight, item_h, s)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn hooks_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    let command_shell_spec = zcode_commands_spec()
+    let content_w = zcode_settings_content_inner_width(if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 })
+    if s.hook_form_open {
+        hook_form_content(mut v, s, content_w)
+        return
+    }
+    let query = ascii_lower(s.hook_search.value.trim())
+    let visible_local: Vec<u64> = []
+    let visible_plugins: Vec<u64> = []
+    let direct_count = 0u64
+    for i in 0..s.hook_defs.len() {
+        if s.hook_defs[i].plugin_name.is_empty() { direct_count += 1u64 }
+    }
+    for event_order in 0..8u64 {
+        for i in 0..s.hook_defs.len() {
+            let hook = s.hook_defs[i]
+            let plugin = !hook.plugin_name.is_empty()
+            if hook_event_order(hook.event) == event_order && hook_matches_scope(hook, s.hook_scope_filter) && hook_matches_query(hook, query) {
+                if plugin { visible_plugins.push(i) } else { visible_local.push(i) }
+            }
+        }
+    }
+    let visible_count = visible_local.len() + visible_plugins.len()
+    let has_empty_search = !query.is_empty() && visible_count == 0u64
+    let hide_installed = !query.is_empty() && visible_local.len() == 0u64
+    let plugin_names: Vec<str> = []
+    for index in visible_plugins {
+        if index < s.hook_defs.len() {
+            let name = s.hook_defs[index].plugin_name.clone()
+            let exists = false
+            for existing in plugin_names {
+                if existing == name { exists = true }
+            }
+            if !exists { plugin_names.push(name) }
+        }
+    }
+    plugin_names.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
+    v.col("hooks-settings-root", ui.Box { w: .Fixed(content_w), gap: spec.root_gap, pad: ui.Insets { top: 1.0 } }) { mut v =>
+        v.row("hooks-controls", ui.Box { w: .Fixed(content_w), align: .Center, justify: .SpaceBetween, gap: spec.controls_gap }) { mut v =>
+            v.row("hooks-scope-cluster", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                hook_scope_trigger(mut v, "hooks-list-scope", s.hook_scope_filter, "list-scope", s.hook_menu_kind == "list-scope", false, s)
+                v.rect("hooks-scope-divider", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.panel, false)), pad: ui.Insets.zero() }) })
+                v.row("hooks-count", ui.Box { h: .Fixed(command_shell_spec.header_height), align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    v.text("hooks-count-label", zcode_hooks_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                    v.text("hooks-count-value", "$visible_count", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                }
+            }
+            hook_search_input(mut v, s)
+        }
+        let workspace_hooks_blocked = s.hook_scope_filter == "workspace" && !s.hook_workspace_trusted
+        if workspace_hooks_blocked {
+            v.row("hooks-trust-notice", ui.Box { w: .Fixed(content_w), align: .Center, gap: 10.0, pad: ui.Insets.xy(12.0, 10.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(zcode_surface_over(s.theme, z.background)), border_w: 1.0, border: .Some(zcode_border_over(s.theme, z.surface_on_background, false)) }) }) { mut v =>
+                v.col("hooks-trust-copy", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.text("hooks-trust-title", "Workspace hooks not trusted", v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_MEDIUM), text_trim: .Cap }))
+                    v.text("hooks-trust-body", "Project hooks are discovered only after you explicitly trust this workspace.", v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                }
+                zcode_button(mut v, "hooks-trust-button", "Trust workspace", 0.0, "outline", "sm", s.theme, .ToggleWorkspaceHookTrust)
+            }
+        }
+        if workspace_hooks_blocked {
+        } else if has_empty_search {
+            hook_empty_panel(mut v, "hooks-search-empty", zcode_hooks_search_empty_label(), "", false, s)
+        } else {
+            if !hide_installed {
+                v.col("hooks-installed-section", ui.Box { w: .Fixed(content_w), gap: spec.section_gap }) { mut v =>
+                    v.row("hooks-installed-header", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                        v.row("hooks-installed-title", ui.Box { w: .Hug, h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
+                            v.text("hooks-installed-label", zcode_hooks_installed_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                            v.text("hooks-installed-count", "${visible_local.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                        }
+                        v.row("hooks-header-actions", ui.Box { w: .Hug, align: .Center, gap: spec.header_actions_gap }) { mut v =>
+                            zcode_icon_only_button(mut v, "hooks-refresh", s, ICON_LUCIDE_REFRESH_CCW, "outline", "icon-md", .RefreshHooks)
+                            zcode_icon_label_button_with_radius(mut v, "hooks-new", s, ICON_LUCIDE_PLUS, zcode_hooks_create_label(), "default", "default", 8.0, .NewHook)
+                        }
+                    }
+                    if visible_local.len() > 0u64 {
+                        hook_list_box(mut v, "hooks-list", visible_local.clone(), content_w, s, false)
+                    } else if direct_count == 0u64 && query.is_empty() {
+                        hook_empty_panel(mut v, "hooks-empty", zcode_hooks_empty_installed_title_label(), zcode_hooks_empty_installed_description_label(), true, s)
+                    }
+                }
+            }
+            for group_i in 0..plugin_names.len() {
+                let plugin_name = plugin_names[group_i].clone()
+                let group_indexes: Vec<u64> = []
+                for index in visible_plugins {
+                    if index < s.hook_defs.len() && s.hook_defs[index].plugin_name == plugin_name {
+                        group_indexes.push(index)
+                    }
+                }
+                if group_indexes.len() > 0u64 {
+                    let display_name = command_plugin_display_name(plugin_name)
+                    v.col("hooks-plugin-section-$group_i", ui.Box { w: .Fixed(content_w), gap: spec.section_gap }) { mut v =>
+                        v.row("hooks-plugin-header-$group_i", ui.Box { w: .Fixed(content_w), h: .Fixed(spec.header_height), align: .Center, gap: spec.header_gap }) { mut v =>
+                            v.text("hooks-plugin-label-$group_i", display_name, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(spec.header_title_font, FONT_MEDIUM), text_trim: .Cap }))
+                            v.text("hooks-plugin-count-$group_i", "${group_indexes.len()}", v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                        }
+                        hook_list_box(mut v, "hooks-plugin-list-$group_i", group_indexes.clone(), content_w, s, true)
+                    }
+                }
+            }
+        }
+        if s.hook_scope_filter == "workspace" && s.hook_workspace_trusted {
+            v.row("hooks-trust-status-row", ui.Box { w: .Fixed(content_w), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                let trust_status = if s.hook_status.is_empty() { "Workspace trusted; project hooks enabled".clone() } else { s.hook_status.clone() }
+                v.text("hooks-status", trust_status, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
+                zcode_button(mut v, "hooks-untrust-button", "Untrust workspace", 0.0, "outline", "sm", s.theme, .ToggleWorkspaceHookTrust)
+            }
+        } else if !s.hook_status.is_empty() {
+            v.text("hooks-status", s.hook_status, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: commands_css_font(z.text_ui_sm, FONT_REGULAR), text_trim: .Cap }))
         }
     }
 }
@@ -14244,7 +15284,7 @@ fn skill_import_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                 v.row("skill-import-footer", ui.Box { w: .Fill, h: .Fixed(spec.dialog_footer_height), align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
                     if s.skill_import_step == "complete" {
                         v.spacer("skill-import-footer-fill", .Fill, .Fixed(1.0))
-                        zcode_button(mut v, "skill-import-done", zcode_skills_import_finish_label(), 0.0, "default", "lg", s.theme, .CloseSkillImport)
+                        zcode_button_on(mut v, "skill-import-done", zcode_skills_import_finish_label(), 0.0, "default", "lg", s.theme, surface, .CloseSkillImport)
                     } else {
                         let importable_count = skill_import_importable_count(s)
                         v.row("skill-import-footer-left", ui.Box { w: .Hug, align: .Center, gap: 12.0 }) { mut v =>
@@ -14464,6 +15504,83 @@ fn skill_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+
+fn hook_delete_event_label(s: DesktopState, source: str) -> str {
+    for hook in s.hook_defs {
+        if hook.source == source { return hook.event.clone() }
+    }
+    hook_file_stem_from_path(source)
+}
+
+fn hook_delete_cancel_focus_id() -> ui.Id {
+    ui.Id.root()
+        .child("root-stack")
+        .child("hook-delete-dialog-overlay")
+        .child("hook-delete-dialog-center")
+        .child("hook-delete-dialog-panel")
+        .child("hook-delete-dialog-footer")
+        .child("hook-delete-dialog-cancel")
+}
+
+fn hook_delete_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if s.hook_confirm_delete_source.is_empty() { return }
+    let z = ztheme(s.theme)
+    let spec = zcode_commands_spec()
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let main_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.confirm_overlay_alpha))
+    let nav_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.popover, spec.confirm_overlay_alpha))
+    let scrim = color_over_srgb_floor(z.background, black, spec.confirm_overlay_alpha)
+    let surface = color_over_srgb_floor(scrim, z.popover, spec.confirm_surface_alpha)
+    let viewport_w = v.width()
+    let max_w = viewport_w - 32.0
+    let dialog_w = if max_w < spec.confirm_width { max_w } else { spec.confirm_width }
+    let hook_event = hook_delete_event_label(s, s.hook_confirm_delete_source)
+    let description = std.text.replace(zcode_hooks_delete_description_template_label(), "{event}", hook_event)
+    v.stack("hook-delete-dialog-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.row("hook-delete-dialog-scrim-regions", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero() }) { mut v =>
+            v.rect("hook-delete-dialog-nav-scrim", ui.Box { w: .Fixed(zcode_settings_frame_spec().sidebar_width), h: .Fill, style: v.style(ui.Style { bg: .Some(nav_scrim_tint), pad: ui.Insets.zero() }) })
+            v.rect("hook-delete-dialog-main-scrim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_scrim_tint), pad: ui.Insets.zero() }) })
+        }
+        v.on_click(.CancelHookDelete)
+        v.col("hook-delete-dialog-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("hook-delete-dialog-panel", ui.Box { w: .Fixed(dialog_w), h: .Hug, gap: spec.confirm_gap, style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(surface)
+                radius: spec.confirm_radius
+                pad: ui.Insets.all(spec.confirm_pad)
+                shadow_blur: 25.0
+                shadow_dy: 12.0
+                shadow_alpha: if s.theme is .Dark { 0.25 } else { 0.14 }
+                scale: dialog_motion_scale(s, "hook-delete-dialog")
+                fade_enter: true
+                fade_exit: true
+                clip_children: false
+            }) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .CancelHookDelete)
+                v.col("hook-delete-dialog-header", ui.Box { w: .Fill, gap: spec.confirm_header_gap }) { mut v =>
+                    v.text("hook-delete-dialog-title", zcode_hooks_delete_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(spec.confirm_title_font, FONT_SEMIBOLD, 26.0), text_trim: .Cap }))
+                    let description_font = commands_css_font_line_height(spec.confirm_description_font, FONT_REGULAR, spec.confirm_description_line_height)
+                    let description_lines = wrap_cssish_text(mut v, description, dialog_w - spec.confirm_pad * 2.0, description_font)
+                    v.col("hook-delete-dialog-description-wrap", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets { top: spec.confirm_description_pad_top } }) { mut v =>
+                        for line_i in 0..description_lines.len() {
+                            v.row("hook-delete-dialog-description-line-$line_i", ui.Box { w: .Fill, h: .Fixed(spec.confirm_description_line_height), align: .Center }) { mut v =>
+                                v.text("hook-delete-dialog-description-text-$line_i", description_lines[line_i].clone(), v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: description_font }))
+                            }
+                        }
+                    }
+                }
+                v.row("hook-delete-dialog-footer", ui.Box { w: .Fill, align: .Center, justify: .End, gap: spec.confirm_footer_gap }) { mut v =>
+                    command_confirm_dialog_button(mut v, "hook-delete-dialog-cancel", zcode_hooks_cancel_label(), "esc", false, surface, s, .CancelHookDelete)
+                    command_confirm_dialog_button(mut v, "hook-delete-dialog-confirm", zcode_hooks_delete_label(), "", true, surface, s, .ConfirmHookDelete)
+                }
+            }
+        }
+    }
+}
+
+
 fn command_form_prompt_editor(mut v: ui.View<Msg>, s: DesktopState) {
     let z = ztheme(s.theme)
     let spec = zcode_commands_spec()
@@ -14491,6 +15608,63 @@ fn ensure_command_prompt_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
         }
     }
 }
+
+fn hook_form_args_editor(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    ensure_hook_args_layout_ids(mut v, s)
+}
+
+fn ensure_hook_args_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    let line_count = if s.hook_args_lines.len() == 0u64 { 1u64 } else { s.hook_args_lines.len() }
+    let line_height = 22.75
+    let content_height = line_count.to_f32() * line_height + spec.form_textarea_pad_y * 2.0 + 2.0
+    let editor_height = if content_height < 64.0 { 64.0 } else { content_height }
+    v.col("hook-args-editor", ui.Box { w: .Fill, h: .Fixed(editor_height), gap: 0.0, pad: ui.Insets.xy(spec.form_textarea_pad_x + 1.0, spec.form_textarea_pad_y + 1.0), style: v.style(ui.Style { bg: .Some(z.input), radius: spec.form_input_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), clip_children: true }) }) { mut v =>
+        let editor_id = v.scope_id()
+        for line_i in 0..line_count {
+            let field = if line_i < s.hook_args_lines.len() { s.hook_args_lines[line_i].clone() } else { ui.TextField {} }
+            let at_start = field.selection.start() == 0u64 && field.selection.end() == 0u64
+            let at_end = field.selection.start() == field.value.len() && field.selection.end() == field.value.len()
+            let self_id = editor_id.child("line-$line_i")
+            let up_id = editor_id.child(if line_i > 0u64 { "line-${line_i - 1u64}" } else { "line-$line_i" })
+            let down_id = editor_id.child(if line_i + 1u64 < line_count { "line-${line_i + 1u64}" } else { "line-$line_i" })
+            let newline_id = editor_id.child("line-${line_i + 1u64}")
+            hook_args_input_line(mut v, field, s.theme, editor_id, if line_i == 0u64 && s.hook_args_text.is_empty() { zcode_hooks_args_placeholder_label() } else { "" }, line_i, line_count, at_start, at_end, self_id, up_id, down_id, newline_id)
+        }
+    }
+}
+fn hook_form_custom_json_editor(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    ensure_hook_custom_json_layout_ids(mut v, s)
+}
+
+fn ensure_hook_custom_json_layout_ids(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_hooks_spec()
+    let line_count = if s.hook_custom_json_lines.len() == 0u64 { 1u64 } else { s.hook_custom_json_lines.len() }
+    let line_height = 22.75
+    let content_height = line_count.to_f32() * line_height + spec.form_textarea_pad_y * 2.0 + 2.0
+    let editor_height = if content_height < 86.25 { 86.25 } else { content_height }
+    v.col("hook-custom-json-editor", ui.Box { w: .Fill, h: .Fixed(editor_height), gap: 0.0, pad: ui.Insets.xy(spec.form_textarea_pad_x + 1.0, spec.form_textarea_pad_y + 1.0), style: v.style(ui.Style { bg: .Some(z.input), radius: spec.form_input_radius, border_w: 1.0, border: .Some(zcode_border_over_input(s.theme, false)), hover_border: .Some(zcode_border_over_input(s.theme, true)), transition: .Curve(motion.SNAP.enter), clip_children: true }) }) { mut v =>
+        let editor_id = v.scope_id()
+        for line_i in 0..line_count {
+            let field = if line_i < s.hook_custom_json_lines.len() { s.hook_custom_json_lines[line_i].clone() } else { ui.TextField {} }
+            let at_start = field.selection.start() == 0u64 && field.selection.end() == 0u64
+            let at_end = field.selection.start() == field.value.len() && field.selection.end() == field.value.len()
+            let self_id = editor_id.child("line-$line_i")
+            let up_id = editor_id.child(if line_i > 0u64 { "line-${line_i - 1u64}" } else { "line-$line_i" })
+            let down_id = editor_id.child(if line_i + 1u64 < line_count { "line-${line_i + 1u64}" } else { "line-$line_i" })
+            let newline_id = editor_id.child("line-${line_i + 1u64}")
+            let custom_placeholder = if !s.hook_custom_json_text.trim().is_empty() { "" } else if line_i == 0u64 { "{" } else if line_i == 1u64 { "  \"customKey\": \"value\"" } else if line_i == 2u64 { "}" } else { "" }
+            hook_custom_json_input_line(mut v, field, s.theme, editor_id, custom_placeholder, line_i, line_count, at_start, at_end, self_id, up_id, down_id, newline_id)
+        }
+    }
+}
+
 
 fn command_form_content(mut v: ui.View<Msg>, s: DesktopState) {
     let z = ztheme(s.theme)
@@ -15372,8 +16546,8 @@ fn provider_model_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                 }
                 v.row("provider-model-dialog-footer", ui.Box { w: .Fill, align: .Center, justify: .End, gap: spec.footer_actions_gap, style: v.style(ui.Style { pad: ui.Insets { top: spec.footer_padding_top } }) }) { mut v =>
-                    zcode_button(mut v, "provider-model-dialog-cancel", "Cancel", 0.0, "ghost", "lg", s.theme, .CloseProviderModelDialog)
-                    zcode_button(mut v, "provider-model-dialog-save", "Save", 0.0, "default", "lg", s.theme, .SaveProviderModelDialog)
+                    zcode_button_on(mut v, "provider-model-dialog-cancel", "Cancel", 0.0, "ghost", "lg", s.theme, z.popover, .CloseProviderModelDialog)
+                    zcode_button_on(mut v, "provider-model-dialog-save", "Save", 0.0, "default", "lg", s.theme, z.popover, .SaveProviderModelDialog)
                 }
             }
         }
@@ -15469,6 +16643,32 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                             }
                                             v.row("settings-breadcrumb-current-wrap", ui.Box { w: .Hug, h: .Fixed(22.75), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                                                 v.text("settings-breadcrumb-current", if !s.command_editing_path.is_empty() { zcode_commands_edit_label() } else { zcode_commands_add_new_label() }, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
+                                            }
+                                        }
+                                    }
+                                    if s.settings_section == "hooks" && s.hook_form_open {
+                                        v.row("settings-breadcrumb-list", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, gap: 0.0 }) { mut v =>
+                                            let breadcrumb_parent_id = v.scope_id().child("settings-breadcrumb-hooks")
+                                            let breadcrumb_parent_st = v.style(ui.Style {
+                                                font: commands_css_font(z.text_ui_base, FONT_REGULAR)
+                                                color: .Some(zcode_text_over(main_surface_fill(s.theme), z.foreground_subtle))
+                                                hover_color: .Some(z.foreground)
+                                                bg: .Some(ui.Color.clear())
+                                                hover_bg: .Some(z.hover)
+                                                pad: ui.Insets.xy(9.0, 0.0)
+                                                radius: 6.0
+                                                transition: .Curve(motion.SNAP.enter)
+                                                focus_for: breadcrumb_parent_id
+                                            })
+                                            v.button_box("settings-breadcrumb-hooks", zcode_hooks_title_label(), .Hug, .Fixed { pt: 28.0 }, breadcrumb_parent_st, .CancelHookForm)
+                                            let chevron_image = themed_icon_id(s, ICON_LUCIDE_CHEVRON_RIGHT)
+                                            if !chevron_image.is_none() {
+                                                v.image_styled("settings-breadcrumb-hooks-chevron", ui.Size { w: 14.0, h: 14.0 }, chevron_image, v.style(ui.Style { opacity: 0.3 }))
+                                            } else {
+                                                v.text("settings-breadcrumb-hooks-chevron", "›", v.style(ui.Style { color: .Some(zcode_text_over(main_surface_fill(s.theme), z.foreground_subtlest)), font: ui.Font.aligned(14.0, FONT_REGULAR, .Center) }))
+                                            }
+                                            v.row("settings-breadcrumb-hooks-current-wrap", ui.Box { w: .Hug, h: .Fixed(22.75), align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                                v.text("settings-breadcrumb-hooks-current", if !s.hook_editing_source.is_empty() { s.hook_edit_event.clone() } else { zcode_hooks_add_label() }, v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
                                             }
                                         }
                                     }
@@ -15629,10 +16829,10 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     }
                     }
                     if s.settings_section == "hooks" {
-                    section_label(mut v, "settings-hooks-label", "Hooks", s.theme)
-                    v.col("settings-hooks-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
-                        hooks_settings_content(mut v, s)
+                    if !s.hook_form_open {
+                        section_label(mut v, "settings-hooks-label", zcode_hooks_title_label(), s.theme)
                     }
+                    hooks_settings_content(mut v, s)
                     }
                     if s.settings_section == "mcp" {
                     section_label(mut v, "settings-mcp-label", "MCP", s.theme)
@@ -19518,11 +20718,13 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     settings_dialog(mut v, s)
     command_scope_menu_overlay(mut v, s, viewport_w, viewport_h, false)
     command_scope_menu_overlay(mut v, s, viewport_w, viewport_h, true)
+    hook_menu_overlay(mut v, s, viewport_w, viewport_h)
     skill_actions_menu_overlay(mut v, s, viewport_w, viewport_h)
     command_delete_dialog(mut v, s)
     skill_detail_dialog(mut v, s)
     skill_import_dialog(mut v, s)
     skill_delete_dialog(mut v, s)
+    hook_delete_dialog(mut v, s)
     provider_model_dialog(mut v, s)
     settings_search_overlay(mut v, s)
     toast_overlay(mut v, s)
@@ -20605,6 +21807,10 @@ fn service_terminal_clipboard(mut sh: ui.Window, mut s: DesktopState, terminal_r
                     paste_text_into_workspace_ignore(mut s, text, s.clipboard_composer_line)
                 } else if paste_target == "command-prompt" {
                     paste_text_into_command_prompt(mut s, text, s.clipboard_composer_line)
+                } else if paste_target == "hook-args" {
+                    paste_text_into_hook_args(mut s, text, s.clipboard_composer_line)
+                } else if paste_target == "hook-custom-json" {
+                    paste_text_into_hook_custom_json(mut s, text, s.clipboard_composer_line)
                 } else {
                     let ix = terminal_tab_index(s, s.active_terminal_tab)
                     if ix < s.terminal_tabs.len() {
@@ -20778,6 +21984,8 @@ fn close_menu_overlays(mut s: DesktopState) {
     s.command_scope_projects_open = false
     s.skill_scope_menu_open = false
     s.skill_scope_projects_open = false
+    s.hook_menu_kind = ""
+    s.hook_scope_projects_open = false
 }
 
 fn close_menu_overlays_with_dialogs(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) {
@@ -24087,6 +25295,166 @@ fn on(
             s.clipboard_composer_line = line
             s.clipboard_paste_requested = true
         }
+        .HookArgsLine { line, change } => {
+            ensure_hook_args_lines(mut s)
+            if line < s.hook_args_lines.len() {
+                let _ = s.hook_args_lines[line].apply_change(change)
+                s.hook_args_active_line = line
+                recompute_hook_args_from_lines(mut s)
+                s.command_status = ""
+            }
+        }
+        .InsertHookArgsNewline { line, target } => {
+            ensure_hook_args_lines(mut s)
+            if line < s.hook_args_lines.len() {
+                let field = s.hook_args_lines[line].clone()
+                let start = field.selection.start()
+                let end = field.selection.end()
+                let before = field.value[0u64..start].clone()
+                let after = field.value[end..field.value.len()].clone()
+                let parts: Vec<str> = []
+                for i in 0..s.hook_args_lines.len() {
+                    if i == line {
+                        parts.push(before.clone())
+                        parts.push(after.clone())
+                    } else {
+                        parts.push(s.hook_args_lines[i].value.clone())
+                    }
+                }
+                s.hook_args_active_line = line + 1u64
+                set_hook_args_text(mut s, join_text_lines(parts))
+                if s.hook_args_active_line < s.hook_args_lines.len() {
+                    s.hook_args_lines[s.hook_args_active_line].select(0u64, 0u64)
+                }
+                cmds.focus(target)
+                cmds.after(std.time.millis(30i64), .FocusHookArgsLine { line: s.hook_args_active_line, target })
+            }
+        }
+        .FocusHookArgsLine { line, target } => {
+            ensure_hook_args_lines(mut s)
+            if line < s.hook_args_lines.len() {
+                cmds.focus(target)
+            }
+        }
+        .MergeHookArgsLine { line, forward, target } => {
+            ensure_hook_args_lines(mut s)
+            if line < s.hook_args_lines.len() {
+                let parts: Vec<str> = []
+                for f in s.hook_args_lines { parts.push(f.value.clone()) }
+                let target_line = if forward { line } else { line - 1u64 }
+                let remove_at = if forward { line + 1u64 } else { line }
+                if target_line < parts.len() && remove_at < parts.len() && target_line != remove_at {
+                    let caret = parts[target_line].len()
+                    parts[target_line] = "${parts[target_line]}${parts[remove_at]}"
+                    let _removed = parts.remove(remove_at) catch { std.NotFound {} => "" }
+                    s.hook_args_active_line = target_line
+                    set_hook_args_text(mut s, join_text_lines(parts))
+                    if target_line < s.hook_args_lines.len() {
+                        s.hook_args_lines[target_line].select(caret, caret)
+                        cmds.focus(target)
+                        cmds.after(std.time.millis(30i64), .FocusHookArgsLine { line: target_line, target })
+                    }
+                }
+            }
+        }
+        .MoveHookArgsLine { line, forward, target } => {
+            ensure_hook_args_lines(mut s)
+            if line < s.hook_args_lines.len() {
+                let target_line = if forward { line + 1u64 } else if line > 0u64 { line - 1u64 } else { line }
+                if target_line < s.hook_args_lines.len() && target_line != line {
+                    let column = s.hook_args_lines[line].selection.caret
+                    let bounded = if column > s.hook_args_lines[target_line].value.len() { s.hook_args_lines[target_line].value.len() } else { column }
+                    s.hook_args_lines[target_line].select(bounded, bounded)
+                    s.hook_args_active_line = target_line
+                    cmds.focus(target)
+                }
+            }
+        }
+        .PasteHookArgs { line } => {
+            s.clipboard_paste_target = "hook-args"
+            s.clipboard_composer_line = line
+            s.clipboard_paste_requested = true
+        }
+        .HookCustomJsonLine { line, change } => {
+            ensure_hook_custom_json_lines(mut s)
+            if line < s.hook_custom_json_lines.len() {
+                let _ = s.hook_custom_json_lines[line].apply_change(change)
+                s.hook_custom_json_active_line = line
+                recompute_hook_custom_json_from_lines(mut s)
+                s.command_status = ""
+            }
+        }
+        .InsertHookCustomJsonNewline { line, target } => {
+            ensure_hook_custom_json_lines(mut s)
+            if line < s.hook_custom_json_lines.len() {
+                let field = s.hook_custom_json_lines[line].clone()
+                let start = field.selection.start()
+                let end = field.selection.end()
+                let before = field.value[0u64..start].clone()
+                let after = field.value[end..field.value.len()].clone()
+                let parts: Vec<str> = []
+                for i in 0..s.hook_custom_json_lines.len() {
+                    if i == line {
+                        parts.push(before.clone())
+                        parts.push(after.clone())
+                    } else {
+                        parts.push(s.hook_custom_json_lines[i].value.clone())
+                    }
+                }
+                s.hook_custom_json_active_line = line + 1u64
+                set_hook_custom_json_text(mut s, join_text_lines(parts))
+                if s.hook_custom_json_active_line < s.hook_custom_json_lines.len() {
+                    s.hook_custom_json_lines[s.hook_custom_json_active_line].select(0u64, 0u64)
+                }
+                cmds.focus(target)
+                cmds.after(std.time.millis(30i64), .FocusHookCustomJsonLine { line: s.hook_custom_json_active_line, target })
+            }
+        }
+        .FocusHookCustomJsonLine { line, target } => {
+            ensure_hook_custom_json_lines(mut s)
+            if line < s.hook_custom_json_lines.len() {
+                cmds.focus(target)
+            }
+        }
+        .MergeHookCustomJsonLine { line, forward, target } => {
+            ensure_hook_custom_json_lines(mut s)
+            if line < s.hook_custom_json_lines.len() {
+                let parts: Vec<str> = []
+                for f in s.hook_custom_json_lines { parts.push(f.value.clone()) }
+                let target_line = if forward { line } else { line - 1u64 }
+                let remove_at = if forward { line + 1u64 } else { line }
+                if target_line < parts.len() && remove_at < parts.len() && target_line != remove_at {
+                    let caret = parts[target_line].len()
+                    parts[target_line] = "${parts[target_line]}${parts[remove_at]}"
+                    let _removed = parts.remove(remove_at) catch { std.NotFound {} => "" }
+                    s.hook_custom_json_active_line = target_line
+                    set_hook_custom_json_text(mut s, join_text_lines(parts))
+                    if target_line < s.hook_custom_json_lines.len() {
+                        s.hook_custom_json_lines[target_line].select(caret, caret)
+                        cmds.focus(target)
+                        cmds.after(std.time.millis(30i64), .FocusHookCustomJsonLine { line: target_line, target })
+                    }
+                }
+            }
+        }
+        .MoveHookCustomJsonLine { line, forward, target } => {
+            ensure_hook_custom_json_lines(mut s)
+            if line < s.hook_custom_json_lines.len() {
+                let target_line = if forward { line + 1u64 } else if line > 0u64 { line - 1u64 } else { line }
+                if target_line < s.hook_custom_json_lines.len() && target_line != line {
+                    let column = s.hook_custom_json_lines[line].selection.caret
+                    let bounded = if column > s.hook_custom_json_lines[target_line].value.len() { s.hook_custom_json_lines[target_line].value.len() } else { column }
+                    s.hook_custom_json_lines[target_line].select(bounded, bounded)
+                    s.hook_custom_json_active_line = target_line
+                    cmds.focus(target)
+                }
+            }
+        }
+        .PasteHookCustomJson { line } => {
+            s.clipboard_paste_target = "hook-custom-json"
+            s.clipboard_composer_line = line
+            s.clipboard_paste_requested = true
+        }
         .CommandSearch { change } => { let _ = s.command_search.apply_change(change) }
         .CommandSearchClear => { s.command_search.set("") }
         .ToggleCommandScopeMenu { form, x, y, w, h } => {
@@ -24515,8 +25883,130 @@ fn on(
         .HookEditMatcher { change } => { let _ = s.hook_edit_matcher.apply_change(change) }
         .HookEditTarget { change } => { let _ = s.hook_edit_target.apply_change(change) }
         .HookEditTimeout { change } => { let _ = s.hook_edit_timeout.apply_change(change) }
+        .HookEditStatus { change } => { let _ = s.hook_edit_status.apply_change(change) }
+        .HookEditShell { change } => { let _ = s.hook_edit_shell.apply_change(change) }
+        .HookSearch { change } => { let _ = s.hook_search.apply_change(change) }
+        .HookSearchClear => { s.hook_search.set("") }
+        .NewHook => {
+            clear_hook_form(mut s)
+            s.hook_edit_scope = s.hook_scope_filter.clone()
+            s.hook_edit_timeout.set("60")
+            s.hook_form_open = true
+            s.hook_status = ""
+        }
+        .CancelHookForm => {
+            clear_hook_form(mut s)
+            s.hook_form_open = false
+            s.hook_confirm_delete_source = ""
+            s.hook_status = ""
+        }
+        .RefreshHooks => {
+            s.hook_workspace_trusted = core.is_folder_trusted(s.workspace, s.config_root)
+            s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+            s.hook_status = "Hooks refreshed".clone()
+        }
+        .ToggleHookRowEnabled { index } => {
+            if index < s.hook_defs.len() {
+                let hook = s.hook_defs[index].clone()
+                if !hook.plugin_name.is_empty() {
+                    s.hook_status = "Plugin hooks are read-only; edit the plugin source".clone()
+                } else if hook_count_for_source(s, hook.source) != 1u64 {
+                    s.hook_status = "Multi-hook files are read-only in the GUI".clone()
+                } else {
+                    let text = hook_json_from_hook(hook, !hook.enabled)
+                    let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(hook.source, text)?) } catch { err => .Err(err) }
+                    if wrote is .Err(err) {
+                        s.hook_status = "Could not update hook: $err".clone()
+                    } else {
+                        s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                        s.hook_status = if hook.enabled { "Hook disabled".clone() } else { "Hook enabled".clone() }
+                    }
+                }
+            }
+        }
+        .ToggleHookMenu { kind, x, y, w, h, focus } => {
+            if s.hook_menu_kind == kind {
+                s.hook_menu_kind = ""
+                s.hook_menu_typeahead = ""
+                s.hook_menu_typeahead_ns = 0u64
+                s.hook_scope_projects_open = false
+            } else {
+                close_menu_overlays(mut s)
+                s.hook_menu_kind = kind.clone()
+                s.hook_menu_x = x
+                s.hook_menu_y = y
+                s.hook_menu_w = w
+                s.hook_menu_h = h
+                let values = hook_select_values(kind.clone())
+                let selected = if kind == "event" { s.hook_edit_event.clone() } else if kind == "type" { s.hook_edit_kind.clone() } else if kind == "form-scope" { s.hook_edit_scope.clone() } else { s.hook_scope_filter.clone() }
+                s.hook_menu_highlight = hook_select_index(values, selected)
+                s.hook_menu_focus = focus
+                s.hook_menu_typeahead = ""
+                s.hook_menu_typeahead_ns = 0u64
+                s.hook_scope_projects_open = false
+                cmds.focus(hook_menu_item_focus_id(s.hook_menu_highlight))
+            }
+        }
+        .CloseHookMenu => {
+            let focus = s.hook_menu_focus
+            s.hook_menu_kind = ""
+            s.hook_menu_typeahead = ""
+            s.hook_menu_typeahead_ns = 0u64
+            s.hook_scope_projects_open = false
+            if !focus.is_none() { cmds.focus(focus) }
+        }
+        .HookMenuMove { forward } => {
+            if !s.hook_menu_kind.is_empty() {
+                let count = hook_select_values(s.hook_menu_kind.clone()).len()
+                if count > 0u64 {
+                    s.hook_menu_highlight = if forward { (s.hook_menu_highlight + 1u64) % count } else if s.hook_menu_highlight == 0u64 { count - 1u64 } else { s.hook_menu_highlight - 1u64 }
+                    cmds.focus(hook_menu_item_focus_id(s.hook_menu_highlight))
+                }
+            }
+        }
+        .HookMenuAccept => {
+            if !s.hook_menu_kind.is_empty() {
+                let kind = s.hook_menu_kind.clone()
+                let values = hook_select_values(kind.clone())
+                if s.hook_menu_highlight < values.len() {
+                    let focus = s.hook_menu_focus
+                    apply_hook_menu_selection(mut s, kind, values[s.hook_menu_highlight].clone())
+                    if !focus.is_none() { cmds.focus(focus) }
+                }
+            }
+        }
+        .HookMenuTypeahead { text } => {
+            if !s.hook_menu_kind.is_empty() && !text.is_empty() {
+                if s.hook_menu_typeahead_ns == 0u64 || s.now_ns - s.hook_menu_typeahead_ns > 1000000000u64 { s.hook_menu_typeahead = "" }
+                s.hook_menu_typeahead.push(text)
+                s.hook_menu_typeahead_ns = s.now_ns
+                let needle = ascii_lower(s.hook_menu_typeahead.clone())
+                let values = hook_select_values(s.hook_menu_kind.clone())
+                let count = values.len()
+                if count > 0u64 {
+                    let start = (s.hook_menu_highlight + 1u64) % count
+                    for offset in 0..count {
+                        let index = (start + offset) % count
+                        let label = ascii_lower(hook_menu_label_for(s.hook_menu_kind.clone(), values[index].clone(), s.workspace))
+                        if label.starts_with(needle) {
+                            s.hook_menu_highlight = index
+                            cmds.focus(hook_menu_item_focus_id(index))
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        .OpenHookScopeProjects => { s.hook_scope_projects_open = true }
+        .SelectHookMenuItem { kind, value } => {
+            let focus = s.hook_menu_focus
+            apply_hook_menu_selection(mut s, kind, value)
+            if !focus.is_none() { cmds.focus(focus) }
+        }
+        .ToggleHookAsync => { s.hook_edit_async = !s.hook_edit_async }
+        .ToggleHookAdvanced => { s.hook_advanced_open = !s.hook_advanced_open }
         .CycleHookEvent => { s.hook_edit_event = next_hook_event(s.hook_edit_event) }
-        .CycleHookKind => { s.hook_edit_kind = if s.hook_edit_kind == "command" { "http".clone() } else { "command".clone() } }
+        .CycleHookKind => { s.hook_edit_kind = if s.hook_edit_kind == "process" { "command".clone() } else if s.hook_edit_kind == "command" { "http".clone() } else { "process".clone() } }
         .CycleHookScope => { s.hook_edit_scope = if s.hook_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() } }
         .ToggleHookEnabled => { s.hook_edit_enabled = !s.hook_edit_enabled }
         .ClearHookForm => {
@@ -24525,7 +26015,8 @@ fn on(
             s.hook_status = "Hook form cleared".clone()
         }
         .SaveHook => {
-            let name = s.hook_edit_name.value.trim()
+            let entered_name = s.hook_edit_name.value.trim()
+            let name = if entered_name.is_empty() { "${ascii_lower(s.hook_edit_event)}-hook".clone() } else { entered_name }
             let target = s.hook_edit_target.value.trim()
             if s.hook_editing_source.is_empty() && name.is_empty() {
                 s.hook_status = "Hook file name is required".clone()
@@ -24533,31 +26024,39 @@ fn on(
                 s.hook_status = "Hook file name cannot contain path separators or ..".clone()
             } else if target.is_empty() {
                 s.hook_status = if s.hook_edit_kind == "http" { "Hook URL is required".clone() } else { "Hook command is required".clone() }
+            } else if !hook_custom_json_validation_error(s.hook_custom_json_text).is_empty() {
+                s.hook_custom_json_error = hook_custom_json_validation_error(s.hook_custom_json_text)
+                s.hook_status = s.hook_custom_json_error.clone()
             } else if !s.hook_editing_source.is_empty() && hook_count_for_source(s, s.hook_editing_source) != 1u64 {
                 s.hook_status = "Multi-hook files are read-only in the GUI".clone()
             } else {
-                let timeout = if s.hook_edit_timeout.value.trim().is_empty() { 5u64 } else { std.num.parse_u64(s.hook_edit_timeout.value.trim()) catch { _ => 0u64 } }
+                let timeout = if s.hook_edit_timeout.value.trim().is_empty() { 60u64 } else { std.num.parse_u64(s.hook_edit_timeout.value.trim()) catch { _ => 0u64 } }
                 if timeout == 0u64 {
                     s.hook_status = "Timeout must be a positive number of seconds".clone()
                 } else {
                     let root = hook_root_for_scope(s.hook_edit_scope, s.workspace, s.config_root)
                     let stem = command_file_stem(name)
                     let path = if s.hook_editing_source.is_empty() { std.path.join(root, "$stem.json") } else { s.hook_editing_source.clone() }
-                    if s.hook_editing_source.is_empty() && (std.sys.Fs.exists(path) catch { _ => false }) {
-                        s.hook_status = "Hook file already exists: $name".clone()
-                    } else {
-                        std.sys.Fs.make_dir_all(root) catch { _ => () }
-                        let text = hook_json(s.hook_edit_event, s.hook_edit_matcher.value.trim(), s.hook_edit_kind, target, timeout, s.hook_edit_enabled)
-                        let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, text)?) } catch { err => .Err(err) }
-                        if wrote is .Err(err) {
-                            s.hook_status = "Could not save hook: $err".clone()
-                        } else {
-                            s.hook_workspace_trusted = core.is_folder_trusted(s.workspace, s.config_root)
-                            s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
-                            s.hook_editing_source = path.clone()
-                            s.hook_confirm_delete_source = ""
-                            s.hook_status = "Hook saved: $stem".clone()
+                    if s.hook_editing_source.is_empty() {
+                        let suffix = 2u64
+                        while std.sys.Fs.exists(path) catch { _ => false } {
+                            stem = "${command_file_stem(name)}-$suffix".clone()
+                            path = std.path.join(root, "$stem.json")
+                            suffix += 1u64
                         }
+                    }
+                    std.sys.Fs.make_dir_all(root) catch { _ => () }
+                    let text = hook_json_fields(s.hook_edit_event, s.hook_edit_matcher.value.trim(), s.hook_edit_kind, target, hook_args_from_multiline(s.hook_args_text), s.hook_edit_async, s.hook_edit_shell.value.trim(), s.hook_edit_shell_default, s.hook_edit_env_names, s.hook_edit_env_values, s.hook_edit_status.value.trim(), timeout, s.hook_edit_enabled, s.hook_custom_json_text)
+                    let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, text)?) } catch { err => .Err(err) }
+                    if wrote is .Err(err) {
+                        s.hook_status = "Could not save hook: $err".clone()
+                    } else {
+                        s.hook_workspace_trusted = core.is_folder_trusted(s.workspace, s.config_root)
+                        s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                        s.hook_editing_source = path.clone()
+                        s.hook_confirm_delete_source = ""
+                        s.hook_status = "Hook saved: $stem".clone()
+                        s.hook_form_open = false
                     }
                 }
             }
@@ -24576,35 +26075,64 @@ fn on(
                     s.hook_edit_matcher.set(hook.matcher)
                     s.hook_edit_target.set(hook_target_text(hook))
                     s.hook_edit_timeout.set("${hook.timeout_seconds}")
+                    s.hook_edit_status.set(hook.status_message)
+                    s.hook_edit_shell.set(hook.shell)
+                    s.hook_edit_shell_default = hook.shell_default
+                    s.hook_edit_env_names = hook.env_names.clone()
+                    s.hook_edit_env_values = hook.env_values.clone()
+                    s.hook_edit_args = hook.args.clone()
+                    set_hook_args_text(mut s, std.text.join(hook.args, "\n"))
+                    set_hook_custom_json_text(mut s, fallback_pretty_payload_text(hook.custom_json))
+                    s.hook_custom_json_error = ""
+                    s.hook_edit_async = hook.async_command
                     s.hook_edit_enabled = hook.enabled
-                    s.hook_edit_scope = if hook.source.contains("/.astra/hooks/") { "workspace".clone() } else { "user".clone() }
+                    s.hook_edit_scope = hook_scope_of(hook)
                     s.hook_editing_source = hook.source.clone()
+                    s.hook_editing_index = index
+                    s.hook_form_open = true
                     s.hook_confirm_delete_source = ""
                     s.hook_status = "Editing ${hook.event} hook".clone()
                 }
             }
         }
-        .DeleteHook { index } => {
+        .DeleteHook { index, return_focus } => {
             if index < s.hook_defs.len() {
                 let hook = s.hook_defs[index].clone()
                 if !hook.plugin_name.is_empty() {
                     s.hook_status = "Plugin hooks cannot be deleted from settings".clone()
                 } else if hook_count_for_source(s, hook.source) != 1u64 {
                     s.hook_status = "Multi-hook files are read-only in the GUI".clone()
-                } else if s.hook_confirm_delete_source != hook.source {
-                    s.hook_confirm_delete_source = hook.source.clone()
-                    s.hook_status = "Click Delete again to remove this hook file".clone()
                 } else {
-                    let removed: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(hook.source)?) } catch { err => .Err(err) }
-                    if removed is .Err(err) {
-                        s.hook_status = "Could not delete hook: $err".clone()
-                    } else {
-                        s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
-                        if s.hook_editing_source == hook.source { clear_hook_form(mut s) }
-                        s.hook_confirm_delete_source = ""
-                        s.hook_status = "Hook deleted".clone()
-                    }
+                    s.hook_confirm_delete_source = hook.source.clone()
+                    s.hook_delete_return_focus = return_focus
+                    s.hook_status = "".clone()
+                    cmds.focus(hook_delete_cancel_focus_id())
                 }
+            }
+        }
+        .CancelHookDelete => {
+            s.hook_confirm_delete_source = ""
+            if !s.hook_delete_return_focus.is_none() {
+                cmds.focus(s.hook_delete_return_focus)
+                s.hook_delete_return_focus = ui.Id.none()
+            }
+        }
+        .ConfirmHookDelete => {
+            let source = s.hook_confirm_delete_source.clone()
+            if !source.is_empty() {
+                let removed: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(source)?) } catch { err => .Err(err) }
+                if removed is .Err(err) {
+                    s.hook_status = "Could not delete hook: $err".clone()
+                } else {
+                    s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                    if s.hook_editing_source == source { clear_hook_form(mut s); s.hook_form_open = false }
+                    s.hook_status = "Hook deleted".clone()
+                }
+            }
+            s.hook_confirm_delete_source = ""
+            if !s.hook_delete_return_focus.is_none() {
+                cmds.focus(s.hook_delete_return_focus)
+                s.hook_delete_return_focus = ui.Id.none()
             }
         }
         .AgentEditName { change } => { let _ = s.agent_edit_name.apply_change(change) }
@@ -26111,6 +27639,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_ELLIPSIS => "lucide_ellipsis",
         ICON_LUCIDE_SQUARE_ARROW_RIGHT_ENTER => "lucide_square_arrow_right_enter",
         ICON_LUCIDE_IMPORT => "lucide_import",
+        ICON_LUCIDE_ANCHOR => "lucide_anchor",
         _ => "plus",
     }
 }
@@ -26862,7 +28391,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 116u64
+    assert ICON_COUNT == 117u64
     assert icon_stem(ICON_USER) == "user"
     assert icon_stem(ICON_SAVE) == "save"
     assert icon_stem(ICON_ROTATE_CCW) == "rotate_ccw"
@@ -26875,6 +28404,7 @@ test "command center rows include real commands and match case insensitively" {
     assert icon_stem(ICON_LUCIDE_SEARCH) == "lucide_search"
     assert icon_stem(ICON_LUCIDE_CHEVRON_DOWN) == "lucide_chevron_down"
     assert icon_stem(ICON_LUCIDE_CHEVRON_RIGHT) == "lucide_chevron_right"
+    assert icon_stem(ICON_LUCIDE_ANCHOR) == "lucide_anchor"
     assert icon_stem(ICON_LUCIDE_CHECK) == "lucide_check"
     assert icon_stem(ICON_LUCIDE_FOLDERS) == "lucide_folders"
     assert icon_stem(ICON_LUCIDE_TRASH_2_DESTRUCTIVE) == "lucide_trash_2_destructive"
@@ -28215,8 +29745,26 @@ test "hook json helper writes executable hook schema" {
     assert text.contains("\"matcher\": \"shell\"")
     assert text.contains("\"command\": \"echo ok\"")
     assert text.contains("\"enabled\": false")
-    assert next_hook_event("PreToolUse") == "PostToolUse"
+    assert next_hook_event("PreToolUse") == "PermissionRequest"
+    assert next_hook_event("Stop") == "SessionStart"
     assert hook_file_stem_from_path("/tmp/project/.astra/hooks/guard.json") == "guard"
+}
+
+test "zcode hooks form helpers preserve args and custom fields" {
+    let args = hook_args_from_multiline(" scripts/check.py \n--fast\n\n value with spaces ")
+    assert args.len() == 3u64
+    assert args[0] == "scripts/check.py"
+    assert args[1] == "--fast"
+    assert args[2] == "value with spaces"
+    assert hook_custom_json_validation_error("") == ""
+    assert hook_custom_json_validation_error("{\"customKey\":\"value\"}") == ""
+    assert hook_custom_json_validation_error("[1]") == zcode_hooks_custom_json_object_error_label()
+    assert !hook_custom_json_validation_error("{bad") .is_empty()
+    let text = hook_json_fields("PreToolUse", "Write", "process", "python3", args, false, "", false, [], [], "Checking", 4u64, true, "{\"customKey\":\"value\",\"timeout\":999}")
+    assert text.contains("\"customKey\": \"value\"")
+    assert !text.contains("999")
+    assert text.contains("\"timeoutMs\": 4000")
+    assert text.contains("\"statusMessage\": \"Checking\"")
 }
 
 test "command markdown helpers preserve editable command content" {

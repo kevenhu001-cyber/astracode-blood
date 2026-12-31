@@ -1,24 +1,69 @@
 ZCode Hooks settings validation
 
-Implementation
-- Added a real Hooks page to Settings under Agent capabilities.
-- Shows explicit workspace hook trust state and a Trust/Untrust workspace action backed by the existing trusted-folders store.
-- Lists active hooks from the real hook registry with event, matcher, kind, timeout, command/URL, and source.
-- Project hooks remain hidden until the workspace is trusted; user hooks and trusted plugin hooks continue through the same runtime registry.
-- Rows support copying the hook command/URL to the system clipboard and opening the hook source.
+Scope and provenance
+- Upstream reference: https://github.com/zai-org/zcode at 82a618d43999f50b22115cfba5d602ec2c6b9e8b (ZCode v4.2.0 source sync, Apache-2.0 first-party source; see report notice for third-party asset terms).
+- Source files consumed by the AST/Tailwind adapter include packages/ui/src/settings/HooksSection.tsx, HooksList.tsx, HookForm.tsx, PluginInstallEmptyState.tsx, PluginScopeMenu.tsx, components/ui/select.tsx, supporting primitives, and exact locale copy.
+- Generated artifact: desktop/zcode_hooks_generated.blood.
+- Machine-readable conversion/boundary report: tools/zcode-ui-port/reports/hooks-report.json.
+- Final measured Linux desktop binary sha256 is recorded in desktop.sha256.
 
-Real Linux GUI validation
-- `/tmp/branchswitch-repo/.astra/hooks/guard.json` defines a real PreToolUse shell command hook.
-- untrusted.png shows zero active hooks while the workspace is untrusted.
-- Clicking Trust workspace wrote `["/tmp/branchswitch-repo"]` to `/tmp/providermenu-home/trusted-folders.json` and surfaced the real hook row.
-- trusted-hook-row.png shows the settled trusted state and hook details.
-- Clicking Copy placed `echo validation hook` in the X11 clipboard, verified with the independent `/tmp/xcb_clipread` client.
+Implemented real behavior
+- Hooks list, search, scope filtering, workspace trust gate, refresh, New hook flow, event/type selection controls, process/command target editing, process argv multiline editor, command shell/async controls, advanced timeout/status/custom JSON editor, save validation, edit, enable/disable, delete confirmation, copy command, and open source are wired to real hook files and the real core registry.
+- Event and runner controls now use generated-geometry, item-aligned Select dropdowns rather than click-to-cycle substitutes. They support pointer selection, keyboard reopen/navigation/acceptance, typeahead, Escape, outside dismissal, trigger-focus restoration, and upstream runner filtering. The seven upstream events and their order are preserved exactly. The runner menu exposes only upstream process/command options; existing http hooks remain editable as a deliberate Astracode compatibility extension.
+- The scope control uses the ZCode device/User/Projects menu structure with a real projects submenu and workspace selection, not a generic two-item substitute.
+- Process hooks persist exact argv arrays and execute through direct process spawn with the JSON payload on stdin; the core test proves exact argv/stdout behavior and exit-code-2 blocking.
+- Parser/save round trips preserve process args, shell strings, shell=true, async, timeoutMs/statusMessage, environment entries, and unknown custom JSON fields.
+- The quick copy/open actions are original-Astracode inspector functionality intentionally preserved. Their hit behavior is isolated from row editing, copy writes the real X11 clipboard, and open writes the real opener probe path.
 
-Automated validation
+Real ZCode-vs-Blood visual measurements
+- List: 60/60 pass.
+- Process form: 70/70 pass.
+- Advanced form: 91/91 pass.
+- Command form: 78/78 pass.
+- Delete dialog: 33/33 pass.
+- Scope menu: 15/15 pass. The reference capture is the shared upstream PluginScopeMenu primitive measured in the Commands surface; the component and extracted geometry are shared, while the Blood capture is the real Hooks page. The reference harness had no workspace tab, so the comparator explicitly verifies that Blood adds exactly one source-extracted Projects row and 2px gap for its real workspace.
+- Event Select open/trigger raster and geometry: 33/33 pass.
+- Runner Select open/trigger raster and geometry: 31/31 pass.
+- Total: 411/411 pass. Measurements compare real ZCode DOM/screenshots with real Blood X11 client screenshots at scale 1.0; no broad masks or relaxed pass criteria were used. The save-button raster extraction uses a perceptual 75%-intensity fill test because ZCode transparent-border anti-aliasing does not produce a uniform exact-core fill. The quick-action gap probe models the generated ghost button's 1px fully transparent CSS border explicitly; these are measurement corrections, not hidden geometry.
+
+Real X11 behavior evidence
+- Select keyboard/outside probe: 9/9 pass. It verifies initial selected-item highlighting, mouse open, outside dismissal, keyboard reopen, Down/Up movement, typeahead, Enter acceptance, Escape, trigger-focus restoration, and real persistence of the accepted PreToolUse event.
+- Quick-actions probe: 7/7 pass. Copy and open icons are visible on hover, the transparent-border-adjusted 8px visual gap to the switch is preserved, copy writes exactly `echo session-start` to the real clipboard, open records the exact source path, and neither action bubbles into row editing.
+- Create probe: pass. Invalid array custom JSON `[1]` blocked save; valid object custom JSON persisted. Created process hook had command `/bin/echo`, exact args `['--first', 'value with spaces', '--last']`, timeoutMs 60000, enabled true, and customKey `created`.
+- Edit/delete/toggle probe: pass. Toggle persisted off/on; editing preserved async=true, shell=true, timeout=12 and updated the command; cancel-delete preserved the file and confirm-delete removed it.
+- Scope-menu probe: 6/6 pass. Menu opened with exact menu fill, outside click closed it, Projects opened a real submenu with exact border, and selecting the real workspace entry closed the menu, changed the Hooks content, and left no stale hook-row ink after the exit transition settled.
+- Workspace-trust probe: 6/6 pass. Clicking Trust workspace wrote `/tmp/hooks-probe/repo` to the real trusted-folders store and revealed the real project hook list surface and row ink; clicking Untrust workspace removed the record and restored the blocked notice.
+- Evidence images and JSON are under reference/, blood/, measurements/, and behavior/ in this directory.
+
+Repo validation
+- `blood test core`: 146/146 pass.
+- `blood test desktop`: 183/183 pass.
+- converter tests: 46/46 pass.
+- `node src/cli.mjs all`: pass; generated artifacts deterministic.
 - `blood check desktop`: pass.
-- `blood test desktop`: 130/130 passed.
-- `blood build desktop`: pass.
+- `cd desktop && blood build`: pass.
+- `blood lint desktop`: still non-zero because the repository has pre-existing/generated warnings; the new Hooks unused-local and parent-background shadow warnings found during this work were fixed before the final build.
 
-Known boundaries
-- This is currently an inspector/trust surface, not ZCode's full hook editor: no per-hook create/edit/delete UI, matcher builder, dry-run, event templates, or per-hook enablement because the core hook model has no enabled field yet.
-- Copy copies the executable target, not a full JSON representation of the hook.
+Validation scripts
+- measure_zcode_hooks_ref.mjs captures real upstream Hooks-list DOM metrics from the pinned ZCode dev harness; measure_zcode_hook_runner_select.mjs captures the real upstream runner Select. The other reference screenshots/DOM JSON files in reference/ are frozen captures from the same harness. Full upstream form/command/delete state capture is not yet re-automated as one script.
+- probe_blood_hooks_fixture.py creates an isolated HOME/workspace fixture with real user hook files.
+- capture_blood_hooks_list.py, capture_blood_hook_form.py, capture_blood_hook_form_advanced.py, capture_blood_hook_command_form.py, capture_blood_hook_delete_dialog.py, capture_blood_hook_select.py, and capture_blood_hook_runner_select.py capture the real Blood X11 client after navigation/form exit transitions have settled, so stale fade-out ink cannot contaminate measurements.
+- compare_hooks_list.py, compare_hooks_form.py, compare_hooks_form_advanced.py, compare_hooks_command_form.py, compare_hooks_delete_dialog.py, compare_commands_scope_menu.py, compare_hooks_select.py, and compare_hooks_runner_select.py perform numeric raster/DOM comparison and exit nonzero if any check fails.
+- probe_blood_hooks_behavior.py, probe_blood_hooks_edit_delete.py, probe_blood_hooks_scope_menu.py, probe_blood_hooks_trust.py, probe_blood_hooks_quick_actions.py, and probe_blood_hooks_select_keyboard.py drive real X11 input and verify persisted files/state.
+
+ZCode reference harness hygiene
+- Measurement-only ZCode files match their expected tracked hashes and the temporary untracked bundled tsup configs were removed; `git status` in /home/ubuntu/repos/zcode is clean.
+
+Known boundaries (not hidden)
+- Workspace hook trust is whole-workspace only; ZCode digest review, script binding, per-hook trust state, and runtime review actions are not yet implemented.
+- The visible Untrust workspace action is a deliberate Astracode security control preserved from the original inspector; it is not upstream ZCode Hooks UI.
+- Full Radix Select collision/scroll anchoring, exact typeahead timeout semantics, and bit-identical Chromium zoom/compositor rasterization are not yet implemented. DOM geometry and the final Blood raster/geometry checks above nevertheless pass at the measured scale.
+- `http` remains an Astracode compatibility extension outside the upstream process/command runner option set.
+- Legacy external hook import/classification is not yet implemented.
+- Astracode still stores editable hooks in its existing per-hook legacy JSON files keyed directly under `hooks`; ZCode canonical `.zcode/config.json` `hooks.events` storage, root enabled/default timeout/maxOutputBytes semantics, and cross-compatible migration are not implemented.
+- Process `timeoutMs` is normalized through integer seconds and rounded/rewritten in whole-second units; sub-second or non-whole-second process timeouts are not yet preserved exactly.
+- Multi-hook files are discovered/executed but intentionally read-only in the GUI because stable per-entry source rewriting is not yet implemented.
+- The UI persists all seven upstream events, but runtime matching does not yet invoke PermissionRequest or Stop.
+- Process exact-argv launch currently uses a POSIX `/usr/bin/env` launcher on Linux/macOS; Windows process launching and full async lifecycle parity remain unresolved.
+- command async execution remains a shell-background approximation rather than ZCode's independent background-hook lifecycle.
+- Empty-state dashed borders are rendered as solid measured borders because pkg/ui Style has no dashed rounded-border primitive.

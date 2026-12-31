@@ -208,8 +208,12 @@ function parseOne(cls) {
   }
   if (!handled && base.startsWith('leading-')) {
     const raw = base.slice(8);
-    const numeric = Number(raw);
-    out.lineHeight = Number.isFinite(numeric) ? numeric * 4 : raw;
+    if (raw === 'none') {
+      out.lineHeightMultiplier = 1;
+    } else {
+      const numeric = Number(raw);
+      out.lineHeight = Number.isFinite(numeric) ? numeric * 4 : raw;
+    }
     handled = true;
   }
   if (!handled && base === 'whitespace-nowrap') { out.whiteSpace = 'nowrap'; handled = true; }

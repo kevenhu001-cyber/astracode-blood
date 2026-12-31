@@ -96,6 +96,7 @@ LUCIDE_ICONS = {
     'lucide_ellipsis': 'ellipsis.svg',
     'lucide_square_arrow_right_enter': 'square-arrow-right-enter.svg',
     'lucide_import': 'import.svg',
+    'lucide_anchor': 'anchor.svg',
 }
 
 VARIANTS = {
