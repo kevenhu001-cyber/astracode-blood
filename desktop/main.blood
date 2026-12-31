@@ -187,6 +187,10 @@ struct DesktopState {
     shortcut_recording_preview: str = ""
     shortcut_reset_confirm_open: bool = false
     shortcut_status: str = ""
+    desktop_zoom_level: i64 = 0i64
+    desktop_zoom_base_scale_milli: u64 = 1000u64
+    desktop_zoom_scale_milli: u64 = 1000u64
+    desktop_zoom_apply: bool = false
     memory_entries: Vec<core.MemoryEntry> = []
     memory_search: ui.TextField = ui.TextField {}
     confirm_remove_memory_id: str = ""
@@ -25812,6 +25816,53 @@ fn shortcut_next_permission_mode(current: str) -> str {
     "default".clone()
 }
 
+fn desktop_zoom_clamp_level(level: i64) -> i64 {
+    if level < -3i64 { return -3i64 }
+    if level > 5i64 { return 5i64 }
+    level
+}
+
+fn desktop_zoom_factor_milli(level: i64) -> u64 {
+    if level == -3i64 { return 751u64 }
+    if level == -2i64 { return 826u64 }
+    if level == -1i64 { return 909u64 }
+    if level == 1i64 { return 1100u64 }
+    if level == 2i64 { return 1210u64 }
+    if level == 3i64 { return 1331u64 }
+    if level == 4i64 { return 1464u64 }
+    if level == 5i64 { return 1611u64 }
+    1000u64
+}
+
+fn desktop_zoom_scale_milli(base_milli: u64, level: i64) -> u64 {
+    (base_milli * desktop_zoom_factor_milli(level) + 500u64) / 1000u64
+}
+
+fn apply_desktop_zoom_command(mut s: DesktopState, action: str) needs { std.sys.Fs } {
+    let next_level = if action == "reset" { 0i64 } else {
+        desktop_zoom_clamp_level(s.desktop_zoom_level + if action == "in" { 1i64 } else { -1i64 })
+    }
+    if next_level == s.desktop_zoom_level && action != "reset" { return }
+    s.desktop_zoom_level = next_level
+    s.desktop_zoom_scale_milli = desktop_zoom_scale_milli(s.desktop_zoom_base_scale_milli, next_level)
+    s.desktop_zoom_apply = true
+    let loaded: std.Result<core.AstraConfig, core.StoreError> = try {
+        .Ok(core.load_config_at(s.config_root)?)
+    } catch {
+        err => .Err(err),
+    }
+    if loaded is .Err(err) {
+        s.messages.push("Astracode error: could not reload config for desktop zoom: ${err.message}".clone())
+        return
+    }
+    if loaded is .Ok(updated) {
+        updated.desktop_zoom_level = next_level
+        core.save_config_at(s.config_root, updated) catch { err =>
+            s.messages.push("Astracode error: could not save desktop zoom: ${err.message}".clone())
+        }
+    }
+}
+
 fn on(
     mut s: DesktopState,
     move msg: Msg,
@@ -28333,6 +28384,12 @@ fn on(
                 } else {
                     cmds.send(.CloseSidePane)
                 }
+            } else if command_id == "zoomIn" {
+                apply_desktop_zoom_command(mut s, "in")
+            } else if command_id == "zoomOut" {
+                apply_desktop_zoom_command(mut s, "out")
+            } else if command_id == "resetZoom" {
+                apply_desktop_zoom_command(mut s, "reset")
             }
         }
         .ShortcutCaptureNoop => ()
@@ -31621,7 +31678,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, terminal_font_family: config.terminal_font_family.clone(), terminal_font_family_edit: ui.TextField {}, shortcut_overrides: config.shortcut_bindings.clone(), sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, terminal_font_family: config.terminal_font_family.clone(), terminal_font_family_edit: ui.TextField {}, shortcut_overrides: config.shortcut_bindings.clone(), desktop_zoom_level: desktop_zoom_clamp_level(config.desktop_zoom_level), sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
     state.reply_language_edit.set(config.reply_language)
     state.appearance_ui_font_size_edit.set("${state.ui_font_size_px}")
     state.appearance_code_font_size_edit.set("${state.code_font_size_px}")
@@ -31889,6 +31946,13 @@ fn upload_icon_assets(mut sh: ui.Window, mut state: DesktopState) needs { ui.Win
     }
 }
 
+fn service_desktop_zoom(mut sh: ui.Window, mut s: DesktopState) -> bool needs { ui.WindowHost } {
+    if !s.desktop_zoom_apply { return false }
+    s.desktop_zoom_apply = false
+    let _ = sh.set_ui_scale(s.desktop_zoom_scale_milli)
+    true
+}
+
 fn configured_ui_scale_milli(sh: ui.Window) -> u64 needs { ui.WindowHost, std.sys.Env } {
     let raw = std.sys.Env.var("ASTRACODE_UI_SCALE") ?? ""
     if raw == "1.6" || raw == "160%" || raw == "1600" { return 1600u64 }
@@ -31935,7 +31999,9 @@ fn run_window(
     if !sh.is_open() { return 2u8 }
     defer sh.close()
     let ui_scale_milli = configured_ui_scale_milli(sh)
-    if ui_scale_milli != 1000u64 { let _ = sh.set_ui_scale(ui_scale_milli) }
+    state.desktop_zoom_base_scale_milli = ui_scale_milli
+    state.desktop_zoom_scale_milli = desktop_zoom_scale_milli(ui_scale_milli, state.desktop_zoom_level)
+    if state.desktop_zoom_scale_milli != 1000u64 { let _ = sh.set_ui_scale(state.desktop_zoom_scale_milli) }
     register_ui_fonts(mut sh)
     upload_icon_assets(mut sh, mut state)
     let scene = ui.Scene.new<Msg>(w, h)
@@ -31960,6 +32026,7 @@ fn run_window(
         drained += drain_permission_requests(mut state, perm)
         if drained > 0u64 { scene.invalidate() }
         if draft_waterfall_active(state) { scene.invalidate() }
+        if service_desktop_zoom(mut sh, mut state) { scene.invalidate() }
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
         if service_file_preview_image_upload(mut sh, mut state) { scene.invalidate() }
         if service_terminal_file_preview(mut state) { scene.invalidate() }
@@ -34896,4 +34963,17 @@ test "terminal font stack parsing and profile detection fixtures" {
     assert terminal_detect_alacritty_toml_font_family("[font.normal]\nfamily = \"Demo Mono\"\n") == "Demo Mono"
     assert terminal_detect_alacritty_yaml_font_family("font:\n  normal:\n    family: Demo Mono\n") == "Demo Mono"
     assert terminal_strip_outer_quotes("\"Quoted Mono\"") == "Quoted Mono"
+}
+
+test "desktop zoom levels use upstream eleven tenth steps and clamps" {
+    assert desktop_zoom_clamp_level(-9i64) == -3i64
+    assert desktop_zoom_clamp_level(9i64) == 5i64
+    assert desktop_zoom_factor_milli(-3i64) == 751u64
+    assert desktop_zoom_factor_milli(-1i64) == 909u64
+    assert desktop_zoom_factor_milli(0i64) == 1000u64
+    assert desktop_zoom_factor_milli(1i64) == 1100u64
+    assert desktop_zoom_factor_milli(5i64) == 1611u64
+    assert desktop_zoom_scale_milli(1000u64, 1i64) == 1100u64
+    assert desktop_zoom_scale_milli(1250u64, 1i64) == 1375u64
+    assert desktop_zoom_scale_milli(1000u64, -3i64) == 751u64
 }

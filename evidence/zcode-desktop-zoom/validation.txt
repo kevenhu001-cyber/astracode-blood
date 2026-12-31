@@ -1,0 +1,61 @@
+ZCode desktop zoom shortcut validation
+======================================
+
+Scope
+-----
+Implements the upstream ZCode desktop zoom command semantics from
+packages/desktop/src/main/desktopZoom.ts and desktopCommandHandlers.ts:
+zoom levels clamp to -3..5, each step is 1.1x, Ctrl+= zooms in,
+Ctrl+- zooms out, Ctrl+0 resets to level zero, and the level persists as
+desktopZoomLevel. In Astracode the setting is stored as desktop_zoom_level
+and applied to the native Blood ui_scale runtime; no Electron/WebView zoom
+is used.
+
+Real Linux X11 evidence
+-----------------------
+Probe: tools/zcode-ui-port/validation/probe_blood_zoom_shortcuts.py
+Display: Xvfb :99, native Blood/X11 runtime, no browser runtime.
+Result: 14/14 checks passed (result.json).
+
+Measured native sidebar/main boundary at y=500:
+- baseline zoom level 0: x=269
+- after Ctrl+= level 1: x=296
+- after killing and restarting the real app with the same home: x=296
+- after Ctrl+- back to level 0: x=269
+- after Ctrl+- level -1: x=245
+- after Ctrl+0 reset from level -3: x=269
+- final reset after clamped level 5: config level 0 and x=269
+
+The probe also verified:
+- Ctrl+= persists desktop_zoom_level=1
+- Ctrl+- persists desktop_zoom_level=-1 and then level 0
+- zoom-out clamps at upstream minimum level -3
+- zoom-in clamps at upstream maximum level 5
+- Ctrl+0 persists desktop_zoom_level=0
+- persisted level 1 survives a real process restart and changes native
+  rendered geometry before any further shortcut input
+
+Automated checks
+----------------
+- core Blood tests: 368/368 passed, including explicit negative
+  desktop_zoom_level config JSON round-trip coverage.
+- desktop/workspace Blood tests: 368/368 passed, including upstream zoom
+  step/clamp unit coverage.
+- Blood desktop binary build completed successfully.
+- Workspace blood check passed. blood lint remains non-zero at the pre-existing repository baseline of 1353 warning-lint lines; this change adds no lint warning.
+
+Honest boundaries
+-----------------
+1. Astracode multiplies the user zoom factor by its existing native display
+   baseline scale so high-DPI adaptation remains useful. At the validated
+   baseline (ASTRACODE_UI_SCALE=1.0), the factors match ZCode directly.
+2. The Blood Linux host clamps ui_scale to 0.75..1.60. ZCode's exact
+   maximum factor at level 5 is about 1.61051, so the last maximum-step
+   visual factor is host-clamped by roughly 0.7%; the level itself remains
+   persisted and clamped exactly as upstream. No cross-platform host
+   extension is claimed here.
+3. Native OS menu accelerators still do not exist; these are in-window
+   Blood shortcuts. This remains a Shortcuts adapter boundary.
+4. Zoom applies to Astracode's native UI scale globally, including native
+   terminal/file/chat surfaces, but bit-identical Chromium zoom rasterization
+   is not applicable because no Chromium/Electron runtime is used.
