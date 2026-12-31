@@ -14,7 +14,29 @@ pub struct HookCommand {
     pub custom_json: str = "",
     pub url: str = "",
     pub timeout_seconds: u64 = 5,
+    pub timeout_ms: u64 = 0,
+    pub timeout_ms_explicit: bool = false,
+    pub max_output_bytes: u64 = 32768,
     pub enabled: bool = true,
+    pub declaration_enabled: bool = true,
+    pub source_enabled: bool = true,
+    pub runtime_enabled: bool = true,
+    pub configured_enabled: bool = true,
+    pub canonical: bool = false,
+    pub source_kind: str = "",
+    pub editable: bool = true,
+    pub source_file_index: u64 = 0,
+    pub matcher_index: u64 = 0,
+    pub hook_index: u64 = 0,
+    pub review_item_id: str = "",
+    pub config_file_kind: str = "",
+    pub source_discovery_order: u64 = 0,
+    pub on_error: str = "",
+    pub script_path: str = "",
+    pub script_state: str = "",
+    pub script_sha256: str = "",
+    pub declaration_digest: str = "",
+    pub trust_state: str = "",
     pub source: str = "",
     pub plugin_root: str = "",
     pub plugin_name: str = "",
@@ -63,12 +85,13 @@ fn hook_event_canonical(event: str) -> str {
     if event == "preToolUse" || event == "pre_tool_use" { return "PreToolUse".clone() }
     if event == "postToolUse" || event == "post_tool_use" { return "PostToolUse".clone() }
     if event == "postToolUseFailure" || event == "post_tool_use_failure" { return "PostToolUseFailure".clone() }
+    if event == "permissionRequest" || event == "permission_request" { return "PermissionRequest".clone() }
     if event == "beforeSubmitPrompt" || event == "user_prompt_submit" { return "UserPromptSubmit".clone() }
     event.clone()
 }
 
 fn hook_event_supported(event: str) -> bool {
-    event == "SessionStart" || event == "SessionEnd" || event == "PreToolUse" || event == "PostToolUse" || event == "PostToolUseFailure" || event == "UserPromptSubmit"
+    event == "SessionStart" || event == "SessionEnd" || event == "PreToolUse" || event == "PermissionRequest" || event == "PostToolUse" || event == "PostToolUseFailure" || event == "UserPromptSubmit" || event == "Stop"
 }
 
 fn hook_event_snake(event: str) -> str {
@@ -220,7 +243,7 @@ fn hook_shell_default(handler: view std.json.Value) -> bool {
 fn hook_known_field(key: str) -> bool {
     key == "type" || key == "command" || key == "args" || key == "async" || key == "shell" ||
     key == "statusMessage" || key == "timeout" || key == "timeoutMs" || key == "enabled" ||
-    key == "url" || key == "env"
+    key == "onError" || key == "url" || key == "env"
 }
 
 fn hook_custom_json(handler: view std.json.Value) -> str {
@@ -239,41 +262,355 @@ fn hook_custom_json(handler: view std.json.Value) -> str {
     jencode(jdone(move out))
 }
 
-fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
-    let root = std.json.Value.parse(text) catch { _ => return }
-    if root.get_view("hooks") is .Some(events) {
-        for i in 0..object_len(events) {
-            let event = hook_event_canonical(object_key_at(events, i))
-            if !hook_event_supported(event) { continue }
-            if object_value_at(events, i) is .Some(groups) {
-                for gi in 0..groups.len() {
-                    if groups.at_view(gi) is .Some(group) {
-                        let matcher = hook_str(group, "matcher")
-                        if group.get_view("hooks") is .Some(handlers) {
-                            for hi in 0..handlers.len() {
-                                if handlers.at_view(hi) is .Some(handler) {
-                                    let env_names: Vec<str> = []
-                                    let env_values: Vec<str> = []
-                                    parse_hook_env(handler, mut env_names, mut env_values)
-                                    let kind = hook_str(handler, "type")
-                                    if kind == "command" || kind == "process" {
-                                        let command = hook_str(handler, "command")
-                                        if !command.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, command, args: parse_hook_args(handler), async_command: hook_bool(handler, "async", false), shell: hook_shell_text(handler), shell_default: hook_shell_default(handler), status_message: hook_str(handler, "statusMessage"), custom_json: hook_custom_json(handler), timeout_seconds: hook_timeout_seconds(handler, event), enabled: hook_bool(handler, "enabled", true), source: source.clone(), env_names: move env_names, env_values: move env_values })
-                                        }
-                                    } else if kind == "http" {
-                                        let url = hook_str(handler, "url")
-                                        if !url.is_empty() {
-                                            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, url, custom_json: hook_custom_json(handler), timeout_seconds: hook_timeout_seconds(handler, event), enabled: hook_bool(handler, "enabled", true), source: source.clone(), env_names: move env_names, env_values: move env_values })
-                                        }
-                                    }
-                                }
+fn hook_field_bool_present(v: view std.json.Value, key: str, fallback: bool) -> bool {
+    if v.get_view(key) is .Some(x) { x.as_bool() ?? fallback } else { fallback }
+}
+
+fn hook_timeout_ms_explicit(handler: view std.json.Value) -> u64 {
+    if handler.get_view("timeoutMs") is .Some(x) {
+        let configured_ms = x.as_u64() ?? 0u64
+        if configured_ms > 0u64 { return configured_ms }
+    }
+    if handler.get_view("timeout") is .Some(x) {
+        let configured = x.as_u64() ?? 0u64
+        if configured > 0u64 { return configured * 1000u64 }
+    }
+    0u64
+}
+
+fn legacy_hook_default_timeout_ms(event: str) -> u64 {
+    if event == "PostToolUse" { 600000u64 } else if event == "UserPromptSubmit" { 30000u64 } else { 5000u64 }
+}
+
+fn push_hook_handler(handler: view std.json.Value, event: str, matcher: str, source: str, gi: u64, hi: u64, canonical: bool, source_file_index: u64, source_enabled: bool, runtime_enabled: bool, editable: bool, default_timeout_ms: u64, default_max_output_bytes: u64, mut out: Vec<HookCommand>) {
+    let env_names: Vec<str> = []
+    let env_values: Vec<str> = []
+    parse_hook_env(handler, mut env_names, mut env_values)
+    let kind = hook_str(handler, "type")
+    let declaration_enabled = hook_bool(handler, "enabled", true)
+    let explicit_timeout_ms = hook_timeout_ms_explicit(handler)
+    let timeout_ms = if explicit_timeout_ms > 0u64 { explicit_timeout_ms } else { default_timeout_ms }
+    let timeout_seconds = (timeout_ms + 999u64) / 1000u64
+    let configured_enabled = declaration_enabled && source_enabled && runtime_enabled
+    let review_item_id = if canonical { "workspace-hook-$source_file_index-$event-$gi-$hi".clone() } else { "".clone() }
+    if kind == "command" || kind == "process" {
+        let command = hook_str(handler, "command")
+        if !command.is_empty() {
+            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, command, args: parse_hook_args(handler), async_command: hook_bool(handler, "async", false), shell: hook_shell_text(handler), shell_default: hook_shell_default(handler), status_message: hook_str(handler, "statusMessage"), custom_json: hook_custom_json(handler), on_error: hook_str(handler, "onError"), timeout_seconds, timeout_ms, timeout_ms_explicit: explicit_timeout_ms > 0u64, max_output_bytes: default_max_output_bytes, enabled: configured_enabled, declaration_enabled, source_enabled, runtime_enabled, configured_enabled, canonical, editable, source_file_index, matcher_index: gi, hook_index: hi, review_item_id, source: source.clone(), env_names: move env_names, env_values: move env_values })
+        }
+    } else if kind == "http" {
+        let url = hook_str(handler, "url")
+        if !url.is_empty() {
+            out.push(HookCommand { event: event.clone(), name: "${hook_source_label(source)}:$event[$gi:$hi]".clone(), matcher: matcher.clone(), kind, url, custom_json: hook_custom_json(handler), on_error: hook_str(handler, "onError"), timeout_seconds, timeout_ms, timeout_ms_explicit: explicit_timeout_ms > 0u64, max_output_bytes: default_max_output_bytes, enabled: configured_enabled, declaration_enabled, source_enabled, runtime_enabled, configured_enabled, canonical, editable, source_file_index, matcher_index: gi, hook_index: hi, review_item_id, source: source.clone(), env_names: move env_names, env_values: move env_values })
+        }
+    }
+}
+
+fn parse_hook_event_map(events: view std.json.Value, source: str, canonical: bool, source_file_index: u64, source_enabled: bool, runtime_enabled: bool, editable: bool, default_timeout_ms: u64, default_max_output_bytes: u64, mut out: Vec<HookCommand>) {
+    for i in 0..object_len(events) {
+        let event = hook_event_canonical(object_key_at(events, i))
+        if !hook_event_supported(event) { continue }
+        if object_value_at(events, i) is .Some(groups) {
+            for gi in 0..groups.len() {
+                if groups.at_view(gi) is .Some(group) {
+                    let matcher = hook_str(group, "matcher")
+                    if group.get_view("hooks") is .Some(handlers) {
+                        for hi in 0..handlers.len() {
+                            if handlers.at_view(hi) is .Some(handler) {
+                                let event_default = if canonical { default_timeout_ms } else { legacy_hook_default_timeout_ms(event.clone()) }
+                                push_hook_handler(handler, event.clone(), matcher.clone(), source.clone(), gi, hi, canonical, source_file_index, source_enabled, runtime_enabled, editable, event_default, default_max_output_bytes, mut out)
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+fn parse_hook_file(text: str, source: str, mut out: Vec<HookCommand>) {
+    parse_hook_file_indexed(text, source, false, 0u64, true, mut out)
+}
+
+fn parse_hook_file_indexed(text: str, source: str, canonical_source: bool, source_file_index: u64, editable: bool, mut out: Vec<HookCommand>) {
+    let root = std.json.Value.parse(text) catch { _ => return }
+    if root.get_view("hooks") is .Some(hooks_root) {
+        if hooks_root.get_view("events") is .Some(events) {
+            let source_enabled = hook_field_bool_present(hooks_root, "enabled", true)
+            let runtime_enabled = if hooks_root.get_view("enabled") is .Some(x) { x.as_bool() ?? false } else { false }
+            let default_timeout_ms = hook_u64(hooks_root, "timeoutMs", 60000u64)
+            let default_max_output_bytes = hook_u64(hooks_root, "maxOutputBytes", 32768u64)
+            parse_hook_event_map(events, source, true, source_file_index, source_enabled, runtime_enabled, editable, default_timeout_ms, default_max_output_bytes, mut out)
+        } else if !canonical_source {
+            parse_hook_event_map(hooks_root, source, false, source_file_index, true, true, editable, 0u64, 32768u64, mut out)
+        }
+    }
+}
+
+fn path_base_name(path: str) -> str {
+    let start = 0u64
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == 47u8 || b == 92u8 { start = i + 1u64 }
+    }
+    if start >= path.len() { path.clone() } else { path[start..path.len()].clone() }
+}
+
+fn user_home_from_config_root(config_root: str) -> str {
+    let normalized = std.path.normalize_in(std.path.host_flavor(), config_root)
+    if path_base_name(normalized.clone()) == ".astracode" {
+        std.path.parent_in(std.path.host_flavor(), normalized) catch { _ => normalized.clone() }
+    } else {
+        normalized
+    }
+}
+
+pub fn canonical_user_hooks_path(config_root: str) -> str {
+    std.path.join(std.path.join(std.path.join(user_home_from_config_root(config_root), ".zcode"), "cli"), "config.json")
+}
+
+pub fn canonical_project_hooks_path(workspace: str) -> str {
+    std.path.join(std.path.join(workspace, ".zcode"), "config.json")
+}
+
+fn project_hook_config_dirs(workspace: str) -> Vec<str> needs { std.sys.Fs } {
+    let flavor = std.path.host_flavor()
+    let start = std.path.normalize_in(flavor, workspace)
+    let chain: Vec<str> = []
+    let cur = start.clone()
+    let found_marker = false
+    loop {
+        chain.push(cur.clone())
+        if (std.sys.Fs.exists(std.path.join(cur.clone(), ".git")) catch { _ => false }) {
+            found_marker = true
+            break
+        }
+        let parent = std.path.parent_in(flavor, cur.clone()) catch { _ => "".clone() }
+        if parent.is_empty() || parent == cur { break }
+        cur = parent.clone()
+    }
+    if !found_marker { return [start] }
+    chain.reverse()
+    chain
+}
+
+fn inspect_canonical_hooks_root(text: str, mut runtime_enabled: bool, mut timeout_ms: u64, mut max_output_bytes: u64) {
+    let root = std.json.Value.parse(text) catch { _ => return }
+    if root.get_view("hooks") is .Some(hooks_root) {
+        if !(hooks_root.get_view("events") is .Some(_)) { return }
+        if hooks_root.get_view("enabled") is .Some(x) {
+            if (x.as_bool() ?? false) { runtime_enabled = true }
+        }
+        if hooks_root.get_view("timeoutMs") is .Some(x) {
+            let value = x.as_u64() ?? 0u64
+            if value > 0u64 { timeout_ms = value }
+        }
+        if hooks_root.get_view("maxOutputBytes") is .Some(x) {
+            let value = x.as_u64() ?? 0u64
+            if value > 0u64 { max_output_bytes = value }
+        }
+    }
+}
+
+fn load_canonical_hook_source(path: str, source_kind: str, config_file_kind: str, source_file_index: u64, editable: bool, mut out: Vec<HookCommand>, mut runtime_enabled: bool, mut timeout_ms: u64, mut max_output_bytes: u64) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return }
+    inspect_canonical_hooks_root(text, mut runtime_enabled, mut timeout_ms, mut max_output_bytes)
+    let before = out.len()
+    parse_hook_file_indexed(text, path, true, source_file_index, editable, mut out)
+    for i in before..out.len() {
+        out[i].source_kind = source_kind.clone()
+        out[i].config_file_kind = config_file_kind.clone()
+        out[i].source_discovery_order = source_file_index
+    }
+}
+
+fn hook_script_interpreter(command: str) -> bool {
+    command == "sh" || command == "bash" || command == "zsh" || command == "node" || command == "python" || command == "python3" || command == "ruby" || command == "perl"
+}
+
+fn hook_strip_project_prefix(value: str, process_mode: bool) -> (str, bool) {
+    if process_mode {
+        if value.starts_with("$${ZCODE_PROJECT_DIR}/") { return (value[21u64..value.len()].clone(), true) }
+        if value.starts_with("$${CLAUDE_PROJECT_DIR}/") { return (value[22u64..value.len()].clone(), true) }
+    } else {
+        if value.starts_with("\"$$ZCODE_PROJECT_DIR\"/") { return (value[23u64..value.len()].clone(), true) }
+        if value.starts_with("\"$$CLAUDE_PROJECT_DIR\"/") { return (value[24u64..value.len()].clone(), true) }
+    }
+    (value.clone(), false)
+}
+
+fn hook_path_has_extension(path: str) -> bool {
+    let slash = 0u64
+    let dot = 0u64
+    let seen_dot = false
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b == 47u8 { slash = i + 1u64 }
+        if b == 46u8 { dot = i; seen_dot = true }
+    }
+    seen_dot && dot > slash
+}
+
+fn hook_script_path_token_valid(path: str) -> bool {
+    if path.is_empty() || path.starts_with("/") { return false }
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        let alpha = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        let digit = b >= 48u8 && b <= 57u8
+        if !(alpha || digit || b == 95u8 || b == 46u8 || b == 47u8 || b == 45u8) { return false }
+    }
+    for part in path.split("/") {
+        if part == ".." { return false }
+    }
+    true
+}
+
+fn normalize_hook_script_path(value: str, process_mode: bool, allow_bare_name: bool) -> str {
+    let stripped = hook_strip_project_prefix(value, process_mode)
+    let rest = stripped.0
+    let matched = stripped.1
+    if !matched && !rest.contains("/") {
+        if !allow_bare_name { return "" }
+        if !hook_path_has_extension(rest) { return "" }
+    }
+    if !hook_script_path_token_valid(rest) { return "" }
+    let normalized = std.path.normalize_in(std.path.PathFlavor.Posix, rest)
+    if normalized == "." { "" } else { normalized }
+}
+
+fn hook_command_tokens(command: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let current = "".clone()
+    for i in 0..command.len() {
+        let b = command.byte(i)
+        if b == 32u8 || b == 9u8 {
+            if !current.is_empty() { out.push(current.clone()); current = "" }
+        } else {
+            current.push(command[i..i + 1u64])
+        }
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    out
+}
+
+fn hook_safe_command_token(token: str) -> bool {
+    let stripped = hook_strip_project_prefix(token, false).0
+    for i in 0..stripped.len() {
+        let b = stripped.byte(i)
+        let alpha = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        let digit = b >= 48u8 && b <= 57u8
+        if !(alpha || digit || b == 95u8 || b == 46u8 || b == 47u8 || b == 64u8 || b == 43u8 || b == 61u8 || b == 58u8 || b == 44u8 || b == 45u8) { return false }
+    }
+    true
+}
+
+fn identify_hook_script_path(hook: HookCommand) -> str {
+    if hook.kind == "process" {
+        if hook_script_interpreter(hook.command) {
+            if hook.args.len() == 0u64 || hook.args[0].starts_with("-") { return "" }
+            return normalize_hook_script_path(hook.args[0], true, true)
+        }
+        if std.os.target_os() == 2u8 && !hook_path_has_extension(hook.command) { return "" }
+        return normalize_hook_script_path(hook.command, true, false)
+    }
+    if std.os.target_os() == 2u8 || !hook.shell.is_empty() { return "" }
+    let tokens = hook_command_tokens(hook.command)
+    if tokens.len() == 0u64 { return "" }
+    for token in tokens {
+        if !hook_safe_command_token(token) { return "" }
+    }
+    if hook_script_interpreter(tokens[0]) {
+        if tokens.len() < 2u64 || tokens[1].starts_with("-") { return "" }
+        return normalize_hook_script_path(tokens[1], false, true)
+    }
+    normalize_hook_script_path(tokens[0], false, false)
+}
+
+fn read_hook_script_state(workspace: str, path: str) -> (str, str) needs { std.sys.Fs } {
+    if path.is_empty() { return ("", "") }
+    let absolute = std.path.join(workspace, path)
+    let stat = std.sys.Fs.stat(absolute.clone()) catch { _ => return ("missing", "") }
+    if stat.kind != std.sys.FileKind.File || stat.len > 16777216u64 { return ("unverifiable", "") }
+    let bytes = std.sys.Fs.read(absolute) catch { _ => return ("unverifiable", "") }
+    if bytes.len() > 16777216u64 { return ("unverifiable", "") }
+    ("file", std.enc.hex_str(std.crypto.sha256(bytes.view_of())))
+}
+
+fn hook_json_string_list(items: Vec<str>) -> str {
+    let out = "[".clone()
+    for i in 0..items.len() {
+        if i > 0u64 { out.push(",") }
+        out.push(json_quote(items[i]))
+    }
+    out.push("]")
+    out
+}
+
+fn hook_digest_execution_json(hook: HookCommand) -> str {
+    if hook.kind == "process" {
+        "[\"process\",${json_quote(hook.command)},${hook_json_string_list(hook.args)}]".clone()
+    } else {
+        let shell_json = if hook.shell_default { "[\"true\"]".clone() } else if !hook.shell.is_empty() { "[\"string\",${json_quote(hook.shell)}]".clone() } else { "[\"unset\"]".clone() }
+        "[\"command\",${json_quote(hook.command)},${hook.async_command},$shell_json]".clone()
+    }
+}
+
+fn hook_declaration_digest_payload(hook: HookCommand, source_relative_path: str) -> str {
+    let matcher_json = if hook.matcher.is_empty() { "null".clone() } else { json_quote(hook.matcher) }
+    let payload = "[\"workspace-hook-declaration\",1,${json_quote(source_relative_path)},${hook.source_discovery_order},${json_quote(hook.event)},$matcher_json,${hook.matcher_index},${hook.hook_index},${hook_digest_execution_json(hook)},${hook.timeout_ms},${hook.max_output_bytes}".clone()
+    if hook.on_error == "deny" { payload.push(",[\"onError\",\"deny\"]") }
+    if !hook.script_path.is_empty() {
+        payload.push(",[\"scriptEntry\",${json_quote(hook.script_path)},")
+        if hook.script_state == "file" {
+            payload.push("[\"file\",${json_quote(hook.script_sha256)}]")
+        } else {
+            payload.push("[${json_quote(if hook.script_state.is_empty() { "unverifiable".clone() } else { hook.script_state.clone() })}]")
+        }
+        payload.push("]")
+    }
+    payload.push("]")
+    payload
+}
+
+fn slash_path_text(path: str) -> str {
+    let out = "".clone()
+    for i in 0..path.len() {
+        if path.byte(i) == 92u8 { out.push("/") } else { out.push(path[i..i + 1u64]) }
+    }
+    out
+}
+
+fn hook_source_relative_path(workspace: str, source: str) -> str needs { std.sys.Fs } {
+    let base = std.path.resolve(workspace) catch { _ => workspace.clone() }
+    let target = std.path.resolve(source) catch { _ => source.clone() }
+    let relative = std.path.relative(base, target)
+    if relative.is_empty() { slash_path_text(hook_source_label(source)) } else { slash_path_text(relative) }
+}
+
+fn compute_project_hook_digests(mut hooks: Vec<HookCommand>, workspace: str) needs { std.sys.Fs } {
+    for i in 0..hooks.len() {
+        if !hooks[i].canonical || hooks[i].source_kind != "project" { continue }
+        hooks[i].script_path = identify_hook_script_path(hooks[i])
+        if !hooks[i].script_path.is_empty() {
+            let state = read_hook_script_state(workspace, hooks[i].script_path)
+            hooks[i].script_state = state.0
+            hooks[i].script_sha256 = state.1
+        }
+        let relative = hook_source_relative_path(workspace, hooks[i].source)
+        let payload = hook_declaration_digest_payload(hooks[i], relative)
+        hooks[i].declaration_digest = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(payload)))
+    }
+}
+
+fn finalize_canonical_hooks(mut hooks: Vec<HookCommand>, runtime_enabled: bool, timeout_ms: u64, max_output_bytes: u64) {
+    for i in 0..hooks.len() {
+        if !hooks[i].canonical { continue }
+        hooks[i].runtime_enabled = runtime_enabled
+        if !hooks[i].timeout_ms_explicit { hooks[i].timeout_ms = timeout_ms }
+        hooks[i].timeout_seconds = (hooks[i].timeout_ms + 999u64) / 1000u64
+        hooks[i].max_output_bytes = max_output_bytes
+        hooks[i].configured_enabled = hooks[i].declaration_enabled && hooks[i].source_enabled && runtime_enabled
+        hooks[i].enabled = hooks[i].configured_enabled
     }
 }
 
@@ -288,6 +625,429 @@ fn discover_hooks_in_dir(dir: str, mut out: Vec<HookCommand>) needs { std.sys.Fs
             }
         }
     }
+}
+
+fn canonical_hook_event_at(index: u64) -> str {
+    if index == 0u64 { "SessionStart".clone() }
+    else if index == 1u64 { "UserPromptSubmit".clone() }
+    else if index == 2u64 { "PreToolUse".clone() }
+    else if index == 3u64 { "PermissionRequest".clone() }
+    else if index == 4u64 { "PostToolUse".clone() }
+    else if index == 5u64 { "PostToolUseFailure".clone() }
+    else { "Stop".clone() }
+}
+
+fn hook_custom_fields(mut target: std.json.ObjectBuilder, custom_json: str) {
+    if custom_json.is_empty() { return }
+    let custom = std.json.Value.parse(custom_json) catch { _ => return }
+    if !(custom is std.json.Value.Object { .. }) { return }
+    for i in 0..object_len(custom) {
+        let key = object_key_at(custom, i)
+        if object_value_at(custom, i) is .Some(value) {
+            jput_value(mut target, key, value.to_owned())
+        }
+    }
+}
+
+fn canonical_hook_handler_value(hook: HookCommand) -> std.json.Value {
+    let handler = jobject()
+    hook_custom_fields(mut handler, hook.custom_json)
+    jput_str(mut handler, "type", hook.kind)
+    jput_str(mut handler, "command", hook.command)
+    jput_bool(mut handler, "enabled", hook.declaration_enabled)
+    if !hook.status_message.is_empty() { jput_str(mut handler, "statusMessage", hook.status_message) }
+    if hook.on_error == "deny" { jput_str(mut handler, "onError", "deny") }
+    if hook.env_names.len() > 0u64 {
+        let env = jobject()
+        for i in 0..hook.env_names.len() {
+            jput_str(mut env, hook.env_names[i], hook.env_values[i])
+        }
+        jput_value(mut handler, "env", jdone(move env))
+    }
+    if hook.kind == "process" {
+        if hook.args.len() > 0u64 {
+            let args = std.buf.new<std.json.Value>()
+            for arg in hook.args { std.buf.push(mut args, jstr(arg)) }
+            jput_value(mut handler, "args", jlist(move args))
+        }
+        jput_u64(mut handler, "timeoutMs", hook.timeout_ms)
+    } else {
+        if hook.async_command { jput_bool(mut handler, "async", true) }
+        if !hook.shell.is_empty() { jput_str(mut handler, "shell", hook.shell) }
+        else if hook.shell_default { jput_bool(mut handler, "shell", true) }
+        jput_u64(mut handler, "timeoutMs", hook.timeout_ms)
+    }
+    jdone(move handler)
+}
+
+fn canonical_hook_group_value(matcher: str, hooks: Vec<HookCommand>, event: str) -> std.json.Value {
+    let group = jobject()
+    if !matcher.is_empty() { jput_str(mut group, "matcher", matcher) }
+    let handlers = std.buf.new<std.json.Value>()
+    for hook in hooks {
+        if hook.event == event && hook.matcher == matcher {
+            std.buf.push(mut handlers, canonical_hook_handler_value(hook))
+        }
+    }
+    jput_value(mut group, "hooks", jlist(move handlers))
+    jdone(move group)
+}
+
+fn canonical_hooks_events_value(hooks: Vec<HookCommand>) -> std.json.Value {
+    let events = jobject()
+    for event_index in 0..7u64 {
+        let event = canonical_hook_event_at(event_index)
+        let seen: Vec<str> = []
+        for hook in hooks {
+            if hook.event != event { continue }
+            let matcher = hook.matcher.clone()
+            let exists = false
+            for prior in seen {
+                if prior == matcher { exists = true }
+            }
+            if exists { continue }
+            seen.push(matcher.clone())
+        }
+        if seen.len() == 0u64 { continue }
+        let groups = std.buf.new<std.json.Value>()
+        for matcher in seen {
+            std.buf.push(mut groups, canonical_hook_group_value(matcher, hooks, event.clone()))
+        }
+        jput_value(mut events, event, jlist(move groups))
+    }
+    jdone(move events)
+}
+
+pub fn canonical_hooks_config_text(path: str, hooks: Vec<HookCommand>) -> Option<str> needs { std.sys.Fs } {
+    let existing_text = std.sys.Fs.read_text(path) catch { _ => "".clone() }
+    let existing: Option<std.json.Value> = if existing_text.trim().is_empty() { .None } else {
+        let parsed = std.json.Value.parse(existing_text) catch { _ => return .None }
+        .Some(parsed)
+    }
+    let root = jobject()
+    if existing is .Some(existing_value) {
+        for i in 0..object_len(existing_value) {
+            let key = object_key_at(existing_value, i)
+            if key == "hooks" { continue }
+            if object_value_at(existing_value, i) is .Some(value) {
+                jput_value(mut root, key, value.to_owned())
+            }
+        }
+    }
+    let hooks_object = jobject()
+    let had_enabled = false
+    let existing_enabled = false
+    if existing is .Some(existing_value) {
+        if existing_value.get_view("hooks") is .Some(existing_hooks) {
+            for i in 0..object_len(existing_hooks) {
+                let key = object_key_at(existing_hooks, i)
+                if key == "events" || key == "enabled" { continue }
+                if object_value_at(existing_hooks, i) is .Some(value) {
+                    jput_value(mut hooks_object, key, value.to_owned())
+                }
+            }
+            if existing_hooks.get_view("enabled") is .Some(value) {
+                had_enabled = true
+                existing_enabled = value.as_bool() ?? false
+            }
+        }
+    }
+    let any_enabled = false
+    for hook in hooks {
+        if hook.declaration_enabled { any_enabled = true }
+    }
+    if any_enabled {
+        jput_bool(mut hooks_object, "enabled", true)
+    } else if had_enabled {
+        jput_bool(mut hooks_object, "enabled", existing_enabled)
+    }
+    jput_value(mut hooks_object, "events", canonical_hooks_events_value(hooks))
+    jput_value(mut root, "hooks", jdone(move hooks_object))
+    .Some(jencode(jdone(move root)))
+}
+
+pub fn write_canonical_hooks_file(path: str, hooks: Vec<HookCommand>) needs { std.sys.Fs } fails { StoreError } {
+    if canonical_hooks_config_text(path, hooks) is .Some(text) {
+        let dir = std.path.parent(path) catch { _ => "".clone() }
+        if !dir.is_empty() {
+            std.sys.Fs.make_dir_all(dir) catch { e => fail StoreError.io(dir, e) }
+        }
+        std.sys.Fs.write_atomic(path, text) catch { e => fail StoreError.io(path, e) }
+    } else {
+        fail StoreError { message: "invalid existing JSON; refusing to overwrite hooks config", path: path.clone() }
+    }
+}
+
+pub fn import_legacy_hooks_to_canonical(config_root: str, workspace: str, scope: str) -> (u64, u64) needs { std.sys.Fs } fails { StoreError } {
+    let legacy_root = if scope == "user" { std.path.join(config_root, "hooks") } else { std.path.join(std.path.join(workspace, ".astra"), "hooks") }
+    let target = if scope == "user" { canonical_user_hooks_path(config_root) } else { canonical_project_hooks_path(workspace) }
+    let entries = std.sys.Fs.list(legacy_root) catch { _ => return (0u64, 0u64) }
+    let imported_hooks: Vec<HookCommand> = []
+    let source_paths: Vec<str> = []
+    let skipped = 0u64
+    for entry in entries {
+        if entry.kind != std.sys.FileKind.File || !entry.name.ends_with(".json") { continue }
+        let path = std.path.join(legacy_root, entry.name)
+        let text = std.sys.Fs.read_text(path) catch { _ => "".clone() }
+        if text.is_empty() { continue }
+        let parsed: Vec<HookCommand> = []
+        parse_hook_file(text, path, mut parsed)
+        if parsed.len() == 0u64 { continue }
+        let usable = false
+        for i in 0..parsed.len() {
+            if parsed[i].kind == "http" {
+                skipped += 1u64
+            } else {
+                parsed[i].canonical = true
+                parsed[i].editable = true
+                parsed[i].source_kind = scope.clone()
+                parsed[i].source = target.clone()
+                imported_hooks.push(parsed[i].clone())
+                usable = true
+            }
+        }
+        if usable { source_paths.push(path.clone()) }
+    }
+    if imported_hooks.len() == 0u64 { return (0u64, skipped) }
+
+    let existing_text = std.sys.Fs.read_text(target) catch { _ => "".clone() }
+    let merged: Vec<HookCommand> = []
+    if !existing_text.is_empty() {
+        parse_hook_file_indexed(existing_text, target, true, 0u64, true, mut merged)
+    }
+    for hook in imported_hooks { merged.push(hook.clone()) }
+    write_canonical_hooks_file(target, merged)?
+    for path in source_paths {
+        std.sys.Fs.rename(path, "$path.migrated") catch { e => fail StoreError.io(path, e) }
+    }
+    (imported_hooks.len(), skipped)
+}
+
+pub struct WorkspaceHookTrustRecord {
+    pub workspace_identity: str,
+    pub hook_declaration_digest: str,
+    pub granted_at: str,
+    pub bundle_digest_at_grant: str = "",
+    pub event_at_grant: str,
+    pub display_command_at_grant: str,
+    pub source_path_at_grant: str,
+    pub source_discovery_order_at_grant: u64 = 0,
+    pub matcher_at_grant: str = "",
+    pub matcher_index_at_grant: u64 = 0,
+    pub hook_index_at_grant: u64 = 0,
+}
+
+pub fn workspace_hook_trust_store_path(config_root: str) -> str {
+    std.path.join(std.path.join(std.path.join(user_home_from_config_root(config_root), ".zcode"), "security"), "workspace-hook-trust-v1.json")
+}
+
+fn sha256_digest_text_valid(text: str) -> bool {
+    if text.len() != 64u64 { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !((b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)) { return false }
+    }
+    true
+}
+
+fn trust_record_key(workspace_identity: str, digest: str) -> str {
+    "$workspace_identity\u{0}$digest".clone()
+}
+
+fn parse_workspace_hook_trust_record(value: view std.json.Value) -> Option<WorkspaceHookTrustRecord> {
+    let workspace_identity = hook_str(value, "workspaceIdentity")
+    let digest = hook_str(value, "hookDeclarationDigest")
+    let granted_at = hook_str(value, "grantedAt")
+    let event = hook_str(value, "eventAtGrant")
+    let display = hook_str(value, "displayCommandAtGrant")
+    let source = hook_str(value, "sourcePathAtGrant")
+    if workspace_identity.is_empty() || !sha256_digest_text_valid(digest) || granted_at.is_empty() || !hook_event_supported(event) || display.is_empty() || source.is_empty() { return .None }
+    if hook_str(value, "digestAlgorithm") != "sha256" || hook_str(value, "decision") != "trusted" { return .None }
+    let matcher = if value.get_view("matcherAtGrant") is .Some(x) { x.as_str() ?? "".clone() } else { "".clone() }
+    .Some(WorkspaceHookTrustRecord {
+        workspace_identity,
+        hook_declaration_digest: digest,
+        granted_at,
+        bundle_digest_at_grant: hook_str(value, "bundleDigestAtGrant"),
+        event_at_grant: event,
+        display_command_at_grant: display,
+        source_path_at_grant: source,
+        source_discovery_order_at_grant: hook_u64(value, "sourceDiscoveryOrderAtGrant", 0u64),
+        matcher_at_grant: matcher,
+        matcher_index_at_grant: hook_u64(value, "matcherIndexAtGrant", 0u64),
+        hook_index_at_grant: hook_u64(value, "hookIndexAtGrant", 0u64),
+    })
+}
+
+pub fn load_workspace_hook_trust_records(config_root: str) -> (Vec<WorkspaceHookTrustRecord>, str) needs { std.sys.Fs } {
+    let path = workspace_hook_trust_store_path(config_root)
+    let text = std.sys.Fs.read_text(path) catch { _ => return ([], "missing") }
+    let root = std.json.Value.parse(text) catch { _ => return ([], "corrupt") }
+    if hook_u64(root, "schemaVersion", 0u64) != 1u64 { return ([], "corrupt") }
+    if root.get_view("records") is .Some(items) {
+        let out: Vec<WorkspaceHookTrustRecord> = []
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(value) {
+                if parse_workspace_hook_trust_record(value) is .Some(record) {
+                    for existing in out {
+                        if existing.workspace_identity == record.workspace_identity && existing.hook_declaration_digest == record.hook_declaration_digest {
+                            return ([], "corrupt")
+                        }
+                    }
+                    out.push(record)
+                } else {
+                    return ([], "corrupt")
+                }
+            } else {
+                return ([], "corrupt")
+            }
+        }
+        return (out, "ok")
+    }
+    ([], "corrupt")
+}
+
+fn trust_record_json(record: WorkspaceHookTrustRecord) -> std.json.Value {
+    let o = jobject()
+    jput_str(mut o, "workspaceIdentity", record.workspace_identity)
+    jput_str(mut o, "hookDeclarationDigest", record.hook_declaration_digest)
+    jput_str(mut o, "digestAlgorithm", "sha256")
+    jput_str(mut o, "decision", "trusted")
+    jput_str(mut o, "grantedAt", record.granted_at)
+    if !record.bundle_digest_at_grant.is_empty() { jput_str(mut o, "bundleDigestAtGrant", record.bundle_digest_at_grant) }
+    jput_str(mut o, "eventAtGrant", record.event_at_grant)
+    jput_str(mut o, "displayCommandAtGrant", record.display_command_at_grant)
+    jput_str(mut o, "sourcePathAtGrant", record.source_path_at_grant)
+    jput_u64(mut o, "sourceDiscoveryOrderAtGrant", record.source_discovery_order_at_grant)
+    if record.matcher_at_grant.is_empty() { jput_value(mut o, "matcherAtGrant", jnull()) } else { jput_str(mut o, "matcherAtGrant", record.matcher_at_grant) }
+    jput_u64(mut o, "matcherIndexAtGrant", record.matcher_index_at_grant)
+    jput_u64(mut o, "hookIndexAtGrant", record.hook_index_at_grant)
+    jdone(move o)
+}
+
+pub fn save_workspace_hook_trust_records(config_root: str, records: Vec<WorkspaceHookTrustRecord>) needs { std.sys.Fs } fails { StoreError } {
+    let path = workspace_hook_trust_store_path(config_root)
+    let dir = std.path.parent(path) catch { _ => "".clone() }
+    if !dir.is_empty() { std.sys.Fs.make_dir_all(dir) catch { e => fail StoreError.io(dir, e) } }
+    let items = std.buf.new<std.json.Value>()
+    for record in records { std.buf.push(mut items, trust_record_json(record)) }
+    let root = jobject()
+    jput_u64(mut root, "schemaVersion", 1u64)
+    jput_value(mut root, "records", jlist(move items))
+    std.sys.Fs.write_atomic(path.clone(), jencode(jdone(move root))) catch { e => fail StoreError.io(path, e) }
+}
+
+fn workspace_identity_text(workspace: str) -> str needs { std.sys.Fs } {
+    slash_path_text(std.path.resolve(workspace) catch { _ => workspace.clone() })
+}
+
+fn hook_display_command(hook: HookCommand) -> str {
+    if hook.kind != "process" { return hook.command.clone() }
+    let out = hook.command.clone()
+    for arg in hook.args {
+        out.push(" ")
+        out.push(arg)
+    }
+    out
+}
+
+pub fn trust_workspace_hook_declaration(workspace: str, hook: HookCommand, config_root: str) needs { std.sys.Fs, std.sys.Clock } fails { StoreError } {
+    if hook.declaration_digest.is_empty() { fail StoreError { message: "workspace hook declaration digest is unavailable", path: hook.source.clone() } }
+    if hook.script_state == "missing" || hook.script_state == "unverifiable" { fail StoreError { message: "workspace hook entry script is unavailable", path: hook.script_path.clone() } }
+    let loaded = load_workspace_hook_trust_records(config_root)
+    if loaded.1 == "corrupt" { fail StoreError { message: "workspace hook trust store is corrupt", path: workspace_hook_trust_store_path(config_root) } }
+    let records = loaded.0
+    let workspace_identity = workspace_identity_text(workspace)
+    let key = trust_record_key(workspace_identity, hook.declaration_digest)
+    let kept: Vec<WorkspaceHookTrustRecord> = []
+    for record in records {
+        if trust_record_key(record.workspace_identity, record.hook_declaration_digest) != key { kept.push(record.clone()) }
+    }
+    kept.push(WorkspaceHookTrustRecord {
+        workspace_identity,
+        hook_declaration_digest: hook.declaration_digest.clone(),
+        granted_at: std.time.format_rfc3339(std.sys.Clock.wall()),
+        event_at_grant: hook.event.clone(),
+        display_command_at_grant: hook_display_command(hook),
+        source_path_at_grant: hook_source_relative_path(workspace, hook.source),
+        source_discovery_order_at_grant: hook.source_discovery_order,
+        matcher_at_grant: hook.matcher.clone(),
+        matcher_index_at_grant: hook.matcher_index,
+        hook_index_at_grant: hook.hook_index,
+    })
+    save_workspace_hook_trust_records(config_root, kept)?
+}
+
+pub fn trust_current_workspace_hooks(workspace: str, config_root: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { StoreError } {
+    let hooks = discover_hooks(config_root, workspace)
+    let granted = 0u64
+    for hook in hooks {
+        if hook.canonical && hook.source_kind == "project" && !hook.declaration_digest.is_empty() && hook.script_state != "missing" && hook.script_state != "unverifiable" {
+            trust_workspace_hook_declaration(workspace, hook, config_root)?
+            granted += 1u64
+        }
+    }
+    granted
+}
+
+pub fn untrust_workspace_hooks(workspace: str, config_root: str) -> u64 needs { std.sys.Fs } fails { StoreError } {
+    let loaded = load_workspace_hook_trust_records(config_root)
+    if loaded.1 == "corrupt" { fail StoreError { message: "workspace hook trust store is corrupt", path: workspace_hook_trust_store_path(config_root) } }
+    let workspace_identity = workspace_identity_text(workspace)
+    let kept: Vec<WorkspaceHookTrustRecord> = []
+    let removed = 0u64
+    for record in loaded.0 {
+        if record.workspace_identity == workspace_identity { removed += 1u64 } else { kept.push(record.clone()) }
+    }
+    save_workspace_hook_trust_records(config_root, kept)?
+    removed
+}
+
+fn apply_workspace_hook_digest_trust(mut hooks: Vec<HookCommand>, workspace: str, config_root: str) needs { std.sys.Fs } {
+    let loaded = load_workspace_hook_trust_records(config_root)
+    let corrupt = loaded.1 == "corrupt"
+    let workspace_identity = workspace_identity_text(workspace)
+    for i in 0..hooks.len() {
+        if !hooks[i].canonical || hooks[i].source_kind != "project" { continue }
+        let trusted = false
+        if !corrupt {
+            let key = trust_record_key(workspace_identity, hooks[i].declaration_digest)
+            for record in loaded.0 {
+                if trust_record_key(record.workspace_identity, record.hook_declaration_digest) == key { trusted = true }
+            }
+        }
+        if corrupt || hooks[i].script_state == "missing" || hooks[i].script_state == "unverifiable" {
+            hooks[i].trust_state = "blocked_untrusted".clone()
+        } else if trusted {
+            hooks[i].trust_state = "trusted_persistent".clone()
+        } else {
+            hooks[i].trust_state = "pending_trust".clone()
+        }
+        if hooks[i].trust_state != "trusted_persistent" {
+            hooks[i].configured_enabled = false
+            hooks[i].enabled = false
+        }
+    }
+}
+
+pub fn workspace_hooks_need_trust(workspace: str, config_root: str) -> bool needs { std.sys.Fs } {
+    let hooks = discover_hooks(config_root, workspace)
+    for hook in hooks {
+        if hook.canonical && hook.source_kind == "project" && hook.trust_state != "trusted_persistent" { return true }
+    }
+    false
+}
+
+pub fn workspace_hooks_trusted(workspace: str, config_root: str) -> bool needs { std.sys.Fs } {
+    let hooks = discover_hooks(config_root, workspace)
+    let saw_project = false
+    for hook in hooks {
+        if hook.canonical && hook.source_kind == "project" {
+            saw_project = true
+            if hook.trust_state != "trusted_persistent" { return false }
+        }
+    }
+    saw_project
 }
 
 pub fn trusted_folders_path(config_root: str) -> str {
@@ -380,8 +1140,33 @@ fn discover_plugin_hooks(config_root: str, workspace: str, mut out: Vec<HookComm
 /// repository-local files are never loaded merely because a directory was opened.
 pub fn discover_hooks(config_root: str, workspace: str) -> Vec<HookCommand> needs { std.sys.Fs } {
     let out: Vec<HookCommand> = []
+    let runtime_enabled = false
+    let runtime_timeout_ms = 60000u64
+    let runtime_max_output_bytes = 32768u64
+    let project_source_index = 0u64
+
+    load_canonical_hook_source(canonical_user_hooks_path(config_root), "user", "explicit", 0u64, true, mut out, mut runtime_enabled, mut runtime_timeout_ms, mut runtime_max_output_bytes)
+    let workspace_config = canonical_project_hooks_path(workspace)
+    for dir in project_hook_config_dirs(workspace) {
+        let zcode_json = std.path.join(dir, "zcode.json")
+        if (std.sys.Fs.exists(zcode_json.clone()) catch { _ => false }) {
+            load_canonical_hook_source(zcode_json, "project", "zcode.json", project_source_index, false, mut out, mut runtime_enabled, mut runtime_timeout_ms, mut runtime_max_output_bytes)
+            project_source_index += 1u64
+        }
+        let config_json = std.path.join(std.path.join(dir, ".zcode"), "config.json")
+        if (std.sys.Fs.exists(config_json.clone()) catch { _ => false }) {
+            load_canonical_hook_source(config_json.clone(), "project", ".zcode/config.json", project_source_index, config_json == workspace_config, mut out, mut runtime_enabled, mut runtime_timeout_ms, mut runtime_max_output_bytes)
+            project_source_index += 1u64
+        }
+    }
+    finalize_canonical_hooks(mut out, runtime_enabled, runtime_timeout_ms, runtime_max_output_bytes)
+    compute_project_hook_digests(mut out, workspace)
+
+    let project_trusted = is_folder_trusted(workspace, config_root)
+    apply_workspace_hook_digest_trust(mut out, workspace, config_root)
+
     discover_hooks_in_dir(std.path.join(config_root, "hooks"), mut out)
-    if is_folder_trusted(workspace, config_root) {
+    if project_trusted {
         discover_hooks_in_dir(std.path.join(std.path.join(workspace, ".astra"), "hooks"), mut out)
     }
     discover_plugin_hooks(config_root, workspace, mut out)
@@ -518,12 +1303,28 @@ fn hook_process_env_assignments(hook: HookCommand, event: str, workspace: str, c
     env
 }
 
+fn hook_runtime_timeout_ms(hook: HookCommand) -> u64 {
+    if hook.timeout_ms > 0u64 { hook.timeout_ms } else { hook.timeout_seconds * 1000u64 }
+}
+
+fn hook_utf8_prefix(text: str, max_bytes: u64) -> str {
+    let end = hook_utf8_prefix_len(text, max_bytes)
+    text[0u64..end].clone()
+}
+
+fn hook_limited_output(move ran: std.sys.Output, max_bytes: u64) -> std.sys.Output {
+    if max_bytes == 0u64 { return ran }
+    let stdout = hook_utf8_prefix(ran.stdout, max_bytes)
+    let stderr = hook_utf8_prefix(ran.stderr, max_bytes)
+    std.sys.Output { status: ran.status, stdout, stderr, timed_out: ran.timed_out, elapsed_ms: ran.elapsed_ms }
+}
+
 fn run_process_hook_direct(hook: HookCommand, event: str, payload: str, workspace: str, config_root: str) -> Option<std.sys.Output> needs { std.sys.Fs, std.sys.Process } {
     let executable = resolved_hook_command_path(hook)
     if executable.is_empty() { return .None }
     let c = std.sys.command("/usr/bin/env")
     c.cwd = workspace.clone()
-    c.timeout_ns = hook.timeout_seconds * 1000000000u64
+    c.timeout_ns = hook_runtime_timeout_ms(hook) * 1000000u64
     for assignment in hook_process_env_assignments(hook, event, workspace, config_root) {
         std.sys.arg(mut c, assignment)
     }
@@ -565,7 +1366,7 @@ fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint
     }
     if hook.kind == "process" && std.os.target_os() != 2u8 {
         if run_process_hook_direct(hook, event, payload, workspace, config_root) is .Some(ran) {
-            return hook_process_decision(ran, event, move decision)
+            return hook_process_decision(hook_limited_output(move ran, hook.max_output_bytes), event, move decision)
         }
         return decision
     }
@@ -592,7 +1393,7 @@ fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint
             std.sys.Fs.make_dir_all(data_dir) catch { _ => () }
             hook_command.push("export ASTRA_PLUGIN_ROOT=${shell_single_quote(hook.plugin_root)} ASTRA_PLUGIN_DATA=${shell_single_quote(data_dir)} CLAUDE_PLUGIN_ROOT=${shell_single_quote(hook.plugin_root)} CLAUDE_PLUGIN_DATA=${shell_single_quote(data_dir)}; ")
         }
-        hook_command.push("export ASTRA_HOOK_EVENT=${shell_single_quote(hook_event_snake(event))} ASTRA_HOOK_NAME=${shell_single_quote(hook_name)} ASTRA_WORKSPACE_ROOT=${shell_single_quote(workspace)} CLAUDE_PROJECT_DIR=${shell_single_quote(workspace)}; ")
+        hook_command.push("export ASTRA_HOOK_EVENT=${shell_single_quote(hook_event_snake(event))} ASTRA_HOOK_NAME=${shell_single_quote(hook_name)} ASTRA_WORKSPACE_ROOT=${shell_single_quote(workspace)} CLAUDE_PROJECT_DIR=${shell_single_quote(workspace)} ZCODE_PROJECT_DIR=${shell_single_quote(workspace)}; ")
         hook_command.push(resolved_hook_command(hook))
         if hook.kind == "process" {
             for arg in hook.args {
@@ -606,12 +1407,13 @@ fn run_one_hook_payload(hook: HookCommand, event: str, payload: str, fingerprint
         c
     }
     cmd.cwd = workspace.clone()
-    cmd.timeout_ns = hook.timeout_seconds * 1000000000u64
+    cmd.timeout_ns = hook_runtime_timeout_ms(hook) * 1000000u64
     let ran = std.sys.Process.run_status(cmd) catch { _ => {
         std.sys.Fs.remove(payload_path) catch { _ => () }
         return decision
     } }
     std.sys.Fs.remove(payload_path) catch { _ => () }
+    let ran = hook_limited_output(move ran, hook.max_output_bytes)
     let code = hook_exit_code(ran)
     if (event == "PreToolUse" || event == "UserPromptSubmit") && code == 2i64 {
         decision.allowed = false
@@ -751,6 +1553,184 @@ pub fn run_hooks(event: str, call: ToolCall, workspace: str, config_root: str, t
         }
     }
     combined
+}
+
+
+test "canonical hooks use zcode storage exact timeout and merged runtime root" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let home = "/home"
+        let config_root = "/home/.astracode"
+        let workspace = "/repo"
+        std.sys.Fs.make_dir_all("/home/.zcode/cli")?
+        std.sys.write_text("/home/.zcode/cli/config.json", "{\"hooks\":{\"enabled\":true,\"timeoutMs\":61000,\"maxOutputBytes\":100,\"events\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"process\",\"command\":\"python3\",\"args\":[\"hook.py\"],\"timeoutMs\":2500}]}]}}}")?
+        std.sys.Fs.make_dir_all("/repo/.zcode")?
+        std.sys.write_text("/repo/.zcode/config.json", "{\"hooks\":{\"timeoutMs\":1200,\"maxOutputBytes\":64,\"events\":{\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo done\"}]}]}}}")?
+        let granted = trust_current_workspace_hooks(workspace, config_root)?
+        assert granted == 1u64
+        let hooks = discover_hooks(config_root, workspace)
+        assert hooks.len() == 2u64
+        assert hooks[0].canonical
+        assert hooks[0].source_kind == "user"
+        assert hooks[0].timeout_ms == 2500u64
+        assert hooks[0].timeout_ms_explicit
+        assert hooks[0].max_output_bytes == 64u64
+        assert hooks[0].enabled
+        assert hooks[1].source_kind == "project"
+        assert hooks[1].timeout_ms == 1200u64
+        assert !hooks[1].timeout_ms_explicit
+        assert hooks[1].max_output_bytes == 64u64
+        assert hooks[1].enabled
+        assert hooks[1].editable
+    }
+}
+
+
+
+test "workspace hook declaration digest matches upstream canonical payload" {
+    provide { std.sys.MemFs } {
+        let config_root = "/home/.astracode"
+        let workspace = "/repo"
+        std.sys.Fs.make_dir_all("/repo/.zcode")?
+        std.sys.write_text("/repo/hook.py", "print(1)
+")?
+        std.sys.write_text("/repo/.zcode/config.json", "{\"hooks\":{\"enabled\":true,\"timeoutMs\":2500,\"maxOutputBytes\":64,\"events\":{\"PreToolUse\":[{\"matcher\":\"shell\",\"hooks\":[{\"type\":\"process\",\"command\":\"python3\",\"args\":[\"hook.py\"]}]}]}}}")?
+        trust_folder(workspace, config_root)?
+        let hooks = discover_hooks(config_root, workspace)
+        assert hooks.len() == 1u64
+        assert hooks[0].review_item_id == "workspace-hook-0-PreToolUse-0-0"
+        assert hooks[0].script_path == "hook.py"
+        assert hooks[0].script_state == "file"
+        assert hooks[0].script_sha256 == "cc42155088fca5730758db72b2a5bca33112a941dfaa2d43098ec422ce4ea213"
+        assert hooks[0].declaration_digest == "4aa1a898525a8e86d69444fc53c7d021f9e7573cfc8e559965eb2afcf1c13b0d"
+    }
+}
+
+
+test "workspace hook digest change revokes runtime admission and corrupt store fails closed" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let config_root = "/home/.astracode"
+        let workspace = "/repo"
+        std.sys.Fs.make_dir_all("/repo/.zcode")?
+        std.sys.write_text("/repo/.zcode/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo one\"}]}]}}}")?
+        assert trust_current_workspace_hooks(workspace, config_root)? == 1u64
+        let trusted = discover_hooks(config_root, workspace)
+        assert trusted[0].trust_state == "trusted_persistent"
+        assert trusted[0].enabled
+        std.sys.write_text("/repo/.zcode/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo two\"}]}]}}}")?
+        let changed = discover_hooks(config_root, workspace)
+        assert changed[0].declaration_digest != trusted[0].declaration_digest
+        assert changed[0].trust_state == "pending_trust"
+        assert !changed[0].enabled
+        std.sys.write_text(workspace_hook_trust_store_path(config_root), "{invalid json")?
+        let corrupt = discover_hooks(config_root, workspace)
+        assert corrupt[0].trust_state == "blocked_untrusted"
+        assert !corrupt[0].enabled
+    }
+}
+
+test "workspace hook unavailable direct script cannot be trusted" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let config_root = "/home/.astracode"
+        let workspace = "/repo"
+        std.sys.Fs.make_dir_all("/repo/.zcode")?
+        std.sys.write_text("/repo/.zcode/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"process\",\"command\":\"python3\",\"args\":[\"missing.py\"]}]}]}}}")?
+        assert trust_current_workspace_hooks(workspace, config_root)? == 0u64
+        let hooks = discover_hooks(config_root, workspace)
+        assert hooks[0].script_state == "missing"
+        assert hooks[0].trust_state == "blocked_untrusted"
+        assert !hooks[0].enabled
+    }
+}
+
+
+test "legacy hook import migrates multi entry file to canonical storage" {
+    provide { std.sys.MemFs } {
+        let config_root = "/home/.astracode"
+        std.sys.Fs.make_dir_all("/home/.astracode/hooks")?
+        std.sys.write_text("/home/.astracode/hooks/guard.json", "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"shell\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo guard\",\"timeoutMs\":2500},{\"type\":\"process\",\"command\":\"python3\",\"args\":[\"hook.py\"],\"timeoutMs\":1500}]}]}}")?
+        let result = import_legacy_hooks_to_canonical(config_root, "/repo", "user")?
+        assert result.0 == 2u64
+        assert result.1 == 0u64
+        assert !(std.sys.Fs.exists("/home/.astracode/hooks/guard.json") catch { _ => true })
+        assert (std.sys.Fs.exists("/home/.astracode/hooks/guard.json.migrated") catch { _ => false })
+        let canonical = std.sys.Fs.read_text("/home/.zcode/cli/config.json")?
+        assert canonical.contains("\"events\"")
+        let hooks = discover_hooks(config_root, "/repo")
+        assert hooks.len() == 2u64
+        assert hooks[0].canonical
+        assert hooks[0].source_kind == "user"
+        assert hooks[0].timeout_ms == 2500u64
+        assert hooks[1].kind == "process"
+        assert hooks[1].args[0] == "hook.py"
+        assert hooks[1].timeout_ms == 1500u64
+    }
+}
+
+test "canonical hooks write is atomic multi entry and preserves unrelated config" {
+    provide { std.sys.MemFs } {
+        let path = "/repo/.zcode/config.json"
+        std.sys.Fs.make_dir_all("/repo/.zcode")?
+        std.sys.write_text(path, "{\"theme\":\"dark\",\"hooks\":{\"timeoutMs\":61000,\"maxOutputBytes\":128,\"events\":{}}}")?
+        let hooks: Vec<HookCommand> = []
+        hooks.push(HookCommand { event: "PreToolUse", matcher: "shell", kind: "process", command: "python3", args: ["hook.py", "--strict"], timeout_ms: 2500u64, timeout_ms_explicit: true, declaration_enabled: true, canonical: true })
+        hooks.push(HookCommand { event: "PreToolUse", matcher: "shell", kind: "command", command: "echo done", async_command: true, shell: "/bin/bash", timeout_ms: 1200u64, declaration_enabled: false, custom_json: "{\"x\":1}", on_error: "deny", canonical: true })
+        write_canonical_hooks_file(path, hooks)?
+        let written = std.sys.Fs.read_text(path)?
+        assert written.contains("\"theme\":\"dark\"")
+        assert written.contains("\"timeoutMs\":61000")
+        assert written.contains("\"enabled\":true")
+        let reparsed: Vec<HookCommand> = []
+        parse_hook_file_indexed(written, path, true, 0u64, true, mut reparsed)
+        assert reparsed.len() == 2u64
+        assert reparsed[0].kind == "process"
+        assert reparsed[0].args.len() == 2u64
+        assert reparsed[0].timeout_ms == 2500u64
+        assert reparsed[0].declaration_enabled
+        assert reparsed[1].kind == "command"
+        assert reparsed[1].async_command
+        assert reparsed[1].shell == "/bin/bash"
+        assert reparsed[1].timeout_ms == 1200u64
+        assert !reparsed[1].declaration_enabled
+        assert reparsed[1].on_error == "deny"
+        assert reparsed[1].custom_json.contains("\"x\":1")
+    }
+}
+
+test "canonical hooks default runtime disabled until a root enables hooks" {
+    provide { std.sys.MemFs } {
+        let config_root = "/home/.astracode"
+        let workspace = "/repo"
+        std.sys.Fs.make_dir_all("/home/.zcode/cli")?
+        std.sys.write_text("/home/.zcode/cli/config.json", "{\"hooks\":{\"events\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo user\"}]}]}}}")?
+        let hooks = discover_hooks(config_root, workspace)
+        assert hooks.len() == 1u64
+        assert hooks[0].declaration_enabled
+        assert !hooks[0].runtime_enabled
+        assert !hooks[0].configured_enabled
+        assert !hooks[0].enabled
+        assert hooks[0].timeout_ms == 60000u64
+        assert hooks[0].max_output_bytes == 32768u64
+    }
+}
+
+test "canonical project hooks are visible but blocked before workspace trust" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let config_root = "/home/.astracode"
+        let workspace = "/repo"
+        std.sys.Fs.make_dir_all("/repo/.zcode")?
+        std.sys.write_text("/repo/.zcode/config.json", "{\"hooks\":{\"enabled\":true,\"events\":{\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"echo project\"}]}]}}}")?
+        let before = discover_hooks(config_root, workspace)
+        assert before.len() == 1u64
+        assert before[0].source_kind == "project"
+        assert before[0].trust_state == "pending_trust"
+        assert !before[0].enabled
+        let granted = trust_current_workspace_hooks(workspace, config_root)?
+        assert granted == 1u64
+        let after = discover_hooks(config_root, workspace)
+        assert after.len() == 1u64
+        assert after[0].trust_state == "trusted_persistent"
+        assert after[0].enabled
+    }
 }
 
 test "hook matcher supports exact wildcard and alternatives" {

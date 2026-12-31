@@ -474,6 +474,7 @@ struct DesktopState {
     hook_edit_async: bool = false
     hook_advanced_open: bool = false
     hook_editing_index: u64 = 0u64
+    hook_confirm_delete_index: u64 = 0u64
     hook_edit_event: str = "PreToolUse"
     hook_edit_kind: str = "process"
     hook_edit_scope: str = "user"
@@ -13250,6 +13251,82 @@ fn hook_json_from_hook(hook: core.HookCommand, enabled: bool) -> str {
     hook_json_fields(hook.event, hook.matcher, hook.kind, hook_target_text(hook), hook.args, hook.async_command, hook.shell, hook.shell_default, hook.env_names, hook.env_values, hook.status_message, hook.timeout_seconds, enabled, hook.custom_json)
 }
 
+fn hook_effective_workspace_trusted(workspace: str, config_root: str) -> bool needs { std.sys.Fs } {
+    core.is_folder_trusted(workspace, config_root) && !core.workspace_hooks_need_trust(workspace, config_root)
+}
+
+fn hook_canonical_path_for_scope(scope: str, workspace: str, config_root: str) -> str {
+    if scope == "user" { core.canonical_user_hooks_path(config_root) } else { core.canonical_project_hooks_path(workspace) }
+}
+
+fn hook_canonical_editable(hook: core.HookCommand) -> bool {
+    hook.canonical && hook.editable && hook.plugin_name.is_empty()
+}
+
+fn hook_source_hooks(s: DesktopState, source: str) -> Vec<core.HookCommand> {
+    let hooks: Vec<core.HookCommand> = []
+    for hook in s.hook_defs {
+        if hook.source == source { hooks.push(hook.clone()) }
+    }
+    hooks
+}
+
+fn hook_source_entry_index(s: DesktopState, target: core.HookCommand) -> u64 {
+    let position = 0u64
+    for hook in s.hook_defs {
+        if hook.source != target.source { continue }
+        if !target.review_item_id.is_empty() && hook.review_item_id == target.review_item_id { return position }
+        if target.review_item_id.is_empty() && hook.event == target.event && hook.matcher == target.matcher && hook.kind == target.kind && hook.command == target.command && hook.matcher_index == target.matcher_index && hook.hook_index == target.hook_index { return position }
+        position += 1u64
+    }
+    target.hook_index
+}
+
+fn hook_writable_declaration_enabled(hook: core.HookCommand, form_enabled: bool) -> bool {
+    if form_enabled == hook.configured_enabled { hook.declaration_enabled } else { form_enabled }
+}
+
+fn hook_save_timeout_ms(timeout_seconds: u64, editing: bool, original_timeout_ms: u64, original_timeout_text: str, entered_timeout_text: str) -> u64 {
+    if editing && entered_timeout_text == original_timeout_text && original_timeout_ms > 0u64 { original_timeout_ms } else { timeout_seconds * 1000u64 }
+}
+
+fn hook_command_from_form(s: DesktopState, timeout_seconds: u64, timeout_ms: u64, declaration_enabled: bool, source: str, source_kind: str) -> core.HookCommand {
+    let target = s.hook_edit_target.value.trim()
+    core.HookCommand {
+        event: s.hook_edit_event.clone(),
+        matcher: s.hook_edit_matcher.value.trim(),
+        kind: s.hook_edit_kind.clone(),
+        command: if s.hook_edit_kind == "http" { "".clone() } else { target.clone() },
+        url: if s.hook_edit_kind == "http" { target.clone() } else { "".clone() },
+        args: hook_args_from_multiline(s.hook_args_text),
+        async_command: s.hook_edit_async,
+        shell: s.hook_edit_shell.value.trim(),
+        shell_default: s.hook_edit_shell_default,
+        status_message: s.hook_edit_status.value.trim(),
+        custom_json: s.hook_custom_json_text.trim(),
+        timeout_seconds,
+        timeout_ms,
+        timeout_ms_explicit: true,
+        declaration_enabled,
+        enabled: declaration_enabled,
+        configured_enabled: declaration_enabled,
+        canonical: true,
+        editable: true,
+        source_kind: source_kind.clone(),
+        source: source.clone(),
+        env_names: s.hook_edit_env_names.clone(),
+        env_values: s.hook_edit_env_values.clone(),
+    }
+}
+
+fn hook_write_canonical_source(path: str, hooks: Vec<core.HookCommand>) -> std.Result<(), core.StoreError> needs { std.sys.Fs } {
+    try {
+        .Ok(core.write_canonical_hooks_file(path, hooks)?)
+    } catch {
+        err => .Err(err),
+    }
+}
+
 fn next_hook_event(event: str) -> str {
     for i in 0..7u64 {
         if event == zcode_hook_event_at(i) { return zcode_hook_event_at((i + 1u64) % 7u64) }
@@ -13473,7 +13550,7 @@ fn hook_command_display(hook: core.HookCommand) -> str {
 }
 
 fn hook_scope_of(hook: core.HookCommand) -> str {
-    if hook.source.contains("/.astra/hooks/") || hook.source.contains("\\.astra\\hooks\\") { "workspace".clone() } else { "user".clone() }
+    if hook.source_kind == "project" || hook.source.contains("/.astra/hooks/") || hook.source.contains("\\.astra\\hooks\\") || hook.source.contains("/.zcode/") || hook.source.contains("\\.zcode\\") { "workspace".clone() } else { "user".clone() }
 }
 
 fn hook_event_order(event: str) -> u64 {
@@ -25849,22 +25926,28 @@ fn on(
         }
         .ToggleWorkspaceHookTrust => {
             if s.hook_workspace_trusted {
-                let result: std.Result<bool, core.StoreError> = try { .Ok(core.untrust_folder(s.workspace, s.config_root)?) } catch { err => .Err(err) }
-                if result is .Err(err) {
+                let legacy_result: std.Result<bool, core.StoreError> = try { .Ok(core.untrust_folder(s.workspace, s.config_root)?) } catch { err => .Err(err) }
+                let digest_result: std.Result<u64, core.StoreError> = try { .Ok(core.untrust_workspace_hooks(s.workspace, s.config_root)?) } catch { err => .Err(err) }
+                if legacy_result is .Err(err) {
                     s.hook_status = "Could not untrust workspace: ${err.message}".clone()
+                } else if digest_result is .Err(err) {
+                    s.hook_status = "Could not untrust workspace hooks: ${err.message}".clone()
                 } else {
                     s.hook_workspace_trusted = false
                     s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
                     s.hook_status = "Workspace hooks disabled".clone()
                 }
             } else {
-                let result: std.Result<(), core.StoreError> = try { .Ok(core.trust_folder(s.workspace, s.config_root)?) } catch { err => .Err(err) }
-                if result is .Err(err) {
+                let legacy_result: std.Result<(), core.StoreError> = try { .Ok(core.trust_folder(s.workspace, s.config_root)?) } catch { err => .Err(err) }
+                let digest_result: std.Result<u64, core.StoreError> = try { .Ok(core.trust_current_workspace_hooks(s.workspace, s.config_root)?) } catch { err => .Err(err) }
+                if legacy_result is .Err(err) {
                     s.hook_status = "Could not trust workspace: ${err.message}".clone()
+                } else if digest_result is .Err(err) {
+                    s.hook_status = "Could not trust workspace hooks: ${err.message}".clone()
                 } else {
-                    s.hook_workspace_trusted = true
+                    s.hook_workspace_trusted = hook_effective_workspace_trusted(s.workspace, s.config_root)
                     s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
-                    s.hook_status = "Workspace trusted; project hooks enabled".clone()
+                    s.hook_status = if s.hook_workspace_trusted { "Workspace trusted; project hooks enabled".clone() } else { "Workspace hook trust is incomplete".clone() }
                 }
             }
         }
@@ -25901,7 +25984,7 @@ fn on(
             s.hook_status = ""
         }
         .RefreshHooks => {
-            s.hook_workspace_trusted = core.is_folder_trusted(s.workspace, s.config_root)
+            s.hook_workspace_trusted = hook_effective_workspace_trusted(s.workspace, s.config_root)
             s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
             s.hook_status = "Hooks refreshed".clone()
         }
@@ -25910,6 +25993,18 @@ fn on(
                 let hook = s.hook_defs[index].clone()
                 if !hook.plugin_name.is_empty() {
                     s.hook_status = "Plugin hooks are read-only; edit the plugin source".clone()
+                } else if hook_canonical_editable(hook) {
+                    let hooks = hook_source_hooks(s, hook.source)
+                    let position = hook_source_entry_index(s, hook)
+                    if position < hooks.len() {
+                        hooks[position].declaration_enabled = !hook.enabled
+                        if hook_write_canonical_source(hook.source, hooks) is .Err(err) {
+                            s.hook_status = "Could not update hook: ${err.message}".clone()
+                        } else {
+                            s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                            s.hook_status = if hook.enabled { "Hook disabled".clone() } else { "Hook enabled".clone() }
+                        }
+                    }
                 } else if hook_count_for_source(s, hook.source) != 1u64 {
                     s.hook_status = "Multi-hook files are read-only in the GUI".clone()
                 } else {
@@ -26027,36 +26122,84 @@ fn on(
             } else if !hook_custom_json_validation_error(s.hook_custom_json_text).is_empty() {
                 s.hook_custom_json_error = hook_custom_json_validation_error(s.hook_custom_json_text)
                 s.hook_status = s.hook_custom_json_error.clone()
-            } else if !s.hook_editing_source.is_empty() && hook_count_for_source(s, s.hook_editing_source) != 1u64 {
-                s.hook_status = "Multi-hook files are read-only in the GUI".clone()
             } else {
                 let timeout = if s.hook_edit_timeout.value.trim().is_empty() { 60u64 } else { std.num.parse_u64(s.hook_edit_timeout.value.trim()) catch { _ => 0u64 } }
                 if timeout == 0u64 {
                     s.hook_status = "Timeout must be a positive number of seconds".clone()
                 } else {
-                    let root = hook_root_for_scope(s.hook_edit_scope, s.workspace, s.config_root)
-                    let stem = command_file_stem(name)
-                    let path = if s.hook_editing_source.is_empty() { std.path.join(root, "$stem.json") } else { s.hook_editing_source.clone() }
-                    if s.hook_editing_source.is_empty() {
-                        let suffix = 2u64
-                        while std.sys.Fs.exists(path) catch { _ => false } {
-                            stem = "${command_file_stem(name)}-$suffix".clone()
-                            path = std.path.join(root, "$stem.json")
-                            suffix += 1u64
+                    let editing_canonical = false
+                    let editing_readonly_canonical = false
+                    let original_timeout_ms = 0u64
+                    let original_timeout_text = "".clone()
+                    let original_source_kind = if s.hook_edit_scope == "user" { "user".clone() } else { "project".clone() }
+                    if !s.hook_editing_source.is_empty() && s.hook_editing_index < s.hook_defs.len() {
+                        let original = s.hook_defs[s.hook_editing_index].clone()
+                        if original.source == s.hook_editing_source && original.canonical {
+                            if hook_canonical_editable(original) {
+                                editing_canonical = true
+                                original_timeout_ms = original.timeout_ms
+                                original_timeout_text = "${original.timeout_seconds}".clone()
+                                original_source_kind = original.source_kind.clone()
+                            } else {
+                                editing_readonly_canonical = true
+                            }
                         }
                     }
-                    std.sys.Fs.make_dir_all(root) catch { _ => () }
-                    let text = hook_json_fields(s.hook_edit_event, s.hook_edit_matcher.value.trim(), s.hook_edit_kind, target, hook_args_from_multiline(s.hook_args_text), s.hook_edit_async, s.hook_edit_shell.value.trim(), s.hook_edit_shell_default, s.hook_edit_env_names, s.hook_edit_env_values, s.hook_edit_status.value.trim(), timeout, s.hook_edit_enabled, s.hook_custom_json_text)
-                    let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, text)?) } catch { err => .Err(err) }
-                    if wrote is .Err(err) {
-                        s.hook_status = "Could not save hook: $err".clone()
+                    if editing_readonly_canonical {
+                        s.hook_status = "This hook source is read-only".clone()
+                    } else if !editing_canonical && !s.hook_editing_source.is_empty() && hook_count_for_source(s, s.hook_editing_source) != 1u64 {
+                        s.hook_status = "Multi-hook files are read-only in the GUI".clone()
+                    } else if editing_canonical || s.hook_editing_source.is_empty() {
+                        let path = if editing_canonical { s.hook_editing_source.clone() } else { hook_canonical_path_for_scope(s.hook_edit_scope, s.workspace, s.config_root) }
+                        let hooks = hook_source_hooks(s, path)
+                        let declaration_enabled = if editing_canonical && s.hook_editing_index < s.hook_defs.len() {
+                            hook_writable_declaration_enabled(s.hook_defs[s.hook_editing_index], s.hook_edit_enabled)
+                        } else {
+                            s.hook_edit_enabled
+                        }
+                        let timeout_ms = hook_save_timeout_ms(timeout, editing_canonical, original_timeout_ms, original_timeout_text, s.hook_edit_timeout.value.trim())
+                        let updated = hook_command_from_form(s, timeout, timeout_ms, declaration_enabled, path.clone(), original_source_kind)
+                        if editing_canonical && s.hook_editing_index < s.hook_defs.len() {
+                            let position = hook_source_entry_index(s, s.hook_defs[s.hook_editing_index])
+                            if position < hooks.len() { hooks[position] = updated.clone() }
+                        } else {
+                            hooks.push(updated.clone())
+                        }
+                        if hook_write_canonical_source(path, hooks) is .Err(err) {
+                            s.hook_status = "Could not save hook: ${err.message}".clone()
+                        } else {
+                            s.hook_workspace_trusted = hook_effective_workspace_trusted(s.workspace, s.config_root)
+                            s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                            s.hook_editing_source = path.clone()
+                            s.hook_confirm_delete_source = ""
+                            s.hook_status = "Hook saved: $name".clone()
+                            s.hook_form_open = false
+                        }
                     } else {
-                        s.hook_workspace_trusted = core.is_folder_trusted(s.workspace, s.config_root)
-                        s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
-                        s.hook_editing_source = path.clone()
-                        s.hook_confirm_delete_source = ""
-                        s.hook_status = "Hook saved: $stem".clone()
-                        s.hook_form_open = false
+                        let root = hook_root_for_scope(s.hook_edit_scope, s.workspace, s.config_root)
+                        let stem = command_file_stem(name)
+                        let path = if s.hook_editing_source.is_empty() { std.path.join(root, "$stem.json") } else { s.hook_editing_source.clone() }
+                        if s.hook_editing_source.is_empty() {
+                            let suffix = 2u64
+                            while std.sys.Fs.exists(path) catch { _ => false } {
+                                stem = "${command_file_stem(name)}-$suffix".clone()
+                                path = std.path.join(root, "$stem.json")
+                                suffix += 1u64
+                            }
+                        }
+                        std.sys.Fs.make_dir_all(root) catch { _ => () }
+                        let text = hook_json_fields(s.hook_edit_event, s.hook_edit_matcher.value.trim(), s.hook_edit_kind, target, hook_args_from_multiline(s.hook_args_text), s.hook_edit_async, s.hook_edit_shell.value.trim(), s.hook_edit_shell_default, s.hook_edit_env_names, s.hook_edit_env_values, s.hook_edit_status.value.trim(), timeout, s.hook_edit_enabled, s.hook_custom_json_text)
+                        let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, text)?) } catch { err => .Err(err) }
+                        if wrote is .Err(err) {
+                            s.hook_status = "Could not save hook: $err".clone()
+                        } else {
+                            s.hook_workspace_trusted = hook_effective_workspace_trusted(s.workspace, s.config_root)
+                            s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                            s.hook_editing_source = path.clone()
+                            s.hook_confirm_delete_source = ""
+                            s.hook_status = "Hook saved: $stem".clone()
+                            s.hook_form_open = false
+                        }
                     }
                 }
             }
@@ -26066,7 +26209,9 @@ fn on(
                 let hook = s.hook_defs[index].clone()
                 if !hook.plugin_name.is_empty() {
                     s.hook_status = "Plugin hooks are read-only; edit the plugin source".clone()
-                } else if hook_count_for_source(s, hook.source) != 1u64 {
+                } else if hook.canonical && !hook_canonical_editable(hook) {
+                    s.hook_status = "This hook source is read-only".clone()
+                } else if !hook.canonical && hook_count_for_source(s, hook.source) != 1u64 {
                     s.hook_status = "Multi-hook files are read-only in the GUI".clone()
                 } else {
                     s.hook_edit_name.set(hook_file_stem_from_path(hook.source))
@@ -26100,10 +26245,13 @@ fn on(
                 let hook = s.hook_defs[index].clone()
                 if !hook.plugin_name.is_empty() {
                     s.hook_status = "Plugin hooks cannot be deleted from settings".clone()
-                } else if hook_count_for_source(s, hook.source) != 1u64 {
+                } else if hook.canonical && !hook_canonical_editable(hook) {
+                    s.hook_status = "This hook source is read-only".clone()
+                } else if !hook.canonical && hook_count_for_source(s, hook.source) != 1u64 {
                     s.hook_status = "Multi-hook files are read-only in the GUI".clone()
                 } else {
                     s.hook_confirm_delete_source = hook.source.clone()
+                    s.hook_confirm_delete_index = index
                     s.hook_delete_return_focus = return_focus
                     s.hook_status = "".clone()
                     cmds.focus(hook_delete_cancel_focus_id())
@@ -26112,6 +26260,7 @@ fn on(
         }
         .CancelHookDelete => {
             s.hook_confirm_delete_source = ""
+            s.hook_confirm_delete_index = 0u64
             if !s.hook_delete_return_focus.is_none() {
                 cmds.focus(s.hook_delete_return_focus)
                 s.hook_delete_return_focus = ui.Id.none()
@@ -26120,16 +26269,35 @@ fn on(
         .ConfirmHookDelete => {
             let source = s.hook_confirm_delete_source.clone()
             if !source.is_empty() {
-                let removed: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(source)?) } catch { err => .Err(err) }
-                if removed is .Err(err) {
-                    s.hook_status = "Could not delete hook: $err".clone()
+                let delete_index = s.hook_confirm_delete_index
+                let canonical_delete = delete_index < s.hook_defs.len() && hook_canonical_editable(s.hook_defs[delete_index]) && s.hook_defs[delete_index].source == source
+                if canonical_delete {
+                    let target = s.hook_defs[delete_index].clone()
+                    let hooks = hook_source_hooks(s, source)
+                    let position = hook_source_entry_index(s, target)
+                    if position < hooks.len() {
+                        let _removed_hook = hooks.remove(position) catch { _ => target.clone() }
+                    }
+                    if hook_write_canonical_source(source, hooks) is .Err(err) {
+                        s.hook_status = "Could not delete hook: ${err.message}".clone()
+                    } else {
+                        s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                        if s.hook_editing_source == source { clear_hook_form(mut s); s.hook_form_open = false }
+                        s.hook_status = "Hook deleted".clone()
+                    }
                 } else {
-                    s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
-                    if s.hook_editing_source == source { clear_hook_form(mut s); s.hook_form_open = false }
-                    s.hook_status = "Hook deleted".clone()
+                    let removed: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(source)?) } catch { err => .Err(err) }
+                    if removed is .Err(err) {
+                        s.hook_status = "Could not delete hook: $err".clone()
+                    } else {
+                        s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
+                        if s.hook_editing_source == source { clear_hook_form(mut s); s.hook_form_open = false }
+                        s.hook_status = "Hook deleted".clone()
+                    }
                 }
             }
             s.hook_confirm_delete_source = ""
+            s.hook_confirm_delete_index = 0u64
             if !s.hook_delete_return_focus.is_none() {
                 cmds.focus(s.hook_delete_return_focus)
                 s.hook_delete_return_focus = ui.Id.none()
@@ -26522,7 +26690,7 @@ fn on(
                 s.agent_defs = core.discover_agent_defs(s.workspace, s.config_root)
                 s.automation_defs = core.load_automations_at(s.config_root) catch { _ => [] }
                 reload_user_mcp_servers(mut s)
-                s.hook_workspace_trusted = core.is_folder_trusted(s.workspace, s.config_root)
+                s.hook_workspace_trusted = hook_effective_workspace_trusted(s.workspace, s.config_root)
                 s.hook_defs = core.discover_hooks(s.config_root, s.workspace)
                 s.memory_entries = core.load_memory_at(s.config_root)
                 s.confirm_remove_memory_id = ""
