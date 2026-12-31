@@ -1,0 +1,94 @@
+ZCode toggleSidePaneFullView validation
+=======================================
+
+Scope
+-----
+
+This validates the first real Astracode Blood desktop implementation of ZCode's desktop-only side-pane full-view command and collapsed floating input shell. The implementation uses the real native desktop binary, real X11 input events, real layout, and the existing Astracode composer/session state. No Electron, Chromium, WebView, static screenshot, or mocked UI runtime is involved.
+
+Source conversion inputs
+------------------------
+
+`tools/zcode-ui-port/src/sidePaneFullViewBloodgen.mjs` uses the TypeScript AST rather than string replacement. It reads the pinned ZCode checkout and extracts:
+
+- `SIDE_PANE_FULL_VIEW_ENTER_STATE` (`surface: side-pane`, `floating: collapsed`);
+- the default bottom-right floating anchor;
+- upstream floating geometry constants: margin 16, width 560, expanded max height 640, minimized size 48, drag click threshold 4;
+- upstream workspace-memory cap `TASK_SIDE_PANE_MEMORY_MAX_ENTRIES = 50`;
+- PanelFullViewEnter/PanelFullViewExit icon path coordinates;
+- full-view control labels and conversation-tab metrics;
+- upstream inline floating-composer shell metrics: p-2 (8px), gap-2 (8px), rounded-2xl (16px), border 0.5px, editor vertical padding 4px and minimum content height 20px;
+- the upstream 40px file-manager header surface treatment used by the migrated Files surface.
+
+Generated artifact SHA256: 8a58022e526f39596dea9a838b705df20772d7b680975cc009a67027726b3fe7
+Generated report SHA256: ea2f7b306a42571baf9ab0346effc061fe181e6980aa8932143ee199eccbccf2
+Repeated extraction was byte-deterministic.
+
+Implemented behavior
+--------------------
+
+- Ctrl+Shift+F executes the real `toggleSidePaneFullView` command from the shared generated shortcut table.
+- If the side panel is closed, the command first opens it and then enters full view.
+- The side-pane surface fills the complete content slot edge-to-edge and bypasses the ordinary narrow-window auto-collapse strategy.
+- The conversation surface collapses the side-pane width to zero and uses the full-view tab strip; selecting a panel tab returns to the side-pane surface.
+- Exiting full view restores the remembered normal 520px panel width and hides the floating composer.
+- Closing the panel clears full-view state for the current workspace+conversation owner; invoking the shortcut afterwards re-enters through the upstream enter state.
+- The panel close button is hidden while full view is active, matching the upstream replacement of the ordinary close affordance by the exit control.
+- Workspace+owner memory is in-memory only, as upstream. The implementation now models the upstream workspace-key LRU cap: up to 50 workspace entries, with multiple conversation owners inside one workspace not counting as extra workspace entries; writing a workspace touches its recency. Draft-owner memory is adopted by the first materialized session.
+- The collapsed floating input shell is real and connected to the same central composer text/send state. It uses the upstream bottom-right default anchor geometry, width, margins, radius, border, inline row, icon-only model selector, context meter, permission selector and send control.
+- The file-manager header uses the upstream subtle `bg-surface/30` treatment rather than the previous overly bright linear-composited band.
+
+Real Linux X11 validation
+-------------------------
+
+Files:
+
+  result.json
+  01-initial.png
+  02-full-side-pane.png
+  03-full-conversation.png
+  04-back-side-pane.png
+  05-exited.png
+  06-closed.png
+  07-reopened-full.png
+  08-narrow-still-full.png
+  09-restored-wide.png
+
+Result: 27/27 real X11 checks passed against the final desktop binary.
+
+The probe launches the real desktop binary on Xvfb :99 at 1280x900, sends real Ctrl+Shift+F key events and pointer clicks through xdotool, captures real window screenshots with ImageMagick, and measures native pixels. Key exact measurements:
+
+- floating composer outer width: 560px;
+- floating composer collapsed outer height: 44px;
+- floating composer right margin: 16px;
+- floating composer bottom margin: 16px;
+- full-view panel reaches the content right edge;
+- after exit, the normal 520px panel width is restored;
+- after resizing the real window to 700x900, below the ordinary panel breakpoint, full view remains expanded;
+- after restoring the wide window, the floating composer returns to exact 560px width.
+
+Checks run
+----------
+
+- blood check: PASS
+- desktop tests: 199/199 PASS, including inline geometry, source-extracted metrics, workspace/owner memory, draft adoption, and workspace-key LRU pruning tests
+- core tests: 203/203 PASS
+- zcode-ui-port converter tests: 54/54 PASS
+- full `zcode-ui-port` extraction pipeline (`all`): PASS
+- desktop build: PASS (`BLOOD_CC="$HOME/wgpu-cc" blood build` in desktop/; final binary SHA256 54062c7524f34862a14a3f6fc48fd918d615eb6d7699c9c553be650a830f2378)
+- side-pane generated artifact/report extraction: byte-deterministic across repeated runs
+
+`blood lint` still exits 1 with the repository's pre-existing warning baseline. The side-pane full-view implementation itself currently produces no feature-specific lint warnings; lint is not claimed clean.
+
+Honest boundaries / incomplete upstream coverage
+------------------------------------------------
+
+These are explicit boundaries, not hidden substitutions. This commit does **not** claim the complete upstream floating-conversation feature:
+
+1. Only the collapsed floating input shell is implemented. Upstream expanded message view, focus-triggered operation drawer, minimize/restore bubble, running status icon, drag snapping across seven anchors, answer bubbles, and the open-conversation/minimize menu are not yet implemented.
+2. The generated upstream constants for expansion, minimization, dragging and anchors are extracted and tested, but they are not yet all wired to complete interactions. The current runtime uses only the upstream default bottom-right anchor.
+3. Upstream keeps exactly one SessionPane instance alive and changes only host positioning, without remounting or duplicating the conversation/composer DOM. Astracode's current Blood desktop renderer is monolithic and does not yet have an equivalent reusable single-instance conversation subtree; central text/session state is shared, but visual composer/conversation subtrees can still be re-created when switching surfaces. This is an architectural gap to fix, not a completed match.
+4. The full-view tab strip is a first migration of the upstream conversation-first strip. Upstream overview/add-tab behavior, close/reorder/menu interactions, animation details and complete panel-tab projection are not yet fully replicated.
+5. Upstream running-duration placeholders, blocking interaction restore behavior, answer-bubble preview generation and focus-within drawer visibility are not yet implemented.
+6. The floating shell uses the generated collapsed inline metrics and real controls, but the exact browser focus ring, complete Radix menu behavior, and bit-identical SVG/font antialiasing remain platform rendering boundaries.
+7. Side-pane owner memory is intentionally not persisted across application restart, matching upstream's module-level in-memory memory. Remote workspace identity is not applicable in the current Astracode local-only desktop model.

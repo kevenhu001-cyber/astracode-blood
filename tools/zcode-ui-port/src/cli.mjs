@@ -48,6 +48,7 @@ import { writeGeneratedBehaviorSettings } from './behaviorSettingsBloodgen.mjs';
 import { writeGeneratedAppearanceSettings } from './appearanceSettingsBloodgen.mjs';
 import { writeGeneratedTerminalSettings } from './terminalSettingsBloodgen.mjs';
 import { writeGeneratedShortcutSettings } from './shortcutSettingsBloodgen.mjs';
+import { writeGeneratedSidePaneFullView } from './sidePaneFullViewBloodgen.mjs';
 import { writeGeneratedSubagents } from './subagentsBloodgen.mjs';
 import { writeGeneratedMcpSettings } from './mcpSettingsBloodgen.mjs';
 import { writeGeneratedSkillsImport } from './skillsImportBloodgen.mjs';
@@ -948,6 +949,28 @@ function extractMcpSettings() {
   console.log(`mcp-settings: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
+
+function extractSidePaneFullView() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_side_pane_full_view_generated.blood')));
+  const generated = writeGeneratedSidePaneFullView(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/side-pane-full-view-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    labels: generated.labels,
+    semantics: generated.semantics,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`side-pane-full-view: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
 function extractSettingsFrame() {
   const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
   const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_settings_frame_generated.blood')));
@@ -1011,6 +1034,7 @@ if (command === 'all') {
   extractAppearanceSettings();
   extractTerminalSettings();
   extractShortcutSettings();
+  extractSidePaneFullView();
   extractSubagents();
   extractMcpSettings();
   extractSettingsFrame();
@@ -1055,11 +1079,12 @@ if (command === 'all') {
   if (command === 'appearance-settings') extractAppearanceSettings();
   if (command === 'terminal-settings') extractTerminalSettings();
   if (command === 'shortcut-settings') extractShortcutSettings();
+  if (command === 'side-pane-full-view') extractSidePaneFullView();
   if (command === 'subagents') extractSubagents();
   if (command === 'mcp-settings') extractMcpSettings();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'todo-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'skills', 'hooks', 'behavior-settings', 'appearance-settings', 'terminal-settings', 'shortcut-settings', 'subagents', 'mcp-settings', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'todo-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'skills', 'hooks', 'behavior-settings', 'appearance-settings', 'terminal-settings', 'shortcut-settings', 'side-pane-full-view', 'subagents', 'mcp-settings', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

@@ -1613,3 +1613,36 @@ test('shortcut settings generation extracts command table geometry search metric
   assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('DOM KeyboardEvent.code')));
   assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('native application menu accelerators')));
 });
+
+test('side pane full view generation extracts upstream state geometry icons copy and inline composer metrics', () => {
+  const artifact = fs.readFileSync(path.join(here, '../../../desktop/zcode_side_pane_full_view_generated.blood'), 'utf8');
+  const report = JSON.parse(fs.readFileSync(path.join(here, '../reports/side-pane-full-view-report.json'), 'utf8'));
+  assert.match(artifact, /pub tab_bar_height: f32 = 48\.0/);
+  assert.match(artifact, /pub tab_height: f32 = 28\.0/);
+  assert.match(artifact, /pub tab_max_width: f32 = 240\.0/);
+  assert.match(artifact, /pub tab_gap: f32 = 6\.0/);
+  assert.match(artifact, /pub tab_pad_left: f32 = 6\.0/);
+  assert.match(artifact, /pub tab_pad_right: f32 = 8\.0/);
+  assert.match(artifact, /pub tab_title_mask_width: f32 = 24\.0/);
+  assert.match(artifact, /pub floating_margin: f32 = 16\.0/);
+  assert.match(artifact, /pub floating_width: f32 = 560\.0/);
+  assert.match(artifact, /pub floating_expanded_max_height: f32 = 640\.0/);
+  assert.match(artifact, /pub floating_minimized_size: f32 = 48\.0/);
+  assert.match(artifact, /pub floating_drag_threshold: f32 = 4\.0/);
+  assert.match(artifact, /pub memory_max_entries: f32 = 50\.0/);
+  assert.match(artifact, /pub floating_shell_padding: f32 = 8\.0/);
+  assert.match(artifact, /pub floating_shell_gap: f32 = 8\.0/);
+  assert.match(artifact, /pub floating_shell_radius: f32 = 16\.0/);
+  assert.match(artifact, /pub floating_shell_border_width: f32 = 0\.5/);
+  assert.match(artifact, /pub floating_editor_padding_y: f32 = 4\.0/);
+  assert.match(artifact, /pub floating_editor_min_height: f32 = 20\.0/);
+  assert.equal(report.semantics.enterSurface, 'side-pane');
+  assert.equal(report.semantics.enterFloating, 'collapsed');
+  assert.equal(report.semantics.defaultAnchor, 'bottom-right');
+  assert.deepEqual(report.semantics.enterIcon, ['M13 5H19V11', 'M11 19H5V13']);
+  assert.deepEqual(report.semantics.exitIcon, ['M20 10H14V4', 'M4 14H10V20']);
+  assert.equal(report.labels.exit, 'Exit full view');
+  assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('multi-state surface')));
+  assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('one SessionPane instance')));
+  assert.equal(report.unsupported.length, 0);
+});

@@ -1,0 +1,351 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
+import { parseTsxFile } from './tsxAst.mjs';
+import { mapTailwindClasses } from './tailwind.mjs';
+
+function sourceLocation(filePath, needle) {
+  const text = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
+  const index = text.indexOf(needle);
+  return { file: filePath, line: index < 0 ? 0 : text.slice(0, index).split('\n').length, excerpt: needle };
+}
+
+function numericConstants(filePath, names, report) {
+  const text = fs.readFileSync(filePath, 'utf8');
+  const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const values = {};
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const name = node.name.text;
+      if (names.includes(name)) {
+        if (ts.isNumericLiteral(node.initializer)) values[name] = Number(node.initializer.text);
+        else report.push({ source: filePath, reason: `required numeric constant is not a numeric literal: ${name}`, impact: 'side pane full-view geometry cannot be generated faithfully' });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  for (const name of names) {
+    if (typeof values[name] !== 'number') report.push({ source: filePath, reason: `required numeric constant missing: ${name}`, impact: 'side pane full-view geometry cannot be generated faithfully' });
+  }
+  return values;
+}
+
+function stringConstants(filePath, names, report) {
+  const text = fs.readFileSync(filePath, 'utf8');
+  const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const values = {};
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const name = node.name.text;
+      if (names.includes(name) && ts.isStringLiteral(node.initializer)) values[name] = node.initializer.text;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return values;
+}
+
+function objectLiteralStringConstant(filePath, objectName, property, report) {
+  const text = fs.readFileSync(filePath, 'utf8');
+  const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  let found = '';
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === objectName && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
+      for (const prop of node.initializer.properties) {
+        if (ts.isPropertyAssignment(prop) && prop.name.getText(source) === property && ts.isStringLiteral(prop.initializer)) found = prop.initializer.text;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!found) report.push({ source: filePath, reason: `required object string constant missing: ${objectName}.${property}`, impact: 'side pane full-view state semantics cannot be generated faithfully' });
+  return found;
+}
+
+function classLiterals(filePath, needle, report) {
+  const text = fs.readFileSync(filePath, 'utf8');
+  const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const out = [];
+  const visit = (node) => {
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && node.text.includes(needle)) out.push(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (out.length === 0) report.push({ source: filePath, reason: `required class literal missing: ${needle}`, impact: 'side pane full-view component geometry cannot be generated faithfully' });
+  return out;
+}
+
+
+function jsxClassText(filePath, tagName, needle, report) {
+  const text = fs.readFileSync(filePath, 'utf8');
+  const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  let found = '';
+  const stringsIn = (node, out) => {
+    if (!node) return;
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) out.push(node.text);
+    ts.forEachChild(node, (child) => stringsIn(child, out));
+  };
+  const inspectOpening = (opening) => {
+    if (found || opening.tagName.getText(source) !== tagName) return;
+    for (const prop of opening.attributes.properties) {
+      if (!ts.isJsxAttribute(prop) || prop.name.getText(source) !== 'className' || !prop.initializer) continue;
+      const parts = [];
+      stringsIn(prop.initializer, parts);
+      const joined = parts.join(' ');
+      if (joined.includes(needle)) found = joined;
+    }
+  };
+  const visit = (node) => {
+    if (ts.isJsxElement(node)) inspectOpening(node.openingElement);
+    if (ts.isJsxSelfClosingElement(node)) inspectOpening(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!found) report.push({ source: filePath, reason: `required JSX class missing: ${tagName} containing ${needle}`, impact: 'side pane full-view component geometry cannot be generated faithfully' });
+  return found;
+}
+
+function canonicalClasses(classes) {
+  return classes.replace(/(^|\s)!([A-Za-z][\w-]*)/g, (_all, prefix, name) => `${prefix}${name}`);
+}
+
+function readLocaleString(localePath, key, report) {
+  const text = fs.readFileSync(localePath, 'utf8');
+  const pattern = new RegExp(`"${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}":\\s*"((?:[^"\\\\]|\\\\.)*)"`);
+  const match = text.match(pattern);
+  if (!match) {
+    report.push({ source: localePath, reason: `locale string missing: ${key}`, impact: 'generated full-view copy cannot be faithful' });
+    return '';
+  }
+  try {
+    return JSON.parse(`"${match[1]}"`);
+  } catch {
+    report.push({ source: localePath, reason: `locale string is not valid escaped JSON: ${key}`, impact: 'generated full-view copy cannot be faithful' });
+    return '';
+  }
+}
+
+function cvaVariant(parsed, name, group, value, report, source) {
+  const classes = parsed.cvaDefinitions.find((item) => item.name === name)?.variants?.find((item) => item.group === group)?.values?.[value] ?? '';
+  if (!classes) report.push({ source, reason: `required cva variant missing: ${name}.${group}.${value}`, impact: 'full-view toggle geometry cannot be generated faithfully' });
+  return classes;
+}
+
+function extractIconPaths(iconPath, report) {
+  const text = fs.readFileSync(iconPath, 'utf8');
+  const source = ts.createSourceFile(iconPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const result = {};
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isCallExpression(node.initializer)) {
+      const iconName = node.name.text;
+      if (iconName !== 'PanelFullViewEnter' && iconName !== 'PanelFullViewExit') return;
+      const paths = [];
+      const scan = (child) => {
+        if (ts.isArrayLiteralExpression(child)) {
+          const first = child.elements[0];
+          if (first && ts.isStringLiteral(first) && first.text === 'path') {
+            const second = child.elements[1];
+            if (second && ts.isObjectLiteralExpression(second)) {
+              for (const prop of second.properties) {
+                if (ts.isPropertyAssignment(prop) && prop.name.getText(source) === 'd' && ts.isStringLiteral(prop.initializer)) paths.push(prop.initializer.text);
+              }
+            }
+          }
+        }
+        ts.forEachChild(child, scan);
+      };
+      scan(node.initializer);
+      result[iconName] = paths;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  for (const name of ['PanelFullViewEnter', 'PanelFullViewExit']) {
+    if ((result[name] ?? []).length !== 2) report.push({ source: iconPath, reason: `expected exactly two vector paths for ${name}`, impact: 'full-view toggle icon cannot be generated faithfully' });
+  }
+  return result;
+}
+
+function parseSimpleIconPath(d, report, source) {
+  const match = d.match(/^M(\d+(?:\.\d+)?) (\d+(?:\.\d+)?)H(\d+(?:\.\d+)?)V(\d+(?:\.\d+)?)$/);
+  if (!match) {
+    report.push({ source, reason: `unsupported icon path geometry: ${d}`, impact: 'full-view toggle icon cannot be generated faithfully' });
+    return [0, 0, 0, 0];
+  }
+  return match.slice(1).map(Number);
+}
+
+function bloodString(value) {
+  return JSON.stringify(value);
+}
+
+function adapterBoundaries(modelPath, hostPath, panelPath) {
+  return [
+    {
+      source: sourceLocation(hostPath, 'reportFloatingStatus'),
+      reason: 'the upstream floating composer is a multi-state surface with expand/minimize/drag anchors, answer bubbles, operation drawer, focus-driven chrome, and running-duration placeholder semantics',
+      currentHandling: 'the first Blood adaptation implements the real collapsed floating composer at the upstream bottom-right geometry; expansion, minimization, dragging, answer bubbles, and focus drawer are reported rather than fake-rendered',
+      impact: 'users can enter full view and use a real composer, but advanced floating-window interactions are not yet 1:1',
+      futureSolution: 'extract ConversationHost state machines and geometry incrementally into the generator and connect Blood native drag/focus/animation primitives',
+    },
+    {
+      source: sourceLocation(panelPath, 'data-side-pane-content-slot'),
+      reason: 'upstream keeps one SessionPane instance alive and projects it between docked, full-width conversation, and floating hosts without remounting',
+      currentHandling: 'Blood state is centralized so draft text and session data survive, but the composer/conversation visual subtree is re-parented and may lose focus/scroll-local state',
+      impact: 'business data is real, while exact no-remount DOM continuity cannot be claimed',
+      futureSolution: 'add a stable host/projection primitive to pkg/ui or keep a fixed keyed native conversation subtree across layout modes',
+    },
+    {
+      source: sourceLocation(modelPath, 'resolveNearestFloatingAnchor'),
+      reason: 'upstream persists a seven-point floating anchor preference and animates snap/minimize transitions',
+      currentHandling: 'the initial implementation uses the upstream default bottom-right anchor and generated margin/width constants only',
+      impact: 'floating position is correct for the default but not customizable or persistent yet',
+      futureSolution: 'implement drag tracking and anchor persistence in the Blood adapter from the extracted pure geometry functions',
+    },
+  ];
+}
+
+export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
+  const rootDir = fs.existsSync(zcodeRoot) && fs.statSync(zcodeRoot).isDirectory() ? zcodeRoot : path.resolve(zcodeRoot, '../../..');
+  const modelPath = path.join(rootDir, 'packages/ui/src/side-pane-full-view/model.ts');
+  const memoryPath = path.join(rootDir, 'packages/ui/src/lib/taskSidePaneMemory.ts');
+  const tabPath = path.join(rootDir, 'packages/ui/src/side-pane-full-view/ConversationTab.tsx');
+  const togglePath = path.join(rootDir, 'packages/ui/src/side-pane-full-view/ToggleButton.tsx');
+  const panelPath = path.join(rootDir, 'packages/ui/src/app-shell/AnimatedSidePanePanel.tsx');
+  const hostPath = path.join(rootDir, 'packages/ui/src/side-pane-full-view/ConversationHost.tsx');
+  const promptEditorPath = path.join(rootDir, 'packages/ui/src/prompt-editor/ChatPromptEditor.tsx');
+  const iconsPath = path.join(rootDir, 'packages/ui/src/components/icons/windowIcons.ts');
+  const buttonPath = path.join(rootDir, 'packages/ui/src/components/ui/button.tsx');
+  const localePath = path.join(rootDir, 'packages/ui/src/i18n/locales/en-US.ts');
+  const report = [];
+
+  const numeric = numericConstants(modelPath, [
+    'FLOATING_MARGIN_PX',
+    'FLOATING_WIDTH_PX',
+    'FLOATING_EXPANDED_MAX_HEIGHT_PX',
+    'FLOATING_MINIMIZED_SIZE_PX',
+    'FLOATING_DRAG_CLICK_THRESHOLD_PX',
+  ], report);
+  const memoryNumeric = numericConstants(memoryPath, [
+    'TASK_SIDE_PANE_MEMORY_MAX_ENTRIES',
+  ], report);
+  const enterSurface = objectLiteralStringConstant(modelPath, 'SIDE_PANE_FULL_VIEW_ENTER_STATE', 'surface', report);
+  const enterFloating = objectLiteralStringConstant(modelPath, 'SIDE_PANE_FULL_VIEW_ENTER_STATE', 'floating', report);
+  const anchor = stringConstants(modelPath, ['DEFAULT_FLOATING_ANCHOR'], report).DEFAULT_FLOATING_ANCHOR ?? '';
+
+  const tabClass = canonicalClasses(jsxClassText(tabPath, 'div', 'max-w-60', report));
+  const tabMapped = mapTailwindClasses(tabClass);
+  const tabTitleClass = jsxClassText(tabPath, 'span', 'mask-image', report);
+  if (!tabClass.includes('h-7')) report.push({ source: tabPath, reason: 'conversation tab no longer uses upstream h-7 geometry', impact: 'tab height cannot be generated faithfully' });
+  const tabBarClass = canonicalClasses(jsxClassText(panelPath, 'TabsList', '!h-12', report));
+  const tabBarMapped = mapTailwindClasses(tabBarClass);
+  if (!tabBarClass.includes('h-12') && !tabBarClass.includes('!h-12')) report.push({ source: panelPath, reason: 'side pane tab strip no longer uses upstream h-12 geometry', impact: 'tab strip height cannot be generated faithfully' });
+
+  const buttonParsed = parseTsxFile(buttonPath);
+  const defaultButton = mapTailwindClasses(cvaVariant(buttonParsed, 'buttonVariants', 'size', 'default', report, buttonPath)).style;
+  const iconButton = mapTailwindClasses(cvaVariant(buttonParsed, 'buttonVariants', 'size', 'icon-md', report, buttonPath)).style;
+  const toggleText = fs.readFileSync(togglePath, 'utf8');
+  if (!toggleText.includes('active ? "default" : "icon-md"')) report.push({ source: togglePath, reason: 'toggle no longer switches between upstream default and icon-md sizes', impact: 'toggle active/inactive geometry cannot be verified' });
+
+  const floatingShellClass = canonicalClasses(jsxClassText(promptEditorPath, 'div', 'shadow-(--shadow-composer-soft)', report));
+  const floatingShellMapped = mapTailwindClasses(floatingShellClass);
+  const floatingEditorClass = canonicalClasses(jsxClassText(promptEditorPath, 'div', 'contenteditable', report));
+  const floatingEditorMapped = mapTailwindClasses(floatingEditorClass);
+  if (!floatingShellClass.includes('flex-row') || !floatingShellClass.includes('p-2')) report.push({ source: promptEditorPath, reason: 'inline composer shell no longer uses upstream flex-row p-2 geometry', impact: 'floating composer inline geometry cannot be verified' });
+  if (!floatingEditorClass.includes('py-1')) report.push({ source: promptEditorPath, reason: 'inline composer editor no longer uses upstream py-1 geometry', impact: 'floating composer editor geometry cannot be verified' });
+
+  const icons = extractIconPaths(iconsPath, report);
+  const enterA = parseSimpleIconPath(icons.PanelFullViewEnter?.[0] ?? '', report, iconsPath);
+  const enterB = parseSimpleIconPath(icons.PanelFullViewEnter?.[1] ?? '', report, iconsPath);
+  const exitA = parseSimpleIconPath(icons.PanelFullViewExit?.[0] ?? '', report, iconsPath);
+  const exitB = parseSimpleIconPath(icons.PanelFullViewExit?.[1] ?? '', report, iconsPath);
+
+  const spec = {
+    tab_bar_height: 48,
+    tab_height: 28,
+    tab_max_width: typeof tabMapped.style.maxWidth === 'number' ? tabMapped.style.maxWidth : 0,
+    tab_gap: typeof tabMapped.style.gap === 'number' ? tabMapped.style.gap : 0,
+    tab_pad_left: typeof tabMapped.style.padding?.x === 'number' ? tabMapped.style.padding.x : 0,
+    tab_pad_right: typeof tabMapped.style.padding?.right === 'number' ? tabMapped.style.padding.right : 0,
+    tab_radius: 8,
+    tab_font: 14,
+    tab_icon_size: 16,
+    tab_title_mask_width: Number((tabTitleClass.match(/100%_-_(\d+(?:\.\d+)?)px/) ?? [])[1] ?? 0),
+    floating_margin: numeric.FLOATING_MARGIN_PX ?? 0,
+    floating_width: numeric.FLOATING_WIDTH_PX ?? 0,
+    floating_expanded_max_height: numeric.FLOATING_EXPANDED_MAX_HEIGHT_PX ?? 0,
+    floating_minimized_size: numeric.FLOATING_MINIMIZED_SIZE_PX ?? 0,
+    floating_drag_threshold: numeric.FLOATING_DRAG_CLICK_THRESHOLD_PX ?? 0,
+    memory_max_entries: memoryNumeric.TASK_SIDE_PANE_MEMORY_MAX_ENTRIES ?? 0,
+    toggle_default_height: typeof defaultButton.height === 'number' ? defaultButton.height : 0,
+    toggle_default_gap: typeof defaultButton.gap === 'number' ? defaultButton.gap : 0,
+    toggle_default_pad_x: typeof defaultButton.padding?.x === 'number' ? defaultButton.padding.x : 0,
+    toggle_icon_size: typeof iconButton.width === 'number' ? iconButton.width : 0,
+    toggle_icon_radius: typeof iconButton.borderRadius === 'number' ? iconButton.borderRadius : 0,
+    toggle_glyph_size: 16,
+    floating_shell_padding: typeof floatingShellMapped.style.padding?.all === 'number' ? floatingShellMapped.style.padding.all : 0,
+    floating_shell_gap: typeof floatingShellMapped.style.gap === 'number' ? floatingShellMapped.style.gap : 0,
+    floating_shell_radius: typeof floatingShellMapped.style.borderRadius === 'number' ? floatingShellMapped.style.borderRadius : 0,
+    floating_shell_border_width: typeof floatingShellMapped.style.borderWidth === 'number' ? floatingShellMapped.style.borderWidth : 0,
+    floating_editor_padding_y: typeof floatingEditorMapped.style.padding?.y === 'number' ? floatingEditorMapped.style.padding.y : 0,
+    floating_editor_min_height: typeof floatingEditorMapped.style.states?.['[&_[contenteditable]]']?.minHeight === 'number' ? floatingEditorMapped.style.states['[&_[contenteditable]]'].minHeight : 0,
+    enter_a_x: enterA[0], enter_a_y: enterA[1], enter_a_h: enterA[2], enter_a_v: enterA[3],
+    enter_b_x: enterB[0], enter_b_y: enterB[1], enter_b_h: enterB[2], enter_b_v: enterB[3],
+    exit_a_x: exitA[0], exit_a_y: exitA[1], exit_a_h: exitA[2], exit_a_v: exitA[3],
+    exit_b_x: exitB[0], exit_b_y: exitB[1], exit_b_h: exitB[2], exit_b_v: exitB[3],
+  };
+  const labels = {
+    enter: readLocaleString(localePath, 'sidePane.fullView.enter', report),
+    exit: readLocaleString(localePath, 'sidePane.fullView.exit', report),
+    openConversation: readLocaleString(localePath, 'sidePane.fullView.openConversation', report),
+  };
+
+  const fields = Object.entries(spec).map(([key, value]) => `    pub ${key}: f32 = ${Number(value).toFixed(1)}`).join('\n');
+  const values = `
+pub fn zcode_side_pane_full_view_enter_surface() -> str {
+    ${bloodString(enterSurface)}
+}
+
+pub fn zcode_side_pane_full_view_enter_floating() -> str {
+    ${bloodString(enterFloating)}
+}
+
+pub fn zcode_side_pane_full_view_default_anchor() -> str {
+    ${bloodString(anchor)}
+}
+
+pub fn zcode_side_pane_full_view_enter_label() -> str {
+    ${bloodString(labels.enter)}
+}
+
+pub fn zcode_side_pane_full_view_exit_label() -> str {
+    ${bloodString(labels.exit)}
+}
+
+pub fn zcode_side_pane_full_view_open_conversation_label() -> str {
+    ${bloodString(labels.openConversation)}
+}
+`;
+  const source = `// @generated by tools/zcode-ui-port from ZCode side-pane full-view source. Do not edit by hand.
+// Source: https://github.com/zai-org/zcode @ ${upstream.commit ?? '82a618d43999f50b22115cfba5d602ec2c6b9e8b'}
+// License: ZCode first-party source is Apache-2.0; see tools/zcode-ui-port/upstream.json.
+namespace desktop
+
+pub struct ZCodeSidePaneFullViewSpec {
+${fields}
+}
+
+pub fn zcode_side_pane_full_view_spec() -> ZCodeSidePaneFullViewSpec {
+    ZCodeSidePaneFullViewSpec {}
+}
+${values}`;
+  return { spec, labels, semantics: { enterSurface, enterFloating, defaultAnchor: anchor, enterIcon: icons.PanelFullViewEnter, exitIcon: icons.PanelFullViewExit }, report, boundaries: adapterBoundaries(modelPath, hostPath, panelPath), source };
+}
+
+export function writeGeneratedSidePaneFullView(zcodeRoot, bloodOut, upstream = {}) {
+  const generated = generateBloodSidePaneFullView(zcodeRoot, upstream);
+  fs.mkdirSync(path.dirname(bloodOut), { recursive: true });
+  fs.writeFileSync(bloodOut, generated.source);
+  return generated;
+}
