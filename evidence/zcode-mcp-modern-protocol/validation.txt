@@ -1,0 +1,28 @@
+MCP 2026-07-28 stateless protocol validation
+
+Implementation
+- Modern `2026-07-28` MCP requests no longer use `initialize`, `notifications/initialized`, `ping`, or any handshake-era negotiation. Every modern request carries `params._meta["io.modelcontextprotocol/protocolVersion"] = "2026-07-28"`, `io.modelcontextprotocol/clientInfo`, and required `io.modelcontextprotocol/clientCapabilities`.
+- Era negotiation now uses real `server/discover`. Stdio auto/pin negotiation uses a disposable short-lived probe process before the actual method process, matching the upstream SDK reason for sibling probes: a legacy server may exit on pre-initialize traffic. Workspace-pooled stdio servers probe once, then reuse the real child for subsequent calls.
+- Modern results are validated as `resultType:"complete"`; `server/discover` also requires object capabilities and a `supportedVersions` entry for `2026-07-28`. Pin mode has no legacy fallback. Auto mode falls back to legacy only when the discover probe produces no usable modern evidence; method failures never cause a duplicate `tools/call` retry.
+- Auto probes use the upstream-style bounded probe budget (`min(5000ms, max(1ms, timeout/2))`), while explicit pin keeps the configured timeout.
+
+Real CLI validation
+- Modern auto fixture: real newly built `cli/cli` called a real newline-delimited Python stdio JSON-RPC server. Event order was exactly `discover`, `call`; no `initialize` was recorded. The command exited 0 and returned `modern-ok`.
+- `auto-modern-raw.jsonl` is the exact wire capture. Both `server/discover` and `tools/call` contain the required protocol version, clientInfo, and clientCapabilities envelope; neither request is `initialize`.
+- Legacy auto fixture: real CLI call against a server that answers `server/discover` with JSON-RPC `-32601` recorded exactly `discover`, `initialize`, `call`. The intentional method failure was propagated once as `astracode: intentional method failure`, proving failed methods are not retried/duplicated.
+- Evidence files: `auto-modern-raw.jsonl`, `auto-modern-output.json`, `auto-legacy-count.txt`, `auto-legacy-error.txt`.
+
+Automated validation
+- `blood test core`: 199/199 passed.
+- `blood test desktop`: 187/187 passed.
+- Focused protocol tests passed: modern params/HTTP envelope, workspace-pooled modern stdio reuse, auto-modern negotiation, auto-legacy fallback without duplicate method execution, and pin-no-fallback.
+- `blood check cli`, `blood check tuiapp`, `blood check desktop`: pass.
+- `blood build` in `cli`: pass.
+- `blood build` in `desktop`: pass.
+- `blood lint core` remains non-zero only because of pre-existing repository warnings; targeted output contains no MCP modern-protocol warnings or advice.
+
+Known boundaries (not hidden)
+- HTTP/streamable-HTTP operations are still short-lived at the tool boundary, so auto mode can perform a discovery probe for negotiation and then another discovery as the opening exchange of the actual one-shot HTTP operation. This is side-effect-free but not yet the upstream persistent-connection cache behavior.
+- Auto fallback currently classifies probe failure broadly instead of implementing the SDK's full `-32022` corrective-version lattice for hypothetical future modern revisions. Explicit pin still fails closed without legacy fallback.
+- MCP requests do not yet carry ZCode's optional trace/workspace extension metadata; required protocol metadata is implemented.
+- Session-isolated stdio and HTTP calls remain short-lived; only explicit workspace-isolated stdio servers use the persistent pool.

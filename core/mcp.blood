@@ -27,6 +27,78 @@ fn mcp_initialize_json(protocol_version: str) -> str {
     "{\"protocolVersion\":\"$version\",\"capabilities\":{},\"clientInfo\":{\"name\":\"astracode\",\"version\":\"0.1.0\"}}"
 }
 
+fn mcp_is_modern_protocol(protocol_version: str) -> bool {
+    protocol_version == "2026-07-28"
+}
+
+fn mcp_modern_meta_json() -> str {
+    "{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"astracode\",\"version\":\"0.1.0\"},\"io.modelcontextprotocol/clientCapabilities\":{}}"
+}
+
+/// Adds the required stateless 2026-07-28 request envelope to an object-shaped
+/// params payload. Astracode builds MCP params internally without a top-level
+/// `_meta`, so preserving unknown user metadata is not yet needed here.
+fn mcp_modern_params_json(params_json: str) -> str {
+    let meta = mcp_modern_meta_json()
+    if params_json.is_empty() || params_json == "{}" {
+        return "{\"_meta\":$meta}"
+    }
+    if params_json.len() >= 2u64 && params_json.byte(0u64) == '{' && params_json.byte(params_json.len() - 1u64) == '}' {
+        let out = params_json[0u64..params_json.len() - 1u64].clone()
+        out.push(",\"_meta\":")
+        out.push(meta)
+        out.push("}")
+        return out
+    }
+    params_json.clone()
+}
+
+fn mcp_validate_modern_result(result: view std.json.Value, method: str, tool: str) fails { ToolError } {
+    if result.get_view("resultType") is .Some(kind) {
+        if kind.as_str() == .Some("complete") { return }
+    }
+    fail mcp_tool_error("MCP server returned an incomplete or missing 2026-07-28 resultType for $method", tool)
+}
+
+fn mcp_validate_discover_result(result: view std.json.Value, server: McpServerConfig, tool: str) fails { ToolError } {
+    mcp_validate_modern_result(result, "server/discover", tool)?
+    if result.get_view("capabilities") is .Some(capabilities) {
+        if !(capabilities is std.json.Value.Object { .. }) {
+            fail mcp_tool_error("MCP server '${server.id}' returned non-object server/discover capabilities", tool)
+        }
+    } else {
+        fail mcp_tool_error("MCP server '${server.id}' returned server/discover without capabilities", tool)
+    }
+    if result.get_view("supportedVersions") is .Some(versions) {
+        if versions is std.json.Value.List { .. } {
+            for i in 0..versions.len() {
+                if versions.at_view(i) is .Some(version) {
+                    if version.as_str() == .Some("2026-07-28") { return }
+                }
+            }
+        }
+    }
+    fail mcp_tool_error("MCP server '${server.id}' does not support pinned protocol 2026-07-28", tool)
+}
+
+fn mcp_effective_params_json(server: McpServerConfig, params_json: str) -> str {
+    if mcp_is_modern_protocol(server.protocol_version) {
+        mcp_modern_params_json(params_json)
+    } else {
+        params_json.clone()
+    }
+}
+
+
+fn mcp_auto_probe_server(server: McpServerConfig) -> McpServerConfig {
+    let probe = server.clone()
+    probe.protocol_version = "2026-07-28"
+    let base = if server.timeout_ms > 0u64 { server.timeout_ms } else { 15000u64 }
+    let half = if base / 2u64 > 0u64 { base / 2u64 } else { 1u64 }
+    probe.timeout_ms = if half < 5000u64 { half } else { 5000u64 }
+    probe
+}
+
 fn validate_mcp_initialize_version(result: view std.json.Value, server: McpServerConfig, enforce_pin: bool, tool: str) fails { ToolError } {
     if !enforce_pin { return }
     if result.get_view("protocolVersion") is .Some(value) {
@@ -284,28 +356,38 @@ fn mcp_check_response(text: str, tool: str) -> std.json.Value fails { ToolError 
     fail mcp_tool_error("MCP response did not contain a result", tool)
 }
 
-/// Performs a real short-lived Streamable HTTP initialize handshake. Auto
-/// negotiation uses this initialize-only probe so a later `tools/call` is
-/// never duplicated after a method failure.
+/// Performs the opening exchange of a short-lived Streamable HTTP operation.
+/// Modern servers use stateless `server/discover`; legacy servers use
+/// `initialize` plus `notifications/initialized`.
 pub fn mcp_http_initialize(server: McpServerConfig, tool: str) -> str needs { std.sys.Process, http.Client } fails { ToolError } {
+    if mcp_is_modern_protocol(server.protocol_version) {
+        let discover_body = jsonrpc_request(1u64, "server/discover", mcp_modern_params_json("{}"))
+        let (discover_text, session_id) = mcp_post(server, discover_body, "")?
+        let discover_result = mcp_check_response(discover_text, tool)?
+        mcp_validate_discover_result(discover_result, server, tool)?
+        return session_id
+    }
     let init_body = jsonrpc_request(1u64, "initialize", mcp_initialize_json(server.protocol_version))
     let (init_text, session_id) = mcp_post(server, init_body, "")?
     let init_result = mcp_check_response(init_text, tool)?
-    validate_mcp_initialize_version(init_result, server, server.protocol_version == "2026-07-28", tool)?
+    validate_mcp_initialize_version(init_result, server, false, tool)?
     let notice = jsonrpc_notification("notifications/initialized", "{}")
     let (_, session_id) = mcp_post(server, notice, session_id)?
     session_id
 }
 
-/// Performs a complete short-lived Streamable HTTP MCP exchange: initialize,
-/// send `notifications/initialized`, run one JSON-RPC method, and return the
-/// method result. This is intentionally stateless at the tool boundary until
-/// the long-lived process/session manager lands.
+/// Performs a complete short-lived Streamable HTTP MCP exchange: negotiate the
+/// configured era, run one JSON-RPC method, and return the method result. This
+/// is intentionally stateless at the tool boundary until HTTP session pooling
+/// lands.
 pub fn mcp_http_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process, http.Client } fails { ToolError } {
     let session_id = mcp_http_initialize(server, tool)?
-    let body = jsonrpc_request(2u64, method, params_json)
+    let body = jsonrpc_request(2u64, method, mcp_effective_params_json(server, params_json))
     let (text, _) = mcp_post(server, body, session_id)?
     let result = mcp_check_response(text, tool)?
+    if mcp_is_modern_protocol(server.protocol_version) {
+        mcp_validate_modern_result(result, method, tool)?
+    }
     jencode(move result)
 }
 
@@ -385,6 +467,34 @@ test "mcp initialize version uses legacy default and explicit pin" {
     assert mcp_initialize_json("").contains("\"protocolVersion\":\"2025-06-18\"")
     assert mcp_initialize_json("legacy").contains("\"protocolVersion\":\"2025-06-18\"")
     assert mcp_initialize_json("2026-07-28").contains("\"protocolVersion\":\"2026-07-28\"")
+}
+
+
+test "mcp modern params carry the required stateless envelope" {
+    let meta = mcp_modern_meta_json()
+    assert meta.contains("\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"")
+    assert meta.contains("\"io.modelcontextprotocol/clientCapabilities\":{}")
+    assert meta.contains("\"io.modelcontextprotocol/clientInfo\":{\"name\":\"astracode\",\"version\":\"0.1.0\"}")
+    assert mcp_modern_params_json("{}") == "{\"_meta\":$meta}"
+    let call = mcp_modern_params_json("{\"name\":\"echo\",\"arguments\":{}}")
+    assert call == "{\"name\":\"echo\",\"arguments\":{},\"_meta\":$meta}"
+}
+
+test "mcp modern http uses discover and per-request meta without initialize" {
+    provide { std.sys.Process.Test, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let reply = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\"],\"capabilities\":{},\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"fixture\",\"version\":\"0\"}}}}"
+        http.ClientStubCtrl.on(http.Method.Post, http.StubMatch.Exact { path: "/mcp" }, 200u16, reply)
+        let server = McpServerConfig { id: "modern-http", kind: "http", url: "http://mcp.test/mcp", protocol_version: "2026-07-28", timeout_ms: 5000u64 }
+        let result = mcp_http_rpc(server, "tools/call", "{\"name\":\"echo\",\"arguments\":{}}", "mcp_call_tool")?
+        assert result.contains("ok")
+        let seen = http.ClientStubCtrl.requests()
+        assert seen.len() == 2u64
+        let meta = mcp_modern_meta_json()
+        let first = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"_meta\":$meta}}"
+        let second = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\",\"arguments\":{},\"_meta\":$meta}}"
+        assert seen[0].body == http.ClientBody.Json { data: first }
+        assert seen[1].body == http.ClientBody.Json { data: second }
+    }
 }
 
 test "mcp extracts one shot sse json" {

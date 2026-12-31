@@ -81,6 +81,14 @@ fn mcp_stdio_timeout_ms(server: McpServerConfig) -> u64 {
     if server.timeout_ms > 0u64 { server.timeout_ms } else { 15000u64 }
 }
 
+fn mcp_stdio_discover_child(mut child: std.sys.IoChild, server: McpServerConfig, tool: str) fails { ToolError } {
+    let timeout_ms = mcp_stdio_timeout_ms(server)
+    mcp_write_line(mut child, jsonrpc_request(1u64, "server/discover", mcp_modern_params_json("{}")), tool)?
+    let discover_line = mcp_read_response(mut child, 1u64, tool, timeout_ms)?
+    let discover_result = mcp_check_response(discover_line, tool)?
+    mcp_validate_discover_result(discover_result, server, tool)?
+}
+
 fn mcp_stdio_initialize_child(mut child: std.sys.IoChild, server: McpServerConfig, tool: str) fails { ToolError } {
     let timeout_ms = mcp_stdio_timeout_ms(server)
     mcp_write_line(mut child, jsonrpc_request(1u64, "initialize", mcp_initialize_json(server.protocol_version)), tool)?
@@ -90,13 +98,19 @@ fn mcp_stdio_initialize_child(mut child: std.sys.IoChild, server: McpServerConfi
     mcp_write_line(mut child, jsonrpc_notification("notifications/initialized", "{}"), tool)?
 }
 
-/// Performs a real newline-delimited MCP stdio initialize handshake in a
-/// short-lived child process. Auto negotiation uses this initialize-only probe
-/// so a later `tools/call` is never duplicated after a method failure.
+/// Performs era negotiation in a short-lived child process. Modern servers are
+/// probed with stateless `server/discover`; legacy servers use `initialize`.
+/// The probe is disposable so a legacy server that exits on pre-initialize
+/// traffic cannot consume the real method connection, and method failures are
+/// never retried in a way that duplicates side effects.
 pub fn mcp_stdio_initialize(server: McpServerConfig, tool: str) needs { std.sys.Process } fails { ToolError } {
     let child = mcp_stdio_spawn(server, tool)?
     let outcome: std.Result<bool, ToolError> = try {
-        mcp_stdio_initialize_child(mut child, server, tool)?
+        if mcp_is_modern_protocol(server.protocol_version) {
+            mcp_stdio_discover_child(mut child, server, tool)?
+        } else {
+            mcp_stdio_initialize_child(mut child, server, tool)?
+        }
         .Ok(true)
     } catch {
         err => .Err(err),
@@ -124,11 +138,15 @@ pub fn mcp_stdio_initialize(server: McpServerConfig, tool: str) needs { std.sys.
 pub fn mcp_stdio_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process } fails { ToolError } {
     let timeout_ms = mcp_stdio_timeout_ms(server)
     let child = mcp_stdio_spawn(server, tool)?
+    let modern = mcp_is_modern_protocol(server.protocol_version)
     let outcome: std.Result<std.json.Value, ToolError> = try {
-        mcp_stdio_initialize_child(mut child, server, tool)?
-        mcp_write_line(mut child, jsonrpc_request(2u64, method, params_json), tool)?
-        let response_line = mcp_read_response(mut child, 2u64, tool, timeout_ms)?
-        .Ok(mcp_check_response(response_line, tool)?)
+        let request_id = if modern { 1u64 } else { 2u64 }
+        if !modern { mcp_stdio_initialize_child(mut child, server, tool)? }
+        mcp_write_line(mut child, jsonrpc_request(request_id, method, mcp_effective_params_json(server, params_json)), tool)?
+        let response_line = mcp_read_response(mut child, request_id, tool, timeout_ms)?
+        let result = mcp_check_response(response_line, tool)?
+        if modern { mcp_validate_modern_result(result, method, tool)? }
+        .Ok(result)
     } catch {
         err => .Err(err),
     }
@@ -208,6 +226,7 @@ fn mcp_stdio_pool_key(server: McpServerConfig, workspace: str) -> str {
 struct McpPoolStart {
     child: std.sys.IoChild,
     effective_protocol_version: str,
+    next_id: u64,
 }
 
 struct McpStdioRpcOutcome {
@@ -218,7 +237,7 @@ struct McpStdioRpcOutcome {
 fn mcp_stdio_rpc_child_outcome(mut child: std.sys.IoChild, server: McpServerConfig, method: str, params_json: str, request_id: u64, tool: str) -> McpStdioRpcOutcome {
     let timeout_ms = mcp_stdio_timeout_ms(server)
     let written: std.Result<bool, ToolError> = try {
-        mcp_write_line(mut child, jsonrpc_request(request_id, method, params_json), tool)?
+        mcp_write_line(mut child, jsonrpc_request(request_id, method, mcp_effective_params_json(server, params_json)), tool)?
         .Ok(true)
     } catch {
         err => .Err(err),
@@ -238,7 +257,11 @@ fn mcp_stdio_rpc_child_outcome(mut child: std.sys.IoChild, server: McpServerConf
         return McpStdioRpcOutcome { result: .Err(stdio_tool_error("MCP stdio response state was unavailable", tool)), connection_healthy: false }
     }
     let checked: std.Result<std.json.Value, ToolError> = try {
-        .Ok(mcp_check_response(response_line, tool)?)
+        let result = mcp_check_response(response_line, tool)?
+        if mcp_is_modern_protocol(server.protocol_version) {
+            mcp_validate_modern_result(result, method, tool)?
+        }
+        .Ok(result)
     } catch {
         err => .Err(err),
     }
@@ -248,57 +271,50 @@ fn mcp_stdio_rpc_child_outcome(mut child: std.sys.IoChild, server: McpServerConf
     }
 }
 
-fn mcp_stdio_pool_start(server: McpServerConfig, tool: str) -> McpPoolStart needs { std.sys.Process } fails { ToolError } {
-    if server.protocol_version.is_empty() {
-        let modern = server.clone()
-        modern.protocol_version = "2026-07-28"
-        let spawned: std.Result<std.sys.IoChild, ToolError> = try {
-            .Ok(mcp_stdio_spawn(modern, tool)?)
-        } catch {
-            err => .Err(err),
-        }
-        match move spawned {
-            .Ok(child) => {
-                let negotiated: std.Result<bool, ToolError> = try {
-                    mcp_stdio_initialize_child(mut child, modern, tool)?
-                    .Ok(true)
-                } catch {
-                    err => .Err(err),
-                }
-                if negotiated is .Ok(_) {
-                    return McpPoolStart { child: move child, effective_protocol_version: "2026-07-28" }
-                }
-                child.abort()
-            },
-            .Err(_) => {},
-        }
-        let legacy = server.clone()
-        legacy.protocol_version = "legacy"
-        let child = mcp_stdio_spawn(legacy, tool)?
-        let legacy_init: std.Result<bool, ToolError> = try {
-            mcp_stdio_initialize_child(mut child, legacy, tool)?
-            .Ok(true)
-        } catch {
-            err => .Err(err),
-        }
-        if legacy_init is .Err(err) {
-            child.abort()
-            fail err.clone()
-        }
-        return McpPoolStart { child: move child, effective_protocol_version: "legacy" }
-    }
-    let child = mcp_stdio_spawn(server, tool)?
-    let explicit_init: std.Result<bool, ToolError> = try {
-        mcp_stdio_initialize_child(mut child, server, tool)?
+fn mcp_stdio_pool_start_legacy(server: McpServerConfig, tool: str) -> McpPoolStart needs { std.sys.Process } fails { ToolError } {
+    let legacy = server.clone()
+    legacy.protocol_version = "legacy"
+    let child = mcp_stdio_spawn(legacy, tool)?
+    let legacy_init: std.Result<bool, ToolError> = try {
+        mcp_stdio_initialize_child(mut child, legacy, tool)?
         .Ok(true)
     } catch {
         err => .Err(err),
     }
-    if explicit_init is .Err(err) {
+    if legacy_init is .Err(err) {
         child.abort()
         fail err.clone()
     }
-    McpPoolStart { child: move child, effective_protocol_version: server.protocol_version.clone() }
+    McpPoolStart { child: move child, effective_protocol_version: "legacy", next_id: 2u64 }
+}
+
+fn mcp_stdio_pool_start_modern(server: McpServerConfig, tool: str) -> McpPoolStart needs { std.sys.Process } fails { ToolError } {
+    let modern = server.clone()
+    modern.protocol_version = "2026-07-28"
+    let child = mcp_stdio_spawn(modern, tool)?
+    McpPoolStart { child: move child, effective_protocol_version: "2026-07-28", next_id: 1u64 }
+}
+
+fn mcp_stdio_pool_start(server: McpServerConfig, tool: str) -> McpPoolStart needs { std.sys.Process } fails { ToolError } {
+    if mcp_is_modern_protocol(server.protocol_version) {
+        let probe = server.clone()
+        probe.protocol_version = "2026-07-28"
+        mcp_stdio_initialize(probe, tool)?
+        return mcp_stdio_pool_start_modern(server, tool)?
+    }
+    if server.protocol_version.is_empty() {
+        let probe = mcp_auto_probe_server(server)
+        let probed: std.Result<bool, ToolError> = try {
+            mcp_stdio_initialize(probe, tool)?
+            .Ok(true)
+        } catch {
+            err => .Err(err),
+        }
+        if probed is .Ok(_) {
+            return mcp_stdio_pool_start_modern(server, tool)?
+        }
+    }
+    mcp_stdio_pool_start_legacy(server, tool)?
 }
 
 fn mcp_stdio_pool_rpc(pool: McpStdioPool, server: McpServerConfig, workspace: str, move request: McpRpcRequest) -> str needs { std.sys.Process, std.sys.Clock } fails { ToolError } {
@@ -330,7 +346,7 @@ fn mcp_stdio_pool_rpc(pool: McpStdioPool, server: McpServerConfig, workspace: st
             entries.push(McpPooledStdio {
                 key: key.clone(),
                 child: move started_value.child,
-                next_id: 2u64,
+                next_id: started_value.next_id,
                 effective_protocol_version: started_value.effective_protocol_version.clone(),
                 last_used_ns: now,
             })
@@ -375,12 +391,12 @@ fn mcp_transport_rpc_once(server: McpServerConfig, method: str, params_json: str
 }
 
 /// Dispatches a configured MCP server to its implemented transport. `auto`
-/// probes the current pinned era with an initialize-only handshake and falls
-/// back to legacy when that negotiation fails; method results never cause a duplicate retry.
+/// probes the modern era with `server/discover` and falls back to legacy when
+/// that negotiation produces no modern evidence; method results never cause a
+/// duplicate retry.
 pub fn mcp_transport_rpc(server: McpServerConfig, method: str, params_json: str, tool: str) -> str needs { std.sys.Process, http.Client } fails { ToolError } {
     if server.protocol_version.is_empty() {
-        let probe = server.clone()
-        probe.protocol_version = "2026-07-28"
+        let probe = mcp_auto_probe_server(server)
         let probed: std.Result<bool, ToolError> = try {
             mcp_transport_initialize_once(probe, tool)?
             .Ok(true)
@@ -396,6 +412,9 @@ pub fn mcp_transport_rpc(server: McpServerConfig, method: str, params_json: str,
         legacy.protocol_version = "legacy"
         mcp_transport_rpc_once(legacy, method, params_json, tool)?
     } else {
+        if server.kind == "stdio" && mcp_is_modern_protocol(server.protocol_version) {
+            mcp_stdio_initialize(server, tool)?
+        }
         mcp_transport_rpc_once(server, method, params_json, tool)?
     }
 }
@@ -456,6 +475,106 @@ test "mcp workspace pool reuses one stdio process across calls" {
         }
         let count = std.sys.Fs.read_text(count_path)?
         assert count == "initialize\ncall\ncall\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+    }
+}
+
+
+test "mcp workspace pool uses stateless modern discover without initialize" {
+    if std.os.target() is .Windows | .Wasm { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let count_path = "/tmp/astracode-mcp-modern-pool-count.txt"
+        let raw_path = "/tmp/astracode-mcp-modern-pool-count.txt.raw"
+        let script = "while IFS= read -r line; do\n  printf '%s\\n' \"$$line\" >> \"$$1.raw\"\n  id=$$(printf '%s' \"$$line\" | sed -n 's/.*\"id\":\\([0-9][0-9]*\\).*/\\1/p')\n  method=$$(printf '%s' \"$$line\" | sed -n 's/.*\"method\":\"\\([a-z/]*\\)\".*/\\1/p')\n  case \"$$method\" in\n    server/discover)\n      echo discover >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\",\"2025-11-25\"],\"capabilities\":{},\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"fixture\",\"version\":\"0\"}}}}\\n' \"$$id\"\n      ;;\n    tools/call)\n      echo call >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"fixture\",\"version\":\"0\"}}}}\\n' \"$$id\"\n      ;;\n  esac\ndone\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+        if std.sys.Fs.exists(raw_path)? { std.sys.Fs.remove(raw_path)? }
+        let args: Vec<str> = ["-c", script, "sh", "/tmp/astracode-mcp-modern-pool-count.txt"]
+        let server = McpServerConfig {
+            id: "modern-pool-test",
+            kind: "stdio",
+            command: "/bin/sh",
+            args: move args,
+            timeout_ms: 5000u64,
+            protocol_version: "2026-07-28",
+            isolation: "workspace",
+        }
+        let pool = mcp_stdio_pool_new()
+        let outcome: std.Result<bool, ToolError> = try {
+            let first = mcp_transport_rpc_pooled(server, "/workspace-modern-pool-test", McpRpcRequest { method: "tools/call", params_json: "{\"name\":\"echo\",\"arguments\":{}}", tool: "mcp_call_tool" }, pool)?
+            let second = mcp_transport_rpc_pooled(server, "/workspace-modern-pool-test", McpRpcRequest { method: "tools/call", params_json: "{\"name\":\"echo\",\"arguments\":{}}", tool: "mcp_call_tool" }, pool)?
+            .Ok(first.contains("ok") && second.contains("ok"))
+        } catch {
+            err => .Err(err),
+        }
+        mcp_stdio_pool_release(move pool)
+        if outcome is .Err(err) {
+            std.sys.write_text("/tmp/astracode-mcp-modern-pool-error.txt", err.message)?
+            assert false
+        }
+        let count = std.sys.Fs.read_text(count_path)?
+        assert count == "discover\ncall\ncall\n"
+        let raw = std.sys.Fs.read_text(raw_path)?
+        assert raw.contains("\"method\":\"server/discover\"")
+        assert raw.contains("\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"")
+        assert raw.contains("\"io.modelcontextprotocol/clientCapabilities\":{}")
+        assert !raw.contains("\"method\":\"initialize\"")
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+        if std.sys.Fs.exists(raw_path)? { std.sys.Fs.remove(raw_path)? }
+    }
+}
+
+test "mcp auto negotiation uses disposable modern discover then one modern method session" {
+    if std.os.target() is .Windows | .Wasm { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let count_path = "/tmp/astracode-mcp-auto-modern-count.txt"
+        let script = "while IFS= read -r line; do\n  id=$$(printf '%s' \"$$line\" | sed -n 's/.*\"id\":\\([0-9][0-9]*\\).*/\\1/p')\n  method=$$(printf '%s' \"$$line\" | sed -n 's/.*\"method\":\"\\([a-z/]*\\)\".*/\\1/p')\n  case \"$$method\" in\n    server/discover)\n      echo discover >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{}}}\\n' \"$$id\"\n      ;;\n    initialize)\n      echo initialize >> \"$$1\"\n      ;;\n    tools/call)\n      echo call >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\\n' \"$$id\"\n      ;;\n  esac\ndone\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+        let args: Vec<str> = ["-c", script, "sh", "/tmp/astracode-mcp-auto-modern-count.txt"]
+        let server = McpServerConfig { id: "auto-modern-test", kind: "stdio", command: "/bin/sh", args: move args, timeout_ms: 5000u64 }
+        let result = mcp_transport_rpc(server, "tools/call", "{\"name\":\"echo\",\"arguments\":{}}", "mcp_call_tool")?
+        assert result.contains("ok")
+        let count = std.sys.Fs.read_text(count_path)?
+        assert count == "discover\ncall\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+    }
+}
+
+test "mcp auto negotiation falls back to legacy without duplicating a failed method" {
+    if std.os.target() is .Windows | .Wasm { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let count_path = "/tmp/astracode-mcp-auto-legacy-count.txt"
+        let script = "while IFS= read -r line; do\n  id=$$(printf '%s' \"$$line\" | sed -n 's/.*\"id\":\\([0-9][0-9]*\\).*/\\1/p')\n  method=$$(printf '%s' \"$$line\" | sed -n 's/.*\"method\":\"\\([a-z/]*\\)\".*/\\1/p')\n  case \"$$method\" in\n    server/discover)\n      echo discover >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"method not found\"}}\\n' \"$$id\"\n      ;;\n    initialize)\n      echo initialize >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"0\"}}}\\n' \"$$id\"\n      ;;\n    tools/call)\n      echo call >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32000,\"message\":\"intentional method failure\"}}\\n' \"$$id\"\n      ;;\n  esac\ndone\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+        let args: Vec<str> = ["-c", script, "sh", "/tmp/astracode-mcp-auto-legacy-count.txt"]
+        let server = McpServerConfig { id: "auto-legacy-test", kind: "stdio", command: "/bin/sh", args: move args, timeout_ms: 5000u64 }
+        let outcome: std.Result<str, ToolError> = try {
+            .Ok(mcp_transport_rpc(server, "tools/call", "{\"name\":\"echo\",\"arguments\":{}}", "mcp_call_tool")?)
+        } catch {
+            err => .Err(err),
+        }
+        assert outcome is .Err(_)
+        let count = std.sys.Fs.read_text(count_path)?
+        assert count == "discover\ninitialize\ncall\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+    }
+}
+
+test "mcp modern pin fails without legacy fallback" {
+    if std.os.target() is .Windows | .Wasm { return }
+    provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let count_path = "/tmp/astracode-mcp-pin-legacy-count.txt"
+        let script = "while IFS= read -r line; do\n  id=$$(printf '%s' \"$$line\" | sed -n 's/.*\"id\":\\([0-9][0-9]*\\).*/\\1/p')\n  method=$$(printf '%s' \"$$line\" | sed -n 's/.*\"method\":\"\\([a-z/]*\\)\".*/\\1/p')\n  case \"$$method\" in\n    server/discover)\n      echo discover >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"method not found\"}}\\n' \"$$id\"\n      ;;\n    initialize)\n      echo initialize >> \"$$1\"\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fixture\",\"version\":\"0\"}}}\\n' \"$$id\"\n      ;;\n    tools/call)\n      echo call >> \"$$1\"\n      ;;\n  esac\ndone\n"
+        if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
+        let args: Vec<str> = ["-c", script, "sh", "/tmp/astracode-mcp-pin-legacy-count.txt"]
+        let server = McpServerConfig { id: "pin-legacy-test", kind: "stdio", command: "/bin/sh", args: move args, timeout_ms: 5000u64, protocol_version: "2026-07-28" }
+        let outcome: std.Result<str, ToolError> = try {
+            .Ok(mcp_transport_rpc(server, "tools/call", "{\"name\":\"echo\",\"arguments\":{}}", "mcp_call_tool")?)
+        } catch {
+            err => .Err(err),
+        }
+        assert outcome is .Err(_)
+        let count = std.sys.Fs.read_text(count_path)?
+        assert count == "discover\n"
         if std.sys.Fs.exists(count_path)? { std.sys.Fs.remove(count_path)? }
     }
 }

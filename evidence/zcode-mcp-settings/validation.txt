@@ -6,7 +6,7 @@ Implementation
 - The conversion is reproducible without installing ZCode `node_modules`: pinned source-derived Lucide/Tailwind assets are validated against ZCode `pnpm-lock.yaml` package versions and the full generator pass completes without unrelated generated-file drift.
 - Generic ZCode button conversion extracts upstream icon-aware padding and default SVG size (`has-data-[icon=inline-start/end]` and `[&_svg:not(...)]`); the MCP New button uses the generated DejaVu/system-ui fractional CSS width table for browser-compatible width.
 - Tailwind v4 OKLCH parsing is used; MCP status colors are generated from the real upstream conditional classes and Tailwind palette: connected rgb(0,201,80), connecting rgb(240,177,0), error rgb(251,44,54).
-- Real core/runtime additions: `timeoutMs`, `enabled:false`, `protocolVersion`, `isolation` parsing/persistence; streamableHttp alias; HTTP and stdio timeout enforcement; explicit 2026-07-28 pin validation; initialize-only auto modern-probe/legacy fallback (method failures never duplicate `tools/call`); workspace `.mcp.json` load/save/edit/delete support; workspace writes are atomic.
+- Real core/runtime additions: `timeoutMs`, `enabled:false`, `protocolVersion`, `isolation` parsing/persistence; streamableHttp alias; HTTP and stdio timeout enforcement; explicit 2026-07-28 pin validation; server/discover auto modern-probe/legacy fallback (method failures never duplicate `tools/call`); workspace `.mcp.json` load/save/edit/delete support; workspace writes are atomic.
 - Workspace-isolated stdio MCP servers now have a real persistent in-process pool. Pool keys include server id, workspace, command, args, environment, timeout, protocol and isolation. First use starts and initializes one child; later `tools/list`/`tools/call` operations reuse that child with monotonically increasing JSON-RPC ids. Transport-broken children are removed and aborted. Entries idle for more than 30 seconds are expired on the next pool access. Releasing the host tool executor drains and aborts remaining linear `std.sys.IoChild` owners.
 - CLI, TUI and desktop now construct `ConfiguredHostTools` with an explicit `McpStdioPool`; desktop refresh remains a diagnostic stateless probe, while real agent tool execution uses the pool for `isolation="workspace"` stdio servers.
 - Real desktop integration: user/workspace scope switching, search, list rows, refresh status/tool count against real MCP servers, create/edit/delete, enable/disable, timeout/env/headers persistence, protocol selection, Share process switch, form mode and JSON mode.
@@ -14,7 +14,7 @@ Implementation
 Real MCP pool validation
 - Direct pool integration test passed: a live `/bin/sh` newline-delimited JSON-RPC fixture recorded exactly `initialize`, `call`, `call` for two workspace-isolated calls, proving one child process was reused.
 - Host-tool wiring integration test passed: two real `ToolExecutor.execute(..., "mcp_call_tool", ...)` calls through `ConfiguredHostTools` also recorded exactly `initialize`, `call`, `call`, proving the pool is operational in the actual agent tool path rather than only in a helper function.
-- Auto negotiation probe against a real stdio JSON-RPC fixture recorded `initialize`, `initialize`, `call` for an intentionally failing method: the initialize-only modern probe plus one real method session, with no duplicate `tools/call` after the method error (`auto-negotiation-evidence.txt`).
+- Auto negotiation probe against a real stdio JSON-RPC fixture recorded `discover`, `initialize`, `call` for an intentionally failing method: the disposable modern `server/discover` probe, then one legacy method session, with no duplicate `tools/call` after the method error (`auto-negotiation-evidence.txt`).
 
 Real Linux GUI behavior validation
 - X11 behavior probe: 5/5 passed.
@@ -35,7 +35,7 @@ Real ZCode-vs-Blood measurement
 Automated validation
 - `npm test`/converter test runner in `tools/zcode-ui-port`: pass, including `mcp settings generation extracts upstream list form geometry semantics and locale copy`.
 - Full `node src/cli.mjs all --zcode /home/ubuntu/repos/zcode`: pass.
-- `blood test core`: 193/193 passed.
+- `blood test core`: 199/199 passed.
 - `blood test desktop`: 187/187 passed.
 - `blood check desktop`: pass.
 - `blood check tuiapp`: pass.
@@ -46,7 +46,7 @@ Known boundaries (not hidden or faked)
 - The pool is correctness-first and serialized inside one process-wide mutex. Concurrent calls to different MCP servers cannot execute concurrently yet; removing an entry for per-connection locking without weakening linear ownership requires a larger runtime redesign.
 - Idle expiry is lazy (checked on the next pool access), not a real background 30-second close timer. Shutdown currently aborts children rather than attempting a graceful stdin-close plus wait; broken-transport children are always aborted.
 - Session-isolated MCP servers intentionally remain short-lived because Astracode does not yet model upstream MCP session leases as first-class runtime objects. HTTP/streamable-HTTP calls are not persistently pooled.
-- Automatic protocol negotiation is an initialize-only probe plus a second short-lived session outside pooled explicit workspace stdio use. It avoids duplicate method side effects but still costs an extra handshake and is not the complete upstream SDK server/discover negotiation/cache behavior.
+- Automatic protocol negotiation now uses a disposable modern `server/discover` probe plus a legacy fallback when no modern evidence exists. Outside pooled workspace stdio use, short-lived operation boundaries can still cost an extra opening exchange; HTTP does not yet cache negotiation across operations.
 - OAuth, remote sync/device scopes, workspace trust flow, plugin marketplace rows/artwork/status projection, explicit SSE transport semantics, import dialog/More menu, detailed failure presentation/tool-count badges, upstream confirmation dialog, full Radix collision/typeahead semantics, multiline env/header textareas remain incomplete.
 - JSON mode is functional but emits compact rather than upstream two-space pretty JSON while editing; pretty output was deliberately not shipped yet because the current multi-line editor does not yet implement browser-equivalent cross-line Ctrl+A replacement semantics.
 - Refresh is currently synchronous in the desktop update path and can block on slow servers.
