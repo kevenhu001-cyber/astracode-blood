@@ -452,6 +452,9 @@ fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str,
         if !agent.trusted {
             fail tool_error("agent '$agent_type' is provided by an untrusted plugin and cannot be spawned", "spawn_agent", true)
         }
+        if !agent.enabled {
+            fail tool_error("agent '$agent_type' is disabled", "spawn_agent", true)
+        }
         agent
     } else {
         fail tool_error("unknown agent type: $agent_type", "spawn_agent")
@@ -462,7 +465,7 @@ fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str,
     if model.is_empty() {
         fail tool_error("spawn_agent requires a model argument or configured default_model", "spawn_agent")
     }
-    let system_prompt = compose_system_prompt(workspace, config_root, "")
+    let system_prompt = if agent_profile.inject_agents_md { compose_system_prompt(workspace, config_root, "") } else { compose_system_prompt_without_project_instructions(workspace, config_root, "") }
     if !agent_profile.body.is_empty() {
         system_prompt.push("
 

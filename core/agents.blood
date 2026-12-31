@@ -12,6 +12,9 @@ pub struct AgentDef {
     pub model: str = "",
     pub effort: str = "",
     pub tools: Vec<str> = [],
+    pub color: str = "",
+    pub inject_agents_md: bool = true,
+    pub enabled: bool = true,
     pub body: str = "",
     pub trusted: bool = true,
     pub builtin: bool = false,
@@ -35,29 +38,60 @@ fn upsert_agent(mut out: Vec<AgentDef>, agent: AgentDef, allow_shadow_builtin: b
     }
 }
 
+fn yaml_scalar_text(text: str) -> str {
+    let value = text.trim()
+    if value.len() >= 2u64 && ((value.starts_with("\"") && value.ends_with("\"")) || (value.starts_with("'") && value.ends_with("'"))) {
+        let inner = value[1u64..value.len() - 1u64].clone()
+        let inner = std.text.replace(inner, "\\n", "\n")
+        let inner = std.text.replace(inner, "\\r", "\r")
+        let inner = std.text.replace(inner, "\\\"", "\"")
+        return std.text.replace(inner, "\\\\", "\\")
+    }
+    value
+}
+
+fn valid_agent_color(value: str) -> bool {
+    value == "red" || value == "blue" || value == "green" || value == "yellow" || value == "purple" || value == "orange" || value == "pink" || value == "cyan"
+}
+
 fn parse_agent_markdown(text: str, fallback_name: str) -> AgentDef {
     let agent = AgentDef { name: fallback_name.clone() }
     let lines = std.text.split(text, "\n")
     let in_frontmatter = lines.len() > 0u64 && lines[0].trim() == "---"
     let body_start = 0u64
     if in_frontmatter {
+        let list_key = ""
         for i in 1..lines.len() {
             let line = lines[i].trim()
             if line == "---" {
                 body_start = i + 1u64
                 break
             }
+            if line.starts_with("- ") && !list_key.is_empty() {
+                let item = yaml_scalar_text(line[2u64..line.len()])
+                if list_key == "tools" && !item.is_empty() { agent.tools.push(item.clone()) }
+                continue
+            }
+            list_key = ""
             if line.starts_with("name:") {
-                let value = line[5u64..line.len()].trim()
+                let value = yaml_scalar_text(line[5u64..line.len()])
                 if !value.is_empty() { agent.name = value }
             } else if line.starts_with("description:") {
-                agent.description = line[12u64..line.len()].trim()
+                agent.description = yaml_scalar_text(line[12u64..line.len()])
             } else if line.starts_with("tools:") {
-                agent.tools = parse_tool_list(line[6u64..line.len()])
+                let value = line[6u64..line.len()].trim()
+                if value.is_empty() { list_key = "tools".clone() } else { agent.tools = parse_tool_list(value) }
             } else if line.starts_with("model:") {
-                agent.model = line[6u64..line.len()].trim()
+                agent.model = yaml_scalar_text(line[6u64..line.len()])
             } else if line.starts_with("effort:") {
-                agent.effort = line[7u64..line.len()].trim()
+                agent.effort = yaml_scalar_text(line[7u64..line.len()])
+            } else if line.starts_with("thoughtLevel:") {
+                agent.effort = yaml_scalar_text(line[13u64..line.len()])
+            } else if line.starts_with("color:") {
+                let value = yaml_scalar_text(line[6u64..line.len()])
+                if valid_agent_color(value) { agent.color = value.clone() }
+            } else if line.starts_with("injectAgentsMd:") {
+                agent.inject_agents_md = yaml_bool(line[15u64..line.len()], true)
             }
         }
     }
@@ -94,6 +128,100 @@ fn scan_agent_file(mut out: Vec<AgentDef>, path: str, fallback_name: str, scope:
         if !executable { agent.body = "" }
         upsert_agent(mut out, agent, allow_shadow_builtin)
     }
+}
+
+fn valid_agent_name_syntax(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 45u8
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn validate_agent_config(name: str, description: str, system_prompt: str) -> str {
+    let trimmed = name.trim()
+    if trimmed.len() < 3u64 || trimmed.len() > 50u64 {
+        return "Name must be between 3 and 50 characters".clone()
+    }
+    if !valid_agent_name_syntax(trimmed) {
+        return "Name can only contain letters, numbers, and hyphens".clone()
+    }
+    let lower = ascii_lower(trimmed)
+    if lower == "general-purpose" || lower == "explore" {
+        return "Agent name \"$trimmed\" is reserved by a built-in agent".clone()
+    }
+    if description.trim().is_empty() {
+        return "Description is required".clone()
+    }
+    if system_prompt.trim().is_empty() {
+        return "System prompt is required".clone()
+    }
+    ""
+}
+
+fn yaml_plain_scalar_safe(value: str) -> bool {
+    if value.is_empty() || value.trim() != value { return false }
+    let lower = ascii_lower(value)
+    if lower == "false" || lower == "true" || lower == "null" || lower == "~" { return false }
+    if value.contains("#") || value.contains(": ") { return false }
+    let first = value.byte(0u64)
+    if first == 42u8 || first == 63u8 || first == 58u8 || first == 44u8 || first == 91u8 || first == 93u8 || first == 123u8 || first == 125u8 || first == 38u8 || first == 33u8 || first == 124u8 || first == 62u8 || first == 39u8 || first == 34u8 || first == 37u8 || first == 64u8 || first == 96u8 || first == 45u8 { return false }
+    let digit_like = first >= 48u8 && first <= 57u8
+    if digit_like || first == 43u8 { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 46u8 || b == 47u8 || b == 64u8 || b == 42u8 || b == 32u8 || b == 40u8 || b == 41u8 || b == 45u8
+        if !ok { return false }
+    }
+    true
+}
+
+fn yaml_scalar_out(value: str) -> str {
+    if yaml_plain_scalar_safe(value) { value.clone() } else { json_quote(value) }
+}
+
+/// Serializes editable user/workspace agent profiles in the upstream-compatible
+/// markdown shape. Model values are stored as opaque Astracode model strings;
+/// structured provider/model selection is a separate migration boundary.
+pub fn serialize_agent_markdown(agent: AgentDef) -> str {
+    let out = "---\n"
+    out.push("name: ")
+    out.push(json_quote(agent.name.trim()))
+    out.push("\ndescription: ")
+    out.push(json_quote(agent.description.trim()))
+    if valid_agent_color(agent.color) {
+        out.push("\ncolor: ")
+        out.push(agent.color)
+    }
+    if !agent.model.is_empty() {
+        out.push("\nmodel: ")
+        out.push(yaml_scalar_out(agent.model))
+    }
+    if !agent.effort.is_empty() {
+        out.push("\nthoughtLevel: ")
+        out.push(yaml_scalar_out(agent.effort))
+    }
+    if agent.tools.len() > 0u64 {
+        out.push("\ntools:")
+        for tool in agent.tools {
+            out.push("\n  - ")
+            out.push(yaml_scalar_out(tool))
+        }
+    }
+    out.push("\ninjectAgentsMd: ")
+    out.push(if agent.inject_agents_md { "true" } else { "false" })
+    out.push("\n---\n")
+    let body = agent.body.trim()
+    if !body.is_empty() {
+        out.push("\n")
+        out.push(body)
+        out.push("\n")
+    } else {
+        out.push("\n")
+    }
+    out
 }
 
 fn scan_agents_root(mut out: Vec<AgentDef>, root: str, scope: str, plugin_name: str, executable: bool, allow_shadow_builtin: bool) needs { std.sys.Fs } {
@@ -133,6 +261,90 @@ fn builtin_agent_defs() -> Vec<AgentDef> {
     ]
 }
 
+fn ascii_lower(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if byte >= 65u8 && byte <= 90u8 { out.push_byte(byte + 32u8) } else { out.push_byte(byte) }
+    }
+    out
+}
+
+pub fn agents_state_path(config_root: str) -> str {
+    std.path.join(std.path.join(config_root, "v2"), "agents-state.json")
+}
+
+pub fn agent_state_id(agent: AgentDef) -> str {
+    let source = if agent.builtin { "built-in" } else if !agent.plugin_name.is_empty() { "plugin" } else { "user" }
+    let scope = if agent.builtin { "built-in" } else if agent.scope == "user" { "user" } else { "workspace" }
+    "$source:$scope:${ascii_lower(agent.name.trim())}"
+}
+
+pub fn load_disabled_agent_ids(config_root: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(agents_state_path(config_root)) catch { _ => return [] }
+    let parsed = std.json.Value.parse(text) catch { _ => return [] }
+    let out: Vec<str> = []
+    if parsed.get_view("disabledAgentIds") is .Some(list) {
+        if list is std.json.Value.List { .. } {
+            for i in 0..list.len() {
+                if list.at_view(i) is .Some(item) {
+                    if item.as_str() is .Some(id) && !id.trim().is_empty() { out.push(id.clone()) }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn save_disabled_agent_ids(config_root: str, ids: Vec<str>) -> bool needs { std.sys.Fs } {
+    let dir = std.path.join(config_root, "v2")
+    std.sys.Fs.make_dir_all(dir) catch { _ => return false }
+    let sorted = ids.clone()
+    sorted.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) })
+    let items = std.buf.new<std.json.Value>()
+    for id in sorted { std.buf.push(mut items, jstr(id)) }
+    let root = jobject()
+    jput_u64(mut root, "builtInModelDefaultsRevision", 1u64)
+    jput_value(mut root, "builtInModelSelectionOverrides", jdone(jobject()))
+    let inherit = std.buf.new<std.json.Value>()
+    jput_value(mut root, "builtInModelInheritParent", jlist(move inherit))
+    jput_value(mut root, "pluginAgentModelSelectionOverrides", jdone(jobject()))
+    jput_value(mut root, "disabledAgentIds", jlist(move items))
+    std.sys.Fs.write_atomic(agents_state_path(config_root), jencode(jdone(move root))) catch { _ => return false }
+    true
+}
+
+pub fn set_agent_enabled(config_root: str, agent: AgentDef, enabled: bool) -> bool needs { std.sys.Fs } {
+    let id = agent_state_id(agent)
+    let ids = load_disabled_agent_ids(config_root)
+    let found = false
+    let found_index = 0u64
+    for i in 0..ids.len() {
+        if ids[i] == id {
+            found = true
+            found_index = i
+        }
+    }
+    if enabled {
+        if found { let _ = ids.remove(found_index) catch { std.NotFound {} => "" } }
+    } else if !found {
+        ids.push(id.clone())
+    }
+    save_disabled_agent_ids(config_root, ids)
+}
+
+fn apply_agent_enabled_state(move agents: Vec<AgentDef>, config_root: str) -> Vec<AgentDef> needs { std.sys.Fs } {
+    let disabled = load_disabled_agent_ids(config_root)
+    for i in 0..agents.len() {
+        if agents[i].scope != "user" { continue }
+        let id = agent_state_id(agents[i])
+        for disabled_id in disabled {
+            if disabled_id == id { agents[i].enabled = false }
+        }
+    }
+    agents
+}
+
 /// Discovers built-in, project, user and plugin agent profiles using the
 /// original precedence model: deeper project definitions first, project before
 /// user, and plugin agents under qualified `plugin:agent` names.
@@ -151,7 +363,7 @@ pub fn discover_agent_defs(workspace: str, config_root: str) -> Vec<AgentDef> ne
             scan_agents_root(mut out, dir, "plugin:${plugin.name}", plugin.name, plugin.trusted, false)
         }
     }
-    out
+    apply_agent_enabled_state(move out, config_root)
 }
 
 pub fn find_agent_def(workspace: str, config_root: str, name: str) -> Option<AgentDef> needs { std.sys.Fs } {
@@ -185,6 +397,9 @@ pub fn agents_json(workspace: str, config_root: str) -> str needs { std.sys.Fs }
         jput_str(mut o, "plugin", agent.plugin_name)
         jput_str(mut o, "model", agent.model)
         jput_str(mut o, "effort", agent.effort)
+        jput_str(mut o, "color", agent.color)
+        jput_bool(mut o, "injectAgentsMd", agent.inject_agents_md)
+        jput_bool(mut o, "enabled", agent.enabled)
         jput_bool(mut o, "trusted", agent.trusted)
         jput_bool(mut o, "builtin", agent.builtin)
         std.buf.push(mut items, jdone(move o))
@@ -228,5 +443,74 @@ test "trusted plugin agents are qualified and untrusted agents are metadata only
         assert agents[3].trusted
         assert agents[3].body.contains("Review carefully")
         assert agents[3].model == "review-model"
+    }
+}
+
+test "upstream subagent markdown fields parse and serialize" {
+    let markdown = "---\nname: \"reviewer\"\ndescription: \"Review carefully\"\ncolor: yellow\nmodel: mock-model\nthoughtLevel: high\ntools:\n  - Read\n  - Grep\n  - \"*\"\ninjectAgentsMd: false\n---\n\nInspect the patch.\n"
+    let agent = parse_agent_markdown(markdown, "fallback")
+    assert agent.name == "reviewer"
+    assert agent.description == "Review carefully"
+    assert agent.color == "yellow"
+    assert agent.model == "mock-model"
+    assert agent.effort == "high"
+    assert agent.tools.len() == 3u64
+    assert agent.tools[0] == "Read"
+    assert agent.tools[2] == "*"
+    assert !agent.inject_agents_md
+    assert agent.body == "Inspect the patch."
+    let serialized = serialize_agent_markdown(agent)
+    assert serialized.contains("name: \"reviewer\"")
+    assert serialized.contains("color: yellow")
+    assert serialized.contains("thoughtLevel: high")
+    assert serialized.contains("  - \"*\"")
+    assert serialized.contains("injectAgentsMd: false")
+    let reparsed = parse_agent_markdown(serialized, "fallback")
+    assert reparsed.name == agent.name
+    assert reparsed.tools.len() == 3u64
+    assert reparsed.tools[2] == "*"
+    assert reparsed.body == agent.body
+}
+
+test "subagent validation follows upstream name and required field rules" {
+    assert validate_agent_config("ab", "description", "prompt") == "Name must be between 3 and 50 characters"
+    assert validate_agent_config("bad_name", "description", "prompt") == "Name can only contain letters, numbers, and hyphens"
+    assert validate_agent_config("Explore", "description", "prompt") == "Agent name \"Explore\" is reserved by a built-in agent"
+    assert validate_agent_config("valid-name", " ", "prompt") == "Description is required"
+    assert validate_agent_config("valid-name", "description", " ") == "System prompt is required"
+    assert validate_agent_config("valid-name", "description", "prompt").is_empty()
+}
+
+test "disabled user agents persist and are hidden from runtime prompt" {
+    provide { std.sys.MemFs } {
+        let root = "/testfs/homeastra"
+        let workspace = "/testfs/repo"
+        std.sys.Fs.make_dir_all("$root/agents")?
+        std.sys.Fs.make_dir_all(workspace)?
+        std.sys.write_text("$root/agents/reviewer.md", "---\nname: reviewer\ndescription: reviews patches\n---\nReview.")?
+        let agents = discover_agent_defs(workspace, root)
+        assert agents[3].name == "reviewer"
+        assert agents[3].enabled
+        assert set_agent_enabled(root, agents[3], false)
+        let ids = load_disabled_agent_ids(root)
+        assert ids.len() == 1u64
+        assert ids[0] == "user:user:reviewer"
+        let agents = discover_agent_defs(workspace, root)
+        assert !agents[3].enabled
+        assert !compose_system_prompt(workspace, root, "").contains("reviews patches")
+        assert set_agent_enabled(root, agents[3], true)
+        assert load_disabled_agent_ids(root).len() == 0u64
+        assert discover_agent_defs(workspace, root)[3].enabled
+    }
+}
+
+test "injectAgentsMd false omits project instructions from subagent system prompt" {
+    provide { std.sys.MemFs } {
+        let root = "/testfs/homeastra"
+        let workspace = "/testfs/repo"
+        std.sys.Fs.make_dir_all(workspace)?
+        std.sys.write_text("$workspace/AGENTS.md", "project-only-rule")?
+        assert compose_system_prompt(workspace, root, "").contains("project-only-rule")
+        assert !compose_system_prompt_without_project_instructions(workspace, root, "").contains("project-only-rule")
     }
 }

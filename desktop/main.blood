@@ -499,7 +499,11 @@ struct DesktopState {
     agent_edit_effort: ui.TextField = ui.TextField {}
     agent_edit_prompt: ui.TextField = ui.TextField {}
     agent_edit_scope: str = "workspace"
+    agent_edit_color: str = "yellow"
+    agent_edit_inject_agents_md: bool = true
     agent_editing_path: str = ""
+    agent_editing_name: str = ""
+    agent_editing_enabled: bool = true
     agent_confirm_delete_path: str = ""
     agent_status: str = ""
     last_automation_check_ns: u64 = 0
@@ -766,6 +770,9 @@ enum Msg {
     AgentEditEffort { change: ui.FieldChange }
     AgentEditPrompt { change: ui.FieldChange }
     CycleAgentScope
+    CycleAgentColor
+    ToggleAgentInjectAgentsMd
+    ToggleAgentEnabled { index: u64 }
     SaveAgent
     EditAgent { path: str }
     DeleteAgent { path: str }
@@ -13395,30 +13402,25 @@ fn settings_search_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
-fn agent_markdown(name: str, description: str, tools: str, model: str, effort: str, prompt: str) -> str {
-    let out = "---
-"
-    out.push("name: $name
-")
-    if !description.trim().is_empty() { out.push("description: ${description.trim()}
-") }
-    if !tools.trim().is_empty() { out.push("tools: ${tools.trim()}
-") }
-    if !model.trim().is_empty() { out.push("model: ${model.trim()}
-") }
-    if !effort.trim().is_empty() { out.push("effort: ${effort.trim()}
-") }
-    out.push("---
-
-")
-    out.push(prompt.trim())
-    out.push("
-")
-    out
-}
-
 fn agent_root_for_scope(scope: str, workspace: str, config_root: str) -> str {
     if scope == "user" { std.path.join(config_root, "agents") } else { std.path.join(workspace, ".astra/agents") }
+}
+
+fn next_agent_color(color: str) -> str {
+    let colors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]
+    for i in 0..colors.len() {
+        if colors[i] == color { return colors[(i + 1u64) % colors.len()].clone() }
+    }
+    colors[3].clone()
+}
+
+fn agent_tools_input_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in std.text.split(std.text.replace(text, ",", " "), " ") {
+        let item = part.trim()
+        if !item.is_empty() { out.push(item.clone()) }
+    }
+    out
 }
 
 fn refresh_agent_defs(mut s: DesktopState) needs { std.sys.Fs } {
@@ -13452,6 +13454,16 @@ fn agents_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
             v.col("settings-agent-effort-wrap", ui.Box { w: .Fixed(180.0), gap: 4.0 }) { mut v =>
                 v.text("settings-agent-effort-label", "Effort", small_st)
                 v.text_field("settings-agent-effort", "high", s.agent_edit_effort, .{ style: settings_input_style(mut v, s.theme, s.agent_edit_effort.value.is_empty()) }, |move c| agent_edit_effort_changed(move c))
+            }
+        }
+        v.row("settings-agent-color-inject-row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.col("settings-agent-color-wrap", ui.Box { w: .Fixed(180.0), gap: 4.0 }) { mut v =>
+                v.text("settings-agent-color-label", "Color", small_st)
+                secondary_button(mut v, "settings-agent-color", s.agent_edit_color, false, s.theme, .CycleAgentColor)
+            }
+            v.col("settings-agent-inject-wrap", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("settings-agent-inject-label", "Inject AGENTS.md", small_st)
+                zcode_switch(mut v, "settings-agent-inject", s.agent_edit_inject_agents_md, s.theme, .ToggleAgentInjectAgentsMd)
             }
         }
         v.text("settings-agent-prompt-label", "Prompt", small_st)
@@ -13494,6 +13506,9 @@ fn agents_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
                 if !agent.path.is_empty() {
                     v.text("settings-agent-path-$i", ui.tokens.fit(agent.path, 104u64, ui.tokens.Cut.Left), v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(11.0, ui.FACE_MONO), text_trim: .Cap }))
                 }
+            }
+            if agent.scope == "user" {
+                zcode_switch(mut v, "settings-agent-enabled-$i", agent.enabled, s.theme, .ToggleAgentEnabled { index: i })
             }
             if agent.trusted {
                 secondary_button(mut v, "settings-agent-insert-$i", "Insert", false, s.theme, .InsertAgentMention { index: i })
@@ -17778,7 +17793,7 @@ fn slash_menu_matches(value: str, dismissed: bool, skills: Vec<core.SkillDef>, a
         }
     }
     for agent in agents {
-        if !agent.trusted { continue }
+        if !agent.trusted || !agent.enabled { continue }
         let label = slash_entry_label("subagent", agent.name.clone())
         let score = slash_entry_match_score(agent.name.clone(), label.clone(), agent.description.clone(), query.clone())
         if empty_query || score >= 0i64 {
@@ -26889,32 +26904,80 @@ fn on(
         .AgentEditEffort { change } => { let _ = s.agent_edit_effort.apply_change(change) }
         .AgentEditPrompt { change } => { let _ = s.agent_edit_prompt.apply_change(change) }
         .CycleAgentScope => {
-            s.agent_edit_scope = if s.agent_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() }
+            if s.agent_editing_path.is_empty() {
+                s.agent_edit_scope = if s.agent_edit_scope == "workspace" { "user".clone() } else { "workspace".clone() }
+            } else {
+                s.agent_status = "Scope is fixed while editing an existing agent".clone()
+            }
+        }
+        .CycleAgentColor => {
+            s.agent_edit_color = next_agent_color(s.agent_edit_color)
+        }
+        .ToggleAgentInjectAgentsMd => {
+            s.agent_edit_inject_agents_md = !s.agent_edit_inject_agents_md
+        }
+        .ToggleAgentEnabled { index } => {
+            if index < s.agent_defs.len() {
+                let agent = s.agent_defs[index]
+                if agent.scope == "user" {
+                    let next_enabled = !agent.enabled
+                    if core.set_agent_enabled(s.config_root, agent, next_enabled) {
+                        refresh_agent_defs(mut s)
+                        s.agent_status = if next_enabled { "Agent enabled" } else { "Agent disabled" }.clone()
+                    } else {
+                        s.agent_status = "Could not save agent enabled state".clone()
+                    }
+                }
+            }
         }
         .SaveAgent => {
             let name = s.agent_edit_name.value.trim()
+            let description = s.agent_edit_description.value.trim()
             let prompt = s.agent_edit_prompt.value.trim()
-            if name.is_empty() {
-                s.agent_status = "Agent name is required".clone()
-            } else if name.contains("/") || name.contains("\\") || name.contains("..") {
-                s.agent_status = "Agent name cannot contain path separators or ..".clone()
-            } else if prompt.is_empty() {
-                s.agent_status = "Agent prompt is required".clone()
+            let validation = core.validate_agent_config(name, description, prompt)
+            if !validation.is_empty() {
+                s.agent_status = validation.clone()
             } else {
                 let root = agent_root_for_scope(s.agent_edit_scope, s.workspace, s.config_root)
                 let stem = command_file_stem(name)
-                let path = if s.agent_editing_path.is_empty() { std.path.join(root, "$stem.md") } else { s.agent_editing_path.clone() }
-                if s.agent_editing_path.is_empty() && (std.sys.Fs.exists(path) catch { _ => false }) {
-                    s.agent_status = "Agent already exists: $name".clone()
+                let path = std.path.join(root, "$stem.md")
+                let renamed = !s.agent_editing_path.is_empty() && s.agent_editing_path != path
+                if (s.agent_editing_path.is_empty() || renamed) && (std.sys.Fs.exists(path) catch { _ => false }) {
+                    s.agent_status = "Agent file already exists: $stem.md".clone()
                 } else {
                     std.sys.Fs.make_dir_all(root) catch { _ => () }
-                    let markdown = agent_markdown(name, s.agent_edit_description.value, s.agent_edit_tools.value, s.agent_edit_model.value, s.agent_edit_effort.value, prompt)
-                    let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.write_text(path, markdown)?) } catch { err => .Err(err) }
+                    let profile = core.AgentDef {
+                        name: name.clone(),
+                        description,
+                        model: s.agent_edit_model.value.trim(),
+                        effort: s.agent_edit_effort.value.trim(),
+                        tools: agent_tools_input_list(s.agent_edit_tools.value),
+                        color: s.agent_edit_color.clone(),
+                        inject_agents_md: s.agent_edit_inject_agents_md,
+                        body: prompt,
+                    }
+                    let markdown = core.serialize_agent_markdown(profile)
+                    let wrote: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.write_atomic(path, markdown)?) } catch { err => .Err(err) }
                     if wrote is .Err(err) {
                         s.agent_status = "Could not save agent: $err".clone()
                     } else {
+                        if renamed {
+                            std.sys.Fs.remove(s.agent_editing_path) catch { _ => () }
+                            if s.agent_edit_scope == "user" {
+                                let old_profile = core.AgentDef { name: s.agent_editing_name.clone(), scope: "user".clone() }
+                                let _ = core.set_agent_enabled(s.config_root, old_profile, true)
+                                if !s.agent_editing_enabled {
+                                    let new_profile = core.AgentDef { name: name.clone(), scope: "user".clone() }
+                                    let _ = core.set_agent_enabled(s.config_root, new_profile, false)
+                                }
+                            }
+                        }
                         refresh_agent_defs(mut s)
                         s.agent_editing_path = path.clone()
+                        s.agent_editing_name = name.clone()
+                        for refreshed in s.agent_defs {
+                            if refreshed.path == path { s.agent_editing_enabled = refreshed.enabled }
+                        }
                         s.agent_confirm_delete_path = ""
                         s.agent_status = "Agent saved: @$name".clone()
                     }
@@ -26936,7 +26999,11 @@ fn on(
                     s.agent_edit_effort.set(agent.effort)
                     s.agent_edit_prompt.set(agent.body)
                     s.agent_edit_scope = if agent.scope == "user" { "user".clone() } else { "workspace".clone() }
+                    s.agent_edit_color = if agent.color.is_empty() { "yellow".clone() } else { agent.color.clone() }
+                    s.agent_edit_inject_agents_md = agent.inject_agents_md
                     s.agent_editing_path = path.clone()
+                    s.agent_editing_name = agent.name.clone()
+                    s.agent_editing_enabled = agent.enabled
                     s.agent_confirm_delete_path = ""
                     s.agent_status = "Editing @${agent.name}".clone()
                     break
@@ -26948,10 +27015,22 @@ fn on(
                 s.agent_confirm_delete_path = path.clone()
                 s.agent_status = "Click Delete again to remove this agent".clone()
             } else {
+                let deleted_agent_name = ""
+                let deleted_agent_scope = ""
+                for agent in s.agent_defs {
+                    if agent.path == path {
+                        deleted_agent_name = agent.name.clone()
+                        deleted_agent_scope = agent.scope.clone()
+                    }
+                }
                 let removed: std.Result<(), std.sys.IoError> = try { .Ok(std.sys.Fs.remove(path)?) } catch { err => .Err(err) }
                 if removed is .Err(err) {
                     s.agent_status = "Could not delete agent: $err".clone()
                 } else {
+                    if deleted_agent_scope == "user" && !deleted_agent_name.is_empty() {
+                        let deleted_profile = core.AgentDef { name: deleted_agent_name, scope: "user".clone() }
+                        let _ = core.set_agent_enabled(s.config_root, deleted_profile, true)
+                    }
                     refresh_agent_defs(mut s)
                     if s.agent_editing_path == path {
                         s.agent_editing_path = ""
@@ -26961,6 +27040,10 @@ fn on(
                         s.agent_edit_model.set("")
                         s.agent_edit_effort.set("")
                         s.agent_edit_prompt.set("")
+                        s.agent_edit_color = "yellow".clone()
+                        s.agent_edit_inject_agents_md = true
+                        s.agent_editing_name = ""
+                        s.agent_editing_enabled = true
                     }
                     s.agent_confirm_delete_path = ""
                     s.agent_status = "Agent deleted".clone()
@@ -30705,12 +30788,23 @@ test "skill creator install writes a trusted plugin skill from generated upstrea
     }
 }
 
-test "agent markdown helper writes executable frontmatter" {
-    let markdown = agent_markdown("security-review", "Review security", "read_file search_files", "mock-model", "high", "Inspect auth and secrets.")
-    assert markdown.contains("name: security-review")
-    assert markdown.contains("tools: read_file search_files")
+test "agent markdown serializer writes upstream compatible frontmatter" {
+    let markdown = core.serialize_agent_markdown(core.AgentDef {
+        name: "security-review".clone(),
+        description: "Review security".clone(),
+        model: "mock-model".clone(),
+        effort: "high".clone(),
+        tools: ["read_file", "search_files"],
+        color: "yellow".clone(),
+        inject_agents_md: true,
+        body: "Inspect auth and secrets.".clone(),
+    })
+    assert markdown.contains("name: \"security-review\"")
+    assert markdown.contains("tools:")
+    assert markdown.contains("  - read_file")
     assert markdown.contains("model: mock-model")
-    assert markdown.contains("effort: high")
+    assert markdown.contains("thoughtLevel: high")
+    assert markdown.contains("injectAgentsMd: true")
     assert markdown.contains("Inspect auth and secrets.")
 }
 
