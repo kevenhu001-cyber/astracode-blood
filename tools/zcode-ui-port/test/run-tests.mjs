@@ -44,6 +44,7 @@ import { generateBloodPermission } from '../src/permissionBloodgen.mjs';
 import { generateBloodCommands } from '../src/commandsBloodgen.mjs';
 import { generateBloodSkills } from '../src/skillsBloodgen.mjs';
 import { generateBloodHooks } from '../src/hooksBloodgen.mjs';
+import { generateBloodTodoTool } from '../src/todoToolBloodgen.mjs';
 import { writeGeneratedSkillsImport } from '../src/skillsImportBloodgen.mjs';
 import { adaptSkillCreatorMarkdown } from '../src/generateSkillCreator.mjs';
 
@@ -1177,6 +1178,60 @@ test('tool execute generation extracts ZCode command output geometry', () => {
   assert.match(generated.blood, /output_max_height: f32 = 100\.0/);
 });
 
+
+test('todo tool generation extracts upstream plan panel geometry schema and locale copy', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zcode-todo-fixture-'));
+  const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
+  write('packages/ui/src/ToolCallBlocks/renderers/todo.tsx', `
+import { ArrowRightIcon, CircleCheckIcon, CircleIcon, ListTodoIcon } from "lucide-react";
+const todoTextClasses = { pending: "text-foreground-subtle", in_progress: "text-foreground", completed: "text-foreground-subtlest line-through" };
+export function TodoRenderer() {
+  const plan = extractPlanStepsFromToolOutput(output) ?? extractPlanStepsFromToolInput(input);
+  const activeStep = plan?.find((step) => step.status === "in_progress") ?? plan?.find((step) => step.status !== "completed") ?? plan?.at(-1);
+  const secondaryText = plan ? \`${'${completedCount}'}/${'${plan.length}'}\` : context.statusLabel;
+  const renderContent = () => !plan ? <ToolCallBody /> : <div className="space-y-1 rounded-xl bg-surface px-3 py-2">{plan.map((step) => <div className="flex min-w-0 items-center gap-2 py-1"><span className="size-3.5 shrink-0"><CircleCheckIcon /></span><span className="min-w-0 break-words text-ui-base text-foreground-subtle">{step.title}</span></div>)}</div>;
+  return <ToolLayout canToggle={context.canToggle ?? true} icon={<ListTodoIcon className="size-4 shrink-0 text-foreground-subtle" />} primaryText={<span className="min-w-0 truncate text-foreground-subtlest" />} secondaryText={<span className="shrink-0 font-mono text-ui-base text-foreground-subtlest" />} renderContent={renderContent} statusLabel={toolCall.status === "failed" ? context.statusLabel : undefined} showFailureStatus={toolCall.status === "failed"} />;
+}
+`);
+  write('packages/shared/src/tool-plan-adapter.ts', `
+const PLAN_COLLECTION_KEYS = ["todos", "plan", "steps", "items"];
+const OUTPUT_CANDIDATES = ["content", "output", "result"];
+const status = index === 0 ? "in_progress" : "pending";
+`);
+  write('packages/ui/src/ToolCallBlocks/ToolLayout.tsx', `const TOOL_CONTENT_SPACING_CLASSNAME = "pt-2";`);
+  write('apps/zcode-cli/packages/contracts/src/tools/todo.ts', `export function formatTodoStateForModel(todos) { return "Current session todo state (authoritative):"; }`);
+  write('packages/ui/src/styles.css', `:root { --ui-font-size: 14px; }`);
+  write('packages/ui/src/i18n/locales/en-US.ts', `export default { "todo.panel.title": "Todo", "todo.panel.currentTask": "Current task" };`);
+  const generated = generateBloodTodoTool(root, { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.iconSize, 16);
+  assert.equal(generated.spec.panelRadius, 12);
+  assert.equal(generated.spec.panelPaddingX, 12);
+  assert.equal(generated.spec.panelPaddingY, 8);
+  assert.equal(generated.spec.panelChildGap, 4);
+  assert.equal(generated.spec.rowGap, 8);
+  assert.equal(generated.spec.rowPaddingY, 4);
+  assert.equal(generated.spec.contentMarginTop, 8);
+  assert.equal(generated.spec.statusIconSize, 14);
+  assert.equal(generated.spec.bodyFontSize, 14);
+  assert.equal(generated.spec.lineHeight, 21);
+  assert.equal(generated.spec.outputFirst, 1);
+  assert.equal(generated.spec.activeThenFirst, 1);
+  assert.equal(generated.spec.completedFraction, 1);
+  assert.equal(generated.spec.alwaysCanToggle, 1);
+  assert.equal(generated.spec.fallbackBody, 1);
+  assert.equal(generated.spec.completedLineThrough, 1);
+  assert.equal(generated.spec.failureStatusOnly, 1);
+  assert.equal(generated.spec.breakWords, 1);
+  assert.equal(generated.spec.summaryTruncate, 1);
+  assert.equal(generated.spec.pendingSubtle, 1);
+  assert.equal(generated.spec.activeForeground, 1);
+  assert.equal(generated.spec.completedSubtlest, 1);
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 6);
+  assert.ok(generated.boundaries.some((boundary) => boundary.reason.includes('PascalCase TodoWrite/TodoRead')));
+  assert.match(generated.blood, /content_margin_top: f32 = 8\.0/);
+  assert.match(generated.blood, /pub fn zcode_todo_kind_label\(\) -> str \{ "Todo" \}/);
+});
 
 test('skills import generation extracts upstream agent roots dialog geometry and locale copy', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zcode-skills-import-fixture-'));

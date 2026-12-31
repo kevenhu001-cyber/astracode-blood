@@ -1072,10 +1072,10 @@ linear struct PermissionUi {
     router_config: std.sync.Shared<std.sync.Mutex<core.AstraConfig>>,
 }
 
-priv const FONT_REGULAR: u8 = ui.FACE_REGULAR
-priv const FONT_MEDIUM: u8 = ui.FACE_MEDIUM
-priv const FONT_SEMIBOLD: u8 = ui.FACE_SEMIBOLD
-priv const FONT_BOLD: u8 = ui.FACE_BOLD
+priv const FONT_REGULAR: u8 = ui.FACE_USER
+priv const FONT_MEDIUM: u8 = ui.FACE_USER + 1u8
+priv const FONT_SEMIBOLD: u8 = ui.FACE_USER + 2u8
+priv const FONT_BOLD: u8 = ui.FACE_USER + 3u8
 
 priv const ICON_PLUS: u64 = 0u64
 priv const ICON_SEARCH: u64 = 1u64
@@ -1194,7 +1194,12 @@ priv const ICON_LUCIDE_ELLIPSIS: u64 = 113u64
 priv const ICON_LUCIDE_SQUARE_ARROW_RIGHT_ENTER: u64 = 114u64
 priv const ICON_LUCIDE_IMPORT: u64 = 115u64
 priv const ICON_LUCIDE_ANCHOR: u64 = 116u64
-priv const ICON_COUNT: u64 = 117u64
+priv const ICON_LUCIDE_LIST_TODO: u64 = 117u64
+priv const ICON_LUCIDE_CIRCLE: u64 = 118u64
+priv const ICON_LUCIDE_CIRCLE_CHECK: u64 = 119u64
+priv const ICON_LUCIDE_CIRCLE_CHECK_SUCCESS: u64 = 120u64
+priv const ICON_LUCIDE_ARROW_RIGHT_FOREGROUND: u64 = 121u64
+priv const ICON_COUNT: u64 = 122u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -3199,7 +3204,9 @@ fn edit_diff_count_font() -> ui.Font {
 }
 
 fn tool_kind_label(name: str, running: bool) -> str {
-    if tool_is_agent_family(name) {
+    if tool_is_todo_family(name) {
+        zcode_todo_kind_label()
+    } else if tool_is_agent_family(name) {
         "SubAgent"
     } else if name == "read_file" {
         if running { "Reading" } else { "Read" }
@@ -3237,7 +3244,8 @@ fn tool_kind_label_info(info: ToolMessageInfo) -> str {
 }
 
 fn tool_message_icon(name: str) -> u64 {
-    if tool_is_agent_family(name) { ICON_BRAIN }
+    if tool_is_todo_family(name) { ICON_LUCIDE_LIST_TODO }
+    else if tool_is_agent_family(name) { ICON_BRAIN }
     else if tool_is_shell_family(name) { ICON_TERMINAL }
     else if tool_is_edit_family(name) { ICON_PENCIL }
     else if tool_is_web_fetch_family(name) { ICON_GLOBE }
@@ -3251,7 +3259,9 @@ fn tool_message_icon(name: str) -> u64 {
 
 fn tool_primary_text(info: ToolMessageInfo) -> str {
     let args = info.arguments_json
-    if tool_is_edit_family(info.name) || info.name == "read_file" {
+    if tool_is_todo_family(info.name) {
+        todo_primary_text(info)
+    } else if tool_is_edit_family(info.name) || info.name == "read_file" {
         core.json_field_or_empty(args, "path")
     } else if info.name == "search_files" {
         let query = core.json_field_or_empty(args, "query").trim()
@@ -3286,6 +3296,7 @@ fn tool_primary_text(info: ToolMessageInfo) -> str {
 
 fn tool_message_can_expand(info: ToolMessageInfo) -> bool {
     if tool_is_mcp_family(info.name) && (info.status == "pending" || info.status == "stopped" || info.status == "cancelled") { return false }
+    if tool_is_todo_family(info.name) { return zcode_todo_spec().always_can_toggle != 0.0 }
     if info.name == "read_file" { return zcode_read_tool_spec().can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
     if tool_is_read_family(info.name) || tool_is_agent_family(info.name) { return false }
     if tool_is_web_fetch_family(info.name) { return zcode_web_tools_spec().web_fetch_can_toggle != 0.0 && (!info.output.is_empty() || !info.arguments_json.is_empty()) }
@@ -5306,6 +5317,257 @@ fn tool_summary_text_font() -> ui.Font {
     font
 }
 
+fn tool_is_todo_family(name: str) -> bool {
+    core.is_todo_plan_tool_name(name)
+}
+
+fn todo_steps_for_info(info: ToolMessageInfo) -> Vec<core.TodoItem> {
+    core.todo_items_from_tool_payload(info.name, info.arguments_json, info.output)
+}
+
+fn todo_active_step_index(steps: Vec<core.TodoItem>) -> u64 {
+    for i in 0..steps.len() {
+        if steps[i].status == "in_progress" { return i }
+    }
+    for i in 0..steps.len() {
+        if steps[i].status != "completed" { return i }
+    }
+    if steps.len() == 0u64 { std.u64.MAX } else { steps.len() - 1u64 }
+}
+
+fn todo_primary_text(info: ToolMessageInfo) -> str {
+    let steps = todo_steps_for_info(info)
+    if steps.len() == 0u64 { return zcode_todo_current_task_label() }
+    let index = todo_active_step_index(steps)
+    if index < steps.len() && !steps[index].content.is_empty() { steps[index].content.clone() } else { zcode_todo_current_task_label() }
+}
+
+fn todo_completed_count(steps: Vec<core.TodoItem>) -> u64 {
+    let count = 0u64
+    for item in steps {
+        if item.status == "completed" { count += 1u64 }
+    }
+    count
+}
+
+fn todo_count_text(steps: Vec<core.TodoItem>) -> str {
+    let completed = todo_completed_count(steps.clone())
+    "${completed}/${steps.len()}"
+}
+
+fn todo_count_font() -> ui.Font {
+    let spec = zcode_todo_spec()
+    let font = ui.Font.sized(spec.body_font_size, ui.FACE_MONO)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    font
+}
+
+fn todo_utf8_scalar_count(text: str) -> u64 {
+    let count = 0u64
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if byte < 128u8 || byte >= 192u8 { count += 1u64 }
+    }
+    count
+}
+
+fn todo_utf8_byte_for_scalar(text: str, scalar_index: u64) -> u64 {
+    if scalar_index == 0u64 { return 0u64 }
+    let count = 0u64
+    let cursor = 0u64
+    while cursor < text.len() {
+        cursor += 1u64
+        while cursor < text.len() {
+            let byte = text.byte(cursor)
+            if byte < 128u8 || byte >= 192u8 { break }
+            cursor += 1u64
+        }
+        count += 1u64
+        if count == scalar_index { return cursor }
+    }
+    text.len()
+}
+
+fn todo_measured_ellipsis(mut v: ui.View<Msg>, text: str, font: ui.Font, max_width: f32) -> str {
+    if v.measure_text(text, font) <= max_width { return text.clone() }
+    let ellipsis = "…"
+    if max_width <= 0.0 { return ellipsis.clone() }
+    let scalar_count = todo_utf8_scalar_count(text)
+    let low = 0u64
+    let high = scalar_count
+    // Binary search keeps the measurement-cache fanout bounded; linear probing can miss
+    // dozens of unique strings and commit fallback widths before the host resolves them.
+    while low < high {
+        let mid = (low + high + 1u64) / 2u64
+        let end = todo_utf8_byte_for_scalar(text, mid)
+        let candidate = "${text[0u64..end]}$ellipsis"
+        if v.measure_text(candidate, font) <= max_width { low = mid } else { high = mid - 1u64 }
+    }
+    let fit_end = todo_utf8_byte_for_scalar(text, low)
+    if fit_end == 0u64 { ellipsis.clone() } else { "${text[0u64..fit_end]}$ellipsis" }
+}
+
+fn todo_summary_primary_layout(mut v: ui.View<Msg>, primary: str, info: ToolMessageInfo, s: DesktopState) -> (str, f32) {
+    let spec = zcode_todo_spec()
+    if spec.summary_truncate == 0.0 { return (ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), 0.0) }
+    let font = tool_summary_text_font()
+    let row_max = desktop_transcript_content_width(s)
+    let kind_width = v.measure_text(tool_kind_label_info(info), font)
+    let steps = todo_steps_for_info(info)
+    let count_width = if steps.len() > 0u64 { v.measure_text(todo_count_text(steps), todo_count_font()) } else { 0.0 }
+    let gap_count = if steps.len() > 0u64 { 4.0 } else { 3.0 }
+    let failure_width = if info.status == "failed" { v.measure_text("Failed", font) + zcode_tool_summary_spec().summary_gap } else { 0.0 }
+    let fixed = spec.icon_size + zcode_tool_summary_spec().chevron_size + kind_width + count_width + failure_width + zcode_tool_summary_spec().summary_gap * gap_count
+    let max_width = ui.nonneg_f32(row_max - fixed)
+    let full_width = v.measure_text(primary, font)
+    let display = todo_measured_ellipsis(mut v, primary, font, max_width)
+    let box_width = if full_width <= max_width { full_width } else { max_width }
+    (display, box_width)
+}
+
+fn todo_text_font() -> ui.Font {
+    let spec = zcode_todo_spec()
+    let font = ui.Font.sized(spec.body_font_size, FONT_REGULAR)
+    font.line_height = spec.line_height
+    font.trim_line_height = false
+    font
+}
+
+fn todo_panel_fill(theme: ui.tokens.Theme) -> ui.Color {
+    ztheme(theme).surface_on_background
+}
+
+fn todo_status_color(status: str, theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    if status == "in_progress" {
+        ztheme(theme).foreground
+    } else if status == "completed" {
+        zcode_subtlest_over(theme, bg)
+    } else {
+        zcode_subtle_over(theme, bg)
+    }
+}
+
+fn todo_status_icon(status: str) -> u64 {
+    if status == "completed" {
+        ICON_LUCIDE_CIRCLE_CHECK_SUCCESS
+    } else if status == "in_progress" {
+        ICON_LUCIDE_ARROW_RIGHT_FOREGROUND
+    } else {
+        ICON_LUCIDE_CIRCLE
+    }
+}
+
+fn todo_pending_icon_alpha(theme: ui.tokens.Theme, bg: ui.Color) -> f32 {
+    let icon_ink = ui.Color.from_rgb(if theme is .Dark { 0xd4d4d4u32 } else { 0x171717u32 }, 1.0)
+    linear_alpha_for_srgb_tint_over(bg, icon_ink, if theme is .Dark { 0.3 } else { 0.4 })
+}
+
+fn todo_status_icon_alpha(status: str, theme: ui.tokens.Theme) -> f32 {
+    if status == "completed" || status == "in_progress" { 1.0 } else if theme is .Dark { 0.3 } else { 0.4 }
+}
+
+fn todo_text_available_width(s: DesktopState) -> f32 {
+    let spec = zcode_todo_spec()
+    ui.nonneg_f32(desktop_transcript_content_width(s) - spec.panel_padding_x * 2.0 - spec.status_icon_size - spec.row_gap)
+}
+
+fn todo_css_whitespace_byte(byte: u8) -> bool {
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+fn todo_css_normal_text(text: str) -> str {
+    let out = "".clone()
+    let pending_space = false
+    let saw_text = false
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if todo_css_whitespace_byte(byte) {
+            if saw_text { pending_space = true }
+        } else {
+            if pending_space && !out.is_empty() { out.push(" ") }
+            pending_space = false
+            saw_text = true
+            out.push_byte(byte)
+        }
+    }
+    out
+}
+
+fn todo_wrapped_text_lines(mut v: ui.View<Msg>, text: str, avail_width: f32, font: ui.Font) -> Vec<str> {
+    let normalized = todo_css_normal_text(text)
+    if normalized.is_empty() {
+        let blank: Vec<str> = [" "]
+        return blank
+    }
+    wrap_cssish_text(mut v, normalized, avail_width, font)
+}
+
+fn todo_item_text(mut v: ui.View<Msg>, key: str, text: str, status: str, theme: ui.tokens.Theme, bg: ui.Color, avail_width: f32) {
+    let spec = zcode_todo_spec()
+    let font = todo_text_font()
+    let ink = todo_status_color(status, theme, bg)
+    let lines = todo_wrapped_text_lines(mut v, text, avail_width, font)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        for line_i in 0..lines.len() {
+            let line = lines[line_i].clone()
+            if status == "completed" && spec.completed_line_through != 0.0 {
+                let width = v.measure_text(line, font) + 1.0
+                v.stack("${key}-line-$line_i", ui.Box { w: .Fixed(width), h: .Fixed(spec.line_height), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.text("${key}-line-$line_i-text", line, v.style(ui.Style { color: .Some(ink), font }))
+                    v.canvas_static("${key}-line-$line_i-strike", ui.Size { w: width, h: spec.line_height }, |mut c| {
+                        let y = spec.line_height * 0.56
+                        c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(width, y), ui.canvas.StrokeStyle { width: 1.0, ink, caps: ui.CAP_ROUND })
+                    })
+                }
+            } else {
+                v.text("${key}-line-$line_i", line, v.style(ui.Style { color: .Some(ink), font }))
+            }
+        }
+    }
+}
+
+fn tool_todo_detail(mut v: ui.View<Msg>, key: str, info: ToolMessageInfo, theme: ui.tokens.Theme, s: DesktopState) {
+    let spec = zcode_todo_spec()
+    let steps = todo_steps_for_info(info)
+    let bg = todo_panel_fill(theme)
+    v.col("${key}-wrap", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets { left: 0.0, top: spec.content_margin_top, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-panel", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(spec.panel_padding_x, spec.panel_padding_y), gap: spec.panel_child_gap, style: v.style(ui.Style { radius: spec.panel_radius, bg: .Some(bg) }) }) { mut v =>
+            for i in 0..steps.len() {
+                let item = steps[i]
+                v.row("${key}-row-$i", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: spec.row_gap, pad: ui.Insets.xy(0.0, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.row("${key}-status-$i", ui.Box { w: .Fixed(spec.status_icon_size), h: .Fixed(spec.line_height), align: .Center, justify: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                        if item.status == "pending" {
+                            let image = themed_icon_id(s, todo_status_icon(item.status))
+                            if !image.is_none() {
+                                v.image_styled("${key}-status-icon-$i", ui.Size { w: spec.status_icon_size, h: spec.status_icon_size }, image, v.style(ui.Style { opacity: todo_pending_icon_alpha(theme, bg) }))
+                            }
+                        } else {
+                            app_icon_alpha(mut v, "${key}-status-icon-$i", s, todo_status_icon(item.status), spec.status_icon_size, todo_status_icon_alpha(item.status, theme))
+                        }
+                    }
+                    todo_item_text(mut v, "${key}-text-$i", item.content, item.status, theme, bg, todo_text_available_width(s))
+                }
+            }
+        }
+    }
+}
+
+fn tool_todo_detail_outer_height(mut v: ui.View<Msg>, info: ToolMessageInfo, s: DesktopState) -> f32 {
+    let spec = zcode_todo_spec()
+    let steps = todo_steps_for_info(info)
+    let count = steps.len().to_f32()
+    if count <= 0.0 { return 0.0 }
+    let avail_width = todo_text_available_width(s)
+    let font = todo_text_font()
+    let rows_h = 0.0
+    for i in 0..steps.len() {
+        let line_count = todo_wrapped_text_lines(mut v, steps[i].content, avail_width, font).len().to_f32()
+        rows_h += line_count * spec.line_height + spec.row_padding_y * 2.0
+    }
+    spec.content_margin_top + spec.panel_padding_y * 2.0 + rows_h + (count - 1.0) * spec.panel_child_gap
+}
+
 fn tool_skill_mono_font() -> ui.Font {
     let spec = zcode_skill_tool_spec()
     let font = ui.Font.sized(spec.font_size, ui.FACE_MONO)
@@ -7118,7 +7380,20 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                     } else if tool_is_task_output_family(info.name) || tool_is_task_stop_family(info.name) {
                         v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: if tool_is_task_stop_family(info.name) { if zcode_task_stop_spec().mono_primary != 0.0 { tool_task_stop_mono_font() } else { tool_summary_text_font() } } else { tool_task_output_mono_font() } }))
                     } else {
-                        v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: if tool_is_skill_family(info.name) { tool_skill_mono_font() } else { tool_summary_text_font() } }))
+                        if tool_is_todo_family(info.name) {
+                            let primary_layout = todo_summary_primary_layout(mut v, primary, info, s)
+                            v.row("${key}-primary-box", ui.Box { w: .Fixed(primary_layout.1), h: .Fixed(zcode_tool_summary_spec().summary_line_height), align: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                                v.text("${key}-primary", primary_layout.0, v.style(ui.Style { color: .Some(zcode_subtlest_over(theme, ztheme(theme).background)), font: tool_summary_text_font() }))
+                            }
+                        } else {
+                            v.text("${key}-primary", ui.tokens.fit(primary, 64u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: if tool_is_skill_family(info.name) { tool_skill_mono_font() } else { tool_summary_text_font() } }))
+                        }
+                    }
+                }
+                if tool_is_todo_family(info.name) {
+                    let steps = todo_steps_for_info(info)
+                    if steps.len() > 0u64 {
+                        v.text("${key}-todo-count", todo_count_text(steps), v.style(ui.Style { color: .Some(zcode_subtlest_over(theme, ztheme(theme).background)), font: todo_count_font() }))
                     }
                 }
                 if tool_is_task_output_family(info.name) {
@@ -7136,7 +7411,7 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
                 if tool_is_mcp_family(info.name) && (info.status == "stopped" || info.status == "cancelled") {
                     v.text("${key}-secondary-status", zcode_fallback_status_stopped_label(), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_summary_text_font() }))
                 }
-                if tool_is_fallback_family(info.name) && !failed && zcode_fallback_tool_spec().summary_uses_status_secondary != 0.0 {
+                if tool_is_fallback_family(info.name) && !failed && !(tool_is_todo_family(info.name) && todo_steps_for_info(info).len() > 0u64) && zcode_fallback_tool_spec().summary_uses_status_secondary != 0.0 {
                     v.text("${key}-secondary-status", fallback_status_label(info.status), v.style(ui.Style { color: .Some(if row_hovered { t.text } else { zcode_subtle_over(theme, ztheme(theme).background) }), font: tool_summary_text_font() }))
                 }
                 if stats.0 > 0u64 || stats.1 > 0u64 {
@@ -7266,6 +7541,23 @@ fn tool_message_card(mut v: ui.View<Msg>, key: str, encoded: str, theme: ui.toke
             }) }) { mut v =>
                 if expanded || detail_closing {
                     tool_task_stop_detail(mut v, "${key}-detail", info, theme, s)
+                }
+            }
+            v.spring_size()
+        } else if tool_is_todo_family(info.name) && can_expand && todo_steps_for_info(info).len() > 0u64 {
+            let natural_detail_h = tool_todo_detail_outer_height(mut v, info, s)
+            let collapse_duration = zcode_tool_summary_spec().collapse_duration_ms / 1000.0
+            let target_detail_h = if expanded { natural_detail_h } else { 0.0001 }
+            let target_detail_opacity = if expanded { 1.0 } else { 0.0001 }
+            v.col("${key}-detail-collapse", ui.Box { w: .Fill, h: .Fixed(target_detail_h), pad: ui.Insets.zero(), style: v.style(ui.Style {
+                clip_children: true
+                bg: .Some(ui.Color.clear())
+                opacity: target_detail_opacity
+                transition: .Curve(motion.Spring { duration: collapse_duration, bounce: 0.0 })
+                animate: true
+            }) }) { mut v =>
+                if expanded || detail_closing {
+                    tool_todo_detail(mut v, "${key}-detail", info, theme, s)
                 }
             }
             v.spring_size()
@@ -27808,6 +28100,11 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_SQUARE_ARROW_RIGHT_ENTER => "lucide_square_arrow_right_enter",
         ICON_LUCIDE_IMPORT => "lucide_import",
         ICON_LUCIDE_ANCHOR => "lucide_anchor",
+        ICON_LUCIDE_LIST_TODO => "lucide_list_todo",
+        ICON_LUCIDE_CIRCLE => "lucide_circle",
+        ICON_LUCIDE_CIRCLE_CHECK => "lucide_circle_check",
+        ICON_LUCIDE_CIRCLE_CHECK_SUCCESS => "lucide_circle_check_success",
+        ICON_LUCIDE_ARROW_RIGHT_FOREGROUND => "lucide_arrow_right_foreground",
         _ => "plus",
     }
 }
@@ -28559,7 +28856,11 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 117u64
+    assert ICON_COUNT == 122u64
+    assert icon_stem(ICON_LUCIDE_LIST_TODO) == "lucide_list_todo"
+    assert icon_stem(ICON_LUCIDE_CIRCLE) == "lucide_circle"
+    assert icon_stem(ICON_LUCIDE_CIRCLE_CHECK_SUCCESS) == "lucide_circle_check_success"
+    assert icon_stem(ICON_LUCIDE_ARROW_RIGHT_FOREGROUND) == "lucide_arrow_right_foreground"
     assert icon_stem(ICON_USER) == "user"
     assert icon_stem(ICON_SAVE) == "save"
     assert icon_stem(ICON_ROTATE_CCW) == "rotate_ccw"
@@ -30757,4 +31058,42 @@ test "skills import menu keyboard activation applies real scope mode and target"
     s.skill_import_menu_highlight = 0u64
     activate_skill_import_menu(mut s)
     assert s.skill_import_target_scope == "global"
+}
+
+test "bundled interface fonts use registrable user face slots" {
+    assert FONT_REGULAR == ui.FACE_USER
+    assert FONT_MEDIUM == ui.FACE_USER + 1u8
+    assert FONT_SEMIBOLD == ui.FACE_USER + 2u8
+    assert FONT_BOLD == ui.FACE_USER + 3u8
+    assert FONT_REGULAR != ui.FACE_REGULAR && FONT_MEDIUM != ui.FACE_MEDIUM
+}
+
+test "generated todo renderer extracts real plan state and layout metrics" {
+    let spec = zcode_todo_spec()
+    assert spec.content_margin_top == 8.0
+    assert spec.panel_padding_y == 8.0
+    assert spec.panel_child_gap == 4.0
+    assert spec.row_padding_y == 4.0
+    assert spec.line_height == 21.0
+    assert spec.failure_status_only == 1.0
+    assert spec.break_words == 1.0
+    assert spec.summary_truncate == 1.0
+    assert spec.pending_subtle == 1.0
+    assert spec.active_foreground == 1.0
+    assert spec.completed_subtlest == 1.0
+    let args = "{\"todos\":[{\"content\":\"done\",\"status\":\"completed\",\"priority\":\"medium\"},{\"content\":\"active\",\"status\":\"in_progress\",\"priority\":\"high\"},{\"content\":\"next\",\"status\":\"pending\",\"priority\":\"low\"}]}"
+    let info = ToolMessageInfo { valid: true, name: "todo_write", status: "completed", arguments_json: args }
+    let steps = todo_steps_for_info(info)
+    assert steps.len() == 3u64
+    assert todo_active_step_index(steps) == 1u64
+    assert todo_primary_text(info) == "active"
+    assert todo_count_text(steps) == "1/3"
+    assert todo_text_available_width(DesktopState {}) == 922.0
+    assert todo_css_normal_text("  alpha\n\t beta   gamma  ") == "alpha beta gamma"
+    assert todo_css_normal_text("   ") == ""
+    assert todo_utf8_scalar_count("éx") == 2u64
+    assert todo_utf8_byte_for_scalar("éx", 1u64) == 2u64
+    assert todo_utf8_byte_for_scalar("éx", 2u64) == 3u64
+    assert tool_is_fallback_family(info.name)
+    assert tool_message_can_expand(info)
 }

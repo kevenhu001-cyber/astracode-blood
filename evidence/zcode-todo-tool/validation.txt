@@ -1,0 +1,53 @@
+ZCode Todo tool validation evidence
+===================================
+
+Scope
+-----
+- Source inputs: ZCode `ToolCallBlocks/renderers/todo.tsx`, `ToolLayout.tsx`, `ToolSummaryRow.tsx`, `QueuedSummaryContent.tsx`, contracts `tools/todo.ts`, runtime handler `tool/handlers/todo.ts`, and `tool-plan-adapter.ts` at pinned upstream commit 82a618d43999f50b22115cfba5d602ec2c6b9e8b.
+- Generated output: `desktop/zcode_todo_generated.blood` from `tools/zcode-ui-port/src/todoToolBloodgen.mjs`.
+- Runtime: real Astracode `todo_write`/`todo_read` host tools, persistent per-session todo state, provider-visible schema, model-facing authoritative todo reminder, and real desktop rendering. No mock UI data is used as the rendered result; mock OpenAI only drives a deterministic end-to-end model/tool chain.
+
+Final validation results
+------------------------
+- Dark short-row real X11 validation: 41/41 PASS (`dark-validation.raw.txt`).
+- Wrapped long-row real X11 validation: 20/20 PASS (`wrap-validation.raw.txt`).
+- Light-theme real X11 validation: 23/23 PASS (`light-validation.raw.txt`).
+- Core tests: 177/177 PASS.
+- Desktop tests: 185/185 PASS.
+- Workspace `blood check`: PASS.
+- ZCode UI converter test suite: PASS.
+- Linux desktop build: PASS.
+
+Measured browser-vs-Blood highlights
+------------------------------------
+- Short-row panel geometry is exact: 968x111 at the browser-reference position, with 21px summary row, 29px row pitch, 8px icon/text gaps, 4px row gaps, and 21px line-height.
+- Wrapped-row panel geometry is exact: 968x132. The long active todo wraps into exactly two visual lines; first and second line horizontal extents match the browser within the 3px validator tolerance, with exact left/right positions in the final run.
+- CSS truncation is measured, not character-count approximated: the fixed-width clipped primary box preserves downstream count geometry exactly, and final primary ink extent is browser `(90..931,29..42)` vs Blood-translated `(91..930,29..42)`.
+- Completed count ink extent matches exactly horizontally in the final wrapped run: browser/Blood-translated `(944..966)`.
+- Dark and light composited text/icon/panel colors share the browser-measured colors, including subtlest pending-circle alpha compositing.
+- Expansion/collapse are real animated transitions. The MP4 frame analysis found intermediate heights and translucent composited fills rather than instantaneous visibility changes.
+- The persisted todo state files contain complete content/status/priority data for all probed items.
+
+Evidence files
+--------------
+- `browser-dark-reference.png`, `browser-light-reference.png`, `browser-wrap-reference.png`: browser CSS-contract references.
+- `dark-collapsed.png`, `dark-expanded.png`, `dark-recollapsed.png`: real Blood X11 collapsed/expanded/recollapsed states.
+- `wrap-expanded.png`: real Blood X11 wrapped-row and truncated-summary state.
+- `light-expanded.png`: real Blood X11 light-theme expanded state.
+- `dark-expand.mp4`, `dark-collapse.mp4`, `wrap-expand.mp4`, `wrap-collapse.mp4`, `light-expand.mp4`, `light-collapse.mp4`: 60fps real X11 transition captures.
+- `dark-storage.txt`, `wrap-storage.txt`, `light-storage.txt`: persisted todo state after real tool execution.
+- `font-metrics.json`: Chromium `system-ui` vs bundled Inter width comparison for this Linux reference environment.
+- `*-validation.raw.txt`: full validator output.
+
+Important implementation note
+-----------------------------
+Pixel truncation initially probed dozens of unique strings linearly. Blood's asynchronous measurement cache can commit deterministic fallback widths before enough host resolutions occur. The implementation now uses a bounded UTF-8-safe binary search, keeping measurement fanout small enough for same-frame host resolution and retry; this is what brought the final wrapped summary ink extent into alignment.
+
+Known boundaries (not hidden)
+-----------------------------
+- Provider-facing tool names remain Astracode `todo_write`/`todo_read`; upstream PascalCase `TodoWrite`/`TodoRead` is accepted for extraction/execution but is not yet the canonical provider projection. This is recorded in `tools/zcode-ui-port/reports/todo-tool-report.json`.
+- Complex Unicode grapheme/emoji inline fragmentation is approximated by UTF-8 scalar-safe wrapping; ordinary multilingual scalar text is safe, but browser-exact grapheme cluster breaking is not complete.
+- `ToolSnapshotFieldNotice` and the complete upstream nested `ToolCallBody` fallback for malformed/no-plan payloads are not fully implemented.
+- Authoritative todo state is appended to the system prompt text rather than transmitted as upstream's separately tagged reminder attachment.
+- Icons are rasterized assets rather than vector-rendered SVG at paint time; edge antialiasing can differ by approximately one pixel even when geometry and colors match.
+- The browser reference is a source-derived CSS contract harness rather than a live upstream React render. It uses the exact upstream class/layout semantics and produces the numeric browser DOM measurements compared here.

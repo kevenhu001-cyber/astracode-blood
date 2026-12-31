@@ -480,7 +480,7 @@ fn spawn_agent_tool(args: view std.json.Value, workspace: str, config_root: str,
                 workspace,
                 model,
                 [ChatMessage.user(prompt)],
-                AgentRunOptions { tools: tools_for_agent(host_tool_specs(), agent_profile), max_turns, system_prompt, hook_config_root: config_root.clone() },
+                AgentRunOptions { tools: tools_for_agent(host_tool_specs(), agent_profile), max_turns, system_prompt, hook_config_root: config_root.clone(), session_id: "subagent-$call_id" },
                 sink,
             )?)
         } catch {
@@ -629,10 +629,47 @@ fn parallel_tools_tool(args: view std.json.Value, workspace: str, config_root: s
     jencode(jlist(move items))
 }
 
+fn is_todo_write_tool_name(name: str) -> bool {
+    name == "todo_write" || name == "TodoWrite"
+}
+
+fn is_todo_read_tool_name(name: str) -> bool {
+    name == "todo_read" || name == "TodoRead"
+}
+
+fn todo_write_tool(args: view std.json.Value, workspace: str, config_root: str, session_id: str) -> str needs { std.sys.Fs } fails { ToolError } {
+    if config_root.trim().is_empty() { fail tool_error("session todo store is not configured", "todo_write") }
+    let collection = args.get_view("todos")
+    if collection is .None { fail tool_error("missing required array argument: todos", "todo_write") }
+    let .Some(list) = collection else { fail tool_error("missing todos", "todo_write") }
+    if !(list is std.json.Value.List { .. }) {
+        fail tool_error("todos must be an array", "todo_write")
+    }
+    let todos = parse_todo_write_input_items(args)
+    if todos.len() != list.len() {
+        fail tool_error("each todo requires content and a valid status", "todo_write")
+    }
+    let old_todos = load_todos_at(config_root, workspace, session_id)
+    if !save_todos_at(config_root, workspace, session_id, todos.clone()) {
+        fail tool_error("could not persist session todo state", "todo_write", false, true)
+    }
+    todo_write_output_json(old_todos, todos)
+}
+
+fn todo_read_tool(args: view std.json.Value, workspace: str, config_root: str, session_id: str) -> str needs { std.sys.Fs } fails { ToolError } {
+    if config_root.trim().is_empty() { fail tool_error("session todo store is not configured", "todo_read") }
+    if !todo_read_input_valid(args) { fail tool_error("todo_read input must be an empty object", "todo_read") }
+    todo_read_output_json(load_todos_at(config_root, workspace, session_id))
+}
+
 pub fn execute_host_tool(call: ToolCall, workspace: str, config_root: str) -> str needs { std.sys.Fs, std.sys.Process } fails { ToolError } {
     let args = parse_tool_args(call)?
     if call.name == "read_file" {
         read_file_tool(args, workspace)?
+    } else if is_todo_write_tool_name(call.name) {
+        todo_write_tool(args, workspace, config_root, call.session_id)?
+    } else if is_todo_read_tool_name(call.name) {
+        todo_read_tool(args, workspace, config_root, call.session_id)?
     } else if call.name == "write_file" {
         write_file_tool(args, workspace)?
     } else if call.name == "replace_in_file" {
@@ -841,6 +878,8 @@ pub fn plan_allowed_prompts_summary(arguments_json: str) -> str {
 
 pub fn host_tool_specs() -> Vec<ToolSpec> {
     [
+        tool_spec("todo_write", "Create and update a task list for the current session. The list is rendered to the user as your working plan.\n\n- Each todo has `content`, `status` (\"pending\" | \"in_progress\" | \"completed\"), and `priority` (\"high\" | \"medium\" | \"low\").\n- Send the full list each call; it replaces the previous one.\n- Keep one item `in_progress` at a time and mark it `completed` when done.", "{\"type\":\"object\",\"properties\":{\"todos\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"content\":{\"type\":\"string\",\"minLength\":1,\"description\":\"Brief description of the task\"},\"status\":{\"type\":\"string\",\"enum\":[\"pending\",\"in_progress\",\"completed\"],\"description\":\"Current status of the task\"},\"priority\":{\"type\":\"string\",\"enum\":[\"high\",\"medium\",\"low\"],\"description\":\"Priority level of the task\"}},\"required\":[\"content\",\"status\",\"priority\"],\"additionalProperties\":false},\"description\":\"The complete updated todo list. At most one item may be in_progress at a time.\"}},\"required\":[\"todos\"],\"additionalProperties\":false}"),
+        tool_spec("todo_read", "Read the current session todo list", "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}"),
         tool_spec("read_file", "Read a UTF-8 file inside the workspace.", "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"max_chars\":{\"type\":\"integer\"}},\"required\":[\"path\"]}"),
         tool_spec("write_file", "Write a UTF-8 file inside the workspace, replacing existing content.", "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"content\":{\"type\":\"string\"},\"create_dirs\":{\"type\":\"string\"}},\"required\":[\"path\",\"content\"]}"),
         tool_spec("replace_in_file", "Replace exact text in a UTF-8 file inside the workspace.", "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old\":{\"type\":\"string\"},\"new\":{\"type\":\"string\"},\"occurrences\":{\"type\":\"integer\"}},\"required\":[\"path\",\"old\",\"new\"]}"),
@@ -952,6 +991,61 @@ test "configured host tools expose project skills" {
         assert listed.contains("review carefully")
         let used = execute_host_tool(ToolCall { id: "2", name: "use_skill", arguments_json: "{\"name\":\"review\"}" }, "/repo", "/homeastra")?
         assert used.contains("Review step by step.")
+    }
+}
+
+test "host todo tools persist replace and read session state" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/repo")?
+        std.sys.Fs.make_dir_all("/homeastra")?
+        let first = "{\"todos\":[{\"content\":\"inspect\",\"status\":\"in_progress\",\"priority\":\"high\"},{\"content\":\"verify\",\"status\":\"pending\",\"priority\":\"medium\"}]}"
+        let written = execute_host_tool(ToolCall { id: "tw1", name: "todo_write", arguments_json: first, session_id: "s1" }, "/repo", "/homeastra")?
+        assert written.contains("\"oldTodos\":[]")
+        assert written.contains("\"inProgress\":1")
+        assert written.contains("\"content\":\"inspect\"")
+        let read_back = execute_host_tool(ToolCall { id: "tr1", name: "todo_read", arguments_json: "{}", session_id: "s1" }, "/repo", "/homeastra")?
+        assert read_back.contains("inspect")
+        assert read_back.contains("verify")
+        let second = "{\"todos\":[{\"content\":\"verify\",\"status\":\"completed\",\"priority\":\"medium\"}]}"
+        let replaced = execute_host_tool(ToolCall { id: "tw2", name: "todo_write", arguments_json: second, session_id: "s1" }, "/repo", "/homeastra")?
+        assert replaced.contains("inspect")
+        assert replaced.contains("\"completed\":1")
+        let isolated = execute_host_tool(ToolCall { id: "tr2", name: "todo_read", arguments_json: "{}", session_id: "s2" }, "/repo", "/homeastra")?
+        assert !isolated.contains("verify")
+    }
+}
+
+test "invalid todo write does not replace persisted state" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/repo")?
+        std.sys.Fs.make_dir_all("/homeastra")?
+        let valid = "{\"todos\":[{\"content\":\"keep\",\"status\":\"pending\",\"priority\":\"low\"}]}"
+        let _ = execute_host_tool(ToolCall { id: "tw", name: "todo_write", arguments_json: valid, session_id: "s1" }, "/repo", "/homeastra")?
+        let invalid = "{\"todos\":[{\"content\":\"bad\",\"status\":\"doing\",\"priority\":\"low\"}]}"
+        let failed = try {
+            let _ = execute_host_tool(ToolCall { id: "twbad", name: "todo_write", arguments_json: invalid, session_id: "s1" }, "/repo", "/homeastra")?
+            false
+        } catch {
+            ToolError { .. } => true,
+        }
+        assert failed
+        let bad_read_failed = try {
+            let _ = execute_host_tool(ToolCall { id: "trbad", name: "todo_read", arguments_json: "{\"unexpected\":true}", session_id: "s1" }, "/repo", "/homeastra")?
+            false
+        } catch {
+            ToolError { .. } => true,
+        }
+        assert bad_read_failed
+        let unconfigured_failed = try {
+            let _ = execute_host_tool(ToolCall { id: "twnone", name: "todo_write", arguments_json: "{\"todos\":[{\"content\":\"keep\",\"status\":\"pending\",\"priority\":\"low\"}]}", session_id: "s1" }, "/repo", "")?
+            false
+        } catch {
+            ToolError { .. } => true,
+        }
+        assert unconfigured_failed
+        let read_back = execute_host_tool(ToolCall { id: "tr", name: "todo_read", arguments_json: "{}", session_id: "s1" }, "/repo", "/homeastra")?
+        assert read_back.contains("keep")
+        assert !read_back.contains("bad")
     }
 }
 

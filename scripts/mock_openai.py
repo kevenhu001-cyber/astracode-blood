@@ -64,6 +64,23 @@ class H(BaseHTTPRequestHandler):
         if not saw_tool and 'delegate to plan agent' in latest_user_text:
             args='{"type":"plan","prompt":"plan child task","max_turns":1}'
             events=reasoning_events+[{"id":"x","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"spawn_agent","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif not saw_tool and 'measure todo wrap' in latest_user_text:
+            long_todo='Implement the native renderer with a deliberately long todo title that wraps across multiple lines and includes supercalifragilisticexpialidocioussupercalifragilisticexpialidocious as an unbreakable tail'
+            args=json.dumps({'todos':[
+              {'content':'Inspect repository','status':'completed','priority':'medium'},
+              {'content':long_todo,'status':'in_progress','priority':'high'},
+              {'content':'Verify pixel parity','status':'pending','priority':'low'},
+            ]},separators=(',',':'))
+            events=[{"id":"todowrap1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"todowraptool1","type":"function","function":{"name":"todo_write","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":6}}]
+        elif saw_tool and latest_tool_name == 'todo_write' and 'measure todo wrap' in user_text:
+            events=final_events('todo wrap measurement done')
+        elif not saw_tool and 'measure todo tool' in latest_user_text:
+            args=json.dumps({'todos':[
+              {'content':'Inspect repository','status':'completed','priority':'medium'},
+              {'content':'Implement native todo renderer','status':'in_progress','priority':'high'},
+              {'content':'Verify pixel parity','status':'pending','priority':'low'},
+            ]},separators=(',',':'))
+            events=[{"id":"todo1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"todotool1","type":"function","function":{"name":"todo_write","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":6}}]
         elif not saw_tool and 'measure read chip' in latest_user_text:
             args=json.dumps({'path':'hello.txt','max_chars':200},separators=(',',':'))
             events=[{"id":"rchip","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"readchip1","type":"function","function":{"name":"read_file","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
@@ -152,6 +169,8 @@ class H(BaseHTTPRequestHandler):
               {"id":"rp","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":plan_text},"finish_reason":None}]},
               {"id":"rp2","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"exitrevise1","type":"function","function":{"name":"ExitPlanMode","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":22,"completion_tokens":9}},
             ]
+        elif saw_tool and latest_tool_name == 'todo_write' and 'measure todo tool' in user_text:
+            events=final_events('todo measurement done')
         elif saw_tool and latest_tool_name in ('background_start',) and 'measure task stop' in user_text:
             task_id='missing-task'
             try:

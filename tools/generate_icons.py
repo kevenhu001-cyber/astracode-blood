@@ -97,6 +97,9 @@ LUCIDE_ICONS = {
     'lucide_square_arrow_right_enter': 'square-arrow-right-enter.svg',
     'lucide_import': 'import.svg',
     'lucide_anchor': 'anchor.svg',
+    'lucide_list_todo': 'list-todo.svg',
+    'lucide_circle': 'circle.svg',
+    'lucide_circle_check': 'circle-check.svg',
 }
 
 VARIANTS = {
@@ -165,7 +168,16 @@ def main() -> None:
     trash_source = LUCIDE_SRC / LUCIDE_ICONS['lucide_trash_2']
     write_icon('lucide_trash_2_destructive', 'dark', svg_from_lucide(trash_source, '#ff5c5c'))
     write_icon('lucide_trash_2_destructive', 'light', svg_from_lucide(trash_source, '#e03131'))
-    print(f'wrote {(len(ICONS) + len(LUCIDE_ICONS)) * len(VARIANTS) + 2} icons to {OUT}')
+    check_source = LUCIDE_SRC / LUCIDE_ICONS['lucide_circle_check']
+    write_icon('lucide_circle_check_success', 'dark', svg_from_lucide(check_source, '#46bf72'))
+    write_icon('lucide_circle_check_success', 'light', svg_from_lucide(check_source, '#1e8a3e'))
+    arrow_source = LUCIDE_SRC / 'arrow-right.svg'
+    write_icon('lucide_arrow_right_foreground', 'dark', svg_from_lucide(arrow_source, '#f5f5f5'))
+    write_icon('lucide_arrow_right_foreground', 'light', svg_from_lucide(arrow_source, '#0d0d0d'))
+    circle_source = LUCIDE_SRC / LUCIDE_ICONS['lucide_circle']
+    write_icon('lucide_circle', 'dark', svg_from_lucide(circle_source, '#d4d4d4'))
+    write_icon('lucide_circle', 'light', svg_from_lucide(circle_source, '#171717'))
+    print(f'wrote {(len(ICONS) + len(LUCIDE_ICONS)) * len(VARIANTS) + 8} icons to {OUT}')
 
 if __name__ == '__main__':
     main()

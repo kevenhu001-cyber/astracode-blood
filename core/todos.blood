@@ -1,0 +1,369 @@
+namespace core
+
+@derive(std.Json)
+pub struct TodoItem {
+    pub content: str = "",
+    pub status: str = "pending",
+    pub priority: str = "medium",
+}
+
+@derive(std.Json)
+struct TodoStateFile {
+    todos: Vec<TodoItem> = [],
+}
+
+fn todo_ascii_lower(text: str) -> str {
+    let out = "".clone()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 65u8 && b <= 90u8 { out.push_byte(b + 32u8) } else { out.push_byte(b) }
+    }
+    out
+}
+
+pub fn todo_status_valid(status: str) -> bool {
+    status == "pending" || status == "in_progress" || status == "completed"
+}
+
+pub fn todo_priority_valid(priority: str) -> bool {
+    priority == "high" || priority == "medium" || priority == "low"
+}
+
+fn todo_name_separator(byte: u8) -> bool {
+    byte == 95u8 || byte == 45u8 || byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+fn todo_name_starts_with_at(text: str, at: u64, needle: str) -> bool {
+    if at + needle.len() > text.len() { return false }
+    for i in 0..needle.len() {
+        if text.byte(at + i) != needle.byte(i) { return false }
+    }
+    true
+}
+
+fn todo_name_terminal(text: str, at: u64) -> bool {
+    at == text.len() || todo_name_separator(text.byte(at))
+}
+
+fn todo_name_match_at(lower: str, at: u64) -> bool {
+    if at > 0u64 && !todo_name_separator(lower.byte(at - 1u64)) { return false }
+    if todo_name_starts_with_at(lower, at, "todo") {
+        let cursor = at + 4u64
+        while cursor < lower.len() && todo_name_separator(lower.byte(cursor)) { cursor += 1u64 }
+        if todo_name_starts_with_at(lower, cursor, "write") && todo_name_terminal(lower, cursor + 5u64) { return true }
+        if todo_name_starts_with_at(lower, cursor, "read") && todo_name_terminal(lower, cursor + 4u64) { return true }
+    }
+    if todo_name_starts_with_at(lower, at, "update") {
+        let cursor = at + 6u64
+        while cursor < lower.len() && todo_name_separator(lower.byte(cursor)) { cursor += 1u64 }
+        if todo_name_starts_with_at(lower, cursor, "plan") && todo_name_terminal(lower, cursor + 4u64) { return true }
+    }
+    false
+}
+
+pub fn is_todo_plan_tool_name(name: str) -> bool {
+    let lower = todo_ascii_lower(name.trim())
+    for i in 0..lower.len() {
+        if todo_name_match_at(lower, i) { return true }
+    }
+    false
+}
+
+fn todo_string_field(value: view std.json.Value, key: str) -> str {
+    if value.get_view(key) is .Some(field) {
+        if field.as_str() is .Some(text) && !text.trim().is_empty() { return text.trim().clone() }
+    }
+    ""
+}
+
+fn todo_item_title(value: view std.json.Value) -> str {
+    let content = todo_string_field(value, "content")
+    if !content.is_empty() { return content }
+    let step = todo_string_field(value, "step")
+    if !step.is_empty() { return step }
+    let title = todo_string_field(value, "title")
+    if !title.is_empty() { return title }
+    let text = todo_string_field(value, "text")
+    if !text.is_empty() { return text }
+    todo_string_field(value, "activeForm")
+}
+
+fn todo_normalized_status(value: view std.json.Value) -> str {
+    if value.get_view("status") is .Some(field) {
+        if field.as_str() is .Some(raw) {
+            let lower = todo_ascii_lower(raw.trim())
+            let normalized = if lower.contains("-") { lower.replace("-", "_") } else { lower }
+            if todo_status_valid(normalized) { return normalized }
+        }
+    }
+    ""
+}
+
+fn todo_item_from_value(item: view std.json.Value, index: u64) -> Option<TodoItem> {
+    if item.as_str() is .Some(raw) {
+        let title = raw.trim()
+        if title.is_empty() { return .None }
+        return .Some(TodoItem { content: title.clone(), status: if index == 0u64 { "in_progress" } else { "pending" }, priority: "medium" })
+    }
+    if !(item is std.json.Value.Object { .. }) { return .None }
+    let title = todo_item_title(item)
+    let status = todo_normalized_status(item)
+    if title.is_empty() || status.is_empty() { return .None }
+    let priority = todo_string_field(item, "priority")
+    .Some(TodoItem { content: title, status, priority: if todo_priority_valid(priority) { priority } else { "medium" } })
+}
+
+fn todo_collection(value: view std.json.Value) -> Option<view std.json.Value> {
+    let keys: Vec<str> = ["todos", "plan", "steps", "items"]
+    for key in keys {
+        if value.get_view(key) is .Some(collection) && collection is std.json.Value.List { .. } {
+            return .Some(collection)
+        }
+    }
+    .None
+}
+
+pub fn todo_items_from_value(value: view std.json.Value) -> Vec<TodoItem> {
+    if todo_collection(value) is .Some(collection) {
+        let out: Vec<TodoItem> = []
+        for i in 0..collection.len() {
+            if collection.at_view(i) is .Some(item) {
+                if todo_item_from_value(item, i) is .Some(todo) { out.push(todo) } else { return [] }
+            }
+        }
+        return out
+    }
+    []
+}
+
+pub fn todo_items_from_tool_payload(tool_name: str, input_json: str, output_json: str) -> Vec<TodoItem> {
+    if !is_todo_plan_tool_name(tool_name) { return [] }
+    let output_valid = true
+    let output = std.json.Value.parse(output_json) catch {
+        std.json.Bad { .. } => {
+            output_valid = false
+            std.json.Value.Null
+        },
+    }
+    if output_valid {
+        let direct = todo_items_from_value(output)
+        if direct.len() > 0u64 { return direct }
+        for key in ["content", "output", "result"] {
+            if output.get_view(key) is .Some(nested) {
+                let nested_items = todo_items_from_value(nested)
+                if nested_items.len() > 0u64 { return nested_items }
+                if nested.as_str() is .Some(text) {
+                    let inner_valid = true
+                    let inner = std.json.Value.parse(text) catch {
+                        std.json.Bad { .. } => {
+                            inner_valid = false
+                            std.json.Value.Null
+                        },
+                    }
+                    if inner_valid {
+                        let inner_items = todo_items_from_value(inner)
+                        if inner_items.len() > 0u64 { return inner_items }
+                    }
+                }
+            }
+        }
+    }
+    let input_valid = true
+    let input = std.json.Value.parse(input_json) catch {
+        std.json.Bad { .. } => {
+            input_valid = false
+            std.json.Value.Null
+        },
+    }
+    if input_valid { return todo_items_from_value(input) }
+    []
+}
+
+pub fn todo_storage_path_at(root: str, workspace: str, session_id: str) -> str {
+    let id = if session_id.trim().is_empty() { "default" } else { session_id.trim().clone() }
+    std.path.join(std.path.join(std.path.join(root, "todos"), workspace_key(workspace)), "${artifact_safe_component(id)}.json")
+}
+
+pub fn load_todos_at(root: str, workspace: str, session_id: str) -> Vec<TodoItem> needs { std.sys.Fs } {
+    let path = todo_storage_path_at(root, workspace, session_id)
+    let text = std.sys.Fs.read_text(path) catch { _ => return [] }
+    let state = std.json.decode<TodoStateFile>(text) catch { _ => return [] }
+    state.todos
+}
+
+pub fn save_todos_at(root: str, workspace: str, session_id: str, todos: Vec<TodoItem>) -> bool needs { std.sys.Fs } {
+    let path = todo_storage_path_at(root, workspace, session_id)
+    let parent = std.path.parent(path) catch { _ => root.clone() }
+    std.sys.Fs.make_dir_all(parent) catch { _ => return false }
+    let state = TodoStateFile { todos: todos.clone() }
+    std.sys.Fs.write_atomic(path, std.json.encode_pretty(state)) catch { _ => return false }
+    true
+}
+
+fn todo_item_value(item: TodoItem) -> std.json.Value {
+    let o = jobject()
+    jput_str(mut o, "content", item.content)
+    jput_str(mut o, "status", item.status)
+    jput_str(mut o, "priority", item.priority)
+    jdone(move o)
+}
+
+fn todo_items_value(todos: Vec<TodoItem>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for item in todos { std.buf.push(mut items, todo_item_value(item)) }
+    jlist(move items)
+}
+
+pub fn todo_summary_counts(todos: Vec<TodoItem>) -> (u64, u64, u64) {
+    let pending = 0u64
+    let in_progress = 0u64
+    let completed = 0u64
+    for item in todos {
+        if item.status == "pending" { pending += 1u64 }
+        if item.status == "in_progress" { in_progress += 1u64 }
+        if item.status == "completed" { completed += 1u64 }
+    }
+    (pending, in_progress, completed)
+}
+
+pub fn todo_read_output_json(todos: Vec<TodoItem>) -> str {
+    let o = jobject()
+    jput_value(mut o, "todos", todo_items_value(todos))
+    jencode(jdone(move o))
+}
+
+pub fn todo_write_output_json(old_todos: Vec<TodoItem>, todos: Vec<TodoItem>) -> str {
+    let total = todos.len()
+    let counts = todo_summary_counts(todos.clone())
+    let o = jobject()
+    jput_value(mut o, "oldTodos", todo_items_value(old_todos))
+    jput_value(mut o, "todos", todo_items_value(todos))
+    let summary = jobject()
+    jput_u64(mut summary, "total", total)
+    jput_u64(mut summary, "pending", counts.0)
+    jput_u64(mut summary, "inProgress", counts.1)
+    jput_u64(mut summary, "completed", counts.2)
+    jput_value(mut o, "summary", jdone(move summary))
+    jencode(jdone(move o))
+}
+
+
+pub fn format_todo_state_for_model(todos: Vec<TodoItem>) -> str {
+    if todos.len() == 0u64 { return "".clone() }
+    let out = "Current session todo state (authoritative):".clone()
+    for i in 0..todos.len() {
+        let item = todos[i]
+        out.push("\n${i + 1u64}. [${item.status}][${item.priority}] ${item.content}")
+    }
+    out
+}
+
+
+fn todo_strict_item(item: view std.json.Value) -> Option<TodoItem> {
+    if !(item is std.json.Value.Object { .. }) { return .None }
+    let content = if item.get_view("content") is .Some(field) { field.as_str() ?? "" } else { "" }
+    let status = if item.get_view("status") is .Some(field) { field.as_str() ?? "" } else { "" }
+    let priority = if item.get_view("priority") is .Some(field) { field.as_str() ?? "" } else { "" }
+    if content.is_empty() || !todo_status_valid(status) || !todo_priority_valid(priority) { return .None }
+    .Some(TodoItem { content, status, priority })
+}
+
+/// Validates the strict empty-object ZCode TodoRead input schema.
+pub fn todo_read_input_valid(args: view std.json.Value) -> bool {
+    if !(args is std.json.Value.Object { .. }) { return false }
+    match args {
+        std.json.Value.Object { keys, .. } => keys.len() == 0u64,
+        _ => false,
+    }
+}
+
+/// Parses the strict ZCode TodoWrite input schema. This is intentionally
+/// stricter than the display adapter, which accepts legacy shorthand shapes.
+pub fn parse_todo_write_input_items(args: view std.json.Value) -> Vec<TodoItem> {
+    if !(args is std.json.Value.Object { .. }) { return [] }
+    match args {
+        std.json.Value.Object { keys, .. } => {
+            for i in 0..keys.len() {
+                if keys[i] != "todos" { return [] }
+            }
+        },
+        _ => return [],
+    }
+    if args.get_view("todos") is .Some(collection) && collection is std.json.Value.List { .. } {
+        let out: Vec<TodoItem> = []
+        for i in 0..collection.len() {
+            if collection.at_view(i) is .Some(item) {
+                if todo_strict_item(item) is .Some(todo) { out.push(todo) } else { return [] }
+            }
+        }
+        return out
+    }
+    []
+}
+
+pub fn parse_todo_write_items(args: view std.json.Value) -> Vec<TodoItem> {
+    todo_items_from_value(args)
+}
+
+pub fn todo_count_summary(todos: Vec<TodoItem>) -> str {
+    let counts = todo_summary_counts(todos.clone())
+    "${counts.2}/${todos.len()}"
+}
+
+test "todo extraction follows upstream output then input precedence" {
+    let input = "{\"todos\":[{\"content\":\"input\",\"status\":\"pending\",\"priority\":\"low\"}]}"
+    let output = "{\"todos\":[{\"content\":\"done\",\"status\":\"completed\",\"priority\":\"high\"}],\"summary\":{\"total\":1,\"pending\":0,\"inProgress\":0,\"completed\":1}}"
+    let items = todo_items_from_tool_payload("todo_write", input, output)
+    assert items.len() == 1u64
+    assert items[0].content == "done"
+    assert items[0].status == "completed"
+    let fallback = todo_items_from_tool_payload("TodoWrite", input, "not json")
+    assert fallback.len() == 1u64
+    assert fallback[0].content == "input"
+    assert todo_items_from_tool_payload("shell", input, output).len() == 0u64
+}
+
+test "todo write output uses upstream shape and summary" {
+    let items: Vec<TodoItem> = [TodoItem { content: "implement", status: "in_progress", priority: "high" }, TodoItem { content: "verify", status: "pending", priority: "low" }]
+    let old_items: Vec<TodoItem> = []
+    let encoded = todo_write_output_json(old_items, items)
+    assert encoded.contains("\"oldTodos\":[]")
+    assert encoded.contains("\"inProgress\":1")
+    assert encoded.contains("\"content\":\"implement\"")
+}
+
+test "strict todo write schema requires exact zod fields" {
+    let parsed = std.json.Value.parse("{\"todos\":[{\"content\":\" \",\"status\":\"pending\",\"priority\":\"low\"}]}") catch { _ => std.json.Value.Null }
+    let items = parse_todo_write_input_items(parsed)
+    assert items.len() == 1u64
+    assert items[0].content == " "
+    let missing = std.json.Value.parse("{\"todos\":[{\"content\":\"x\",\"status\":\"pending\"}]}") catch { _ => std.json.Value.Null }
+    assert parse_todo_write_input_items(missing).len() == 0u64
+    let extra = std.json.Value.parse("{\"todos\":[{\"content\":\"x\",\"status\":\"pending\",\"priority\":\"low\",\"id\":\"x\"}]}") catch { _ => std.json.Value.Null }
+    assert parse_todo_write_input_items(extra).len() == 1u64
+    let top_extra = std.json.Value.parse("{\"todos\":[],\"unexpected\":true}") catch { _ => std.json.Value.Null }
+    assert parse_todo_write_input_items(top_extra).len() == 0u64
+    let read_empty = std.json.Value.parse("{}") catch { _ => std.json.Value.Null }
+    assert todo_read_input_valid(read_empty)
+    let read_extra = std.json.Value.parse("{\"unexpected\":true}") catch { _ => std.json.Value.Null }
+    assert !todo_read_input_valid(read_extra)
+}
+
+test "todo storage roundtrips session state atomically" {
+    provide { std.sys.MemFs } {
+        let items: Vec<TodoItem> = [TodoItem { content: "task", status: "pending", priority: "medium" }]
+        save_todos_at("/home", "/repo", "s1", items)
+        let loaded = load_todos_at("/home", "/repo", "s1")
+        assert loaded.len() == 1u64
+        assert loaded[0].content == "task"
+        assert load_todos_at("/home", "/repo", "s2").len() == 0u64
+    }
+}
+
+test "todo model reminder matches upstream format" {
+    let items: Vec<TodoItem> = [TodoItem { content: "implement", status: "in_progress", priority: "high" }, TodoItem { content: "verify", status: "pending", priority: "low" }]
+    let text = format_todo_state_for_model(items)
+    assert text == "Current session todo state (authoritative):\n1. [in_progress][high] implement\n2. [pending][low] verify"
+    let empty: Vec<TodoItem> = []
+    assert format_todo_state_for_model(empty) == ""
+}

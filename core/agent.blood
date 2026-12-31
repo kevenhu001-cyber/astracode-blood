@@ -317,9 +317,17 @@ pub fn run_agent_with_control(
         }
         turn += 1u64
         emit_agent_event(sink, AgentEvent.TurnStarted { turn })
+        let request_system_prompt = options.system_prompt.clone()
+        if !options.hook_config_root.is_empty() {
+            let todo_state = format_todo_state_for_model(load_todos_at(options.hook_config_root, workspace, options.session_id))
+            if !todo_state.is_empty() {
+                request_system_prompt.push("\n\n")
+                request_system_prompt.push(todo_state)
+            }
+        }
         let request = CompletionRequest {
             model: model.clone(),
-            system_prompt: options.system_prompt.clone(),
+            system_prompt: request_system_prompt.clone(),
             messages: messages.clone(),
             tools: active_tools.clone(),
             max_output_tokens: options.max_output_tokens,
@@ -565,6 +573,54 @@ test "agent loop executes approved tool then finishes" {
 pub layer ModifiedInputTestPermissions: PermissionBroker {
     fn authorize(_call: ToolCall, _workspace: str) -> PermissionDecision {
         PermissionDecision.AllowWithInput { arguments_json: "{\"text\":\"modified\"}" }
+    }
+}
+
+pub layer TodoStateTestProvider: ModelProvider {
+    fn complete(request: CompletionRequest, sink: std.sync.Sink<AgentEvent>) -> CompletionResult fails { ProviderError } {
+        let saw_tool = false
+        for m in request.messages {
+            if m.role == "tool" { saw_tool = true }
+        }
+        if saw_tool {
+            let text = if request.system_prompt.contains("Current session todo state (authoritative):") && request.system_prompt.contains("1. [in_progress][high] inspect") { "todo reminder present" } else { "todo reminder missing" }
+            emit_agent_event(sink, AgentEvent.TextDelta { text: text.clone() })
+            CompletionResult {
+                message: ChatMessage.assistant(text, []),
+                usage: Usage { input_tokens: 3, output_tokens: 1 },
+                finish_reason: "stop",
+            }
+        } else {
+            CompletionResult {
+                message: ChatMessage.assistant("", [ToolCall { id: "todo1", name: "todo_write", arguments_json: "{\"todos\":[{\"content\":\"inspect\",\"status\":\"in_progress\",\"priority\":\"high\"}]}" }]),
+                usage: Usage { input_tokens: 2, output_tokens: 1 },
+                finish_reason: "tool_calls",
+            }
+        }
+    }
+}
+
+test "agent loop injects authoritative persisted todo state" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()), TodoStateTestProvider, AllowTestPermissions, ConfiguredHostTools("/homeastra", 0u64) } {
+        std.sys.Fs.make_dir_all("/repo")?
+        std.sys.Fs.make_dir_all("/homeastra")?
+        let ch = std.sync.Channel.new<AgentEvent>(64u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = try {
+            .Ok(run_agent("/repo", "test-model", [ChatMessage.user("go")], AgentRunOptions { hook_config_root: "/homeastra", session_id: "s1" }, sink)?)
+        } catch {
+            err => .Err(err),
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        if outcome is .Ok(result) {
+            assert result.messages[3u64].content == "todo reminder present"
+            let stored = load_todos_at("/homeastra", "/repo", "s1")
+            assert stored.len() == 1u64
+            assert stored[0].content == "inspect"
+        } else {
+            assert false
+        }
     }
 }
 
