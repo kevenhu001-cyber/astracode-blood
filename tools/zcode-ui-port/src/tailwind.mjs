@@ -120,8 +120,11 @@ function parseOne(cls) {
   if (!handled && base.startsWith('grid-cols-[') && base.endsWith(']')) {
     const template = base.slice('grid-cols-['.length, -1).replaceAll('_', ' ');
     const firstFixed = template.match(/^([0-9.]+)px\s/);
+    const lastFixed = template.match(/\s([0-9.]+)px$/);
     if (firstFixed) { out.gridFirstColumn = parseFloat(firstFixed[1]); handled = true; }
+    if (!handled && lastFixed) { out.gridLastColumn = parseFloat(lastFixed[1]); handled = true; }
   }
+  if (!handled && base === 'grid-cols-1') { out.gridColumnCount = 1; handled = true; }
   if (!handled && /^(text-center|text-left|text-right|text-justify|text-start|text-end)$/.test(base)) { out.textAlign = base.slice(5); handled = true; }
   if (!handled && base === 'border-dashed') { out.borderStyle = 'dashed'; handled = true; }
   if (!handled && base === 'border-solid') { out.borderStyle = 'solid'; handled = true; }
@@ -148,6 +151,9 @@ function parseOne(cls) {
   if (!handled && base === 'block') { out.display = 'block'; handled = true; }
   if (!handled && base === 'hidden') { out.display = 'none'; handled = true; }
   if (!handled && base === 'flex-col') { out.flexDirection = 'column'; handled = true; }
+  if (!handled && base === 'flex-nowrap') { out.flexWrap = 'nowrap'; handled = true; }
+  if (!handled && base === 'flex-wrap') { out.flexWrap = 'wrap'; handled = true; }
+  if (!handled && base === 'shadow-none') { out.boxShadow = 'none'; handled = true; }
   if (!handled && base === 'flex-row') { out.flexDirection = 'row'; handled = true; }
   if (!handled && base === 'flex-1') { out.flexGrow = 1; handled = true; }
   if (!handled && base === 'shrink-0') { out.flexShrink = 0; handled = true; }

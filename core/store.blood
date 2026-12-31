@@ -319,12 +319,28 @@ test "config and session json roundtrip in memory fs" {
         assert loaded.sidebar_width == 288.0
         assert loaded.sidebar_view == "timeline"
         assert loaded.file_nav_width == 224.0
+        assert loaded.reply_language.is_empty()
+        assert !loaded.total_tokens_reminder_enabled
+        assert loaded.message_stream_show_reasoning
+        assert !loaded.message_stream_show_todos
         let legacy_config = std.json.decode<AstraConfig>("{\"providers\":[],\"models\":[],\"default_model\":\"gpt\",\"theme\":\"dark\",\"permission_mode\":\"default\",\"mcp_servers\":[]}")?
         assert legacy_config.reasoning_effort.is_empty()
         assert legacy_config.side_pane_width == 0.0
         assert legacy_config.sidebar_width == 0.0
         assert legacy_config.sidebar_view == "projects"
         assert legacy_config.file_nav_width == 0.0
+        assert legacy_config.reply_language.is_empty()
+        assert !legacy_config.total_tokens_reminder_enabled
+        assert legacy_config.message_stream_show_reasoning
+        assert !legacy_config.message_stream_show_todos
+
+        let behavior_config = AstraConfig { reply_language: "中文", total_tokens_reminder_enabled: true, message_stream_show_reasoning: false, message_stream_show_todos: true }
+        save_config_at(root, behavior_config)?
+        let loaded_behavior = load_config_at(root)?
+        assert loaded_behavior.reply_language == "中文"
+        assert loaded_behavior.total_tokens_reminder_enabled
+        assert !loaded_behavior.message_stream_show_reasoning
+        assert loaded_behavior.message_stream_show_todos
 
         let session = Session {
             id: "s1",

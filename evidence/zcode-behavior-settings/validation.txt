@@ -1,0 +1,72 @@
+ZCode Behavior and tools settings migration validation
+======================================================
+
+Pinned upstream: https://github.com/zai-org/zcode @ 82a618d43999f50b22115cfba5d602ec2c6b9e8b
+Generated artifact: desktop/zcode_behavior_settings_generated.blood
+Conversion report: tools/zcode-ui-port/reports/behavior-settings-report.json
+
+Automated source conversion
+---------------------------
+- Input sources: packages/ui/src/settingsPageHelpers.tsx, packages/ui/src/settings/SettingsPageParts.tsx, packages/ui/src/components/ui/input.tsx, packages/ui/src/i18n/locales/en-US.ts.
+- AST/Tailwind extraction produced card/row geometry, control widths, typography, input-lg geometry, exact labels, upstream row order, and implemented-row indexes.
+- Conversion report: 0 unsupported Tailwind extraction entries for the implemented rows.
+- Converter regression suite: 48/48 passed, including the new Behavior settings fixture.
+- Generated output is reproducible: rerunning `node src/cli.mjs behavior-settings --zcode /home/ubuntu/repos/zcode` produced no diff.
+
+Real Linux X11 validation
+-------------------------
+Command sequence:
+1. python3 tools/zcode-ui-port/validation/capture_blood_behavior.py
+2. python3 tools/zcode-ui-port/validation/probe_blood_behavior.py
+3. python3 tools/zcode-ui-port/validation/validate_behavior_linux.py
+
+Results:
+- Browser DOM contract plus Blood-vs-ZCode raster measurement plus interaction checks: 84/84 passed.
+- Real interaction probe: 8/8 passed.
+  * token switch on/off persisted to config.json
+  * reasoning and todo visibility switches persisted
+  * reply language Enter commit persisted
+  * blur commit persisted
+  * whitespace-only input trimmed to the empty follow-conversation-language value
+  * Escape reverted an uncommitted draft
+- First card outer box exactly matched at x 351..1182, width 832 px.
+- Token row ink edges matched exactly: 368..529, 369..893, 369..942, 369..774.
+- Token row pitch matched exactly: 27/24/24 px.
+- Reply input vertical edges matched exactly at x 886 and x 1165.
+- Switch horizontal position matched exactly at x 1134..1165 for all rows.
+- Unchecked switch track matched exact browser-composited rgb(107,107,107); checked track matched exact rgb(255,255,255).
+- Remaining line-position differences were at most 1 px and are caused by fractional Chromium rasterization vs Blood glyph rasterization; they were not hidden by masking.
+
+Artifacts
+---------
+- blood-settings.png: initial Blood Behavior settings page.
+- blood-interactions.png: Blood page after the real X11 interaction probe.
+- zcode-token.png, zcode-reply.png, zcode-reasoning.png, zcode-todos.png: live ZCode reference row captures.
+- zcode-dom-measure.json: live ZCode DOM geometry extraction.
+- probe-result.json: real X11 persistence/interaction result.
+- validation.log: complete 84/84 measurement output.
+
+Core and build gates
+--------------------
+- core tests: 180/180 passed.
+- desktop tests: 186/186 passed.
+- workspace `blood check`: passed.
+- desktop `blood build`: passed.
+- CI for the previous pushed Todo commit c10b2e4: Linux, Windows, and macOS completed successfully.
+
+Implemented real behavior
+-------------------------
+- Reply language is persisted in config.json, trimmed, limited according to the upstream JavaScript/zod 256 UTF-16-unit semantics, escaped before insertion into the system reminder, and applied to subsequent model requests using the upstream `# Language` body.
+- Token budget reminder is persisted and emits the fixed upstream 15000000-token budget in the system prompt plus remaining-token reminders appended to the latest user message.
+- Show todos controls whether Todo tool cards appear in the desktop message stream.
+- Show reasoning preserves the first contiguous reasoning item while hiding repeated reasoning items when disabled.
+- Behavior page rows are searchable through settings search and use the exact upstream lucide sliders-horizontal geometry for the navigation icon.
+
+Recorded boundaries (not hidden)
+--------------------------------
+- Upstream rows whose runtime capabilities are not yet migrated are omitted rather than rendered as no-op controls: tool search, native search enhancements, always-background subagents, interaction behavior, automatic question continuation, plugin auto recommendation, dynamic workflow mode, and complete model I/O retention. See adapterBoundaries in the conversion report.
+- Astracode currently reloads behavior configuration when a run starts; upstream active-session sticky semantics are only approximated.
+- Reminders are appended to the last user message text rather than attached as provider-neutral input attachments.
+- Token accounting uses the latest turn input+output token count, not upstream's full reanchor/compaction/rolled-token algorithm.
+- Reasoning filtering is based on contiguous desktop `Thinking:` messages and is not yet a complete upstream turn-item model.
+- This validation VM has no CJK font installed; both live ZCode and Blood render the CJK parts of the placeholder as fallback boxes here. This is a host font limitation of the reference environment, not a hidden divergence.

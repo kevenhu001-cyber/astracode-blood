@@ -281,6 +281,104 @@ fn set_plan_mode_tool_surface(mut specs: Vec<ToolSpec>, plan_active: bool) {
     }
 }
 
+
+fn reply_language_escape(text: str) -> str {
+    let out = "".clone()
+    let i = 0u64
+    while i < text.len() {
+        let byte = text.byte(i)
+        if byte == '&' {
+            out.push("&amp;")
+            i += 1u64
+        } else if byte == '<' {
+            out.push("&lt;")
+            i += 1u64
+        } else if byte == '>' {
+            out.push("&gt;")
+            i += 1u64
+        } else if byte < 32u8 || byte == 127u8 {
+            out.push("&#$byte;")
+            i += 1u64
+        } else if byte == 194u8 && i + 1u64 < text.len() {
+            let second = text.byte(i + 1u64)
+            if second >= 128u8 && second <= 159u8 {
+                let codepoint = second
+                out.push("&#$codepoint;")
+                i += 2u64
+            } else {
+                out.push_byte(byte)
+                i += 1u64
+            }
+        } else if byte == 226u8 && i + 2u64 < text.len() && text.byte(i + 1u64) == 128u8 {
+            let third = text.byte(i + 2u64)
+            if third == 168u8 {
+                out.push("&#8232;")
+                i += 3u64
+            } else if third == 169u8 {
+                out.push("&#8233;")
+                i += 3u64
+            } else {
+                out.push_byte(byte)
+                i += 1u64
+            }
+        } else {
+            out.push_byte(byte)
+            i += 1u64
+        }
+    }
+    out
+}
+
+fn reply_language_reminder_body(language: str) -> str {
+    let escaped = reply_language_escape(language.trim())
+    if escaped.is_empty() { return "" }
+    "# Language
+Always respond in $escaped. Use $escaped for all explanations, comments, and communications with the user. Technical terms and code identifiers should remain in their original form.
+Maintain full orthographic correctness for $escaped, including all required diacritical marks, accents, and special characters. Never substitute accented characters with their ASCII equivalents (e.g., never write \"nao\" for \"não\", \"fur\" for \"für\", or \"loeschen\" for \"löschen\")."
+}
+
+fn append_behavior_reminder_to_last_user(move messages: Vec<ChatMessage>, reminder: str) -> Vec<ChatMessage> {
+    if reminder.trim().is_empty() { return move messages }
+    let index = std.u64.MAX
+    let cursor = messages.len()
+    while cursor > 0u64 {
+        cursor -= 1u64
+        if messages[cursor].role == "user" {
+            index = cursor
+            break
+        }
+    }
+    if index == std.u64.MAX { return move messages }
+    messages[index].content.push("
+
+")
+    messages[index].content.push(reminder)
+    move messages
+}
+
+fn behavior_request_messages(move messages: Vec<ChatMessage>, reply_language: str, total_tokens_reminder_enabled: bool, context_tokens: u64) -> Vec<ChatMessage> {
+    let reminder = "".clone()
+    let language = reply_language_reminder_body(reply_language)
+    if !language.is_empty() {
+        reminder.push("<system-reminder>
+")
+        reminder.push(language)
+        reminder.push("
+</system-reminder>")
+    }
+    if total_tokens_reminder_enabled {
+        if !reminder.is_empty() { reminder.push("
+
+") }
+        let used = if context_tokens > 15000000u64 { 15000000u64 } else { context_tokens }
+        let remaining = 15000000u64 - used
+        reminder.push("<system-reminder>
+<total_tokens>$remaining tokens left</total_tokens>
+</system-reminder>")
+    }
+    append_behavior_reminder_to_last_user(move messages, reminder)
+}
+
 /// Runs the shared autonomous agent loop. The concrete model, host tools and
 /// permission UX are supplied as effects by desktop, CLI, TUI or tests.
 pub fn run_agent_with_control(
@@ -300,6 +398,14 @@ pub fn run_agent_with_control(
     let active_plan_reference = options.plan_reference.clone()
     let active_plan_content = options.plan_content.clone()
     let active_tools = options.tools.clone()
+    let behavior_config = if options.hook_config_root.is_empty() {
+        default_config()
+    } else {
+        load_config_at(options.hook_config_root) catch { _ => default_config() }
+    }
+    let behavior_reply_language = if reply_language_value_valid(behavior_config.reply_language) { behavior_config.reply_language.clone() } else { "".clone() }
+    let behavior_total_tokens_reminder = behavior_config.total_tokens_reminder_enabled
+    let behavior_context_tokens: u64 = 0u64
     let tool_call_count: u64 = 0u64
     let stop_hook_continuations: u64 = 0u64
     let turn: u64 = 0u64
@@ -325,10 +431,16 @@ pub fn run_agent_with_control(
                 request_system_prompt.push(todo_state)
             }
         }
+        if behavior_total_tokens_reminder {
+            request_system_prompt.push("
+
+<total_tokens>15000000 tokens left</total_tokens>")
+        }
+        let request_messages = behavior_request_messages(messages.clone(), behavior_reply_language, behavior_total_tokens_reminder, behavior_context_tokens)
         let request = CompletionRequest {
             model: model.clone(),
             system_prompt: request_system_prompt.clone(),
-            messages: messages.clone(),
+            messages: request_messages,
             tools: active_tools.clone(),
             max_output_tokens: options.max_output_tokens,
             temperature: options.temperature,
@@ -346,6 +458,7 @@ pub fn run_agent_with_control(
             (turn_usage.input_tokens.to_f64() * options.input_cost_per_million +
              turn_usage.output_tokens.to_f64() * options.output_cost_per_million) / 1000000.0
         total_usage = Usage.add(total_usage, turn_usage)
+        behavior_context_tokens = turn_usage.input_tokens + turn_usage.output_tokens
         emit_agent_event(sink, AgentEvent.UsageUpdated { usage: total_usage.clone() })
         final_finish = result.finish_reason.clone()
         let assistant = result.message.clone()
@@ -526,6 +639,66 @@ pub layer ScriptedTestProvider: ModelProvider {
             }
         }
     }
+}
+
+pub layer BehaviorTestProvider: ModelProvider {
+    fn complete(request: CompletionRequest, sink: std.sync.Sink<AgentEvent>) -> CompletionResult fails { ProviderError } {
+        assert request.system_prompt.contains("<total_tokens>15000000 tokens left</total_tokens>")
+        assert request.messages[0].content.contains("# Language
+Always respond in English. Use English for all explanations")
+        let saw_tool = false
+        for m in request.messages {
+            if m.role == "tool" { saw_tool = true }
+        }
+        if saw_tool {
+            assert request.messages[0].content.contains("<total_tokens>14999997 tokens left</total_tokens>")
+            emit_agent_event(sink, AgentEvent.TextDelta { text: "done".clone() })
+            CompletionResult {
+                message: ChatMessage.assistant("done", []),
+                usage: Usage { input_tokens: 3, output_tokens: 1 },
+                finish_reason: "stop",
+            }
+        } else {
+            assert request.messages[0].content.contains("<total_tokens>15000000 tokens left</total_tokens>")
+            emit_agent_event(sink, AgentEvent.TextDelta { text: "working".clone() })
+            CompletionResult {
+                message: ChatMessage.assistant("", [ToolCall { id: "call1", name: "echo", arguments_json: "{\"text\":\"hi\"}" }]),
+                usage: Usage { input_tokens: 2, output_tokens: 1 },
+                finish_reason: "tool_calls",
+            }
+        }
+    }
+}
+
+test "agent applies behavior reply language and token budget reminders" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()), BehaviorTestProvider, EchoTestTools, AllowTestPermissions } {
+        save_config_at("/homeastra", AstraConfig { reply_language: " English ", total_tokens_reminder_enabled: true })?
+        let ch = std.sync.Channel.new<AgentEvent>(32u64)
+        let sink = ch.sink()
+        let outcome: std.Result<AgentRunResult, AgentError> = try {
+            .Ok(run_agent("/repo", "test-model", [ChatMessage.user("go")], AgentRunOptions { hook_config_root: "/homeastra" }, sink)?)
+        } catch {
+            err => .Err(err),
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move ch)
+        if outcome is .Ok(result) {
+            assert result.messages[3u64].content == "done"
+        } else {
+            assert false
+        }
+    }
+}
+
+test "behavior reply language escaping protects reminder markup" {
+    let body = reply_language_reminder_body("A&B <x>
+y")
+    assert body.contains("A&amp;B &lt;x&gt;&#10;y")
+    assert !body.contains("<x>")
+    assert reply_language_reminder_body("").is_empty()
+    let messages = behavior_request_messages([ChatMessage.user("hello")], "English", true, 4u64)
+    assert messages[0].content.contains("<total_tokens>14999996 tokens left</total_tokens>")
+    assert messages[0].content.contains("</system-reminder>")
 }
 
 pub layer EchoTestTools: ToolExecutor {

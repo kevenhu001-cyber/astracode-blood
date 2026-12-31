@@ -45,6 +45,7 @@ import { generateBloodCommands } from '../src/commandsBloodgen.mjs';
 import { generateBloodSkills } from '../src/skillsBloodgen.mjs';
 import { generateBloodHooks } from '../src/hooksBloodgen.mjs';
 import { generateBloodTodoTool } from '../src/todoToolBloodgen.mjs';
+import { generateBloodBehaviorSettings } from '../src/behaviorSettingsBloodgen.mjs';
 import { writeGeneratedSkillsImport } from '../src/skillsImportBloodgen.mjs';
 import { adaptSkillCreatorMarkdown } from '../src/generateSkillCreator.mjs';
 
@@ -602,8 +603,7 @@ test('personalization generation extracts textarea byte-limit actions and exact 
   assert.equal(generated.labels.placeholder, 'Add custom instructions...');
   assert.equal(generated.labels.unsaved, 'Unsaved changes');
   assert.equal(generated.labels.sizeOverLimit, 'Content exceeds the 100 KB limit the Agent reads; anything beyond it is ignored. Trim before saving.');
-  assert.equal(generated.report.length, 2);
-  assert.ok(generated.report.some((item) => item.reason.includes('shadow-none')));
+  assert.equal(generated.report.length, 1);
   assert.ok(generated.report.some((item) => item.reason.includes('sm:ml-auto')));
   assert.equal(generated.boundaries.length, 8);
   assert.match(generated.blood, /editor_min_height: f32 = 256\.0/);
@@ -632,7 +632,6 @@ test('workspace file search generation extracts textarea actions icons and exact
   assert.ok(generated.labels.templateHint.includes('.astracodeignore'));
   assert.ok(!generated.labels.templateHint.includes('.zcodeignore'));
   assert.ok(generated.report.some((item) => item.reason.includes('field-sizing-content')));
-  assert.ok(generated.report.some((item) => item.reason.includes('shadow-none')));
   assert.equal(generated.boundaries.length, 6);
   assert.match(generated.blood, /editor_min_height: f32 = 256\.0/);
   assert.match(generated.blood, /editor_line_height: f32 = 22\.75/);
@@ -1231,6 +1230,100 @@ const status = index === 0 ? "in_progress" : "pending";
   assert.ok(generated.boundaries.some((boundary) => boundary.reason.includes('PascalCase TodoWrite/TodoRead')));
   assert.match(generated.blood, /content_margin_top: f32 = 8\.0/);
   assert.match(generated.blood, /pub fn zcode_todo_kind_label\(\) -> str \{ "Todo" \}/);
+});
+
+test('behavior settings generation extracts row geometry input metrics copy and omissions', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zcode-behavior-fixture-'));
+  const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
+  write('packages/ui/src/settingsPageHelpers.tsx', `
+export function AgentBehaviorSectionContent() {
+  return <div className="space-y-4">
+    <SettingsGroupCard>
+      <SettingsRow searchId="settings.toolSearch" />
+      <SettingsRow searchId="settings.nativeSearchEnhancements" />
+      <SettingsRow searchId="settings.totalTokensReminder" />
+      <SettingsRow searchId="settings.agentAlwaysBackground" />
+    </SettingsGroupCard>
+    <SettingsGroupCard>
+      <ReplyLanguageSetting />
+      <SettingsRow searchId="settings.zcodeInteractionBehavior" />
+      <SettingsRow searchId="settings.askUserQuestionAutoResolution" />
+      <PluginAutoRecommendationSetting />
+      <DynamicWorkflowModeSetting />
+      <SettingsRow searchId="settings.modelIoFullRetention" />
+      <SettingsRow searchId="settings.messageStreamShowReasoning" />
+      <SettingsRow searchId="settings.messageStreamShowTodos" />
+    </SettingsGroupCard>
+  </div>;
+}
+`);
+  write('packages/ui/src/settings/SettingsPageParts.tsx', `
+export function SettingsRow({ controlLayout = "default" }) {
+  return <div className="border-t border-border px-4 py-3 first:border-t-0">
+    <div className={cn("grid items-center gap-4", controlLayout === "wide" ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_280px]" : "grid-cols-[minmax(0,1fr)_192px] compact-web:flex compact-web:flex-wrap compact-web:gap-x-4 compact-web:gap-y-3")}>
+      <div className="min-w-0 compact-web:flex-[999_1_10rem]">
+        <div className="text-ui-base font-medium text-foreground">label</div>
+        <div className="mt-1 text-ui-base leading-6 text-foreground-subtle">description</div>
+      </div>
+      <div className="flex w-full flex-nowrap items-center justify-end gap-2">control</div>
+    </div>
+    {detail && controlLayout !== "wide" ? <div className="mt-3">detail</div> : null}
+  </div>;
+}
+export function SettingsGroupCard({ children }) {
+  return <Card className="overflow-hidden rounded-xl border border-border bg-card py-0 shadow-none"><CardContent className="space-y-0 px-0">{children}</CardContent></Card>;
+}
+`);
+  write('packages/ui/src/components/ui/input.tsx', `
+const inputVariants = cva("w-full min-w-0 border", {
+  variants: {
+    size: {
+      lg: "h-8 rounded-lg px-3 py-1.5 text-ui-base file:h-6 file:text-ui-base",
+    },
+  },
+});
+`);
+  write('packages/ui/src/i18n/locales/en-US.ts', `export default {
+  "settings.totalTokensReminder": "Token budget reminder",
+  "settings.totalTokensReminderDescription": "Token description",
+  "settings.replyLanguage": "Reply language",
+  "settings.replyLanguageDescription": "Reply description",
+  "settings.replyLanguagePlaceholder": "For example: English, 简体中文, 日本語",
+  "settings.messageStreamShowReasoning": "Show reasoning",
+  "settings.messageStreamShowReasoningDescription": "Reasoning description",
+  "settings.messageStreamShowTodos": "Show todos",
+  "settings.messageStreamShowTodosDescription": "Todo description",
+};
+`);
+  const generated = generateBloodBehaviorSettings(root, { repository: 'fixture', commit: 'fixture' });
+  assert.equal(generated.spec.sectionGap, 16);
+  assert.equal(generated.spec.cardRadius, 12);
+  assert.equal(generated.spec.rowPaddingX, 16);
+  assert.equal(generated.spec.rowPaddingY, 12);
+  assert.equal(generated.spec.rowGridGap, 16);
+  assert.equal(generated.spec.controlWidth, 192);
+  assert.equal(generated.spec.wideControlWidth, 280);
+  assert.equal(generated.spec.labelFont, 14);
+  assert.equal(generated.spec.labelLineHeight, 22.75);
+  assert.equal(generated.spec.descriptionLineHeight, 24);
+  assert.equal(generated.spec.inputHeight, 32);
+  assert.equal(generated.spec.inputRadius, 8);
+  assert.equal(generated.spec.inputPadX, 12);
+  assert.equal(generated.spec.inputPadY, 6);
+  assert.equal(generated.spec.inputLineHeight, 22.75);
+  assert.equal(generated.spec.firstGroupRows, 4);
+  assert.equal(generated.spec.secondGroupRows, 8);
+  assert.equal(generated.spec.implementedTokenIndex, 2);
+  assert.equal(generated.spec.implementedReplyIndex, 4);
+  assert.equal(generated.spec.implementedReasoningIndex, 10);
+  assert.equal(generated.spec.implementedTodosIndex, 11);
+  assert.equal(generated.labels.totalTokens, 'Token budget reminder');
+  assert.equal(generated.labels.replyLanguagePlaceholder, 'For example: English, 简体中文, 日本語');
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.boundaries.length, 8);
+  assert.ok(generated.boundaries.every((boundary) => boundary.currentHandling.includes('omit the row')));
+  assert.match(generated.blood, /label_line_height: f32 = 22\.75/);
+  assert.match(generated.blood, /input_line_height: f32 = 22\.75/);
 });
 
 test('skills import generation extracts upstream agent roots dialog geometry and locale copy', () => {

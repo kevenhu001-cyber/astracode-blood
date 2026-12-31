@@ -308,6 +308,16 @@ struct DesktopState {
     output_cost_per_million: f64 = 0.0
     context_window: u64 = 0
     reasoning_effort: str = ""
+    message_stream_show_reasoning: bool = true
+    message_stream_show_todos: bool = false
+    total_tokens_reminder_enabled: bool = false
+    reply_language: str = ""
+    reply_language_edit: ui.TextField = ui.TextField {}
+    behavior_status: str = ""
+    behavior_token_lines: Vec<str> = []
+    behavior_reply_lines: Vec<str> = []
+    behavior_reasoning_lines: Vec<str> = []
+    behavior_todos_lines: Vec<str> = []
     total_input_tokens: u64 = 0u64
     total_output_tokens: u64 = 0u64
     total_cost_usd: f64 = 0.0
@@ -774,6 +784,12 @@ enum Msg {
     SessionRename { change: ui.FieldChange }
     SessionSearch { change: ui.FieldChange }
     FileFilter { change: ui.FieldChange }
+    BehaviorReplyLanguage { change: ui.FieldChange }
+    CommitBehaviorReplyLanguage
+    ResetBehaviorReplyLanguage
+    ToggleBehaviorTotalTokens
+    ToggleBehaviorShowReasoning
+    ToggleBehaviorShowTodos
     SettingsBaseUrl { change: ui.FieldChange }
     SettingsApiKey { change: ui.FieldChange }
     SettingsModel { change: ui.FieldChange }
@@ -1199,7 +1215,8 @@ priv const ICON_LUCIDE_CIRCLE: u64 = 118u64
 priv const ICON_LUCIDE_CIRCLE_CHECK: u64 = 119u64
 priv const ICON_LUCIDE_CIRCLE_CHECK_SUCCESS: u64 = 120u64
 priv const ICON_LUCIDE_ARROW_RIGHT_FOREGROUND: u64 = 121u64
-priv const ICON_COUNT: u64 = 122u64
+priv const ICON_LUCIDE_SLIDERS_HORIZONTAL: u64 = 122u64
+priv const ICON_COUNT: u64 = 123u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -1280,6 +1297,10 @@ fn session_rename_changed(move change: ui.FieldChange) -> Msg {
 
 fn workspace_path_changed(move change: ui.FieldChange) -> Msg {
     .WorkspacePath { change: move change }
+}
+
+fn behavior_reply_language_changed(move change: ui.FieldChange) -> Msg {
+    .BehaviorReplyLanguage { change: move change }
 }
 
 fn settings_base_url_changed(move change: ui.FieldChange) -> Msg {
@@ -2605,7 +2626,7 @@ fn zcode_switch(mut v: ui.View<Msg>, key: str, checked: bool, theme: ui.tokens.T
     v.stack(key, ui.Box { w: .Fixed(spec.root_width), h: .Fixed(spec.root_height) }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(0.0, 0.0, spec.root_width, spec.root_height)
-            fill: if checked { spec.checked_bg } else { spec.unchecked_bg }
+            fill: if checked { spec.checked_bg } else { ui.Color.over_srgb(ztheme(theme).card, spec.unchecked_bg, spec.unchecked_bg.a) }
             radius: spec.radius
             pin_y: .Center
         })
@@ -3925,6 +3946,18 @@ fn write_personalization_settings(s: DesktopState) -> (bool, str) needs { std.sy
     let wrote: std.Result<(), str> = try { .Ok(std.sys.write_text(path, s.personalization_text)?) } catch { _ => .Err("could not write $path".clone()) }
     if wrote is .Err(err) { return (false, err) }
     (true, "")
+}
+
+fn load_behavior_settings(mut s: DesktopState) needs { std.sys.Fs } {
+    let config = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+    s.total_tokens_reminder_enabled = config.total_tokens_reminder_enabled
+    s.message_stream_show_reasoning = config.message_stream_show_reasoning
+    s.message_stream_show_todos = config.message_stream_show_todos
+    s.reply_language = config.reply_language.clone()
+    if s.reply_language_edit.value != config.reply_language {
+        s.reply_language_edit.set(config.reply_language)
+    }
+    s.behavior_status = ""
 }
 
 fn load_personalization_settings(mut s: DesktopState) needs { std.sys.Fs } {
@@ -7721,6 +7754,18 @@ fn tool_group_card(mut v: ui.View<Msg>, key: str, messages: [str], start: u64, c
     }
 }
 
+fn stream_hides_todo_message(s: DesktopState, text: str) -> bool {
+    if s.message_stream_show_todos || !encoded_tool_message(text) { return false }
+    let info = decode_tool_message(text)
+    info.valid && tool_is_todo_family(info.name)
+}
+
+fn stream_hides_reasoning_message(messages: [str], index: u64, show_reasoning: bool) -> bool {
+    if show_reasoning || index >= messages.len() { return false }
+    if message_parts(messages[index]).0 != "thinking" { return false }
+    index > 0u64 && message_parts(messages[index - 1u64]).0 == "thinking"
+}
+
 fn reasoning_streaming_summary(text: str) -> str {
     let lines = split_exact_lines(std.text.replace(std.text.replace(text, "\r\n", "\n"), "\r", "\n"))
     let i = lines.len()
@@ -10000,6 +10045,27 @@ fn finish_dialog_close(mut s: DesktopState) {
     }
     s.dialog_close_id = ""
     s.dialog_close_ticks = 0
+}
+
+fn service_behavior_text_measurement(sh: ui.Window, mut s: DesktopState) -> bool needs { ui.WindowHost } {
+    let changed = false
+    if s.behavior_token_lines.len() == 0u64 {
+        s.behavior_token_lines = behavior_wrap_text_direct(sh, zcode_behavior_total_tokens_description_label(), false)
+        changed = true
+    }
+    if s.behavior_reply_lines.len() == 0u64 {
+        s.behavior_reply_lines = behavior_wrap_text_direct(sh, zcode_behavior_reply_language_description_label(), true)
+        changed = true
+    }
+    if s.behavior_reasoning_lines.len() == 0u64 {
+        s.behavior_reasoning_lines = behavior_wrap_text_direct(sh, zcode_behavior_show_reasoning_description_label(), false)
+        changed = true
+    }
+    if s.behavior_todos_lines.len() == 0u64 {
+        s.behavior_todos_lines = behavior_wrap_text_direct(sh, zcode_behavior_show_todos_description_label(), false)
+        changed = true
+    }
+    changed
 }
 
 fn service_motion_timers(mut s: DesktopState) -> bool needs { std.sys.Clock } {
@@ -13135,12 +13201,17 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Enable or disable provider", section: "providers", section_label: "Model settings", keywords: "enable disable provider remove save" })
     entries.push(SettingsSearchEntry { title: "Personalization", section: "personalization", section_label: "Personalization", keywords: "personalization custom instructions user agents md save cancel", is_section: true })
     entries.push(SettingsSearchEntry { title: "Custom instructions", section: "personalization", section_label: "Personalization", keywords: "custom instructions personalize agent responses future conversations 100 kb" })
-    entries.push(SettingsSearchEntry { title: "Permissions", section: "permissions", section_label: "Behavior and tools", keywords: "permissions approval security mode", is_section: true })
-    entries.push(SettingsSearchEntry { title: "Default permissions", section: "permissions", section_label: "Behavior and tools", keywords: "default permissions ask writing files shell commands" })
-    entries.push(SettingsSearchEntry { title: "Auto-edit", section: "permissions", section_label: "Behavior and tools", keywords: "auto edit file git edits shell asks" })
-    entries.push(SettingsSearchEntry { title: "Read only", section: "permissions", section_label: "Behavior and tools", keywords: "read only inspection readonly tools" })
-    entries.push(SettingsSearchEntry { title: "Plan mode", section: "permissions", section_label: "Behavior and tools", keywords: "plan mode inspect implementation plan" })
-    entries.push(SettingsSearchEntry { title: "Full access", section: "permissions", section_label: "Behavior and tools", keywords: "full access always approve trusted workspace" })
+    entries.push(SettingsSearchEntry { title: "Behavior and tools", section: "behavior", section_label: "Behavior and tools", keywords: "agent behavior tools token language reasoning todos", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Token budget reminder", section: "behavior", section_label: "Behavior and tools", keywords: "fixed token budget amount left each turn reminder" })
+    entries.push(SettingsSearchEntry { title: "Reply language", section: "behavior", section_label: "Behavior and tools", keywords: "agent replies language conversation empty follow" })
+    entries.push(SettingsSearchEntry { title: "Show reasoning", section: "behavior", section_label: "Behavior and tools", keywords: "show full reasoning message stream first reasoning turn" })
+    entries.push(SettingsSearchEntry { title: "Show todos", section: "behavior", section_label: "Behavior and tools", keywords: "show todo tool cards message stream" })
+    entries.push(SettingsSearchEntry { title: "Permissions", section: "permissions", section_label: "Permissions", keywords: "permissions approval security mode", is_section: true })
+    entries.push(SettingsSearchEntry { title: "Default permissions", section: "permissions", section_label: "Permissions", keywords: "default permissions ask writing files shell commands" })
+    entries.push(SettingsSearchEntry { title: "Auto-edit", section: "permissions", section_label: "Permissions", keywords: "auto edit file git edits shell asks" })
+    entries.push(SettingsSearchEntry { title: "Read only", section: "permissions", section_label: "Permissions", keywords: "read only inspection readonly tools" })
+    entries.push(SettingsSearchEntry { title: "Plan mode", section: "permissions", section_label: "Permissions", keywords: "plan mode inspect implementation plan" })
+    entries.push(SettingsSearchEntry { title: "Full access", section: "permissions", section_label: "Permissions", keywords: "full access always approve trusted workspace" })
     entries.push(SettingsSearchEntry { title: "Skills", section: "skills", section_label: "Skills", keywords: "skills skill md agents instructions user invocable", is_section: true })
     entries.push(SettingsSearchEntry { title: "Discovered skills", section: "skills", section_label: "Skills", keywords: "discovered skills project user trusted plugin directories insert" })
     entries.push(SettingsSearchEntry { title: "Automations", section: "automations", section_label: "Automations", keywords: "automations scheduled prompts daily weekly manual runs", is_section: true })
@@ -16515,6 +16586,209 @@ fn provider_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     }
 }
 
+
+fn behavior_copy_width(wide: bool) -> f32 {
+    let spec = zcode_behavior_settings_spec()
+    let row_inner_width = zcode_settings_frame_spec().content_max_width - zcode_settings_frame_spec().content_padding_x_large * 2.0 - spec.card_border_width * 2.0
+    let control_width = if wide { spec.wide_control_width } else { spec.control_width }
+    row_inner_width - spec.row_padding_x * 2.0 - spec.row_grid_gap - control_width
+}
+
+fn behavior_measure(sh: ui.Window, text: str) -> f32 needs { ui.WindowHost } {
+    sh.measure_text(text, zcode_behavior_settings_spec().description_font, ui.FACE_REGULAR, "")
+}
+
+fn behavior_hard_wrap_direct(sh: ui.Window, text: str, avail_width: f32) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    let current = ""
+    for c in text.chars() {
+        let candidate = current.clone()
+        candidate.push_char(c)
+        if !current.is_empty() && behavior_measure(sh, candidate) > avail_width {
+            out.push(current.clone())
+            current = ""
+            current.push_char(c)
+        } else {
+            current = move candidate
+        }
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    if out.len() == 0u64 { out.push(" ".clone()) }
+    out
+}
+
+fn behavior_wrap_line_direct(sh: ui.Window, line: str, avail_width: f32) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    if line.is_empty() {
+        out.push(" ".clone())
+        return out
+    }
+    if behavior_measure(sh, line) <= avail_width {
+        out.push(line.clone())
+        return out
+    }
+    let current = ""
+    let i = 0u64
+    while i < line.len() {
+        let whitespace = failure_space_byte(line.byte(i))
+        let j = i
+        while j < line.len() && failure_space_byte(line.byte(j)) == whitespace {
+            j += 1u64
+        }
+        let token = line[i..j].clone()
+        let token_w = behavior_measure(sh, token)
+        if token_w > avail_width {
+            if !current.is_empty() {
+                out.push(current.clone())
+                current = ""
+            }
+            let chunks = behavior_hard_wrap_direct(sh, token, avail_width)
+            if chunks.len() > 0u64 {
+                for chunk_i in 0..chunks.len() - 1u64 {
+                    out.push(chunks[chunk_i].clone())
+                }
+                current = chunks[chunks.len() - 1u64].clone()
+            }
+        } else {
+            let candidate = current.clone()
+            candidate.push(token)
+            if !current.is_empty() && behavior_measure(sh, candidate) > avail_width {
+                out.push(current.clone())
+                current = token.clone()
+            } else {
+                current = move candidate
+            }
+        }
+        i = j
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    if out.len() == 0u64 { out.push(" ".clone()) }
+    out
+}
+
+fn behavior_wrap_text_direct(sh: ui.Window, text: str, wide: bool) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    let avail_width = behavior_copy_width(wide)
+    for line in split_exact_lines(text) {
+        for wrapped in behavior_wrap_line_direct(sh, line, avail_width) {
+            out.push(trim_ascii_line_end(wrapped))
+        }
+    }
+    if out.len() == 0u64 { out.push(" ".clone()) }
+    out
+}
+
+fn behavior_line_count(lines: [str]) -> u64 {
+    if lines.len() == 0u64 { 1u64 } else { lines.len() }
+}
+
+fn behavior_settings_text_column(mut v: ui.View<Msg>, key: str, label: str, description: str, lines: [str], s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_behavior_settings_spec()
+    let label_font = commands_css_font_line_height(spec.label_font, ui.FACE_MEDIUM, spec.label_line_height)
+    let description_font = commands_css_font_line_height(spec.description_font, ui.FACE_REGULAR, spec.description_line_height)
+    let line_count = behavior_line_count(lines)
+    let copy_height = spec.label_line_height + spec.description_gap + line_count.to_f32() * spec.description_line_height
+    v.col("${key}-copy", ui.Box { w: .Fill, h: .Fixed(copy_height), gap: 0.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("${key}-label-line", ui.Box { w: .Fill, h: .Fixed(spec.label_line_height), align: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.text("${key}-label", label, v.style(ui.Style {
+                color: .Some(z.foreground)
+                font: label_font
+                bg: .Some(ui.Color.clear())
+            }))
+        }
+        v.rect("${key}-description-gap", ui.Box { w: .Fixed(1.0), h: .Fixed(spec.description_gap), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+        for line_i in 0..line_count {
+            let line = if lines.len() == 0u64 { description.clone() } else { lines[line_i].clone() }
+            v.row("${key}-description-line-$line_i", ui.Box { w: .Fill, h: .Fixed(spec.description_line_height), align: .Center, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.text("${key}-description-$line_i", line, v.style(ui.Style {
+                    color: .Some(zcode_text_over(z.card, z.foreground_subtle))
+                    font: description_font
+                    bg: .Some(ui.Color.clear())
+                }))
+            }
+        }
+    }
+}
+
+fn behavior_switch_row(mut v: ui.View<Msg>, key: str, label: str, description: str, lines: [str], checked: bool, first: bool, s: DesktopState, move msg: Msg) {
+    let z = ztheme(s.theme)
+    let spec = zcode_behavior_settings_spec()
+    if !first {
+        v.rect("${key}-separator", ui.Box { w: .Fill, h: .Fixed(spec.row_border_width), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.card, false)), pad: ui.Insets.zero() }) })
+    }
+    let row_height = spec.label_line_height + spec.description_gap + behavior_line_count(lines).to_f32() * spec.description_line_height + spec.row_padding_y * 2.0
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(row_height), align: .Center, gap: spec.row_grid_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        behavior_settings_text_column(mut v, key, label, description, lines, s)
+        v.row("${key}-control", ui.Box { w: .Fixed(spec.control_width), h: .Hug, align: .Center, justify: .End, gap: spec.control_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            zcode_switch(mut v, "${key}-switch", checked, s.theme, move msg)
+        }
+    }
+}
+
+fn behavior_reply_language_row(mut v: ui.View<Msg>, first: bool, s: DesktopState) {
+    let z = ztheme(s.theme)
+    let spec = zcode_behavior_settings_spec()
+    if !first {
+        v.rect("behavior-reply-separator", ui.Box { w: .Fill, h: .Fixed(spec.row_border_width), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.card, false)), pad: ui.Insets.zero() }) })
+    }
+    let row_height = spec.label_line_height + spec.description_gap + behavior_line_count(s.behavior_reply_lines.view_of()).to_f32() * spec.description_line_height + spec.row_padding_y * 2.0
+    v.row("behavior-reply-row", ui.Box { w: .Fill, h: .Fixed(row_height), align: .Center, gap: spec.row_grid_gap, pad: ui.Insets.xy(spec.row_padding_x, spec.row_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        behavior_settings_text_column(mut v, "behavior-reply", zcode_behavior_reply_language_label(), zcode_behavior_reply_language_description_label(), s.behavior_reply_lines.view_of(), s)
+        v.row("behavior-reply-control", ui.Box { w: .Fixed(spec.wide_control_width), h: .Hug, align: .Center, justify: .End, gap: spec.control_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            let st = v.style(ui.Style {
+                color: .Some(if s.reply_language_edit.value.is_empty() { zcode_text_over(z.input, z.foreground_subtlest) } else { z.foreground })
+                font: commands_css_font_line_height(spec.input_font, ui.FACE_REGULAR, spec.input_line_height)
+                bg: .Some(z.input)
+                radius: spec.input_radius
+                border_w: 1.0
+                border: .Some(zcode_border_over_input(s.theme, false))
+                hover_border: .Some(zcode_border_over_input(s.theme, true))
+                pad: ui.Insets.xy(spec.input_pad_x, spec.input_pad_y)
+                transition: .Curve(motion.SNAP.enter)
+            })
+            v.text_field("behavior-reply-input", zcode_behavior_reply_language_placeholder_label(), s.reply_language_edit, .{ w: .Fill, h: .Fixed(spec.input_height), style: st }, |move c| behavior_reply_language_changed(move c))
+            v.on_input(|move e| match move e {
+                ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.CommitBehaviorReplyLanguage),
+                ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => .Send(Msg.ResetBehaviorReplyLanguage),
+                ui.InputEvent { kind: .Blur, .. } => .Send(Msg.CommitBehaviorReplyLanguage),
+                _ => .Pass,
+            })
+        }
+    }
+}
+
+fn behavior_settings_group(mut v: ui.View<Msg>, key: str, s: DesktopState, second: bool) {
+    let z = ztheme(s.theme)
+    let spec = zcode_behavior_settings_spec()
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.all(spec.card_border_width), style: v.style(ui.Style {
+        radius: spec.card_radius
+        bg: .Some(z.card)
+        border_w: spec.card_border_width
+        border: .Some(zcode_border_over(s.theme, z.card, false))
+        clip_children: true
+    }) }) { mut v =>
+        if second {
+            behavior_reply_language_row(mut v, true, s)
+            behavior_switch_row(mut v, "behavior-reasoning-row", zcode_behavior_show_reasoning_label(), zcode_behavior_show_reasoning_description_label(), s.behavior_reasoning_lines.view_of(), s.message_stream_show_reasoning, false, s, .ToggleBehaviorShowReasoning)
+            behavior_switch_row(mut v, "behavior-todos-row", zcode_behavior_show_todos_label(), zcode_behavior_show_todos_description_label(), s.behavior_todos_lines.view_of(), s.message_stream_show_todos, false, s, .ToggleBehaviorShowTodos)
+        } else {
+            behavior_switch_row(mut v, "behavior-token-row", zcode_behavior_total_tokens_label(), zcode_behavior_total_tokens_description_label(), s.behavior_token_lines.view_of(), s.total_tokens_reminder_enabled, true, s, .ToggleBehaviorTotalTokens)
+        }
+    }
+}
+
+fn behavior_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let spec = zcode_behavior_settings_spec()
+    v.col("behavior-settings-root", ui.Box { w: .Fill, h: .Hug, gap: spec.section_gap, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        behavior_settings_group(mut v, "behavior-settings-card-tools", s, false)
+        behavior_settings_group(mut v, "behavior-settings-card-stream", s, true)
+        if !s.behavior_status.is_empty() {
+            v.text("behavior-settings-status", s.behavior_status, v.style(ui.Style { color: .Some(ztheme(s.theme).destructive), font: commands_css_font(ztheme(s.theme).text_ui_sm, FONT_REGULAR) }))
+        }
+    }
+}
+
 fn personalization_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
     let spec = zcode_personalization_spec()
     let z = ztheme(s.theme)
@@ -16973,7 +17247,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                 v.col("settings-nav-group-agent", ui.Box { w: .Fill, gap: frame_spec.nav_item_gap_y }) { mut v =>
                                     settings_nav_group_label(mut v, "settings-group-agent", "Agent capabilities", s)
                                     settings_nav_item(mut v, "settings-nav-personalization", ICON_USER, zcode_personalization_title_label(), "personalization", s)
-                                    settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Behavior and tools", "permissions", s)
+                                    settings_nav_item(mut v, "settings-nav-behavior", ICON_LUCIDE_SLIDERS_HORIZONTAL, "Behavior and tools", "behavior", s)
+                                    settings_nav_item(mut v, "settings-nav-permissions", ICON_SHIELD, "Permissions", "permissions", s)
                                     settings_nav_item(mut v, "settings-nav-memory", ICON_BRAIN, "Memory", "memory", s)
                                     settings_nav_item(mut v, "settings-nav-subagents", ICON_BRAIN, "Subagents", "subagents", s)
                                     settings_nav_item(mut v, "settings-nav-plugins", ICON_PLUGIN, "Plugins", "plugins", s)
@@ -17149,8 +17424,12 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     section_label(mut v, "settings-personalization-label", zcode_personalization_title_label(), s.theme)
                     personalization_settings_content(mut v, s)
                     }
+                    if s.settings_section == "behavior" {
+                    section_label(mut v, "settings-behavior-label", "Behavior and tools", s.theme)
+                    behavior_settings_content(mut v, s)
+                    }
                     if s.settings_section == "permissions" {
-                    section_label(mut v, "settings-permission-label", "Behavior and tools", s.theme)
+                    section_label(mut v, "settings-permission-label", "Permissions", s.theme)
                     v.col("settings-permission-card", ui.Box { style: v.style(ui.Style { bg: .Some(t.surface), radius: 14.0, border_w: 1.0, border: .Some(hero_separator(s.theme)) }), pad: ui.Insets.all(20.0), gap: 12.0 }) { mut v =>
                         v.col("settings-permission-controls", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                             settings_permission_row(mut v, "perm-default", "default", "Default permissions", "Ask before writing files or running shell commands", s)
@@ -20815,6 +21094,10 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
                             let message_i = history_start
                             while message_i < s.messages.len() {
                                 let kind = message_parts(s.messages[message_i]).0
+                                if stream_hides_todo_message(s, s.messages[message_i]) || stream_hides_reasoning_message(s.messages.view_of(), message_i, s.message_stream_show_reasoning) {
+                                    message_i += 1u64
+                                    continue
+                                }
                                 if !steps_rendered && step_count > 0u64 && expandable_transcript_step(s.messages.view_of(), message_i) {
                                     steps_toggle(mut v, s.show_steps, step_count, s.last_duration_ms, s.theme)
                                     steps_rendered = true
@@ -25298,6 +25581,7 @@ fn on(
             s.settings_search_query.set("")
             s.settings_search_active = 0u64
             if s.settings_section == "personalization" { load_personalization_settings(mut s) }
+            if s.settings_section == "behavior" { load_behavior_settings(mut s) }
         }
         .SettingsMemorySearch { change } => {
             let _ = s.memory_search.apply_change(change)
@@ -25336,6 +25620,9 @@ fn on(
             }
             if s.settings_section == "personalization" {
                 load_personalization_settings(mut s)
+            }
+            if s.settings_section == "behavior" {
+                load_behavior_settings(mut s)
             }
             if s.settings_section == "workspace-search" {
                 load_workspace_ignore_settings(mut s)
@@ -26988,6 +27275,7 @@ fn on(
                 s.confirm_remove_memory_id = ""
                 s.memory_status = ""
                 if s.settings_section == "personalization" { load_personalization_settings(mut s) }
+                if s.settings_section == "behavior" { load_behavior_settings(mut s) }
             }
         }
         .SetReasoningEffortSlider { effort } => {
@@ -27012,6 +27300,58 @@ fn on(
             updated.reasoning_effort = s.reasoning_effort.clone()
             core.save_config_at(s.config_root, updated) catch { err =>
                 s.messages.push("Astracode error: could not save reasoning effort: ${err.message}".clone())
+            }
+        }
+        .BehaviorReplyLanguage { change } => {
+            let _ = s.reply_language_edit.apply_change(change)
+        }
+        .CommitBehaviorReplyLanguage => {
+            let next = s.reply_language_edit.value.trim()
+            if !core.reply_language_value_valid(next) {
+                s.behavior_status = "Reply language must be at most 256 characters".clone()
+                s.reply_language_edit.set(s.reply_language)
+            } else if next == s.reply_language {
+                s.reply_language_edit.set(next)
+                s.behavior_status = ""
+            } else {
+                let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+                updated.reply_language = next.clone()
+                let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_config_at(s.config_root, updated)?) } catch { err => .Err(err) }
+                if saved is .Err(err) {
+                    s.behavior_status = "Could not save reply language: ${err.message}".clone()
+                } else {
+                    s.reply_language = next.clone()
+                    s.reply_language_edit.set(next)
+                    s.behavior_status = ""
+                }
+            }
+        }
+        .ResetBehaviorReplyLanguage => {
+            s.reply_language_edit.set(s.reply_language)
+            s.behavior_status = ""
+        }
+        .ToggleBehaviorTotalTokens => {
+            s.total_tokens_reminder_enabled = !s.total_tokens_reminder_enabled
+            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            updated.total_tokens_reminder_enabled = s.total_tokens_reminder_enabled
+            core.save_config_at(s.config_root, updated) catch { err =>
+                s.behavior_status = "Could not save token budget reminder: ${err.message}".clone()
+            }
+        }
+        .ToggleBehaviorShowReasoning => {
+            s.message_stream_show_reasoning = !s.message_stream_show_reasoning
+            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            updated.message_stream_show_reasoning = s.message_stream_show_reasoning
+            core.save_config_at(s.config_root, updated) catch { err =>
+                s.behavior_status = "Could not save reasoning visibility: ${err.message}".clone()
+            }
+        }
+        .ToggleBehaviorShowTodos => {
+            s.message_stream_show_todos = !s.message_stream_show_todos
+            let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+            updated.message_stream_show_todos = s.message_stream_show_todos
+            core.save_config_at(s.config_root, updated) catch { err =>
+                s.behavior_status = "Could not save todo visibility: ${err.message}".clone()
             }
         }
         .SetPermissionMode { mode } => {
@@ -27901,7 +28241,8 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), terminal_inherit_profile: config.terminal_inherit_profile, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
+    state.reply_language_edit.set(config.reply_language)
     if state.permission_mode == "plan" {
         state.side_pane_tab = "plan".clone()
         state.side_pane_manual_open = true
@@ -28105,6 +28446,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_CIRCLE_CHECK => "lucide_circle_check",
         ICON_LUCIDE_CIRCLE_CHECK_SUCCESS => "lucide_circle_check_success",
         ICON_LUCIDE_ARROW_RIGHT_FOREGROUND => "lucide_arrow_right_foreground",
+        ICON_LUCIDE_SLIDERS_HORIZONTAL => "lucide_sliders_horizontal",
         _ => "plus",
     }
 }
@@ -28235,6 +28577,7 @@ fn run_window(
         service_terminal_clipboard(mut sh, mut state, terminal_req_sink)
         if service_file_preview_image_upload(mut sh, mut state) { scene.invalidate() }
         if service_terminal_file_preview(mut state) { scene.invalidate() }
+        if service_behavior_text_measurement(sh, mut state) { scene.invalidate() }
         state.now_ns = std.sys.Clock.wall().ns.to_u64()
         if service_automations(mut state) { scene.invalidate() }
         if service_motion_timers(mut state) { scene.invalidate() }
@@ -28856,7 +29199,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 122u64
+    assert ICON_COUNT == 123u64
     assert icon_stem(ICON_LUCIDE_LIST_TODO) == "lucide_list_todo"
     assert icon_stem(ICON_LUCIDE_CIRCLE) == "lucide_circle"
     assert icon_stem(ICON_LUCIDE_CIRCLE_CHECK_SUCCESS) == "lucide_circle_check_success"
@@ -31096,4 +31439,17 @@ test "generated todo renderer extracts real plan state and layout metrics" {
     assert todo_utf8_byte_for_scalar("éx", 2u64) == 3u64
     assert tool_is_fallback_family(info.name)
     assert tool_message_can_expand(info)
+}
+
+test "message stream behavior settings filter todos and repeated reasoning" {
+    let s = DesktopState {}
+    let todo_message = encode_tool_message("todo1", "todo_write", "completed", "{\"todos\":[]}", "{\"todos\":[]}")
+    assert stream_hides_todo_message(s, todo_message)
+    let shown = DesktopState { message_stream_show_todos: true }
+    assert !stream_hides_todo_message(shown, todo_message)
+    let messages: Vec<str> = ["Thinking: one", "Thinking: two", "assistant", "Thinking: three"]
+    assert !stream_hides_reasoning_message(messages.view_of(), 0u64, false)
+    assert stream_hides_reasoning_message(messages.view_of(), 1u64, false)
+    assert !stream_hides_reasoning_message(messages.view_of(), 3u64, false)
+    assert !stream_hides_reasoning_message(messages.view_of(), 1u64, true)
 }

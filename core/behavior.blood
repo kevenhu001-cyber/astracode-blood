@@ -1,0 +1,25 @@
+namespace core
+
+pub fn behavior_utf16_unit_count(text: str) -> u64 {
+    let count = 0u64
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if byte < 128u8 || (byte >= 192u8 && byte < 240u8) { count += 1u64 }
+        if byte >= 240u8 { count += 2u64 }
+    }
+    count
+}
+
+pub fn reply_language_value_valid(text: str) -> bool {
+    text.trim().is_empty() || behavior_utf16_unit_count(text.trim()) <= 256u64
+}
+
+test "reply language validation follows upstream trim and length semantics" {
+    assert reply_language_value_valid("")
+    assert reply_language_value_valid("  ")
+    assert reply_language_value_valid("中文")
+    assert reply_language_value_valid(" English ")
+    assert behavior_utf16_unit_count("中文") == 2u64
+    assert behavior_utf16_unit_count("😀") == 2u64
+    assert !reply_language_value_valid("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
+}

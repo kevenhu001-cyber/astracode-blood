@@ -97,6 +97,7 @@ LUCIDE_ICONS = {
     'lucide_square_arrow_right_enter': 'square-arrow-right-enter.svg',
     'lucide_import': 'import.svg',
     'lucide_anchor': 'anchor.svg',
+    'lucide_sliders_horizontal': 'sliders-horizontal.svg',
     'lucide_list_todo': 'list-todo.svg',
     'lucide_circle': 'circle.svg',
     'lucide_circle_check': 'circle-check.svg',
