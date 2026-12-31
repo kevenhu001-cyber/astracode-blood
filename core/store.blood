@@ -61,6 +61,41 @@ pub fn default_config() -> AstraConfig {
     AstraConfig {}
 }
 
+fn json_object_key_count(value: view std.json.Value) -> u64 {
+    match value {
+        std.json.Value.Object { keys, .. } => keys.len(),
+        _ => 0u64,
+    }
+}
+
+fn json_object_key_at(value: view std.json.Value, index: u64) -> str {
+    match value {
+        std.json.Value.Object { keys, .. } => keys[index].clone(),
+        _ => "",
+    }
+}
+
+fn zcode_shortcut_bindings_alias(text: str) -> std.Map<str, Vec<str>> {
+    let out = std.Map.new<str, Vec<str>>()
+    let root = std.json.Value.parse(text) catch { _ => return out }
+    if root.get_view("shortcut_bindings") is .Some(_) { return out }
+    if root.get_view("shortcutBindings") is .Some(bindings) {
+        for i in 0..json_object_key_count(bindings) {
+            let command_id = json_object_key_at(bindings, i)
+            if bindings.get_view(command_id.clone()) is .Some(list) && list is std.json.Value.List { .. } {
+                let values: Vec<str> = []
+                for item_i in 0..list.len() {
+                    if list.at_view(item_i) is .Some(item) {
+                        if item.as_str() is .Some(binding) { values.push(binding.clone()) }
+                    }
+                }
+                out.insert(command_id, values)
+            }
+        }
+    }
+    out
+}
+
 pub fn load_config_at(root: str) -> AstraConfig needs { std.sys.Fs } fails { StoreError } {
     let path = config_path_at(root)
     if !(std.sys.Fs.exists(path) catch { e => fail StoreError.io(path, e) }) {
@@ -70,7 +105,11 @@ pub fn load_config_at(root: str) -> AstraConfig needs { std.sys.Fs } fails { Sto
         std.sys.IoError { .. } => fail StoreError { message: "I/O error", path: path.clone() },
         std.Malformed { .. } => fail StoreError { message: "file is not valid UTF-8", path: path.clone() },
     }
-    std.json.decode<AstraConfig>(text) catch { e => fail StoreError.json(path, e) }
+    let config = std.json.decode<AstraConfig>(text) catch { e => fail StoreError.json(path, e) }
+    if config.shortcut_bindings.len() == 0u64 {
+        config.shortcut_bindings = zcode_shortcut_bindings_alias(text)
+    }
+    config
 }
 
 pub fn save_config_at(root: str, config: AstraConfig) needs { std.sys.Fs } fails { StoreError } {
@@ -358,6 +397,22 @@ test "config and session json roundtrip in memory fs" {
         assert !loaded_terminal.terminal_inherit_profile
         assert loaded_terminal.terminal_font_family == "Liberation Mono, monospace"
         assert legacy_config.terminal_font_family.is_empty()
+
+        let shortcut_config = AstraConfig {}
+        shortcut_config.shortcut_bindings.insert("toggleSidebar", ["CmdOrCtrl+Shift+x"])
+        save_config_at(root, shortcut_config)?
+        let loaded_shortcuts = load_config_at(root)?
+        assert loaded_shortcuts.shortcut_bindings.get("toggleSidebar")?[0] == "CmdOrCtrl+Shift+x"
+        assert legacy_config.shortcut_bindings.len() == 0u64
+
+        let saved_shortcut_text = std.sys.Fs.read_text(config_path_at(root)) catch { _ => "" }
+        let zcode_aliased_text = saved_shortcut_text.replace("\"shortcut_bindings\"", "\"shortcutBindings\"")
+        std.sys.write_text(config_path_at(root), zcode_aliased_text) catch { _ => {} }
+        let verify_aliased_text = std.sys.Fs.read_text(config_path_at(root)) catch { _ => "" }
+        assert verify_aliased_text.contains("\"shortcutBindings\"")
+        assert !verify_aliased_text.contains("\"shortcut_bindings\"")
+        let loaded_zcode_alias = load_config_at(root)?
+        assert loaded_zcode_alias.shortcut_bindings.get("toggleSidebar")?[0] == "CmdOrCtrl+Shift+x"
 
         let behavior_config = AstraConfig { reply_language: "中文", total_tokens_reminder_enabled: true, message_stream_show_reasoning: false, message_stream_show_todos: true }
         save_config_at(root, behavior_config)?

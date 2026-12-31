@@ -1,0 +1,637 @@
+namespace desktop
+
+fn shortcut_ascii_upper(text: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 97u8 && b <= 122u8 {
+            out.push_byte(b - 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.into_str_lossy()
+}
+
+fn shortcut_search_changed(move change: ui.FieldChange) -> Msg {
+    .ShortcutSearch { change: move change }
+}
+
+struct ShortcutRowData {
+    command: core.ZCodeShortcutCommandSpec = core.ZCodeShortcutCommandSpec {}
+    bindings: Vec<str> = []
+    height: f32 = 54.0
+}
+
+fn shortcut_binding_key_height() -> f32 {
+    29.0
+}
+
+fn shortcut_recorder_shell_height(s: DesktopState) -> f32 {
+    if s.shortcut_recording_error.is_empty() { return 60.0 }
+    if !s.shortcut_recording_conflict.is_empty() { return 72.0 }
+    48.0
+}
+
+fn shortcut_row_height(binding_count: u64, recorder_extra: f32) -> f32 {
+    let spec = zcode_shortcuts_settings_spec()
+    let rows = if binding_count == 0u64 { 1u64 } else { binding_count }
+    let bindings_h = rows.to_f32() * shortcut_binding_key_height() + (rows - 1u64).to_f32() * spec.binding_gap
+    spec.row_border_width + spec.row_pad_y * 2.0 + bindings_h + recorder_extra
+}
+
+fn shortcut_command_visible(command: core.ZCodeShortcutCommandSpec) -> bool {
+    command.id != "openOnboarding" && command.id != "toggleInterfaceMode"
+}
+
+fn shortcut_display_parts(binding: str) -> Vec<str> {
+    let parsed = core.parse_shortcut_binding(binding)
+    if !parsed.valid { return [binding.clone()] }
+    let out: Vec<str> = []
+    if parsed.cmd_or_ctrl || parsed.ctrl { out.push("Ctrl".clone()) }
+    if parsed.alt || parsed.alt_gr { out.push("Alt".clone()) }
+    if parsed.shift { out.push("Shift".clone()) }
+    let key = if parsed.key == "=" {
+        "+".clone()
+    } else if parsed.key.len() == 1u64 {
+        shortcut_ascii_upper(parsed.key)
+    } else {
+        parsed.key.clone()
+    }
+    out.push(key)
+    out
+}
+
+fn shortcut_display_label(binding: str) -> str {
+    let out = ""
+    let parts = shortcut_display_parts(binding)
+    for i in 0..parts.len() {
+        if i > 0u64 { out.push("+") }
+        out.push(parts[i])
+    }
+    out
+}
+
+fn shortcut_row_matches(command: core.ZCodeShortcutCommandSpec, bindings: Vec<str>, query: str, key_binding: str) -> bool {
+    let keyword = ascii_lower(query.trim())
+    let text_matches = keyword.is_empty() || ascii_lower(command.id).contains(keyword) || ascii_lower(command.label).contains(keyword)
+    if !text_matches { return false }
+    if key_binding.is_empty() { return true }
+    for binding in bindings {
+        if core.is_same_physical_shortcut_binding(binding, key_binding, false) { return true }
+    }
+    false
+}
+
+fn shortcut_rows(s: DesktopState) -> Vec<ShortcutRowData> {
+    let effective = core.resolve_effective_shortcut_bindings(s.shortcut_overrides.clone(), false)
+    let rows: Vec<ShortcutRowData> = []
+    for i in 0..core.zcode_shortcut_command_count() {
+        let command = core.zcode_shortcut_command(i)
+        if !shortcut_command_visible(command.clone()) { continue }
+        let bindings = if effective.lookup(command.id) is .Some(values) { values.clone() } else { [] }
+        if !shortcut_row_matches(command.clone(), bindings.clone(), s.shortcut_search.value, s.shortcut_key_search_binding) { continue }
+        let recording = s.shortcut_recording_id == command.id
+        let recorder_extra = if recording { shortcut_recorder_shell_height(s) - shortcut_binding_key_height() } else { 0.0 }
+        rows.push(ShortcutRowData { command, bindings, height: shortcut_row_height(bindings.len(), recorder_extra) })
+    }
+    rows
+}
+
+fn shortcut_kbd_bg(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.srgb(54u8, 54u8, 54u8, 1.0) } else { ui.Color.srgb(230u8, 230u8, 230u8, 1.0) }
+}
+
+fn shortcut_kbd_fg(theme: ui.tokens.Theme) -> ui.Color {
+    if theme is .Dark { ui.Color.srgb(173u8, 173u8, 173u8, 1.0) } else { ui.Color.srgb(92u8, 92u8, 92u8, 1.0) }
+}
+
+fn shortcut_mono_font(size: f32) -> ui.Font {
+    let font = ui.Font.sized(size, ui.FACE_MONO)
+    font.line_height = size * 1.5
+    font.trim_line_height = false
+    font
+}
+
+fn shortcut_kbd_chip(mut v: ui.View<Msg>, key: str, label: str, overridden: bool, s: DesktopState) {
+    let spec = zcode_shortcuts_settings_spec()
+    let font = shortcut_mono_font(spec.kbd_font)
+    let advance_w = label.len().to_f32() * spec.kbd_font * 0.6015625
+    let width = if advance_w + spec.kbd_pad_x * 2.0 < spec.kbd_min_width { spec.kbd_min_width } else { advance_w + spec.kbd_pad_x * 2.0 }
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(spec.kbd_height + 1.0), align: .Center, justify: .Center, pad: ui.Insets.xy(spec.kbd_pad_x, 0.0), style: v.style(ui.Style { radius: spec.kbd_radius, bg: .Some(shortcut_kbd_bg(s.theme)) }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if overridden { ztheme_ui(s).brand } else { shortcut_kbd_fg(s.theme) }), font, text_trim: .Cap }))
+    }
+}
+
+fn shortcut_binding_button(mut v: ui.View<Msg>, key: str, command_id: str, binding_index: u64, binding: str, overridden: bool, s: DesktopState) {
+    let spec = zcode_shortcuts_settings_spec()
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(shortcut_binding_key_height()), align: .Start, gap: spec.binding_part_gap, pad: ui.Insets { top: spec.binding_pad_y + 4.5, bottom: spec.binding_pad_y }, style: v.style(ui.Style { radius: spec.binding_button_radius, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        let parts = shortcut_display_parts(binding)
+        for part_i in 0..parts.len() {
+            shortcut_kbd_chip(mut v, "${key}-part-$part_i", parts[part_i], overridden, s)
+        }
+    }
+    v.on_click(.StartShortcutRecording { command_id: command_id.clone(), binding_index, has_binding: true })
+}
+
+fn shortcut_unassigned_button(mut v: ui.View<Msg>, key: str, command_id: str, s: DesktopState) {
+    let spec = zcode_shortcuts_settings_spec()
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(shortcut_binding_key_height()), align: .Start, pad: ui.Insets { top: spec.binding_pad_y + 4.5, bottom: spec.binding_pad_y }, style: v.style(ui.Style { radius: spec.binding_button_radius, bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), transition: .Curve(motion.SNAP.enter) }) }) { mut v =>
+        shortcut_kbd_chip(mut v, "${key}-unassigned-chip", zcode_shortcuts_unassigned_label(), false, s)
+    }
+    v.on_click(.StartShortcutRecording { command_id: command_id.clone(), binding_index: 0u64, has_binding: false })
+}
+
+fn shortcut_disabled_clear_button(mut v: ui.View<Msg>, key: str, s: DesktopState) {
+    let spec = zcode_shortcuts_settings_spec()
+    v.row(key, ui.Box { w: .Fixed(spec.icon_button_size), h: .Fixed(spec.icon_button_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        app_icon_alpha(mut v, "${key}-icon", s, ICON_LUCIDE_TRASH_2, spec.action_icon_size, 0.6)
+    }
+}
+
+fn shortcut_capture_input_reply(move event: ui.InputEvent) -> ui.Reply<Msg> {
+    match move event {
+        ui.InputEvent { kind: .Focus, .. } => .Take,
+        ui.InputEvent { kind: .Key { key, repeat }, mods, .. } => {
+            if repeat { return .Take }
+            match key {
+                .Escape => .Send(Msg.CancelShortcutRecording),
+                .Backspace => .Send(Msg.RestoreShortcutDefault),
+                .Enter => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("Enter", mods) }),
+                .Delete => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("Delete", mods) }),
+                .Insert => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("Insert", mods) }),
+                .Home => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("Home", mods) }),
+                .End => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("End", mods) }),
+                .PageUp => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("PageUp", mods) }),
+                .PageDown => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("PageDown", mods) }),
+                .Left => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("ArrowLeft", mods) }),
+                .Right => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("ArrowRight", mods) }),
+                .Up => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("ArrowUp", mods) }),
+                .Down => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("ArrowDown", mods) }),
+                .F { n } => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key("F$n", mods) }),
+                .Char { ch } => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key(ascii_lower(std.text.from_scalar(ch)), mods) }),
+                _ => .Take,
+            }
+        },
+        ui.InputEvent { kind: .Text { text }, mods, .. } => .Send(Msg.ShortcutRecordingKey { binding: shortcut_serialize_input_key(ascii_lower(text), mods) }),
+        _ => .Pass,
+    }
+}
+
+fn shortcut_capture_modsets() -> Vec<ui.Mods> {
+    let out: Vec<ui.Mods> = []
+    for cmd_i in 0..2 {
+        for opt_i in 0..2 {
+            for shift_i in 0..2 {
+                out.push(ui.Mods { cmd: cmd_i == 1u64, opt: opt_i == 1u64, shift: shift_i == 1u64 })
+            }
+        }
+    }
+    out
+}
+
+fn shortcut_register_capture_key(mut v: ui.View<Msg>, key_name: str, key_in: ui.KeyIn) {
+    for mods in shortcut_capture_modsets() {
+        v.key(key_in, mods, .ShortcutRecordingKey { binding: shortcut_serialize_input_key(key_name, mods) })
+    }
+}
+
+fn shortcut_register_capture_keys(mut v: ui.View<Msg>) {
+    for ch in "abcdefghijklmnopqrstuvwxyz0123456789[]=-,./;'\\`".chars() {
+        shortcut_register_capture_key(mut v, ascii_lower(std.text.from_scalar(ch)), ui.KeyIn.Char { ch })
+    }
+    shortcut_register_capture_key(mut v, "Enter", ui.KeyIn.Enter)
+    shortcut_register_capture_key(mut v, "Delete", ui.KeyIn.Delete)
+    shortcut_register_capture_key(mut v, "Insert", ui.KeyIn.Insert)
+    shortcut_register_capture_key(mut v, "Home", ui.KeyIn.Home)
+    shortcut_register_capture_key(mut v, "End", ui.KeyIn.End)
+    shortcut_register_capture_key(mut v, "PageUp", ui.KeyIn.PageUp)
+    shortcut_register_capture_key(mut v, "PageDown", ui.KeyIn.PageDown)
+    shortcut_register_capture_key(mut v, "ArrowLeft", ui.KeyIn.Left)
+    shortcut_register_capture_key(mut v, "ArrowRight", ui.KeyIn.Right)
+    shortcut_register_capture_key(mut v, "ArrowUp", ui.KeyIn.Up)
+    shortcut_register_capture_key(mut v, "ArrowDown", ui.KeyIn.Down)
+    for n in 1..13 {
+        shortcut_register_capture_key(mut v, "F$n", ui.KeyIn.F { n: n.to_u8() })
+    }
+}
+
+fn shortcut_capture_focus_id() -> ui.Id {
+    ui.key("root-stack").child("shortcut-key-capture-scope")
+}
+
+fn shortcut_recorder(mut v: ui.View<Msg>, key: str, command_id: str, binding_index: u64, has_binding: bool, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_shortcuts_settings_spec()
+    let capture_label = if s.shortcut_recording_preview.is_empty() { zcode_shortcuts_recording_label() } else { s.shortcut_recording_preview }
+    let detail_font_size = if s.shortcut_recording_error.is_empty() { z.text_ui_xs } else { z.text_ui_sm }
+    let detail_font = commands_css_font_line_height(detail_font_size, ui.FACE_REGULAR, detail_font_size * 1.5)
+    let detail_text = if s.shortcut_recording_error.is_empty() { zcode_shortcuts_recording_hint_label() } else { s.shortcut_recording_error }
+    let detail_w = v.measure_text(detail_text, detail_font)
+    let capture_w = v.measure_text(capture_label, shortcut_mono_font(z.text_ui_sm)) + 40.0
+    let content_w = if detail_w > capture_w { detail_w } else { capture_w }
+    if !s.shortcut_recording_conflict.is_empty() {
+        let steal_spec = zcode_button_spec(z, "outline", "xs")
+        let steal_font = zcode_button_text_font(steal_spec.font_size, FONT_REGULAR, .Center)
+        let steal_w = v.measure_text(zcode_shortcuts_steal_confirm_label(), steal_font) + (steal_spec.pad_x + steal_spec.border_w) * 2.0
+        if steal_w > content_w { content_w = steal_w }
+    }
+    let shell_w = if content_w > 339.0 { 339.0 } else { content_w }
+    v.col(key, ui.Box { w: .Fixed(shell_w), h: .Hug, gap: 4.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("${key}-main", ui.Box { w: .Fixed(shell_w), align: .Center, gap: 8.0 }) { mut v =>
+            app_icon_alpha(mut v, "${key}-keyboard", s, ICON_LUCIDE_KEYBOARD, 16.0, 0.6)
+            v.row("${key}-capture", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(8.0, 4.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(zcode_surface_over(s.theme, z.background)) }) }) { mut v =>
+                v.text("${key}-capture-label", capture_label, v.style(ui.Style { color: .Some(z.foreground), font: shortcut_mono_font(z.text_ui_sm), text_trim: .Cap }))
+            }
+        }
+        if !s.shortcut_recording_error.is_empty() {
+            v.text_box("${key}-error", s.shortcut_recording_error, .Fixed(shell_w), .Hug, v.style(ui.Style { color: .Some(z.destructive), font: detail_font, text_trim: .None }))
+        } else {
+            v.text_box("${key}-hint", zcode_shortcuts_recording_hint_label(), .Fixed(shell_w), .Hug, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtlest)), font: detail_font, text_trim: .None }))
+        }
+        if !s.shortcut_recording_conflict.is_empty() {
+            zcode_button_enabled_on(mut v, "${key}-steal", zcode_shortcuts_steal_confirm_label(), shell_w, "outline", "xs", s.theme, z.background, true, .StealShortcutBinding)
+        }
+    }
+    v.on_input(|move e| shortcut_capture_input_reply(move e))
+}
+
+fn shortcut_named_record_key_valid(key: str) -> bool {
+    key.len() > 1u64
+}
+
+fn shortcut_serialize_input_key(raw_key: str, mods: ui.Mods) -> str {
+    let key = core.shortcut_normalize_key(raw_key)
+    if key.is_empty() { return "" }
+    if !mods.cmd && !mods.shift && !mods.opt && key.len() == 1u64 { return key }
+    let parsed = core.ShortcutBinding { valid: true, cmd_or_ctrl: mods.cmd, alt: mods.opt, shift: mods.shift, key }
+    core.serialize_shortcut_binding(parsed)
+}
+
+
+fn shortcut_row_separator(mut v: ui.View<Msg>, key: str, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_shortcuts_settings_spec()
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed(spec.row_border_width), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.background, false)), pad: ui.Insets.zero() }) })
+}
+
+fn shortcut_table_header(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_shortcuts_settings_spec()
+    v.row("shortcut-table-header", ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, pad: ui.Insets.xy(spec.header_pad_x, spec.header_pad_y), style: v.style(ui.Style { bg: .Some(zcode_surface_over_floor(s.theme, z.background)) }) }) { mut v =>
+        v.row("shortcut-header-command", ui.Box { w: .Fill, h: .Fixed(spec.header_line_height), align: .Center }) { mut v =>
+            v.text("shortcut-header-command-label", zcode_shortcuts_column_command_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtle)), font: ui.Font.sized(spec.header_font, FONT_REGULAR), text_trim: .Cap }))
+        }
+        v.row("shortcut-header-binding", ui.Box { w: .Fill, h: .Fixed(spec.header_line_height), align: .Center }) { mut v =>
+            v.text("shortcut-header-binding-label", zcode_shortcuts_column_binding_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtle)), font: ui.Font.sized(spec.header_font, FONT_REGULAR), text_trim: .Cap }))
+        }
+        v.row("shortcut-header-scope", ui.Box { w: .Fixed(spec.scope_width), h: .Fixed(spec.header_line_height), align: .Center }) { mut v =>
+            v.text("shortcut-header-scope-label", zcode_shortcuts_column_scope_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtle)), font: ui.Font.sized(spec.header_font, FONT_REGULAR), text_trim: .Cap }))
+        }
+        v.row("shortcut-header-actions", ui.Box { w: .Fixed(spec.actions_width), h: .Fixed(spec.header_line_height), align: .Center }) { mut v =>
+            v.text("shortcut-header-actions-label", zcode_shortcuts_column_actions_label(), v.style(ui.Style { color: .Some(zcode_text_over(z.surface_on_background, z.foreground_subtle)), font: ui.Font.sized(spec.header_font, FONT_REGULAR), text_trim: .Cap }))
+        }
+    }
+}
+
+fn shortcut_command_row(mut v: ui.View<Msg>, row: ShortcutRowData, first: bool, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_shortcuts_settings_spec()
+    let command = row.command
+    shortcut_row_separator(mut v, "shortcut-sep-${command.id}", s)
+    let content_h = row.height - spec.row_border_width
+    v.row("shortcut-row-${command.id}", ui.Box { w: .Fill, h: .Fixed(content_h), align: .Center, pad: ui.Insets.xy(spec.row_pad_x, spec.row_pad_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.row("shortcut-label-cell-${command.id}", ui.Box { w: .Fill, h: .Fixed(spec.row_line_height), align: .Center }) { mut v =>
+            v.text("shortcut-label-${command.id}", command.label, v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(spec.row_font, FONT_REGULAR), text_trim: .Cap }))
+        }
+        v.col("shortcut-bindings-cell-${command.id}", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, gap: spec.binding_gap }) { mut v =>
+            if row.bindings.len() == 0u64 {
+                if s.shortcut_recording_id == command.id {
+                    shortcut_recorder(mut v, "shortcut-recorder-${command.id}", command.id, 0u64, false, s)
+                } else {
+                    shortcut_unassigned_button(mut v, "shortcut-unassigned-${command.id}", command.id, s)
+                }
+            } else {
+                for binding_i in 0..row.bindings.len() {
+                    let recording_here = s.shortcut_recording_id == command.id && s.shortcut_recording_has_binding && s.shortcut_recording_index == binding_i
+                    if recording_here {
+                        shortcut_recorder(mut v, "shortcut-recorder-${command.id}-$binding_i", command.id, binding_i, true, s)
+                    } else {
+                        v.row("shortcut-binding-line-${command.id}-$binding_i", ui.Box { w: .Hug, h: .Fixed(shortcut_binding_key_height()), align: .Center, gap: 6.0 }) { mut v =>
+                            shortcut_binding_button(mut v, "shortcut-bind-${command.id}-$binding_i", command.id, binding_i, row.bindings[binding_i], s.shortcut_overrides.lookup(command.id) is .Some(_), s)
+                            zcode_icon_only_button_sized(mut v, "shortcut-edit-${command.id}-$binding_i", s, ICON_LUCIDE_PENCIL, "ghost", "icon-sm", spec.action_icon_size, .StartShortcutRecording { command_id: command.id.clone(), binding_index: binding_i, has_binding: true })
+                        }
+                    }
+                }
+            }
+        }
+        v.row("shortcut-scope-cell-${command.id}", ui.Box { w: .Fixed(spec.scope_width), h: .Fixed(spec.scope_line_height), align: .Center }) { mut v =>
+            v.text("shortcut-scope-${command.id}", if command.scope == "composer" { zcode_shortcuts_scope_composer_label() } else { zcode_shortcuts_scope_global_label() }, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: ui.Font.sized(spec.scope_font, FONT_REGULAR), text_trim: .Cap }))
+        }
+        v.row("shortcut-actions-cell-${command.id}", ui.Box { w: .Fixed(spec.actions_width), h: .Fixed(spec.icon_button_size), align: .Center }) { mut v =>
+            if row.bindings.len() > 0u64 {
+                zcode_icon_only_button_sized(mut v, "shortcut-clear-${command.id}", s, ICON_LUCIDE_TRASH_2, "ghost", "icon-sm", spec.action_icon_size, .ClearShortcutBindings { command_id: command.id.clone() })
+            } else {
+                shortcut_disabled_clear_button(mut v, "shortcut-clear-${command.id}", s)
+            }
+        }
+    }
+}
+
+fn shortcut_search_input_style(mut v: ui.View<Msg>, s: DesktopState, empty: bool) -> ui.StyleId {
+    let z = ztheme_ui(s)
+    v.style(ui.Style {
+        color: .Some(if empty { zcode_text_over(z.input, z.foreground_subtlest) } else if !s.shortcut_key_search_binding.is_empty() { z.brand } else { z.foreground })
+        font: if !s.shortcut_key_search_binding.is_empty() { shortcut_mono_font(z.text_ui_base) } else { zcode_button_text_font(z.text_ui_base, FONT_REGULAR, .Left) }
+        bg: .Some(ui.Color.clear())
+        border_w: 0.0
+        border: .Some(ui.Color.clear())
+        pad: ui.Insets.zero()
+    })
+}
+
+fn shortcut_reset_button(mut v: ui.View<Msg>, key: str, s: DesktopState, enabled: bool, move msg: Msg) {
+    let z = ztheme_ui(s)
+    let spec = zcode_button_spec(z, "outline", "default")
+    spec.border = zcode_button_border_over_background(s.theme, spec.border)
+    spec.hover_border = zcode_button_border_over_background(s.theme, spec.hover_border)
+    let pad_x = spec.pad_x + spec.border_w
+    let label = zcode_shortcuts_reset_all_label()
+    let label_font = zcode_button_text_font(spec.font_size, FONT_REGULAR, .Left)
+    let reset_width = (pad_x * 2.0 + spec.icon_size + spec.gap + v.measure_text(label, label_font)).floor()
+    if enabled {
+        let id = v.scope_id().child(key)
+        let st = v.style(ui.Style {
+            pad: ui.Insets { left: pad_x, right: pad_x }
+            radius: spec.radius
+            bg: .Some(spec.bg)
+            hover_bg: .Some(spec.hover_bg)
+            border_w: spec.border_w
+            border: .Some(spec.border)
+            hover_border: .Some(spec.hover_border)
+            transition: .Curve(motion.SNAP.enter)
+            focus_for: id
+        })
+        v.row(key, ui.Box { w: .Fixed(reset_width), h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
+            app_icon(mut v, "${key}-icon", s, ICON_ROTATE_CCW, spec.icon_size)
+            v.text("${key}-label", label, v.style(ui.Style { color: .Some(spec.fg), font: label_font, text_trim: .Cap }))
+        }
+        v.on_click(move msg)
+    } else {
+        let border_source = if s.theme is .Dark { ui.Color.srgb(255u8, 255u8, 255u8, 1.0) } else { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }
+        let disabled_border = color_over_srgb_floor(z.background, border_source, 0.05)
+        let disabled_fg = disabled_browser_color_over(z.background, spec.fg)
+        let st = v.style(ui.Style {
+            pad: ui.Insets { left: pad_x, right: pad_x }
+            radius: spec.radius
+            bg: .Some(spec.bg)
+            border_w: spec.border_w
+            border: .Some(disabled_border)
+        })
+        v.row("${key}-disabled", ui.Box { w: .Fixed(reset_width), h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
+            app_icon_alpha(mut v, "${key}-icon", s, ICON_ROTATE_CCW, spec.icon_size, 0.5)
+            v.text("${key}-label", label, v.style(ui.Style { color: .Some(disabled_fg), font: label_font, text_trim: .Cap }))
+        }
+    }
+}
+
+fn shortcut_search_action_button(mut v: ui.View<Msg>, key: str, s: DesktopState, icon: u64, icon_size: f32, active: bool, move msg: Msg) {
+    let z = ztheme_ui(s)
+    let hover = color_over_srgb_floor(z.background, z.input, 0.5)
+    let id = v.scope_id().child(key)
+    v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 12.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hover), pressed_bg: .Some(hover), transition: .Curve(motion.SNAP.enter), focus_for: id }) }) { mut v =>
+        app_icon_alpha(mut v, "${key}-icon", s, icon, icon_size, if active { 1.0 } else { 0.6 })
+    }
+    v.on_click(move msg)
+}
+
+fn shortcut_search_bar(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_shortcuts_settings_spec()
+    let reset_enabled = s.shortcut_overrides.len() > 0u64
+    v.row("shortcut-search-bar", ui.Box { w: .Fill, h: .Fixed(spec.search_height), align: .Center, gap: spec.search_gap }) { mut v =>
+        shortcut_reset_button(mut v, "shortcut-reset-all", s, reset_enabled, .ResetAllShortcuts)
+        v.spacer("shortcut-search-fill", .Fill, .Fill)
+        v.row("shortcut-search-shell", ui.Box { w: .Fixed(spec.search_width), h: .Fixed(spec.search_height), align: .Center, pad: ui.Insets { left: spec.search_icon_left }, style: v.style(ui.Style {
+            bg: .Some(z.input)
+            radius: spec.search_radius
+            border_w: 1.0
+            border: .Some(zcode_border_over_input(s.theme, false))
+            hover_border: .Some(zcode_border_over_input(s.theme, true))
+            transition: .Curve(motion.SNAP.enter)
+        }) }) { mut v =>
+            app_icon_alpha(mut v, "shortcut-search-icon", s, ICON_LUCIDE_SEARCH, spec.search_icon_size, 0.6)
+            v.rect("shortcut-search-icon-gap", ui.Box { w: .Fixed(8.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+            let display_value = if s.shortcut_key_search_binding.is_empty() { s.shortcut_search } else {
+                let key_field = s.shortcut_search.clone()
+                key_field.set(shortcut_display_label(s.shortcut_key_search_binding))
+                key_field
+            }
+            display_value.read_only = s.shortcut_key_search_armed || !s.shortcut_key_search_binding.is_empty()
+            let can_clear = !s.shortcut_key_search_armed && !display_value.value.is_empty()
+            let field_w = spec.search_width - spec.search_text_pad_left - (if can_clear { spec.search_trailing_with_clear_pad } else { spec.search_trailing_pad })
+            let action_total_w = spec.icon_button_size * (if can_clear { 2.0 } else { 1.0 })
+            let action_gap = spec.search_width - spec.search_action_right - action_total_w - spec.search_text_pad_left - field_w
+            v.text_field("shortcut-search-input", if s.shortcut_key_search_armed { zcode_shortcuts_key_search_placeholder_label() } else { zcode_shortcuts_search_placeholder_label() }, display_value, .{ w: .Fixed(field_w), h: .Fixed(spec.search_height - 2.0), style: shortcut_search_input_style(mut v, s, display_value.value.is_empty()) }, |move c| shortcut_search_changed(move c))
+            v.rect("shortcut-search-action-gap", ui.Box { w: .Fixed(action_gap), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }) })
+            if can_clear {
+                shortcut_search_action_button(mut v, "shortcut-search-clear", s, ICON_CLOSE, 14.0, false, .ShortcutSearchClear)
+            }
+            shortcut_search_action_button(mut v, "shortcut-key-search", s, ICON_LUCIDE_KEYBOARD, 16.0, s.shortcut_key_search_armed, .ToggleShortcutKeySearch)
+        }
+    }
+}
+
+fn shortcut_reset_cancel_focus_id() -> ui.Id {
+    ui.Id.root()
+        .child("root-stack")
+        .child("shortcut-reset-confirm-overlay")
+        .child("shortcut-reset-confirm-center")
+        .child("shortcut-reset-confirm-card")
+        .child("shortcut-reset-confirm-actions")
+        .child("shortcut-reset-cancel")
+}
+
+fn shortcuts_reset_confirm_dialog(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.shortcut_reset_confirm_open { return }
+    let z = ztheme_ui(s)
+    let spec = zcode_commands_spec()
+    let black = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    let main_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.confirm_overlay_alpha))
+    let nav_scrim_tint = ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.popover, spec.confirm_overlay_alpha))
+    let scrim = color_over_srgb_floor(z.background, black, spec.confirm_overlay_alpha)
+    let surface = color_over_srgb_floor(scrim, z.popover, spec.confirm_surface_alpha)
+    let viewport_w = v.width()
+    let max_w = viewport_w - 32.0
+    let dialog_w = if max_w < spec.confirm_width { max_w } else { spec.confirm_width }
+    let description = zcode_shortcuts_reset_confirm_description_label()
+    v.stack("shortcut-reset-confirm-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.row("shortcut-reset-confirm-scrim-regions", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero() }) { mut v =>
+            v.rect("shortcut-reset-confirm-nav-scrim", ui.Box { w: .Fixed(zcode_settings_frame_spec().sidebar_width), h: .Fill, style: v.style(ui.Style { bg: .Some(nav_scrim_tint), pad: ui.Insets.zero() }) })
+            v.rect("shortcut-reset-confirm-main-scrim", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(main_scrim_tint), pad: ui.Insets.zero() }) })
+        }
+        v.on_click(.CancelResetAllShortcuts)
+        v.col("shortcut-reset-confirm-center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("shortcut-reset-confirm-card", ui.Box { w: .Fixed(dialog_w), h: .Hug, gap: spec.confirm_gap, style: v.style(ui.Style {
+                overlay: true
+                blocks_input: true
+                bg: .Some(surface)
+                radius: spec.confirm_radius
+                pad: ui.Insets.all(spec.confirm_pad)
+                shadow_blur: 25.0
+                shadow_dy: 12.0
+                shadow_alpha: if s.theme is .Dark { 0.25 } else { 0.14 }
+                scale: dialog_motion_scale(s, "shortcut-reset-confirm-dialog")
+                fade_enter: true
+                enter_dy: 0.0
+                fade_exit: true
+                clip_children: false
+            }) }) { mut v =>
+                v.describe_dialog()
+                v.key(.Escape, ui.Mods {}, .CancelResetAllShortcuts)
+                v.col("shortcut-reset-confirm-header", ui.Box { w: .Fill, gap: spec.confirm_header_gap }) { mut v =>
+                    v.text("shortcut-reset-confirm-title", zcode_shortcuts_reset_confirm_title_label(), v.style(ui.Style { color: .Some(z.foreground), font: commands_css_font_line_height(spec.confirm_title_font, FONT_SEMIBOLD, 26.0), text_trim: .Cap }))
+                    let description_font = commands_css_font_line_height(spec.confirm_description_font, FONT_REGULAR, spec.confirm_description_line_height)
+                    let description_lines = wrap_cssish_text(mut v, description, dialog_w - spec.confirm_pad * 2.0, description_font)
+                    v.col("shortcut-reset-confirm-description-wrap", ui.Box { w: .Fill, gap: 0.0, pad: ui.Insets { top: spec.confirm_description_pad_top } }) { mut v =>
+                        for line_i in 0..description_lines.len() {
+                            v.row("shortcut-reset-confirm-description-line-$line_i", ui.Box { w: .Fill, h: .Fixed(spec.confirm_description_line_height), align: .Center }) { mut v =>
+                                v.text("shortcut-reset-confirm-description-text-$line_i", description_lines[line_i].clone(), v.style(ui.Style { color: .Some(zcode_text_over(surface, z.foreground_subtle)), font: description_font }))
+                            }
+                        }
+                    }
+                }
+                v.row("shortcut-reset-confirm-actions", ui.Box { w: .Fill, align: .Center, justify: .End, gap: spec.confirm_footer_gap }) { mut v =>
+                    command_confirm_dialog_button(mut v, "shortcut-reset-cancel", zcode_shortcuts_cancel_label(), "esc", false, surface, s, .CancelResetAllShortcuts)
+                    command_confirm_dialog_button(mut v, "shortcut-reset-confirm", zcode_shortcuts_confirm_label(), "", true, surface, s, .ConfirmResetAllShortcuts)
+                }
+            }
+        }
+    }
+}
+
+fn shortcuts_settings_content(mut v: ui.View<Msg>, s: DesktopState) {
+    let z = ztheme_ui(s)
+    let spec = zcode_shortcuts_settings_spec()
+    v.col("shortcut-settings-section", ui.Box { w: .Fill, h: .Hug, gap: spec.section_gap, pad: ui.Insets { top: 1.0 } }) { mut v =>
+        shortcut_search_bar(mut v, s)
+        if !s.shortcut_status.is_empty() {
+            let save_error_bg = color_over_srgb_floor(z.background, z.destructive, 0.1)
+            let save_error_border = color_over_srgb_floor(z.background, z.destructive, 0.3)
+            v.row("shortcut-save-error", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(12.0, 8.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(save_error_bg), border_w: 1.0, border: .Some(save_error_border) }) }) { mut v =>
+                v.text("shortcut-save-error-label", s.shortcut_status, v.style(ui.Style { color: .Some(z.destructive), font: commands_css_font_line_height(z.text_ui_base, FONT_REGULAR, z.text_ui_base * 1.5) }))
+            }
+        }
+        v.col("shortcut-table", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: ui.Insets.all(spec.table_border_width), style: v.style(ui.Style {
+            radius: spec.table_radius
+            bg: .Some(ui.Color.clear())
+            border_w: spec.table_border_width
+            border: .Some(zcode_border_over(s.theme, z.background, false))
+            clip_children: true
+        }) }) { mut v =>
+            shortcut_table_header(mut v, s)
+            let rows = shortcut_rows(s)
+            if rows.len() == 0u64 {
+                v.col("shortcut-empty", ui.Box { w: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(spec.empty_pad_x, spec.empty_pad_y) }) { mut v =>
+                    v.text("shortcut-empty-label", if s.shortcut_key_search_binding.is_empty() { zcode_shortcuts_search_empty_label() } else { zcode_shortcuts_key_search_empty_label().replace("{keys}", shortcut_display_label(s.shortcut_key_search_binding)) }, v.style(ui.Style { color: .Some(zcode_text_over(z.background, z.foreground_subtle)), font: ui.Font.sized(spec.empty_font, FONT_REGULAR), text_trim: .Cap }))
+                }
+            } else {
+                for row_i in 0..rows.len() {
+                    shortcut_command_row(mut v, rows[row_i].clone(), row_i == 0u64, s)
+                }
+            }
+        }
+    }
+}
+
+fn shortcut_command_effective_bindings(s: DesktopState, command_id: str) -> Vec<str> {
+    let effective = core.resolve_effective_shortcut_bindings(s.shortcut_overrides.clone(), false)
+    if effective.lookup(command_id) is .Some(values) { values.clone() } else { [] }
+}
+
+fn shortcut_mods_exact(mods: ui.Mods) -> bool {
+    !mods.ctrl
+}
+
+fn shortcut_binding_list_contains_exact(bindings: Vec<str>, needle: str) -> bool {
+    for binding in bindings {
+        if binding == needle { return true }
+    }
+    false
+}
+
+fn shortcut_bare_enter_falls_through(key: ui.KeyIn, mods: ui.Mods, send_bindings: Vec<str>) -> bool {
+    key is ui.KeyIn.Enter && !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift && !shortcut_binding_list_contains_exact(send_bindings, "Enter")
+}
+
+fn shortcut_key_event_matches(key: ui.KeyIn, mods: ui.Mods, bindings: Vec<str>) -> bool {
+    if !shortcut_mods_exact(mods) { return false }
+    let key_name = match key {
+        .Enter => "Enter".clone(),
+        .Delete => "Delete".clone(),
+        .Insert => "Insert".clone(),
+        .Home => "Home".clone(),
+        .End => "End".clone(),
+        .PageUp => "PageUp".clone(),
+        .PageDown => "PageDown".clone(),
+        .Left => "ArrowLeft".clone(),
+        .Right => "ArrowRight".clone(),
+        .Up => "ArrowUp".clone(),
+        .Down => "ArrowDown".clone(),
+        .F { n } => "F$n".clone(),
+        .Char { ch } => ascii_lower(std.text.from_scalar(ch)),
+        _ => "",
+    }
+    if key_name.is_empty() { return false }
+    let serialized = shortcut_serialize_input_key(key_name, mods)
+    if serialized.is_empty() { return false }
+    for binding in bindings {
+        if core.is_same_physical_shortcut_binding(binding, serialized, false) { return true }
+    }
+    false
+}
+
+fn shortcut_keyin_for_name(key: str) -> (bool, ui.KeyIn) {
+    if key.len() == 1u64 {
+        return (true, ui.KeyIn.Char { ch: key.byte(0u64).to_u32() })
+    }
+    if key == "Enter" { return (true, ui.KeyIn.Enter) }
+    if key == "Delete" { return (true, ui.KeyIn.Delete) }
+    if key == "Insert" { return (true, ui.KeyIn.Insert) }
+    if key == "Home" { return (true, ui.KeyIn.Home) }
+    if key == "End" { return (true, ui.KeyIn.End) }
+    if key == "PageUp" { return (true, ui.KeyIn.PageUp) }
+    if key == "PageDown" { return (true, ui.KeyIn.PageDown) }
+    if key == "ArrowLeft" { return (true, ui.KeyIn.Left) }
+    if key == "ArrowRight" { return (true, ui.KeyIn.Right) }
+    if key == "ArrowUp" { return (true, ui.KeyIn.Up) }
+    if key == "ArrowDown" { return (true, ui.KeyIn.Down) }
+    if key.starts_with("F") && key.len() >= 2u64 {
+        let n = std.num.parse_u64(key[1u64..key.len()]) catch { _ => 0u64 }
+        if n >= 1u64 && n <= 12u64 { return (true, ui.KeyIn.F { n: n.to_u8() }) }
+    }
+    (false, ui.KeyIn.Escape)
+}
+
+fn shortcut_mods_for_parsed(parsed: core.ShortcutBinding) -> ui.Mods {
+    ui.Mods { cmd: parsed.cmd_or_ctrl || parsed.ctrl, shift: parsed.shift, opt: parsed.alt || parsed.alt_gr }
+}
+
+fn shortcut_register_command_keys(mut v: ui.View<Msg>, s: DesktopState) {
+    if !s.shortcut_recording_id.is_empty() || s.shortcut_key_search_armed { return }
+    let effective = core.resolve_effective_shortcut_bindings(s.shortcut_overrides.clone(), false)
+    for command_i in 0..core.zcode_shortcut_command_count() {
+        let command = core.zcode_shortcut_command(command_i)
+        if command.scope == "composer" { continue }
+        if effective.lookup(command.id) is .Some(bindings) {
+            for binding in bindings {
+                let parsed = core.parse_shortcut_binding(binding)
+                if !parsed.valid { continue }
+                let mapped = shortcut_keyin_for_name(parsed.key)
+                if mapped.0 {
+                    v.key(mapped.1, shortcut_mods_for_parsed(parsed), .DispatchShortcutCommand { command_id: command.id.clone() })
+                }
+            }
+        }
+    }
+}

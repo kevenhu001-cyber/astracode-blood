@@ -1,0 +1,329 @@
+namespace core
+
+pub struct ShortcutBinding {
+    pub valid: bool = false,
+    pub cmd_or_ctrl: bool = false,
+    pub ctrl: bool = false,
+    pub alt: bool = false,
+    pub shift: bool = false,
+    pub alt_gr: bool = false,
+    pub key: str = "",
+}
+
+pub struct ShortcutConflict {
+    pub kind: str = "",
+    pub owner_command_id: str = "",
+    pub binding: str = "",
+}
+
+fn shortcut_named_key_valid(key: str) -> bool {
+    if key.len() >= 2u64 && key.len() <= 3u64 && key.starts_with("F") {
+        let n = std.num.parse_u64(key[1u64..key.len()]) catch { _ => return false }
+        return n >= 1u64 && n <= 12u64
+    }
+    key == "ArrowUp" || key == "ArrowDown" || key == "ArrowLeft" || key == "ArrowRight" ||
+        key == "Home" || key == "End" || key == "PageUp" || key == "PageDown" ||
+        key == "Delete" || key == "Insert" || key == "Enter"
+}
+
+pub fn shortcut_normalize_key(raw_key: str) -> str {
+    let key = if raw_key == "Plus" || raw_key == "Equal" { "=" } else if raw_key == "Minus" { "-" } else { raw_key }
+    if key.len() == 1u64 {
+        let chars = "abcdefghijklmnopqrstuvwxyz0123456789[]=-,./;'\\`"
+        if chars.contains(key) { return key.clone() }
+        return ""
+    }
+    if shortcut_named_key_valid(key) { return key.clone() }
+    ""
+}
+
+pub fn parse_shortcut_binding(binding: str) -> ShortcutBinding {
+    let out = ShortcutBinding { valid: true }
+    let parts = binding.split("+")
+    if parts.len() == 0u64 { return ShortcutBinding {} }
+    let key_token = parts[parts.len() - 1u64]
+    if key_token.is_empty() { return ShortcutBinding {} }
+    for i in 0..parts.len() - 1u64 {
+        let token = parts[i]
+        if token == "CmdOrCtrl" {
+            if out.cmd_or_ctrl { return ShortcutBinding {} }
+            out.cmd_or_ctrl = true
+        } else if token == "Ctrl" {
+            if out.ctrl { return ShortcutBinding {} }
+            out.ctrl = true
+        } else if token == "Alt" {
+            if out.alt { return ShortcutBinding {} }
+            out.alt = true
+        } else if token == "Shift" {
+            if out.shift { return ShortcutBinding {} }
+            out.shift = true
+        } else if token == "AltGr" {
+            if out.alt_gr { return ShortcutBinding {} }
+            out.alt_gr = true
+        } else {
+            return ShortcutBinding {}
+        }
+    }
+    out.key = shortcut_normalize_key(key_token)
+    if out.key.is_empty() { return ShortcutBinding {} }
+    out
+}
+
+pub fn serialize_shortcut_binding(binding: ShortcutBinding) -> str {
+    if !binding.valid { return "" }
+    let key = shortcut_normalize_key(binding.key)
+    if key.is_empty() { return "" }
+    let out = ""
+    if binding.cmd_or_ctrl { out.push("CmdOrCtrl+") }
+    if binding.ctrl { out.push("Ctrl+") }
+    if binding.alt { out.push("Alt+") }
+    if binding.shift { out.push("Shift+") }
+    if binding.alt_gr { out.push("AltGr+") }
+    out.push(key)
+    out
+}
+
+pub fn is_valid_shortcut_binding(binding: str) -> bool {
+    let parsed = parse_shortcut_binding(binding)
+    parsed.valid && serialize_shortcut_binding(parsed) == binding
+}
+
+fn bool_bit(value: bool) -> str {
+    if value { "1" } else { "0" }
+}
+
+pub fn canonical_shortcut_binding_key(binding: str, is_apple: bool) -> str {
+    let parsed = parse_shortcut_binding(binding)
+    if !parsed.valid { return "" }
+    if is_apple {
+        return "${bool_bit(parsed.cmd_or_ctrl || parsed.alt_gr)}${bool_bit(parsed.ctrl)}${bool_bit(parsed.alt || parsed.alt_gr)}${bool_bit(parsed.shift)}:${parsed.key}"
+    }
+    "${bool_bit(parsed.cmd_or_ctrl || parsed.ctrl || parsed.alt_gr)}${bool_bit(parsed.alt || parsed.alt_gr)}${bool_bit(parsed.shift)}:${parsed.key}"
+}
+
+pub fn is_same_physical_shortcut_binding(a: str, b: str, is_apple: bool) -> bool {
+    let ka = canonical_shortcut_binding_key(a, is_apple)
+    !ka.is_empty() && ka == canonical_shortcut_binding_key(b, is_apple)
+}
+
+pub fn shortcut_command_by_id(id: str) -> ZCodeShortcutCommandSpec {
+    for i in 0..zcode_shortcut_command_count() {
+        let command = zcode_shortcut_command(i)
+        if command.id == id { return command }
+    }
+    ZCodeShortcutCommandSpec {}
+}
+
+pub fn shortcut_default_bindings(command: ZCodeShortcutCommandSpec) -> Vec<str> {
+    let out: Vec<str> = []
+    if !command.binding1.is_empty() { out.push(command.binding1.clone()) }
+    if !command.binding2.is_empty() { out.push(command.binding2.clone()) }
+    out
+}
+
+fn shortcut_command_scope(command: ZCodeShortcutCommandSpec) -> str {
+    if command.scope.is_empty() { "global".clone() } else { command.scope.clone() }
+}
+
+fn shortcut_valid_override_list(values: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for binding in values {
+        if parse_shortcut_binding(binding).valid { out.push(binding.clone()) }
+    }
+    out
+}
+
+fn shortcut_taken_by_other_explicit(command: ZCodeShortcutCommandSpec, binding: str, explicit: std.Map<str, Vec<str>>, is_apple: bool) -> bool {
+    let key = canonical_shortcut_binding_key(binding, is_apple)
+    if key.is_empty() { return false }
+    let scope = shortcut_command_scope(command)
+    for i in 0..zcode_shortcut_command_count() {
+        let other = zcode_shortcut_command(i)
+        if other.id == command.id || shortcut_command_scope(other) != scope { continue }
+        if explicit.lookup(other.id) is .Some(values) {
+            for candidate in values {
+                if canonical_shortcut_binding_key(candidate, is_apple) == key { return true }
+            }
+        }
+    }
+    false
+}
+
+pub fn resolve_effective_shortcut_bindings(overrides: std.Map<str, Vec<str>>, is_apple: bool) -> std.Map<str, Vec<str>> {
+    let explicit = std.Map.new<str, Vec<str>>()
+    for i in 0..zcode_shortcut_command_count() {
+        let command = zcode_shortcut_command(i)
+        if overrides.lookup(command.id) is .Some(values) {
+            let valid = shortcut_valid_override_list(values.clone())
+            if values.len() == 0u64 || valid.len() > 0u64 {
+                explicit.insert(command.id.clone(), valid)
+            }
+        }
+    }
+
+    let effective = std.Map.new<str, Vec<str>>()
+    for i in 0..zcode_shortcut_command_count() {
+        let command = zcode_shortcut_command(i)
+        if explicit.lookup(command.id) is .Some(own) {
+            effective.insert(command.id.clone(), own.clone())
+            continue
+        }
+        let defaults = shortcut_default_bindings(command)
+        if command.channel == "menu" || explicit.len() == 0u64 {
+            effective.insert(command.id.clone(), defaults)
+            continue
+        }
+        let kept: Vec<str> = []
+        for binding in defaults {
+            if !shortcut_taken_by_other_explicit(command, binding, explicit.clone(), is_apple) {
+                kept.push(binding.clone())
+            }
+        }
+        effective.insert(command.id.clone(), kept)
+    }
+    effective
+}
+
+fn shortcut_reserved_binding(binding: ShortcutBinding) -> bool {
+    if !binding.valid { return false }
+    if binding.key == "Enter" && !binding.cmd_or_ctrl && !binding.ctrl && !binding.alt && !binding.shift && !binding.alt_gr { return true }
+    if binding.key.starts_with("F") && shortcut_named_key_valid(binding.key) {
+        let bare = !binding.cmd_or_ctrl && !binding.ctrl && !binding.alt && !binding.shift && !binding.alt_gr
+        let primary = (binding.cmd_or_ctrl || binding.ctrl) && !binding.alt && !binding.alt_gr
+        return bare || primary
+    }
+    if (binding.key == "ArrowUp" || binding.key == "ArrowDown" || binding.key == "ArrowLeft" || binding.key == "ArrowRight") && !binding.cmd_or_ctrl && !binding.ctrl && !binding.alt && !binding.shift && !binding.alt_gr { return true }
+    if !(binding.cmd_or_ctrl || binding.ctrl) || binding.alt || binding.alt_gr { return false }
+    let primary_edit = binding.key == "c" || binding.key == "v" || binding.key == "x" || binding.key == "z" || binding.key == "a" || binding.key == "y" || binding.key == "s" || binding.key == "p" || binding.key == "l"
+    if primary_edit && !binding.shift { return true }
+    if binding.key == "z" && binding.shift { return true }
+    if binding.key == "r" { return true }
+    if binding.shift && (binding.key == "i" || binding.key == "j" || binding.key == "c") { return true }
+    false
+}
+
+pub fn check_shortcut_binding_conflict(command_id: str, new_binding: str, overrides: std.Map<str, Vec<str>>, is_apple: bool) -> ShortcutConflict {
+    let command = shortcut_command_by_id(command_id)
+    let parsed = parse_shortcut_binding(new_binding)
+    if !parsed.valid { return ShortcutConflict {} }
+    if is_apple && new_binding == "CmdOrCtrl+m" {
+        return ShortcutConflict { kind: "reserved", binding: new_binding.clone() }
+    }
+    if shortcut_command_scope(command) == "global" && shortcut_reserved_binding(parsed) {
+        return ShortcutConflict { kind: "reserved", binding: new_binding.clone() }
+    }
+    let new_key = canonical_shortcut_binding_key(new_binding, is_apple)
+    let effective = resolve_effective_shortcut_bindings(overrides, is_apple)
+    for i in 0..zcode_shortcut_command_count() {
+        let other = zcode_shortcut_command(i)
+        if other.id == command_id || shortcut_command_scope(other) != shortcut_command_scope(command) { continue }
+        if effective.lookup(other.id) is .Some(bindings) {
+            for binding in bindings {
+                if canonical_shortcut_binding_key(binding, is_apple) == new_key {
+                    return ShortcutConflict { kind: "occupied", owner_command_id: other.id.clone(), binding: new_binding.clone() }
+                }
+            }
+        }
+    }
+    ShortcutConflict {}
+}
+
+pub fn shortcut_bindings_with_override(overrides: std.Map<str, Vec<str>>, command_id: str, move bindings: Vec<str>) -> std.Map<str, Vec<str>> {
+    let next = overrides.clone()
+    next.insert(command_id.clone(), bindings)
+    next
+}
+
+pub fn shortcut_bindings_without_override(overrides: std.Map<str, Vec<str>>, command_id: str) -> std.Map<str, Vec<str>> {
+    let next = overrides.clone()
+    let _ = next.remove(command_id)
+    next
+}
+
+pub fn shortcut_append_binding(overrides: std.Map<str, Vec<str>>, command_id: str, binding: str, is_apple: bool) -> std.Map<str, Vec<str>> {
+    let effective = resolve_effective_shortcut_bindings(overrides.clone(), is_apple)
+    let current = if effective.lookup(command_id) is .Some(values) { values.clone() } else { [] }
+    current.push(binding.clone())
+    shortcut_bindings_with_override(overrides, command_id, move current)
+}
+
+pub fn shortcut_replace_binding_at(overrides: std.Map<str, Vec<str>>, command_id: str, binding_index: u64, binding: str, is_apple: bool) -> std.Map<str, Vec<str>> {
+    let effective = resolve_effective_shortcut_bindings(overrides.clone(), is_apple)
+    let current = if effective.lookup(command_id) is .Some(values) { values.clone() } else { [] }
+    if binding_index < current.len() {
+        current[binding_index] = binding.clone()
+    } else {
+        current.push(binding.clone())
+    }
+    shortcut_bindings_with_override(overrides, command_id, move current)
+}
+
+pub fn shortcut_remove_physical_binding(bindings: Vec<str>, binding: str, is_apple: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for candidate in bindings {
+        if !is_same_physical_shortcut_binding(candidate, binding, is_apple) { out.push(candidate.clone()) }
+    }
+    out
+}
+
+pub fn shortcut_steal_binding(overrides: std.Map<str, Vec<str>>, command_id: str, binding_index: u64, binding: str, is_apple: bool) -> std.Map<str, Vec<str>> {
+    let before = resolve_effective_shortcut_bindings(overrides.clone(), is_apple)
+    let next = shortcut_replace_binding_at(overrides, command_id, binding_index, binding.clone(), is_apple)
+    let target = shortcut_command_by_id(command_id)
+    for i in 0..zcode_shortcut_command_count() {
+        let other = zcode_shortcut_command(i)
+        if other.id == command_id || shortcut_command_scope(other) != shortcut_command_scope(target) { continue }
+        if before.lookup(other.id) is .Some(values) {
+            let filtered = shortcut_remove_physical_binding(values.clone(), binding.clone(), is_apple)
+            if filtered.len() != values.len() {
+                next.insert(other.id.clone(), filtered)
+            }
+        }
+    }
+    next
+}
+
+test "shortcut parser canonical effective and conflict semantics" {
+    let parsed = parse_shortcut_binding("Shift+CmdOrCtrl+p")
+    assert parsed.valid
+    assert parsed.cmd_or_ctrl
+    assert parsed.shift
+    assert parsed.key == "p"
+    assert serialize_shortcut_binding(parsed) == "CmdOrCtrl+Shift+p"
+    assert !parse_shortcut_binding("Shift+").valid
+    assert !parse_shortcut_binding("CmdOrCtrl+K").valid
+    assert parse_shortcut_binding("CmdOrCtrl+Plus").key == "="
+    assert is_same_physical_shortcut_binding("CmdOrCtrl+m", "Ctrl+m", false)
+    assert !is_same_physical_shortcut_binding("CmdOrCtrl+m", "Ctrl+m", true)
+
+    let overrides = std.Map.new<str, Vec<str>>()
+    let effective = resolve_effective_shortcut_bindings(overrides.clone(), false)
+    assert effective.get("openCommandCenter")?.len() == 2u64
+    assert effective.get("composerSend")?[0] == "Enter"
+
+    let conflict = check_shortcut_binding_conflict("toggleSidebar", "CmdOrCtrl+k", overrides.clone(), false)
+    assert conflict.kind == "occupied"
+    assert conflict.owner_command_id == "openCommandCenter"
+    let reserved = check_shortcut_binding_conflict("toggleSidebar", "CmdOrCtrl+c", overrides.clone(), false)
+    assert reserved.kind == "reserved"
+
+    overrides.insert("toggleSidebar", ["CmdOrCtrl+Shift+x"])
+    let rebound = resolve_effective_shortcut_bindings(overrides.clone(), false)
+    assert rebound.get("toggleSidebar")?[0] == "CmdOrCtrl+Shift+x"
+    overrides.insert("toggleSidebar", [])
+    let cleared = resolve_effective_shortcut_bindings(overrides.clone(), false)
+    assert cleared.get("toggleSidebar")?.len() == 0u64
+}
+
+test "shortcut mutation helpers replace append steal and reset" {
+    let overrides = std.Map.new<str, Vec<str>>()
+    let appended = shortcut_append_binding(overrides.clone(), "openCommandCenter", "CmdOrCtrl+Alt+k", false)
+    assert resolve_effective_shortcut_bindings(appended.clone(), false).get("openCommandCenter")?.len() == 3u64
+    let replaced = shortcut_replace_binding_at(appended.clone(), "openCommandCenter", 1u64, "CmdOrCtrl+Alt+p", false)
+    assert resolve_effective_shortcut_bindings(replaced.clone(), false).get("openCommandCenter")?[1] == "CmdOrCtrl+Alt+p"
+    let stolen = shortcut_steal_binding(replaced.clone(), "toggleSidebar", 0u64, "CmdOrCtrl+Alt+p", false)
+    assert resolve_effective_shortcut_bindings(stolen.clone(), false).get("toggleSidebar")?[0] == "CmdOrCtrl+Alt+p"
+    assert !resolve_effective_shortcut_bindings(stolen.clone(), false).get("openCommandCenter")?.contains("CmdOrCtrl+Alt+p")
+    let reset = shortcut_bindings_without_override(stolen.clone(), "toggleSidebar")
+    assert !reset.contains("toggleSidebar")
+}

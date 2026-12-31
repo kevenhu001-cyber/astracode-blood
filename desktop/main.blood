@@ -175,6 +175,18 @@ struct DesktopState {
     settings_search_open: bool = false
     settings_search_query: ui.TextField = ui.TextField {}
     settings_search_active: u64 = 0
+    shortcut_overrides: std.Map<str, Vec<str>> = std.Map.new<str, Vec<str>>()
+    shortcut_search: ui.TextField = ui.TextField {}
+    shortcut_key_search_armed: bool = false
+    shortcut_key_search_binding: str = ""
+    shortcut_recording_id: str = ""
+    shortcut_recording_index: u64 = 0
+    shortcut_recording_has_binding: bool = false
+    shortcut_recording_error: str = ""
+    shortcut_recording_conflict: str = ""
+    shortcut_recording_preview: str = ""
+    shortcut_reset_confirm_open: bool = false
+    shortcut_status: str = ""
     memory_entries: Vec<core.MemoryEntry> = []
     memory_search: ui.TextField = ui.TextField {}
     confirm_remove_memory_id: str = ""
@@ -1015,6 +1027,21 @@ enum Msg {
     PickSettingsSearchSelection
     SettingsSearchEscape
     PickSettingsSearchResult { section: str }
+    ShortcutSearch { change: ui.FieldChange }
+    ShortcutSearchClear
+    ToggleShortcutKeySearch
+    StartShortcutRecording { command_id: str, binding_index: u64, has_binding: bool }
+    ShortcutRecordingKey { binding: str }
+    CancelShortcutRecording
+    RestoreShortcutDefault
+    StealShortcutBinding
+    ClearShortcutBindings { command_id: str }
+    ResetAllShortcuts
+    ConfirmResetAllShortcuts
+    CancelResetAllShortcuts
+    DispatchShortcutCommand { command_id: str }
+    ShortcutCaptureNoop
+    FocusShortcutCapture
     SettingsMemorySearch { change: ui.FieldChange }
     RefreshMemorySettings
     RemoveMemoryEntry { id: str }
@@ -1372,7 +1399,9 @@ priv const ICON_LUCIDE_CIRCLE_CHECK_SUCCESS: u64 = 120u64
 priv const ICON_LUCIDE_ARROW_RIGHT_FOREGROUND: u64 = 121u64
 priv const ICON_LUCIDE_SLIDERS_HORIZONTAL: u64 = 122u64
 priv const ICON_LUCIDE_CABLE: u64 = 123u64
-priv const ICON_COUNT: u64 = 124u64
+priv const ICON_LUCIDE_KEYBOARD: u64 = 124u64
+priv const ICON_LUCIDE_PENCIL: u64 = 125u64
+priv const ICON_COUNT: u64 = 126u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -2660,6 +2689,11 @@ fn color_over_srgb_floor(bg: ui.Color, fg: ui.Color, alpha: f32) -> ui.Color {
     }
 }
 
+fn disabled_browser_color_over(bg: ui.Color, fg: ui.Color) -> ui.Color {
+    let composited = color_over_srgb_floor(bg, fg, fg.a)
+    color_over_srgb_floor(bg, composited, 0.5)
+}
+
 fn srgb_encoded_to_linear01(v: u8) -> f32 {
     let s = v.to_f32() / 255.0
     if s <= 0.04045 { s / 12.92 } else { std.f32.pow((s + 0.055) / 1.055, 2.4) }
@@ -2797,18 +2831,20 @@ fn zcode_icon_label_button_enabled(mut v: ui.View<Msg>, key: str, s: DesktopStat
     if enabled {
         zcode_icon_label_button(mut v, key, s, icon, label, variant, size, move msg)
     } else {
-        let spec = zcode_button_spec(ztheme_ui(s), variant, size)
+        let z = ztheme_ui(s)
+        let spec = zcode_button_spec(z, variant, size)
+        let disabled_border = disabled_browser_color_over(z.background, spec.border)
+        let disabled_fg = disabled_browser_color_over(z.background, spec.fg)
         let st = v.style(ui.Style {
             pad: ui.Insets { left: spec.icon_start_pad_x + spec.border_w, right: spec.pad_x + spec.border_w }
             radius: spec.radius
             bg: .Some(spec.bg)
             border_w: spec.border_w
-            border: .Some(spec.border)
-            opacity: 0.5
+            border: .Some(disabled_border)
         })
         v.row("$key-disabled", ui.Box { w: .Hug, h: .Fixed(spec.height), align: .Center, gap: spec.gap, style: st }) { mut v =>
-            if variant == "default" { app_icon_inverted(mut v, "$key-disabled-icon", s, icon, spec.icon_size) } else { app_icon(mut v, "$key-disabled-icon", s, icon, spec.icon_size) }
-            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(spec.fg), font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Left), text_trim: .Cap }))
+            if variant == "default" { app_icon_inverted(mut v, "$key-disabled-icon", s, icon, spec.icon_size) } else { app_icon_alpha(mut v, "$key-disabled-icon", s, icon, spec.icon_size, 0.5) }
+            v.text("$key-disabled-label", label, v.style(ui.Style { color: .Some(disabled_fg), font: zcode_button_text_font(spec.font_size, FONT_REGULAR, .Left), text_trim: .Cap }))
         }
     }
 }
@@ -9043,7 +9079,7 @@ fn project_row(mut v: ui.View<Msg>, index: u64, workspace: str, active: bool, s:
     v.on_click(.SelectWorkspace { index })
 }
 
-fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool, slash_open: bool, newline_target: ui.Id, lines_parent: ui.Id) {
+fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool, slash_open: bool, newline_target: ui.Id, lines_parent: ui.Id, move send_bindings: Vec<str>, move newline_bindings: Vec<str>) {
     let t = chrome_theme(theme)
     let id = v.scope_id().child("prompt")
     let st = v.style(ui.Style {
@@ -9064,13 +9100,13 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else { .Send(Msg.InputHistoryMove { forward: true }) },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else { .Send(Msg.InputHistoryMove { forward: false }) },
         ui.InputEvent { kind: .Key { key: .Tab, .. }, .. } => if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Pass },
-        ui.InputEvent { kind: .Key { key: .Enter, .. }, mods, .. } => if mods.shift { .Send(Msg.InsertComposerNewline { line: 0u64, target: newline_target }) } else if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Send(Msg.Send) },
         ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else if slash_open { .Send(Msg.DismissSlashMenu) } else { .Pass },
+        ui.InputEvent { kind: .Key { key, .. }, mods, .. } => if shortcut_key_event_matches(key, mods, newline_bindings.clone()) { .Send(Msg.InsertComposerNewline { line: 0u64, target: newline_target }) } else if key is ui.KeyIn.Enter && mention_open { .Send(Msg.PickMentionSelection) } else if key is ui.KeyIn.Enter && slash_open { .Send(Msg.PickSlashSelection) } else if shortcut_key_event_matches(key, mods, send_bindings.clone()) { .Send(Msg.Send) } else if shortcut_bare_enter_falls_through(key, mods, send_bindings.clone()) { .Send(Msg.InsertComposerNewline { line: 0u64, target: newline_target }) } else { .Pass },
         _ => .Pass,
     })
 }
 
-fn composer_line_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool, slash_open: bool, line: u64, line_count: u64, at_start: bool, at_end: bool, draft_blank: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id, lines_parent: ui.Id) {
+fn composer_line_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, focus_owner: ui.Id, placeholder: str, mention_open: bool, slash_open: bool, line: u64, line_count: u64, at_start: bool, at_end: bool, draft_blank: bool, self_id: ui.Id, up_id: ui.Id, down_id: ui.Id, newline_target: ui.Id, lines_parent: ui.Id, move send_bindings: Vec<str>, move newline_bindings: Vec<str>) {
     let t = chrome_theme(theme)
     let key = "prompt-line-$line"
     let id = v.scope_id().child(key)
@@ -9094,8 +9130,8 @@ fn composer_line_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Th
         ui.InputEvent { kind: .Key { key: .Backspace, .. }, .. } => if at_start && line > 0u64 { .Send(Msg.MergeComposerLine { line, forward: false, target: up_id }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Delete, .. }, .. } => if at_end && line + 1u64 < line_count { .Send(Msg.MergeComposerLine { line, forward: true, target: self_id }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Tab, .. }, .. } => if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Pass },
-        ui.InputEvent { kind: .Key { key: .Enter, .. }, mods, .. } => if mods.shift { .Send(Msg.InsertComposerNewline { line, target: newline_target }) } else if mention_open { .Send(Msg.PickMentionSelection) } else if slash_open { .Send(Msg.PickSlashSelection) } else { .Send(Msg.Send) },
         ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if mention_open { .Send(Msg.DismissMentionMenu) } else if slash_open { .Send(Msg.DismissSlashMenu) } else { .Pass },
+        ui.InputEvent { kind: .Key { key, .. }, mods, .. } => if shortcut_key_event_matches(key, mods, newline_bindings.clone()) { .Send(Msg.InsertComposerNewline { line, target: newline_target }) } else if key is ui.KeyIn.Enter && mention_open { .Send(Msg.PickMentionSelection) } else if key is ui.KeyIn.Enter && slash_open { .Send(Msg.PickSlashSelection) } else if shortcut_key_event_matches(key, mods, send_bindings.clone()) { .Send(Msg.Send) } else if shortcut_bare_enter_falls_through(key, mods, send_bindings.clone()) { .Send(Msg.InsertComposerNewline { line, target: newline_target }) } else { .Pass },
         _ => .Pass,
     })
 }
@@ -12679,12 +12715,12 @@ fn composer_editor_area(mut v: ui.View<Msg>, s: DesktopState, width: f32, shell_
                     let down_id = lines_id.child("prompt-line-row-$down_line").child("prompt-line-$down_line")
                     let newline_id = lines_id.child("prompt-line-row-$next_line").child("prompt-line-$next_line")
                     v.row("prompt-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(composer_spec.editor_line_height), align: .Center }) { mut v =>
-                        composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id)
+                        composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id, shortcut_command_effective_bindings(s, "composerSend"), shortcut_command_effective_bindings(s, "composerInsertNewline"))
                     }
                 }
             }
         } else {
-            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id)
+            composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { composer_new_task_placeholder(width) } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id, shortcut_command_effective_bindings(s, "composerSend"), shortcut_command_effective_bindings(s, "composerInsertNewline"))
         }
     }
     v.spacer("composer-input-toolbar-gap", .Fixed(1.0), .Fixed(composer_spec.shell_gap))
@@ -13881,6 +13917,9 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
     entries.push(SettingsSearchEntry { title: "Terminal", section: "terminal", section_label: "Terminal", keywords: "terminal shell profile environment", is_section: true })
     entries.push(SettingsSearchEntry { title: "Inherit system terminal profile", section: "terminal", section_label: "Terminal", keywords: "inherit system terminal profile path proxy kubeconfig locale login shell" })
     entries.push(SettingsSearchEntry { title: "Terminal font", section: "terminal", section_label: "Terminal", keywords: "terminal font family monospace inherit save" })
+    entries.push(SettingsSearchEntry { title: zcode_shortcuts_title_label(), section: "shortcuts", section_label: zcode_shortcuts_title_label(), keywords: "keyboard shortcuts keybinding key combination rebind reset default composer global", is_section: true })
+    entries.push(SettingsSearchEntry { title: zcode_shortcuts_reset_all_label(), section: "shortcuts", section_label: zcode_shortcuts_title_label(), keywords: "reset all shortcuts defaults keybinding overrides" })
+    entries.push(SettingsSearchEntry { title: zcode_shortcuts_search_placeholder_label(), section: "shortcuts", section_label: zcode_shortcuts_title_label(), keywords: "search shortcuts key combination conflict unassigned recording" })
     entries.push(SettingsSearchEntry { title: "Workspace Search Scope", section: "workspace-search", section_label: "Workspace Search Scope", keywords: "workspace search scope ignore rules gitignore file search mention command center", is_section: true })
     entries.push(SettingsSearchEntry { title: "Sync from .gitignore", section: "workspace-search", section_label: "Workspace Search Scope", keywords: "sync gitignore restore default rules reveal ignore editor" })
     entries.push(SettingsSearchEntry { title: "Appearance", section: "appearance", section_label: "Appearance", keywords: "appearance interface code preview theme font", is_section: true })
@@ -19565,7 +19604,8 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                     fade_exit: true
                 }), w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
                     v.describe_dialog()
-                    v.key(.Escape, ui.Mods {}, .ToggleSettings)
+                    if s.shortcut_recording_id.is_empty() && !s.shortcut_key_search_armed { v.key(.Escape, ui.Mods {}, .ToggleSettings) }
+                    shortcut_register_command_keys(mut v, s)
                     v.row("settings-main", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
                         v.col("settings-nav", ui.Box { w: .Fixed(settings_nav_w), h: .Fill, gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                             v.spacer("settings-nav-drag-strip", .Fixed(1.0), .Fixed(frame_spec.header_height))
@@ -19581,6 +19621,7 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                     settings_nav_item(mut v, "settings-nav-providers", ICON_PLUGIN, "Model settings", "providers", s)
                                     settings_nav_item(mut v, "settings-nav-appearance", ICON_SUN, "Appearance", "appearance", s)
                                     settings_nav_item(mut v, "settings-nav-terminal", ICON_TERMINAL, "Terminal", "terminal", s)
+                                    settings_nav_item(mut v, "settings-nav-shortcuts", ICON_LUCIDE_KEYBOARD, zcode_shortcuts_title_label(), "shortcuts", s)
                                     settings_nav_item(mut v, "settings-nav-workspace-search", ICON_FILE_SEARCH, zcode_workspace_file_search_title_label(), "workspace-search", s)
                                 }
                                 v.col("settings-nav-group-agent", ui.Box { w: .Fill, gap: frame_spec.nav_item_gap_y }) { mut v =>
@@ -19684,6 +19725,10 @@ fn settings_dialog(mut v: ui.View<Msg>, s: DesktopState) {
                                 }
                                 v.scroll(settings_body_key(s.settings_section), ui.Box { w: .Fill, h: .Fill, gap: frame_spec.content_gap, pad: ui.Insets { left: settings_side_pad_left, top: 0.0, right: settings_side_pad_right, bottom: settings_bottom_pad }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), fade_enter: true, fade_exit: true, enter_dy: 6.0, transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }) }) }) { mut v =>
                     let small_st = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_REGULAR) })
+                    if s.settings_section == "shortcuts" {
+                    section_label(mut v, "settings-shortcuts-label", zcode_shortcuts_title_label(), s.theme)
+                    shortcuts_settings_content(mut v, s)
+                    }
                     if s.settings_section == "appearance" {
                         let title_size = z.text_ui_base + 16.0
                         let title_font = ui.Font.sized(title_size, FONT_SEMIBOLD)
@@ -23745,6 +23790,7 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     agent_tools_menu_overlay(mut v, s, viewport_w, viewport_h)
     agent_model_menu_overlay(mut v, s, viewport_w, viewport_h)
     skill_actions_menu_overlay(mut v, s, viewport_w, viewport_h)
+    shortcuts_reset_confirm_dialog(mut v, s)
     command_delete_dialog(mut v, s)
     agent_delete_dialog(mut v, s)
     skill_detail_dialog(mut v, s)
@@ -23755,14 +23801,19 @@ fn draw(s: DesktopState, mut v: ui.View<Msg>) {
     settings_search_overlay(mut v, s)
     toast_overlay(mut v, s)
     tooltip_overlay(mut v, s)
+    if !s.shortcut_recording_id.is_empty() || s.shortcut_key_search_armed {
+        v.row("shortcut-key-capture-scope", ui.Box { w: .Fixed(1.0), h: .Fixed(1.0), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.clear()), border_w: 0.0 }) }) { mut v =>
+            v.spacer("shortcut-key-capture-fill", .Fixed(1.0), .Fixed(1.0))
+            shortcut_register_capture_keys(mut v)
+        }
+        v.on_click(.ShortcutCaptureNoop)
+        v.on_input(|move e| shortcut_capture_input_reply(move e))
     }
-    v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Send)
-    v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
-    v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, Msg.ToggleCommandCenter)
-    v.key(ui.KeyIn.Char { ch: 'n' }, ui.Mods { cmd: true }, Msg.NewSession)
-    v.key(ui.KeyIn.Char { ch: 'b' }, ui.Mods { cmd: true }, Msg.ToggleSidebar)
-    v.key(ui.KeyIn.Char { ch: 'm' }, ui.Mods { cmd: true }, Msg.ToggleModelMenu)
-    v.key(ui.KeyIn.Char { ch: ',' }, ui.Mods { cmd: true }, Msg.ToggleSettings)
+    }
+    if s.shortcut_recording_id.is_empty() && !s.shortcut_key_search_armed {
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseOverlays)
+    }
+    shortcut_register_command_keys(mut v, s)
 }
 
 
@@ -25721,6 +25772,44 @@ fn persist_appearance_preferences(s: DesktopState) needs { std.sys.Fs } {
 fn close_appearance_select_menu(mut s: DesktopState) {
     s.appearance_select_menu_open = false
     s.appearance_select_kind.clear()
+}
+
+fn shortcut_clear_recording(mut s: DesktopState) {
+    s.shortcut_recording_id.clear()
+    s.shortcut_recording_index = 0u64
+    s.shortcut_recording_has_binding = false
+    s.shortcut_recording_error = ""
+    s.shortcut_recording_conflict = ""
+    s.shortcut_recording_preview = ""
+}
+
+fn persist_shortcut_overrides(mut s: DesktopState, move next: std.Map<str, Vec<str>>) -> bool needs { std.sys.Fs } {
+    let updated = core.load_config_at(s.config_root) catch { _ => core.default_config() }
+    updated.shortcut_bindings = next.clone()
+    let saved: std.Result<(), core.StoreError> = try { .Ok(core.save_config_at(s.config_root, updated)?) } catch { err => .Err(err) }
+    if saved is .Err(err) {
+        s.shortcut_status = zcode_shortcuts_save_failed_label()
+        return false
+    }
+    s.shortcut_status = ""
+    s.shortcut_overrides = move next
+    true
+}
+
+fn shortcut_next_reasoning_effort(current: str) -> str {
+    if current.is_empty() { return "low".clone() }
+    if current == "low" { return "medium".clone() }
+    if current == "medium" { return "high".clone() }
+    if current == "high" { return "xhigh".clone() }
+    "".clone()
+}
+
+fn shortcut_next_permission_mode(current: str) -> str {
+    if current == "default" { return "auto".clone() }
+    if current == "auto" { return "readonly".clone() }
+    if current == "readonly" { return "plan".clone() }
+    if current == "plan" { return "always-approve".clone() }
+    "default".clone()
 }
 
 fn on(
@@ -28024,6 +28113,233 @@ fn on(
             s.settings_search_active = 0u64
             if s.settings_section == "personalization" { load_personalization_settings(mut s) }
             if s.settings_section == "behavior" { load_behavior_settings(mut s) }
+        }
+        .ShortcutSearch { change } => {
+            if s.shortcut_key_search_binding.is_empty() && !s.shortcut_key_search_armed {
+                let _ = s.shortcut_search.apply_change(change)
+            }
+        }
+        .ShortcutSearchClear => {
+            if !s.shortcut_key_search_binding.is_empty() {
+                s.shortcut_key_search_binding.clear()
+            } else {
+                s.shortcut_search.set("")
+            }
+        }
+        .ToggleShortcutKeySearch => {
+            if s.shortcut_key_search_armed {
+                s.shortcut_key_search_armed = false
+                cmds.focus(ui.Id.none())
+            } else {
+                shortcut_clear_recording(mut s)
+                s.shortcut_key_search_armed = true
+                cmds.focus(ui.Id.none())
+                cmds.focus(shortcut_capture_focus_id())
+                cmds.after(std.time.millis(30i64), .FocusShortcutCapture)
+            }
+        }
+        .StartShortcutRecording { command_id, binding_index, has_binding } => {
+            s.shortcut_key_search_armed = false
+            s.shortcut_recording_id = command_id.clone()
+            s.shortcut_recording_index = binding_index
+            s.shortcut_recording_has_binding = has_binding
+            s.shortcut_recording_error = ""
+            s.shortcut_recording_conflict = ""
+            s.shortcut_recording_preview = ""
+            s.shortcut_status = ""
+            cmds.focus(ui.Id.none())
+            cmds.focus(shortcut_capture_focus_id())
+            cmds.after(std.time.millis(30i64), .FocusShortcutCapture)
+        }
+        .ShortcutRecordingKey { binding } => {
+            if s.shortcut_key_search_armed {
+                let key_search_parsed = core.parse_shortcut_binding(binding)
+                let key_search_bare_char = key_search_parsed.valid && key_search_parsed.key.len() == 1u64 && !key_search_parsed.cmd_or_ctrl && !key_search_parsed.ctrl && !key_search_parsed.alt && !key_search_parsed.shift && !key_search_parsed.alt_gr
+                if !binding.is_empty() && key_search_parsed.valid && !key_search_bare_char {
+                    s.shortcut_key_search_binding = binding.clone()
+                    s.shortcut_key_search_armed = false
+                    cmds.focus(ui.Id.none())
+                }
+            } else if !s.shortcut_recording_id.is_empty() {
+                let command_id = s.shortcut_recording_id.clone()
+                let parsed = core.parse_shortcut_binding(binding)
+                let no_modifier = parsed.valid && parsed.key.len() == 1u64 && !parsed.cmd_or_ctrl && !parsed.ctrl && !parsed.alt && !parsed.shift && !parsed.alt_gr
+                if binding.is_empty() || !parsed.valid {
+                    s.shortcut_recording_error = zcode_shortcuts_invalid_key_label()
+                    s.shortcut_recording_conflict = ""
+                    s.shortcut_recording_preview = ""
+                } else if no_modifier {
+                    s.shortcut_recording_error = zcode_shortcuts_invalid_no_modifier_label()
+                    s.shortcut_recording_conflict = ""
+                    s.shortcut_recording_preview = ""
+                } else {
+                    let effective = core.resolve_effective_shortcut_bindings(s.shortcut_overrides.clone(), false)
+                    let duplicate = false
+                    if effective.lookup(command_id) is .Some(existing) {
+                        for existing_i in 0..existing.len() {
+                            let replacing_this = s.shortcut_recording_has_binding && s.shortcut_recording_index == existing_i
+                            if !replacing_this && core.is_same_physical_shortcut_binding(existing[existing_i], binding, false) {
+                                duplicate = true
+                            }
+                        }
+                    }
+                    if duplicate {
+                        s.shortcut_recording_error = zcode_shortcuts_duplicate_label()
+                        s.shortcut_recording_conflict = ""
+                        s.shortcut_recording_preview = shortcut_display_label(binding)
+                    } else {
+                        let conflict = core.check_shortcut_binding_conflict(command_id, binding, s.shortcut_overrides.clone(), false)
+                        if conflict.kind == "reserved" {
+                            s.shortcut_recording_error = zcode_shortcuts_reserved_label()
+                            s.shortcut_recording_conflict = ""
+                            s.shortcut_recording_preview = shortcut_display_label(binding)
+                        } else if conflict.kind == "occupied" {
+                            let owner = core.shortcut_command_by_id(conflict.owner_command_id)
+                            s.shortcut_recording_error = zcode_shortcuts_conflict_occupied_label().replace("{command}", owner.label)
+                            s.shortcut_recording_conflict = binding.clone()
+                            s.shortcut_recording_preview = shortcut_display_label(binding)
+                        } else {
+                            let next = if s.shortcut_recording_has_binding {
+                                core.shortcut_replace_binding_at(s.shortcut_overrides.clone(), command_id, s.shortcut_recording_index, binding.clone(), false)
+                            } else {
+                                core.shortcut_append_binding(s.shortcut_overrides.clone(), command_id, binding.clone(), false)
+                            }
+                            shortcut_clear_recording(mut s)
+                            cmds.focus(ui.Id.none())
+                            let _ = persist_shortcut_overrides(mut s, move next)
+                        }
+                    }
+                }
+            }
+        }
+        .CancelShortcutRecording => {
+            if s.shortcut_key_search_armed {
+                s.shortcut_key_search_armed = false
+                cmds.focus(ui.Id.none())
+            } else {
+                shortcut_clear_recording(mut s)
+                cmds.focus(ui.Id.none())
+            }
+        }
+        .RestoreShortcutDefault => {
+            if s.shortcut_key_search_armed {
+                s.shortcut_key_search_binding.clear()
+            } else if !s.shortcut_recording_id.is_empty() {
+                let command_id = s.shortcut_recording_id.clone()
+                if s.shortcut_overrides.lookup(command_id) is .Some(_) {
+                    let command = core.shortcut_command_by_id(command_id)
+                    let defaults = core.shortcut_default_bindings(command)
+                    if defaults.len() > 0u64 {
+                        let conflict = core.check_shortcut_binding_conflict(command_id, defaults[0], s.shortcut_overrides.clone(), false)
+                        if conflict.kind == "occupied" {
+                            let owner = core.shortcut_command_by_id(conflict.owner_command_id)
+                            push_desktop_toast(mut s, mut cmds, zcode_shortcuts_clear_conflict_label().replace("{command}", owner.label), "error", "top-center")
+                            shortcut_clear_recording(mut s)
+                            cmds.focus(ui.Id.none())
+                        } else {
+                            let next = core.shortcut_bindings_without_override(s.shortcut_overrides.clone(), command_id)
+                            shortcut_clear_recording(mut s)
+                            cmds.focus(ui.Id.none())
+                            let _ = persist_shortcut_overrides(mut s, move next)
+                        }
+                    }
+                } else {
+                    shortcut_clear_recording(mut s)
+                    cmds.focus(ui.Id.none())
+                }
+            }
+        }
+        .StealShortcutBinding => {
+            if !s.shortcut_recording_id.is_empty() && !s.shortcut_recording_conflict.is_empty() {
+                let next = core.shortcut_steal_binding(s.shortcut_overrides.clone(), s.shortcut_recording_id, s.shortcut_recording_index, s.shortcut_recording_conflict.clone(), false)
+                shortcut_clear_recording(mut s)
+                cmds.focus(ui.Id.none())
+                let _ = persist_shortcut_overrides(mut s, move next)
+            }
+        }
+        .ClearShortcutBindings { command_id } => {
+            shortcut_clear_recording(mut s)
+            cmds.focus(ui.Id.none())
+            let empty: Vec<str> = []
+            let next = core.shortcut_bindings_with_override(s.shortcut_overrides.clone(), command_id, move empty)
+            let _ = persist_shortcut_overrides(mut s, move next)
+        }
+        .ResetAllShortcuts => {
+            if s.shortcut_overrides.len() > 0u64 {
+                s.shortcut_reset_confirm_open = true
+                cmds.focus(shortcut_reset_cancel_focus_id())
+            }
+        }
+        .ConfirmResetAllShortcuts => {
+            s.shortcut_reset_confirm_open = false
+            shortcut_clear_recording(mut s)
+            s.shortcut_key_search_armed = false
+            cmds.focus(ui.Id.none())
+            let next = std.Map.new<str, Vec<str>>()
+            let _ = persist_shortcut_overrides(mut s, move next)
+        }
+        .CancelResetAllShortcuts => {
+            s.shortcut_reset_confirm_open = false
+        }
+        .DispatchShortcutCommand { command_id } => {
+            if command_id == "openCommandCenter" {
+                cmds.send(.ToggleCommandCenter)
+            } else if command_id == "openSettings" {
+                if !s.show_settings { cmds.send(.ToggleSettings) }
+            } else if command_id == "findInTask" {
+                cmds.send(.ToggleSessionSearch)
+            } else if command_id == "toggleSidebar" {
+                cmds.send(.ToggleSidebar)
+            } else if command_id == "switchTheme" {
+                cmds.send(.ToggleTheme)
+            } else if command_id == "toggleTerminal" {
+                cmds.send(.ToggleTerminal)
+            } else if command_id == "toggleSidePane" {
+                if s.side_pane_manual_open || s.review_visible {
+                    cmds.send(.CloseSidePane)
+                } else {
+                    s.side_pane_manual_open = true
+                }
+            } else if command_id == "previousConversation" || command_id == "nextConversation" {
+                if s.session_cache.len() > 1u64 {
+                    let current = 0u64
+                    for i in 0..s.session_cache.len() {
+                        if s.session_cache[i].id == s.session_id { current = i }
+                    }
+                    let target = if command_id == "previousConversation" {
+                        if current + 1u64 < s.session_cache.len() { current + 1u64 } else { 0u64 }
+                    } else if current == 0u64 {
+                        s.session_cache.len() - 1u64
+                    } else {
+                        current - 1u64
+                    }
+                    cmds.send(.OpenSession { index: target })
+                }
+            } else if command_id == "openModelMenu" {
+                cmds.send(.ToggleModelMenu)
+            } else if command_id == "cycleSessionMode" {
+                cmds.send(.SetPermissionMode { mode: shortcut_next_permission_mode(s.permission_mode) })
+            } else if command_id == "cycleThoughtLevel" {
+                cmds.send(.SetReasoningEffort { effort: shortcut_next_reasoning_effort(s.reasoning_effort) })
+            } else if command_id == "newTask" {
+                cmds.send(.NewSession)
+            } else if command_id == "openWorkspace" {
+                cmds.send(.ToggleAddWorkspace)
+            } else if command_id == "closeActiveContext" {
+                if s.show_settings {
+                    cmds.send(.ToggleSettings)
+                } else if s.command_center_open {
+                    cmds.send(.CloseCommandCenter)
+                } else {
+                    cmds.send(.CloseSidePane)
+                }
+            }
+        }
+        .ShortcutCaptureNoop => ()
+        .FocusShortcutCapture => {
+            if !s.shortcut_recording_id.is_empty() || s.shortcut_key_search_armed {
+                cmds.focus(shortcut_capture_focus_id())
+            }
         }
         .SettingsMemorySearch { change } => {
             let _ = s.memory_search.apply_change(change)
@@ -31305,7 +31621,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, terminal_font_family: config.terminal_font_family.clone(), terminal_font_family_edit: ui.TextField {}, sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, terminal_font_family: config.terminal_font_family.clone(), terminal_font_family_edit: ui.TextField {}, shortcut_overrides: config.shortcut_bindings.clone(), sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
     state.reply_language_edit.set(config.reply_language)
     state.appearance_ui_font_size_edit.set("${state.ui_font_size_px}")
     state.appearance_code_font_size_edit.set("${state.code_font_size_px}")
@@ -31515,6 +31831,8 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_ARROW_RIGHT_FOREGROUND => "lucide_arrow_right_foreground",
         ICON_LUCIDE_SLIDERS_HORIZONTAL => "lucide_sliders_horizontal",
         ICON_LUCIDE_CABLE => "lucide_cable",
+        ICON_LUCIDE_KEYBOARD => "lucide_keyboard",
+        ICON_LUCIDE_PENCIL => "lucide_pencil",
         _ => "plus",
     }
 }
@@ -32268,7 +32586,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 124u64
+    assert ICON_COUNT == 126u64
     assert icon_stem(ICON_LUCIDE_LIST_TODO) == "lucide_list_todo"
     assert icon_stem(ICON_LUCIDE_CIRCLE) == "lucide_circle"
     assert icon_stem(ICON_LUCIDE_CIRCLE_CHECK_SUCCESS) == "lucide_circle_check_success"

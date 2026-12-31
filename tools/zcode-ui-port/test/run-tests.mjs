@@ -1590,3 +1590,26 @@ test('terminal generated artifact preserves General settings row extraction', ()
   assert.ok(report.semantics.inputEnterHandler.includes('isTerminalFontFamilyDirty'));
   assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('General')));
 });
+
+
+test('shortcut settings generation extracts command table geometry search metrics and locale copy', () => {
+  const artifact = fs.readFileSync(path.join(here, '../../../desktop/zcode_shortcuts_settings_generated.blood'), 'utf8');
+  const coreArtifact = fs.readFileSync(path.join(here, '../../../core/zcode_shortcut_commands_generated.blood'), 'utf8');
+  const report = JSON.parse(fs.readFileSync(path.join(here, '../reports/shortcut-settings-report.json'), 'utf8'));
+  assert.match(artifact, /pub search_width: f32 = 256\.0/);
+  assert.match(artifact, /pub search_text_pad_left: f32 = 36\.0/);
+  assert.match(artifact, /pub search_trailing_with_clear_pad: f32 = 64\.0/);
+  assert.match(artifact, /pub binding_part_gap: f32 = 4\.0/);
+  assert.match(artifact, /pub scope_width: f32 = 80\.0/);
+  assert.match(artifact, /pub actions_width: f32 = 40\.0/);
+  assert.match(artifact, /pub kbd_min_width: f32 = 16\.0/);
+  assert.match(coreArtifact, /id: "openCommandCenter"[\s\S]*binding1: "CmdOrCtrl\+k"[\s\S]*binding2: "CmdOrCtrl\+Shift\+p"/);
+  assert.match(coreArtifact, /id: "composerSend"[\s\S]*binding1: "Enter"/);
+  assert.equal(report.extractedSpec.commandCount, 26);
+  assert.equal(report.commands.length, 26);
+  assert.deepEqual(report.commands.find((command) => command.id === 'composerInsertNewline')?.defaultBindings, ['Shift+Enter']);
+  assert.equal(report.labels.conflictOccupied, 'Already used by "{command}"');
+  assert.equal(report.labels.keySearchEmpty, 'No command is bound to {keys}');
+  assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('DOM KeyboardEvent.code')));
+  assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('native application menu accelerators')));
+});

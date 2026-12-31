@@ -1,0 +1,109 @@
+# ZCode Keyboard Shortcuts settings validation
+
+Date: 2026-12-31
+Upstream reference: /home/ubuntu/repos/zcode at 82a618d43999f50b22115cfba5d602ec2c6b9e8b (Apache-2.0), read-only.
+Blood implementation: desktop/shortcuts_page.blood plus generated artifacts desktop/zcode_shortcuts_settings_generated.blood and core/zcode_shortcut_commands_generated.blood.
+
+## Source conversion
+
+Command used:
+
+  cd tools/zcode-ui-port && /opt/hostedtoolcache/node/24.24.0/x64/bin/node src/cli.mjs shortcut-settings
+
+The converter reads the real upstream TypeScript/TSX sources with the TypeScript AST, including ShortcutSettingsSection.tsx, ShortcutBindingRow.tsx, ShortcutSearchBar.tsx, shortcutCommands.ts, shortcuts/conflicts.ts, shortcuts/bindings.ts, ControlShortcutBadge.tsx, button/input/kbd primitives, and en-US locale strings. It is not a string-replacement or hand-copied table.
+
+Generated artifact hashes after a repeated extraction run were byte-identical (determinism pass):
+
+  desktop/zcode_shortcuts_settings_generated.blood  de27362fad3119eeb7713060538640742910a969985361b6106ee9b954bfefcb
+  core/zcode_shortcut_commands_generated.blood      6d42344b56d62c13078b2d52256ba9b16d3864a74fe5f8855460f0a43b6d5401
+
+The generated command table contains all 26 upstream commands, including the two upstream-hidden rows. The visible desktop table contains 24 rows.
+
+## Static real-ZCode-vs-Blood measurement
+
+Files:
+
+  zcode-reference.png / zcode-dom.json     real upstream Chromium measurement
+  blood-shortcuts-static.png               real Blood X11 measurement
+  static-validation.json                   full 64-check comparison
+
+Result: 64/64 checks passed.
+
+Measured agreements include the settings table at x351 y181 width832, first-row rhythm 89px then 54px, search input x927 y121 width256 height36, reset button width/position, grid column positions, first binding keycap positions, scope/action columns, table/search/kbd/separator colors, and row text positions. The comparison uses real rendered pixels and geometry, not masked image similarity.
+
+## Dynamic shortcut recorder and settings behavior
+
+Files:
+
+  behavior-result.json
+  blood-shortcuts-recording.png
+  blood-shortcuts-invalid-bare-key.png
+  blood-shortcuts-conflict.png
+  blood-shortcuts-key-search.png
+  blood-shortcuts-reset-dialog.png
+  blood-shortcuts-after-reset.png
+  blood-main-after-new-shortcut.png
+
+Result: 44/44 real X11 behavior checks passed.
+
+Validated behaviors:
+
+- default Ctrl+, opens Settings through the effective shortcut table;
+- command shortcuts remain active while the settings modal is open;
+- text search and clear restore the exact row rhythm;
+- key-combination search captures Ctrl+Shift+M, filters the matching row, and clears correctly;
+- empty recorder row matches the measured upstream 120px rhythm and capture chip geometry x731 y237 width174 height26;
+- bare printable keys are rejected with the upstream 108px invalid-state rhythm and destructive color;
+- recording Ctrl+Shift+X replaces only the targeted row binding and persists it;
+- same-command physical duplicates are rejected without persistence;
+- Escape cancels recording without changing bindings;
+- recording suppresses execution of the shortcut being captured;
+- occupied bindings produce conflict UI, keep both commands unchanged, and use the measured 97px conflict row delta;
+- the conflict capture chip and steal button match the measured upstream geometry, including the 319px shell width within raster tolerance;
+- post-conflict recording remains active and can successfully persist a different key;
+- steal confirmation moves the binding to the target and writes an explicit empty override for the losing command;
+- Backspace during recording removes the override and restores defaults;
+- trash clear writes an explicit empty array (unassigned), distinct from default restoration;
+- recording into an unassigned row appends the first binding;
+- reset-all requires the shared confirmation dialog, cancel is non-destructive, and confirm clears all overrides;
+- after rebinding Open Command Center, Ctrl+K no longer opens it and Ctrl+Shift+X does;
+- releasing capture focus does not leave stale keyboard focus.
+
+## Composer runtime rebinding
+
+Files:
+
+  composer-result.json
+  blood-composer-typed.png
+  blood-composer-after-bare-enter.png
+  blood-composer-after-ctrl-enter.png
+
+Result: 5/5 real X11 checks passed.
+
+The test used the real Shortcuts UI to rebind composerSend from Enter to Ctrl+Enter, persisted shortcut_bindings.composerSend = ["CmdOrCtrl+Enter"], typed into the real composer, verified that bare Enter inserted a newline instead of sending (localized 332-pixel composer change rather than a send transition), and verified that Ctrl+Enter actually sent/cleared the composer against the local mock OpenAI provider.
+
+## Persistence and core semantics
+
+Real config persistence uses shortcut_bindings in Astracode config and imports the upstream camelCase shortcutBindings alias when present. Core semantics cover parsing, normalization, canonical physical equivalence, default resolution, whole-group overrides, default yielding, reserved-key rejection, scope isolation, conflict detection, replacement, append, removal, stealing, and reset.
+
+## Checks run
+
+- blood check: PASS
+- blood test: 367/367 PASS
+- zcode-ui-port converter tests: 53/53 PASS
+- desktop build: PASS (`BLOOD_CC="$HOME/wgpu-cc" blood build` in desktop/)
+- generated artifact determinism: PASS
+- final desktop binary SHA256: 401c7e294a8b2063b8979b4d6c11ce6f32702ae5472d09f6a173455eeb5a2085
+
+`blood lint` still exits 1 with 1353 warnings across the pre-existing workspace, including warnings in newly added shortcut code. It is not claimed clean.
+
+## Honest adapter boundaries / incomplete upstream execution coverage
+
+Recorded in tools/zcode-ui-port/reports/shortcut-settings-report.json; none is silently replaced with a fake implementation.
+
+1. Blood input currently exposes Unicode scalar keys rather than DOM KeyboardEvent.code, so layout-independent physical punctuation and some shifted punctuation edge cases are not fully reproducible.
+2. Capture uses a focused hidden native input-control overlay plus scoped native key registrations because pkg/ui has no DOM-style window capture listener. Common Ctrl/Alt/Shift combinations are real; pure Super/Win combinations, live modifier-only preview clearing, and some IME/transition cosmetics are incomplete.
+3. macOS symbol keycap presentation, Cmd-versus-Ctrl edge semantics, menu-reserved Cmd+M behavior, and native menu accelerators are not yet measured or implemented.
+4. The mobile-width CSS row reflow is outside the current native desktop layout.
+5. Some upstream command capabilities do not exist yet in Astracode and therefore their bindings can be edited but execution is intentionally absent rather than faked: toggleSidePaneFullView, navigateBack, navigateForward, zoomIn, zoomOut, resetZoom, toggleVoiceInput, toggleInterfaceMode, and openOnboarding.
+6. Composer Enter/newline rebinding is real for the validated combinations; the full upstream Lexical reverse-delivery matrix, IME composition filtering, and mobile viewport enterSubmits distinctions are not yet part of the Blood composer.

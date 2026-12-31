@@ -47,6 +47,7 @@ import { writeGeneratedHooks } from './hooksBloodgen.mjs';
 import { writeGeneratedBehaviorSettings } from './behaviorSettingsBloodgen.mjs';
 import { writeGeneratedAppearanceSettings } from './appearanceSettingsBloodgen.mjs';
 import { writeGeneratedTerminalSettings } from './terminalSettingsBloodgen.mjs';
+import { writeGeneratedShortcutSettings } from './shortcutSettingsBloodgen.mjs';
 import { writeGeneratedSubagents } from './subagentsBloodgen.mjs';
 import { writeGeneratedMcpSettings } from './mcpSettingsBloodgen.mjs';
 import { writeGeneratedSkillsImport } from './skillsImportBloodgen.mjs';
@@ -881,6 +882,29 @@ function extractTerminalSettings() {
   console.log(`terminal-settings: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
+function extractShortcutSettings() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const desktopOut = path.resolve(argValue('--desktop-out', path.join(repoRoot, 'desktop/zcode_shortcuts_settings_generated.blood')));
+  const coreOut = path.resolve(argValue('--core-out', path.join(repoRoot, 'core/zcode_shortcut_commands_generated.blood')));
+  const generated = writeGeneratedShortcutSettings(zcodeRoot, desktopOut, coreOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/shortcut-settings-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, desktopOut),
+    generatedCoreBlood: path.relative(repoRoot, coreOut),
+    extractedSpec: generated.spec,
+    labels: generated.labels,
+    commands: generated.commands,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`shortcut-settings: wrote ${path.relative(repoRoot, desktopOut)} and ${path.relative(repoRoot, coreOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
 function extractSubagents() {
   const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
   const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_subagents_generated.blood')));
@@ -986,6 +1010,7 @@ if (command === 'all') {
   extractBehaviorSettings();
   extractAppearanceSettings();
   extractTerminalSettings();
+  extractShortcutSettings();
   extractSubagents();
   extractMcpSettings();
   extractSettingsFrame();
@@ -1029,11 +1054,12 @@ if (command === 'all') {
   if (command === 'behavior-settings') extractBehaviorSettings();
   if (command === 'appearance-settings') extractAppearanceSettings();
   if (command === 'terminal-settings') extractTerminalSettings();
+  if (command === 'shortcut-settings') extractShortcutSettings();
   if (command === 'subagents') extractSubagents();
   if (command === 'mcp-settings') extractMcpSettings();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'todo-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'skills', 'hooks', 'behavior-settings', 'appearance-settings', 'terminal-settings', 'subagents', 'mcp-settings', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'todo-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'skills', 'hooks', 'behavior-settings', 'appearance-settings', 'terminal-settings', 'shortcut-settings', 'subagents', 'mcp-settings', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }
