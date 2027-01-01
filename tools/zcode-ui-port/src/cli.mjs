@@ -167,7 +167,7 @@ function extractComponent(explicitFile = null) {
     generationReport = generatedBlood.report;
   } else if (components.some((x) => x.name === 'ConversationDraftEmptyState')) {
     bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_draft_empty_generated.blood')));
-    generatedBlood = writeGeneratedDraftEmptyState(out, bloodOut, upstream);
+    generatedBlood = writeGeneratedDraftEmptyState(out, bloodOut, { ...upstream, localCheckout: zcodeRoot });
     generationReport = generatedBlood.report;
   }
   const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports', `${path.basename(file).replace(/\.tsx$/, '')}-component-report.json`)));
