@@ -399,8 +399,10 @@ crossing_progressive=len(set(crossing_widths))>=3 and crossing_widths==sorted(cr
 check('restore crossing animates upstream scale/fade transform',crossing_progressive and len(crossing_final)>0,{'intermediate':crossing_intermediate[:3],'final':crossing_final[-2:],'widths':crossing_widths,'centers':crossing_centers,'series':restore_series[:12]})
 check('bubble restore returns collapsed floating composer',composer_metrics(restored_float) is not None and abs(composer_metrics(restored_float)['outer_width']-560)<=2,composer_metrics(restored_float))
 
-# Drag the grip well beyond the upstream 4px click threshold. The window follows
-# the pointer while pressed, then snaps to the nearest of the seven anchors.
+# Drag the grip well beyond the upstream 4px click threshold. The diagnostic
+# crossing above is slowed to 750ms and its final frame message can trail the
+# capture loop under Xvfb, so let it settle before arming a drag.
+time.sleep(.5)
 click(910,862); time.sleep(.2)
 drag(1244,820,760,500)
 dragged=shot(wid,'16-dragged-left-center.png')

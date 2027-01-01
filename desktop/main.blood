@@ -391,6 +391,8 @@ struct DesktopState {
     side_pane_floating_menu_blur_serial: u64 = 0u64
     side_pane_floating_minimized_crossing: bool = false
     side_pane_floating_minimized_cross_serial: u64 = 0u64
+    side_pane_floating_minimized_cross_eased: f32 = 0.0
+    side_pane_floating_minimized_cross_start_ns: u64 = 0u64
     side_pane_floating_menu_open: bool = false
     side_pane_floating_drag_armed: bool = false
     side_pane_floating_dragging: bool = false
@@ -1118,7 +1120,7 @@ enum Msg {
     FloatingMenuBlur
     CancelFloatingMenuBlur
     ApplyFloatingMenuBlur { serial: u64 }
-    BeginFloatingMinimizedTransform { serial: u64 }
+    FloatingMinimizedCrossingFrame { serial: u64, frame: u64 }
     EndFloatingMinimizedCrossing { serial: u64 }
     ToggleFloatingExpanded
     MinimizeFloatingComposer
@@ -23673,6 +23675,7 @@ fn side_pane_dismiss_answer(mut s: DesktopState) {
 fn side_pane_mark_minimized_crossing(mut s: DesktopState) {
     s.side_pane_floating_minimized_crossing = true
     s.side_pane_floating_minimized_cross_serial += 1u64
+    s.side_pane_floating_minimized_cross_eased = 0.0
 }
 
 fn side_pane_floating_status_sync(mut s: DesktopState) {
@@ -23949,13 +23952,32 @@ fn floating_transform_anchor_y(anchor: str) -> f32 {
     if anchor.starts_with("top") { 0.0 } else if anchor.starts_with("bottom") { 1.0 } else { 0.5 }
 }
 
-fn floating_transform_target_id(minimized: bool) -> ui.Id {
-    let base = ui.key("root-stack").child("full-view-floating-composer-positioner").child("full-view-floating-position-layer").child("full-view-floating-composer-row")
-    if minimized { base.child("full-view-floating-bubble") } else { base.child("full-view-floating-window") }
+fn css_cubic_bezier_y(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    for _ in 0..28 {
+        let u = (lo + hi) * 0.5
+        let inv = 1.0 - u
+        let x = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u
+        if x < t { lo = u } else { hi = u }
+    }
+    let u = (lo + hi) * 0.5
+    let inv = 1.0 - u
+    3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u
 }
 
-fn floating_crossing_token(duration_seconds: f32) -> motion.Token {
-    motion.Token { enter: motion.Spring { duration: duration_seconds, bounce: 0.0 }, exit: motion.Spring { duration: duration_seconds, bounce: 0.0 } }
+fn floating_cross_ease(spec: ZCodeSidePaneFullViewSpec, t: f32) -> f32 {
+    css_cubic_bezier_y(t, spec.floating_cross_ease_x1, spec.floating_cross_ease_y1, spec.floating_cross_ease_x2, spec.floating_cross_ease_y2)
+}
+
+fn floating_cross_opacity_value(s: DesktopState, spec: ZCodeSidePaneFullViewSpec) -> f32 {
+    if !s.side_pane_floating_minimized_crossing { return spec.floating_cross_opacity_end }
+    spec.floating_cross_opacity_start + (spec.floating_cross_opacity_end - spec.floating_cross_opacity_start) * s.side_pane_floating_minimized_cross_eased
+}
+
+fn floating_cross_scale_value(s: DesktopState, spec: ZCodeSidePaneFullViewSpec) -> f32 {
+    if !s.side_pane_floating_minimized_crossing { return spec.floating_cross_scale_end }
+    spec.floating_cross_scale_start + (spec.floating_cross_scale_end - spec.floating_cross_scale_start) * s.side_pane_floating_minimized_cross_eased
 }
 
 fn floating_crossing_motion_ms(spec: ZCodeSidePaneFullViewSpec) -> i64 needs { std.sys.Env } {
@@ -23966,18 +23988,11 @@ fn floating_crossing_motion_ms(spec: ZCodeSidePaneFullViewSpec) -> i64 needs { s
     spec.floating_motion_ms.to_i64()
 }
 
-fn side_pane_begin_minimized_crossing(mut cmds: ui.Cmds<Msg>, serial: u64, minimized: bool) needs { std.sys.Env } {
+fn side_pane_begin_minimized_crossing(mut cmds: ui.Cmds<Msg>, serial: u64) needs { std.sys.Env } {
     let spec = zcode_side_pane_full_view_spec()
     let cross_ms = floating_crossing_motion_ms(spec)
-    let reset_token = floating_crossing_token(0.01)
-    let appearing = floating_transform_target_id(minimized)
-    let resetting = floating_transform_target_id(!minimized)
-    cmds.animate(resetting, .Scale, spec.floating_cross_scale_start, reset_token)
-    cmds.animate(resetting, .Alpha, spec.floating_cross_opacity_start, reset_token)
-    cmds.animate(appearing, .Scale, spec.floating_cross_scale_start, reset_token)
-    cmds.animate(appearing, .Alpha, spec.floating_cross_opacity_start, reset_token)
-    cmds.after(std.time.millis(12i64), .BeginFloatingMinimizedTransform { serial })
-    cmds.after(std.time.millis(cross_ms + 30i64), .EndFloatingMinimizedCrossing { serial })
+    cmds.after(std.time.millis(16i64), .FloatingMinimizedCrossingFrame { serial, frame: 1u64 })
+    cmds.after(std.time.millis(cross_ms), .EndFloatingMinimizedCrossing { serial })
 }
 
 fn floating_answer_bubble_layer(mut v: ui.View<Msg>, s: DesktopState, abs_x: f32, abs_y: f32, window_w: f32, window_h: f32, anchor: str) {
@@ -24087,7 +24102,7 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                 v.spring_size()
                 if minimized {
                     let bubble_id = v.scope_id().child("full-view-floating-bubble")
-                    let bubble_st = v.style(ui.Style { radius: spec.floating_minimized_size / 2.0, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), hover_bg: .Some(zcode_hover_over(s.theme, drawer_bg)), pressed_bg: .Some(hero_pressed_fill(s.theme)), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, scale: spec.floating_cross_scale_end, opacity: spec.floating_cross_opacity_end, anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: .Curve(floating_geometry_spring(spec)), focus_for: bubble_id })
+                    let bubble_st = v.style(ui.Style { radius: spec.floating_minimized_size / 2.0, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), hover_bg: .Some(zcode_hover_over(s.theme, drawer_bg)), pressed_bg: .Some(hero_pressed_fill(s.theme)), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, scale: floating_cross_scale_value(s, spec), opacity: floating_cross_opacity_value(s, spec), anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: floating_geometry_transition(spec, s.side_pane_floating_minimized_crossing), focus_for: bubble_id })
                     v.row("full-view-floating-bubble", ui.Box { w: .Fixed(spec.floating_minimized_size), h: .Fixed(spec.floating_minimized_size), align: .Center, justify: .Center, style: bubble_st }) { mut v =>
                         if s.running {
                             ui.kit.spinner(mut v, "full-view-floating-bubble-spinner", 14.0, chrome_theme(s.theme).subtle)
@@ -24114,9 +24129,8 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                         _ => .Pass,
                     })
                     attach_zai_control_hint_tooltip(mut v, zcode_side_pane_full_view_restore_label(), "")
-                    v.col("full-view-floating-window", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), style: v.style(ui.Style { opacity: 0.00001, scale: spec.floating_cross_scale_start, anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: .Snap }) }) { mut _v => }
                 } else {
-                    v.col("full-view-floating-window", ui.Box { w: .Fixed(window_w), h: .Fixed(window_h), style: v.style(ui.Style { radius: spec.floating_shell_radius, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), clip_children: true, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, scale: spec.floating_cross_scale_end, opacity: spec.floating_cross_opacity_end, anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: .Curve(floating_geometry_spring(spec)) }) }) { mut v =>
+                    v.col("full-view-floating-window", ui.Box { w: .Fixed(window_w), h: .Fixed(window_h), style: v.style(ui.Style { radius: spec.floating_shell_radius, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), clip_children: true, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, scale: floating_cross_scale_value(s, spec), opacity: floating_cross_opacity_value(s, spec), anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: floating_geometry_transition(spec, s.side_pane_floating_drag_armed || s.side_pane_floating_minimized_crossing) }) }) { mut v =>
                         v.col("full-view-floating-composer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             if header_visible {
                                 floating_operation_header(mut v, s, expanded, pos_x, pos_y, slot_w, slot_h, window_w, window_h)
@@ -24141,7 +24155,6 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                         }
                     }
                     if !s.side_pane_floating_drag_armed && !s.side_pane_floating_minimized_crossing { v.spring_size() }
-                    v.row("full-view-floating-bubble", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), style: v.style(ui.Style { opacity: 0.00001, scale: spec.floating_cross_scale_start, anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: .Snap }) }) { mut _v => }
                 }
                 if minimized && permission_active {
                     v.spacer("floating-hidden-permission-space", .Fixed(viewport_w), .Fixed(0.0))
@@ -32141,17 +32154,21 @@ fn on(
         .ApplyFloatingMenuBlur { serial } => {
             if serial == s.side_pane_floating_menu_blur_serial { s.side_pane_floating_menu_open = false }
         }
-        .BeginFloatingMinimizedTransform { serial } => {
-            if serial == s.side_pane_floating_minimized_cross_serial {
+        .FloatingMinimizedCrossingFrame { serial, frame } => {
+            if serial == s.side_pane_floating_minimized_cross_serial && s.side_pane_floating_minimized_crossing {
                 let spec = zcode_side_pane_full_view_spec()
-                let target = floating_transform_target_id(side_pane_full_floating_stored(s) == "minimized")
-                let token = floating_crossing_token(floating_crossing_motion_ms(spec).to_f32() / 1000.0)
-                cmds.animate(target, .Scale, spec.floating_cross_scale_end, token)
-                cmds.animate(target, .Alpha, spec.floating_cross_opacity_end, token)
+                let duration = floating_crossing_motion_ms(spec).to_f32()
+                let elapsed_ms = (std.sys.Clock.wall().ns.to_u64() - s.side_pane_floating_minimized_cross_start_ns).to_f32() / 1000000.0
+                let t = std.num.min<f32>(elapsed_ms / duration, 1.0)
+                s.side_pane_floating_minimized_cross_eased = floating_cross_ease(spec, t)
+                if t < 1.0 {
+                    cmds.after(std.time.millis(16i64), .FloatingMinimizedCrossingFrame { serial, frame: frame + 1u64 })
+                }
             }
         }
         .EndFloatingMinimizedCrossing { serial } => {
             if serial == s.side_pane_floating_minimized_cross_serial {
+                s.side_pane_floating_minimized_cross_eased = 1.0
                 s.side_pane_floating_minimized_crossing = false
             }
         }
@@ -32159,7 +32176,8 @@ fn on(
             if !side_pane_full_surface_stored(s).is_empty() {
                 side_pane_mark_minimized_crossing(mut s)
                 side_pane_full_write(mut s, "side-pane", "minimized")
-                side_pane_begin_minimized_crossing(mut cmds, s.side_pane_floating_minimized_cross_serial, true)
+                s.side_pane_floating_minimized_cross_start_ns = std.sys.Clock.wall().ns.to_u64()
+                side_pane_begin_minimized_crossing(mut cmds, s.side_pane_floating_minimized_cross_serial)
                 s.side_pane_floating_menu_open = false
                 if s.pending_permissions.len() > 0u64 {
                     cmds.after(std.time.millis(30i64), .PermissionFocusSelection)
@@ -32170,7 +32188,8 @@ fn on(
             if !side_pane_full_surface_stored(s).is_empty() {
                 side_pane_mark_minimized_crossing(mut s)
                 side_pane_full_write(mut s, "side-pane", "collapsed")
-                side_pane_begin_minimized_crossing(mut cmds, s.side_pane_floating_minimized_cross_serial, false)
+                s.side_pane_floating_minimized_cross_start_ns = std.sys.Clock.wall().ns.to_u64()
+                side_pane_begin_minimized_crossing(mut cmds, s.side_pane_floating_minimized_cross_serial)
                 s.side_pane_floating_menu_open = false
                 if s.pending_permissions.len() > 0u64 {
                     cmds.after(std.time.millis(30i64), .PermissionFocusSelection)
@@ -32963,7 +32982,8 @@ fn on(
     let minimized_cross_serial_before = s.side_pane_floating_minimized_cross_serial
     side_pane_floating_status_sync(mut s)
     if s.side_pane_floating_minimized_cross_serial != minimized_cross_serial_before {
-        side_pane_begin_minimized_crossing(mut cmds, s.side_pane_floating_minimized_cross_serial, false)
+        s.side_pane_floating_minimized_cross_start_ns = std.sys.Clock.wall().ns.to_u64()
+        side_pane_begin_minimized_crossing(mut cmds, s.side_pane_floating_minimized_cross_serial)
     }
     update_typeahead_popover_motion(mut s)
     flush_popover_motion(mut s, mut cmds)
@@ -36567,65 +36587,16 @@ test "blocking interaction restores minimized floating composer once" {
 }
 
 
-@derive(Eq, Show, Copy)
-enum StableCrossingAnimMsg { Start, Begin }
-
-@derive(Copy)
-struct StableCrossingAnimApp { inserted: bool = false }
-
-priv fn stable_crossing_anim_draw(s: StableCrossingAnimApp, mut v: ui.View<StableCrossingAnimMsg>) {
-    v.col("root", ui.Box {}) { mut v =>
-        if s.inserted {
-            let st = v.style(ui.Style { bg: .Some(ui.Theme.dark().surface), opacity: 1.0, scale: 1.0, anchor_x: 1.0, anchor_y: 1.0 })
-            v.col("target", ui.Box { w: .Fixed(100.0), h: .Fixed(20.0), style: st }) { mut _v => }
-        } else {
-            let st = v.style(ui.Style { opacity: 0.00001, scale: 0.92, anchor_x: 1.0, anchor_y: 1.0, transition: .Snap })
-            v.col("target", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), style: st }) { mut _v => }
-        }
-    }
-}
-
-priv fn stable_crossing_anim_on(mut s: StableCrossingAnimApp, move msg: StableCrossingAnimMsg, move cmds: ui.Cmds<StableCrossingAnimMsg>) -> ui.Cmds<StableCrossingAnimMsg> {
-    let target = ui.key("root").child("target")
-    match msg {
-        .Start => {
-            s.inserted = true
-            let fast = floating_crossing_token(0.01)
-            cmds.animate(target, .Alpha, 0.0, fast)
-            cmds.animate(target, .Scale, 0.92, fast)
-        }
-        .Begin => {
-            let slow = floating_crossing_token(0.75)
-            cmds.animate(target, .Alpha, 1.0, slow)
-            cmds.animate(target, .Scale, 1.0, slow)
-        }
-    }
-    cmds
-}
-
-test "stable hidden target preserves crossing transform start pose" {
-    let app = StableCrossingAnimApp {}
-    let w = ui.Scene.open<StableCrossingAnimMsg>(32, 240.0, 140.0)
-    let sh = ui.Window.headless(.Dark)
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, stable_crossing_anim_draw)
-    w.input_with(mut app, ui.Input.Tick { now_ns: 1000000000u64 }, stable_crossing_anim_draw, stable_crossing_anim_on)
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, stable_crossing_anim_draw)
-    ui.dispatch_with(mut w, mut app, StableCrossingAnimMsg.Start, stable_crossing_anim_draw, stable_crossing_anim_on)
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, stable_crossing_anim_draw)
-    w.input_with(mut app, ui.Input.Tick { now_ns: 1012000000u64 }, stable_crossing_anim_draw, stable_crossing_anim_on)
-    ui.dispatch_with(mut w, mut app, StableCrossingAnimMsg.Begin, stable_crossing_anim_draw, stable_crossing_anim_on)
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, stable_crossing_anim_draw)
-    let target = ui.key("root").child("target")
-    assert w.motion.is_pinned(target, .Alpha)
-    assert w.motion.is_pinned(target, .Scale)
-    let ix0 = w.slab.shown.find(target) ?? 0u64
-    assert w.slab.shown.alpha[ix0] < 0.05
-    assert w.slab.shown.scale_at(ix0) < 0.95
-    w.input_with(mut app, ui.Input.Tick { now_ns: 1262000000u64 }, stable_crossing_anim_draw, stable_crossing_anim_on)
-    let _ = w.step_with(app, mut sh, ui.OutlineText {}, stable_crossing_anim_draw)
-    let ix1 = w.slab.shown.find(target) ?? 0u64
-    assert w.slab.shown.alpha[ix1] > 0.2 && w.slab.shown.alpha[ix1] < 0.8
-    assert w.slab.shown.scale_at(ix1) > 0.93 && w.slab.shown.scale_at(ix1) < 0.99
+test "css ease out cubic matches upstream browser keyword curve" {
+    assert floating_cross_ease(zcode_side_pane_full_view_spec(), 0.0) < 0.0001
+    assert (floating_cross_ease(zcode_side_pane_full_view_spec(), 0.1) - 0.3038476).abs() < 0.0002
+    assert (floating_cross_ease(zcode_side_pane_full_view_spec(), 0.25) - 0.5775729).abs() < 0.0002
+    assert (floating_cross_ease(zcode_side_pane_full_view_spec(), 0.5) - 0.8392451).abs() < 0.0002
+    assert (floating_cross_ease(zcode_side_pane_full_view_spec(), 0.75) - 0.9642164).abs() < 0.0002
+    assert (floating_cross_ease(zcode_side_pane_full_view_spec(), 1.0) - 1.0).abs() < 0.0001
+    assert floating_cross_ease(zcode_side_pane_full_view_spec(), 0.1) < floating_cross_ease(zcode_side_pane_full_view_spec(), 0.25)
+    assert floating_cross_ease(zcode_side_pane_full_view_spec(), 0.25) < floating_cross_ease(zcode_side_pane_full_view_spec(), 0.5)
+    assert floating_cross_ease(zcode_side_pane_full_view_spec(), 0.5) < floating_cross_ease(zcode_side_pane_full_view_spec(), 0.75)
 }
 
 test "side pane floating anchor geometry matches upstream seven point snapping" {

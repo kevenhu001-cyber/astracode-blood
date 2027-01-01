@@ -113,7 +113,7 @@ function canonicalClasses(classes) {
 function floatingCrossingKeyframe(hostPath, report) {
   const text = fs.readFileSync(hostPath, 'utf8');
   const source = ts.createSourceFile(hostPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const result = { scaleStart: 0, scaleEnd: 0, opacityStart: 0, opacityEnd: 0, durationMs: 0, easing: '' };
+  const result = { scaleStart: 0, scaleEnd: 0, opacityStart: 0, opacityEnd: 0, durationMs: 0, easing: '', easeX1: 0, easeY1: 0, easeX2: 0, easeY2: 0 };
   const objectProp = (object, name) => {
     for (const prop of object.properties) {
       if (ts.isPropertyAssignment(prop) && prop.name.getText(source) === name) return prop.initializer;
@@ -151,6 +151,15 @@ function floatingCrossingKeyframe(hostPath, report) {
   visit(source);
   if (!(result.scaleStart > 0) || !(result.scaleEnd > 0) || result.opacityStart !== 0 || result.opacityEnd !== 1 || !(result.durationMs > 0) || result.easing !== 'ease-out') {
     report.push({ source: hostPath, reason: 'floating crossing opacity/scale keyframes are missing or no longer match upstream', impact: 'minimized crossing transform cannot be generated faithfully' });
+  }
+  const cssEasingControlPoints = {
+    'ease-out': [0, 0, 0.2, 1],
+  };
+  const points = cssEasingControlPoints[result.easing];
+  if (points) {
+    [result.easeX1, result.easeY1, result.easeX2, result.easeY2] = points;
+  } else {
+    report.push({ source: hostPath, reason: `floating crossing easing keyword has no extracted cubic-bezier control points: ${result.easing}`, impact: 'crossing transform easing cannot be generated faithfully' });
   }
   return result;
 }
@@ -262,9 +271,9 @@ function adapterBoundaries(modelPath, hostPath, panelPath) {
     {
       source: sourceLocation(modelPath, 'resolveNearestFloatingAnchor'),
       reason: 'upstream animates drag snap and minimize/restore transitions',
-      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, native 150ms geometry interpolation for ordinary non-drag floating geometry changes, and the source-extracted opacity 0 / scale 0.92 to opacity 1 / scale 1 minimized-crossing transform; geometry snaps while dragging and across minimized crossings, while the exact CSS ease-out curve remains an approximation',
-      impact: 'positions, persistence, ordinary geometry continuity, crossing geometry snapping, and crossing scale/fade motion are real, while exact browser easing is not yet 1:1',
-      futureSolution: 'drive extracted geometry and transform keyframes through exact cubic-bezier native transition primitives or an exact keyed no-remount host projection',
+      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, native 150ms geometry interpolation for ordinary non-drag floating geometry changes, and the source-extracted opacity 0 / scale 0.92 to opacity 1 / scale 1 minimized-crossing transform evaluated through the extracted CSS ease-out cubic-bezier control points; geometry snaps while dragging and across minimized crossings, while exact geometry browser easing remains an approximation',
+      impact: 'positions, persistence, ordinary geometry continuity, crossing geometry snapping, and crossing scale/fade timing/curve are real, while exact browser geometry easing is not yet 1:1',
+      futureSolution: 'drive extracted geometry through exact cubic-bezier native transition primitives or an exact keyed no-remount host projection',
     },
   ];
 }
@@ -378,6 +387,10 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_cross_scale_end: crossingKeyframe.scaleEnd,
     floating_cross_opacity_start: crossingKeyframe.opacityStart,
     floating_cross_opacity_end: crossingKeyframe.opacityEnd,
+    floating_cross_ease_x1: crossingKeyframe.easeX1,
+    floating_cross_ease_y1: crossingKeyframe.easeY1,
+    floating_cross_ease_x2: crossingKeyframe.easeX2,
+    floating_cross_ease_y2: crossingKeyframe.easeY2,
     memory_max_entries: memoryNumeric.TASK_SIDE_PANE_MEMORY_MAX_ENTRIES ?? 0,
     floating_header_height: hostNumeric.FLOATING_HEADER_HEIGHT_PX ?? 0,
     floating_drawer_tuck_height: hostNumeric.DRAWER_TUCK_UNDER_COMPOSER_PX ?? 0,
