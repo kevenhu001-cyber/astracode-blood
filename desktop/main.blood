@@ -24845,15 +24845,31 @@ fn floating_menu_motion_y_offset(s: DesktopState) -> f32 {
 fn floating_menu_base_rect(s: DesktopState, abs_x: f32, abs_y: f32, window_w: f32) -> (f32, f32, f32, f32) {
     let spec = zcode_side_pane_full_view_spec()
     let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let viewport_h = if s.viewport_h > 1.0 { s.viewport_h } else { 800.0 }
     let menu_w = spec.floating_menu_width
     let menu_pad = spec.floating_menu_padding + spec.floating_menu_border_width
     let menu_item_h = floating_menu_item_height(spec, ztheme_ui(s).text_ui_base)
     let menu_h = menu_pad * 2.0 + menu_item_h * 2.0 + spec.floating_menu_gap
-    let raw_menu_x = abs_x + window_w - menu_w - 8.0
-    let menu_x = if raw_menu_x < 8.0 { 8.0 } else if raw_menu_x + menu_w > viewport_w - 8.0 { viewport_w - menu_w - 8.0 } else { raw_menu_x }
-    let trigger_top = abs_y + (spec.floating_header_height - 24.0) / 2.0
+    let trigger_right = abs_x + window_w - spec.floating_menu_trigger_right_inset
+    let raw_menu_x = trigger_right - menu_w
+    let collision_padding = spec.floating_menu_collision_padding
+    let min_menu_x = collision_padding
+    let max_menu_x = viewport_w - menu_w - collision_padding
+    let menu_x = raw_menu_x
+    if spec.floating_menu_avoid_collisions >= 0.5 {
+        if max_menu_x < min_menu_x { menu_x = min_menu_x } else if raw_menu_x < min_menu_x { menu_x = min_menu_x } else if raw_menu_x > max_menu_x { menu_x = max_menu_x }
+    }
+    let trigger_size = spec.floating_menu_trigger_size
+    let trigger_top = abs_y + (spec.floating_header_height - trigger_size) / 2.0
+    let trigger_bottom = trigger_top + trigger_size
     let above_y = trigger_top - menu_h - spec.floating_menu_side_offset
-    let menu_y = if above_y >= 8.0 { above_y } else { abs_y + spec.floating_header_height + spec.floating_menu_side_offset }
+    let below_y = trigger_bottom + spec.floating_menu_side_offset
+    let menu_y = above_y
+    if spec.floating_menu_avoid_collisions >= 0.5 {
+        let top_overflow = if above_y < collision_padding { collision_padding - above_y } else { 0.0 }
+        let bottom_overflow = if below_y + menu_h > viewport_h - collision_padding { below_y + menu_h - (viewport_h - collision_padding) } else { 0.0 }
+        if top_overflow > bottom_overflow { menu_y = below_y }
+    }
     (menu_x, menu_y, menu_w, menu_h)
 }
 
@@ -38287,6 +38303,23 @@ test "generated floating menu metrics match upstream dropdown contract" {
     assert floating_menu_rect_contains(rect, 1255.9, 805.9)
     assert !floating_menu_rect_contains(rect, 1047.9, 732.5)
     assert !floating_menu_rect_contains(rect, 1048.0, 806.0)
+    let collision_state = DesktopState { viewport_w: 1280.0, viewport_h: 900.0 }
+    let top_collision = floating_menu_base_rect(collision_state, 704.0, 16.0, 560.0)
+    assert top_collision.0 == 1048.0
+    assert top_collision.1 == 50.0
+    let exact_top_fit = floating_menu_base_rect(collision_state, 704.0, 67.5, 560.0)
+    assert exact_top_fit.1 == 0.0
+    let one_px_top_overflow = floating_menu_base_rect(collision_state, 704.0, 66.5, 560.0)
+    assert one_px_top_overflow.1 == 100.5
+    let left_clamped = floating_menu_base_rect(collision_state, 0.0, 300.0, 100.0)
+    assert left_clamped.0 == 0.0
+    let right_clamped = floating_menu_base_rect(collision_state, 1200.0, 300.0, 100.0)
+    assert right_clamped.0 == 1072.0
+    let tiny_viewport_state = DesktopState { viewport_w: 1280.0, viewport_h: 100.0 }
+    let tiny_top = floating_menu_base_rect(tiny_viewport_state, 1016.0, 2.0, 100.0)
+    assert tiny_top.1 == 36.0
+    let tiny_middle = floating_menu_base_rect(tiny_viewport_state, 1016.0, 42.0, 100.0)
+    assert tiny_middle.1 == -25.5
     let motion_state = DesktopState {}
     motion_state.side_pane_floating_menu_open = true
     motion_state.side_pane_floating_menu_open_start_ns = 1000000000u64

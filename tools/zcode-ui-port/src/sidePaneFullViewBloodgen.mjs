@@ -481,9 +481,9 @@ function adapterBoundaries(modelPath, hostPath, panelPath, dropdownPath) {
     {
       source: sourceLocation(hostPath, 'DropdownMenuContent'),
       reason: 'the upstream grip uses Radix DropdownMenu semantics with keyboard highlight/typeahead, collision-aware positioning, focus management, and animated menu content',
-      currentHandling: 'the Blood adaptation extracts the shared dropdown and host width contract into generated metrics, implements real wrap/home/end/typeahead keyboard highlighting, extracted entrance and closing exit motion, and non-modal outside dismissal; it does not move native focus into each menu item and implements only the normal top/end placement used by this floating host',
-      impact: 'visible menu geometry and primary keyboard/mouse operation are real and measured, while complete Radix focus/typeahead/collision behavior cannot yet be claimed',
-      futureSolution: 'hoist the menu to a stable root overlay with addressable item focus IDs and port the remaining Radix focus, typeahead, scroll, and collision state machine',
+      currentHandling: 'the Blood adaptation extracts the shared dropdown, host width, trigger size/inset, side offset, Radix avoidCollisions/collisionPadding, and shift-before-flip contracts into generated metrics; it implements real wrap/home/end/typeahead keyboard highlighting, native content/item focus movement, extracted entrance and closing exit motion, immediate non-modal outside dismissal, horizontal shift clamping, top/bottom flip, and best-fit constrained-viewport placement; complete Unicode typeahead, collision-boundary/scroll-area behavior, and multi-item scroll buttons remain open',
+      impact: 'visible menu geometry, primary keyboard/mouse/focus operation, and the collision cases reachable from this two-item floating grip menu are real and measured; full generic Radix menu behavior cannot yet be claimed',
+      futureSolution: 'port the remaining Radix Unicode typeahead, collision-boundary, scroll-area, and reusable scroll-button state machine',
     },
     {
       source: sourceLocation(modelPath, 'resolveNearestFloatingAnchor'),
@@ -508,6 +508,7 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const iconsPath = path.join(rootDir, 'packages/ui/src/components/icons/windowIcons.ts');
   const buttonPath = path.join(rootDir, 'packages/ui/src/components/ui/button.tsx');
   const dropdownPath = path.join(rootDir, 'packages/ui/src/components/ui/dropdown-menu.tsx');
+  const popperPath = path.join(rootDir, 'node_modules/@radix-ui/react-popper/dist/index.mjs');
   const localePath = path.join(rootDir, 'packages/ui/src/i18n/locales/en-US.ts');
   const report = [];
 
@@ -553,6 +554,8 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   if (!floatingEditorClass.includes('py-1')) report.push({ source: promptEditorPath, reason: 'inline composer editor no longer uses upstream py-1 geometry', impact: 'floating composer editor geometry cannot be verified' });
 
   const hostFloatingClass = canonicalClasses(jsxClassText(hostPath, 'div', 'transition-[left,top,width,height]', report));
+  const floatingHeaderClass = canonicalClasses(jsxClassText(hostPath, 'div', 'flex h-10', report));
+  const floatingHeaderMapped = mapTailwindClasses(floatingHeaderClass);
   const floatingMotionMs = Number((hostFloatingClass.match(/duration-(\d+(?:\.\d+)?)/) ?? [])[1] ?? 0);
   if (!(floatingMotionMs > 0) || !hostFloatingClass.includes('ease-out')) report.push({ source: hostPath, reason: 'floating host no longer exposes upstream duration/ease-out geometry transition classes', impact: 'floating motion timing cannot be generated faithfully' });
   const geometryEaseName = hostFloatingClass.includes('ease-out') ? 'ease-out' : '';
@@ -583,6 +586,14 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     return match ? Number(match[1]) : 0;
   })();
   if (!(menuSideOffset > 0)) report.push({ source: dropdownPath, reason: 'DropdownMenuContent default sideOffset missing', impact: 'floating menu position cannot be generated faithfully' });
+  const popperText = fs.existsSync(popperPath) ? fs.readFileSync(popperPath, 'utf8') : '';
+  const popperAvoidCollisions = /avoidCollisions\s*=\s*true/.test(popperText) ? 1 : 0;
+  const popperCollisionPadding = Number((popperText.match(/collisionPaddingProp\s*=\s*(\d+(?:\.\d+)?)/) ?? [])[1] ?? -1);
+  const popperShiftIndex = popperText.indexOf('avoidCollisions && shift({');
+  const popperFlipIndex = popperText.indexOf('avoidCollisions && flip({');
+  if (!popperAvoidCollisions) report.push({ source: popperPath, reason: 'Radix Popper avoidCollisions default is no longer true', impact: 'floating menu collision behavior cannot be generated faithfully' });
+  if (popperCollisionPadding < 0) report.push({ source: popperPath, reason: 'Radix Popper collisionPadding default missing', impact: 'floating menu collision padding cannot be generated faithfully' });
+  if (!(popperShiftIndex >= 0 && popperFlipIndex > popperShiftIndex)) report.push({ source: popperPath, reason: 'Radix Popper shift-before-flip middleware order changed', impact: 'floating menu constrained-viewport behavior cannot be generated faithfully' });
   const animateCssPath = path.join(rootDir, 'node_modules/tw-animate-css/dist/tw-animate.css');
   const animateCss = fs.existsSync(animateCssPath) ? fs.readFileSync(animateCssPath, 'utf8') : '';
   const animateInMatch = animateCss.match(/--animate-in:\s*enter[^;]*var\(--tw-ease,([a-z-]+)\)/);
@@ -690,6 +701,11 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_menu_radius: typeof menuContentBaseMapped.style.borderRadius === 'number' ? menuContentBaseMapped.style.borderRadius : 0,
     floating_menu_border_width: typeof menuContentBaseMapped.style.borderWidth === 'number' ? menuContentBaseMapped.style.borderWidth : 0,
     floating_menu_side_offset: menuSideOffset,
+    floating_menu_trigger_size: typeof smallIconButton.width === 'number' ? smallIconButton.width : 0,
+    floating_menu_trigger_right_inset: typeof floatingHeaderMapped.style.padding?.x === 'number' ? floatingHeaderMapped.style.padding.x : 0,
+    floating_menu_avoid_collisions: popperAvoidCollisions,
+    floating_menu_collision_padding: popperCollisionPadding,
+    floating_menu_shift_before_flip: popperShiftIndex >= 0 && popperFlipIndex > popperShiftIndex ? 1 : 0,
     floating_menu_motion_ms: Number((menuContentBaseClass.match(/duration-(\d+(?:\.\d+)?)/) ?? [])[1] ?? 0),
     floating_menu_slide_px: Number(menuSlideMatch?.[1] ?? 0) * 4,
     floating_menu_zoom_start: Number(menuZoomMatch?.[1] ?? 100) / 100,
