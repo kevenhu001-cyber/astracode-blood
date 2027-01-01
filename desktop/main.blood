@@ -1459,7 +1459,12 @@ priv const ICON_LUCIDE_SLIDERS_HORIZONTAL: u64 = 122u64
 priv const ICON_LUCIDE_CABLE: u64 = 123u64
 priv const ICON_LUCIDE_KEYBOARD: u64 = 124u64
 priv const ICON_LUCIDE_PENCIL: u64 = 125u64
-priv const ICON_COUNT: u64 = 126u64
+priv const ICON_LUCIDE_MAXIMIZE_2: u64 = 126u64
+priv const ICON_LUCIDE_MINUS: u64 = 127u64
+priv const ICON_LUCIDE_MESSAGE_CIRCLE: u64 = 128u64
+priv const ICON_LUCIDE_GRIP_VERTICAL: u64 = 129u64
+priv const ICON_LUCIDE_CHEVRON_UP: u64 = 130u64
+priv const ICON_COUNT: u64 = 131u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -23591,22 +23596,6 @@ fn floating_window_expanded_height(viewport_h: f32) -> f32 {
     if available < spec.floating_expanded_max_height { available } else { spec.floating_expanded_max_height }
 }
 
-fn floating_text_icon_button(mut v: ui.View<Msg>, key: str, label: str, glyph: str, s: DesktopState, move msg: Msg) {
-    let target_id = v.scope_id().child(key)
-    let t = chrome_theme(s.theme)
-    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
-    v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: st }) { mut v =>
-        v.text("${key}-glyph", glyph, v.style(ui.Style { color: .Some(t.subtle), font: ui.Font.sized(17.0, FONT_MEDIUM) }))
-    }
-    let press_key = key.clone()
-    v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => if press_key == "floating-minimize" { .Send(Msg.MinimizeFloatingComposer) } else { .Pass },
-        _ => .Pass,
-    })
-    v.on_click(move msg)
-    attach_zai_control_hint_tooltip(mut v, label, "")
-}
-
 fn floating_header_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, s: DesktopState, move msg: Msg) {
     let target_id = v.scope_id().child(key)
     let st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
@@ -23615,7 +23604,7 @@ fn floating_header_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, 
     }
     let press_key = key.clone()
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => if press_key == "floating-expand" { .Send(Msg.ToggleFloatingExpanded) } else { .Pass },
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => if press_key == "floating-expand" { .Send(Msg.ToggleFloatingExpanded) } else if press_key == "floating-minimize" { .Send(Msg.MinimizeFloatingComposer) } else { .Pass },
         _ => .Pass,
     })
     v.on_click(move msg)
@@ -23848,26 +23837,26 @@ fn floating_nearest_anchor(x: f32, y: f32, slot_w: f32, slot_h: f32, window_w: f
     best
 }
 
-fn floating_grip_glyph(mut v: ui.View<Msg>, key: str, size: f32, ink: ui.Color) {
-    let scale = size / 24.0
-    v.canvas_static(key, ui.Size { w: size, h: size }, |mut c| {
-        let st = ui.canvas.StrokeStyle { width: 1.7 * scale, ink, caps: ui.CAP_ROUND }
-        for x in [9.0f32, 15.0f32] {
-            for y in [5.0f32, 12.0f32, 19.0f32] {
-                c.arc(ui.canvas.Pt.new(x * scale, y * scale), 1.0 * scale, 0.0, 6.2831855, st)
-            }
-        }
+fn floating_lucide_loader(mut v: ui.View<Msg>, key: str, size: f32, ink: ui.Color) {
+    let spec = zcode_side_pane_full_view_spec()
+    let scale = size / spec.floating_loader_viewbox_size
+    let stroke_w = spec.floating_loader_stroke_width * scale
+    let radius = spec.floating_loader_radius * scale
+    let spin_rad_per_s = motion.TAU * 1000.0 / spec.floating_loader_spin_ms
+    v.canvas(key, ui.Size { w: size, h: size }, |mut c, _| {
+        let center = ui.canvas.Pt.new(c.bounds.w * spec.floating_loader_center_x / spec.floating_loader_viewbox_size, c.bounds.h * spec.floating_loader_center_y / spec.floating_loader_viewbox_size)
+        c.arc(center, radius, spec.floating_loader_start_rad, spec.floating_loader_start_rad + spec.floating_loader_span_rad, ui.canvas.StrokeStyle { width: stroke_w, ink, caps: ui.CAP_ROUND, drift: .Spin { rad_per_s: spin_rad_per_s } })
     })
+    v.decorative()
 }
 
 fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) {
     let key = "floating-grip"
     let target_id = v.scope_id().child(key)
     let menu_open = s.side_pane_floating_menu_open
-    let t = chrome_theme(s.theme)
     let st = v.style(ui.Style { radius: 8.0, bg: .Some(if s.side_pane_floating_menu_open { ztheme_ui(s).selected } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
     v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: st }) { mut v =>
-        floating_grip_glyph(mut v, "floating-grip-icon", 16.0, t.subtle)
+        app_icon(mut v, "floating-grip-icon", s, ICON_LUCIDE_GRIP_VERTICAL, 16.0)
     }
     v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
         if ev.kind is .Start {
@@ -23911,11 +23900,11 @@ fn floating_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, s: D
 fn floating_operation_header(mut v: ui.View<Msg>, s: DesktopState, expanded: bool, pos_x: f32, pos_y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) {
     let spec = zcode_side_pane_full_view_spec()
     v.row("full-view-floating-header", ui.Box { w: .Fill, h: .Fixed(spec.floating_header_height), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-        floating_text_icon_button(mut v, "floating-minimize", zcode_side_pane_full_view_minimize_label(), "−", s, .MinimizeFloatingComposer)
-        floating_header_button(mut v, "floating-expand", if expanded { ICON_CHEVRON_DOWN } else { ICON_CHEVRON_UP }, if expanded { zcode_side_pane_full_view_collapse_messages_label() } else { zcode_side_pane_full_view_expand_messages_label() }, s, .ToggleFloatingExpanded)
+        floating_header_button(mut v, "floating-minimize", ICON_LUCIDE_MINUS, zcode_side_pane_full_view_minimize_label(), s, .MinimizeFloatingComposer)
+        floating_header_button(mut v, "floating-expand", if expanded { ICON_LUCIDE_CHEVRON_DOWN } else { ICON_LUCIDE_CHEVRON_UP }, if expanded { zcode_side_pane_full_view_collapse_messages_label() } else { zcode_side_pane_full_view_expand_messages_label() }, s, .ToggleFloatingExpanded)
         if s.running {
             v.row("floating-running-status", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
-                ui.kit.spinner(mut v, "floating-running-spinner", 12.0, chrome_theme(s.theme).subtle)
+                floating_lucide_loader(mut v, "floating-running-spinner", 16.0, chrome_theme(s.theme).subtle)
             }
             attach_zai_control_hint_tooltip(mut v, "Task running", "")
         }
@@ -24046,7 +24035,7 @@ fn floating_answer_bubble_layer(mut v: ui.View<Msg>, s: DesktopState, abs_x: f32
                         let close_id = v.scope_id().child("floating-answer-close")
                         let close_st = v.style(ui.Style { radius: spec.answer_close_size / 2.0, bg: .Some(zt.background), border_w: spec.answer_bubble_border_width, border: .Some(zt.border), hover_bg: .Some(zt.hover), pressed_bg: .Some(zt.selected), transition: .Curve(motion.SNAP.enter), shadow_blur: 6.0, shadow_dy: 2.0, shadow_alpha: 0.16, focus_for: close_id })
                         v.row("floating-answer-close", ui.Box { w: .Fixed(spec.answer_close_size), h: .Fixed(spec.answer_close_size), align: .Center, justify: .Center, style: close_st }) { mut v =>
-                            app_icon(mut v, "floating-answer-close-icon", s, ICON_CLOSE, spec.answer_close_icon_size)
+                            app_icon(mut v, "floating-answer-close-icon", s, ICON_LUCIDE_X, spec.answer_close_icon_size)
                         }
                         let press_key = "floating-answer-close"
                         v.on_input(|move e| match move e {
@@ -24105,9 +24094,9 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                     let bubble_st = v.style(ui.Style { radius: spec.floating_minimized_size / 2.0, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), hover_bg: .Some(zcode_hover_over(s.theme, drawer_bg)), pressed_bg: .Some(hero_pressed_fill(s.theme)), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, scale: floating_cross_scale_value(s, spec), opacity: floating_cross_opacity_value(s, spec), anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: floating_geometry_transition(spec, s.side_pane_floating_minimized_crossing), focus_for: bubble_id })
                     v.row("full-view-floating-bubble", ui.Box { w: .Fixed(spec.floating_minimized_size), h: .Fixed(spec.floating_minimized_size), align: .Center, justify: .Center, style: bubble_st }) { mut v =>
                         if s.running {
-                            ui.kit.spinner(mut v, "full-view-floating-bubble-spinner", 14.0, chrome_theme(s.theme).subtle)
+                            floating_lucide_loader(mut v, "full-view-floating-bubble-spinner", 16.0, chrome_theme(s.theme).subtle)
                         } else {
-                            app_icon(mut v, "full-view-floating-bubble-icon", s, ICON_MESSAGE, 16.0)
+                            app_icon_alpha(mut v, "full-view-floating-bubble-icon", s, ICON_LUCIDE_MESSAGE_CIRCLE, 16.0, if s.theme is .Dark { 0.6 } else { 0.7 })
                         }
                     }
                     v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
@@ -24185,8 +24174,8 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                 v.row("floating-menu-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                     v.spacer("floating-menu-left-space", .Fixed(menu_x), .Fixed(0.0))
                     v.col("floating-grip-menu", ui.Box { w: .Fixed(menu_w), h: .Hug, gap: 2.0, pad: ui.Insets.all(4.0), style: v.style(ui.Style { radius: 10.0, bg: .Some(ztheme_ui(s).menu), border_w: 0.5, border: .Some(ztheme_ui(s).border), shadow_blur: 18.0, shadow_dy: 8.0, shadow_alpha: 0.22, fade_enter: true, enter_dy: -4.0 }) }) { mut v =>
-                        floating_menu_item(mut v, "floating-menu-open-conversation", ICON_OPEN, zcode_side_pane_full_view_open_conversation_label(), s, .OpenConversationFromFloating)
-                        floating_menu_item(mut v, "floating-menu-minimize", ICON_CLOSE, zcode_side_pane_full_view_minimize_label(), s, .MinimizeFloatingComposer)
+                        floating_menu_item(mut v, "floating-menu-open-conversation", ICON_LUCIDE_MAXIMIZE_2, zcode_side_pane_full_view_open_conversation_label(), s, .OpenConversationFromFloating)
+                        floating_menu_item(mut v, "floating-menu-minimize", ICON_LUCIDE_MINUS, zcode_side_pane_full_view_minimize_label(), s, .MinimizeFloatingComposer)
                     }
                 }
             }
@@ -33339,6 +33328,11 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_CABLE => "lucide_cable",
         ICON_LUCIDE_KEYBOARD => "lucide_keyboard",
         ICON_LUCIDE_PENCIL => "lucide_pencil",
+        ICON_LUCIDE_MAXIMIZE_2 => "lucide_maximize_2",
+        ICON_LUCIDE_MINUS => "lucide_minus",
+        ICON_LUCIDE_MESSAGE_CIRCLE => "lucide_message_circle",
+        ICON_LUCIDE_GRIP_VERTICAL => "lucide_grip_vertical",
+        ICON_LUCIDE_CHEVRON_UP => "lucide_chevron_up",
         _ => "plus",
     }
 }
@@ -34102,7 +34096,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 126u64
+    assert ICON_COUNT == 131u64
     assert icon_stem(ICON_LUCIDE_LIST_TODO) == "lucide_list_todo"
     assert icon_stem(ICON_LUCIDE_CIRCLE) == "lucide_circle"
     assert icon_stem(ICON_LUCIDE_CIRCLE_CHECK_SUCCESS) == "lucide_circle_check_success"
@@ -34127,6 +34121,11 @@ test "command center rows include real commands and match case insensitively" {
     assert icon_stem(ICON_LUCIDE_FOLDER) == "lucide_folder"
     assert icon_stem(ICON_LUCIDE_USER_ROUND) == "lucide_circle_user_round"
     assert icon_stem(ICON_LUCIDE_X) == "lucide_x"
+    assert icon_stem(ICON_LUCIDE_MAXIMIZE_2) == "lucide_maximize_2"
+    assert icon_stem(ICON_LUCIDE_MINUS) == "lucide_minus"
+    assert icon_stem(ICON_LUCIDE_MESSAGE_CIRCLE) == "lucide_message_circle"
+    assert icon_stem(ICON_LUCIDE_GRIP_VERTICAL) == "lucide_grip_vertical"
+    assert icon_stem(ICON_LUCIDE_CHEVRON_UP) == "lucide_chevron_up"
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN

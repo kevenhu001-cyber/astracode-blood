@@ -1,4 +1,5 @@
-import json, os, re, shutil, signal, subprocess, time
+import json, math, os, re, shutil, signal, subprocess, time
+from collections import Counter
 from pathlib import Path
 from PIL import Image
 from Xlib import display as xdisplay
@@ -81,6 +82,54 @@ def count_changed(path_a,path_b,box):
     a=Image.open(path_a).convert('RGB'); b=Image.open(path_b).convert('RGB')
     x0,y0,x1,y1=box
     return sum(1 for y in range(y0,y1) for x in range(x0,x1) if a.getpixel((x,y))!=b.getpixel((x,y)))
+
+def icon_match(path,box,stem,alpha_scale=1.0):
+    # The extractor proves provenance from lucide-react. This check proves the
+    # resulting native bitmap is actually rendered in the live X11 UI rather
+    # than merely present in assets/.
+    im=Image.open(path).convert('RGB').crop(box)
+    if im.size!=(16,16): return {'iou':0,'similarity':0,'error':'bad crop size'}
+    data=(ROOT/'assets/icons'/f'{stem}-dark.rgba').read_bytes()
+    template=Image.frombytes('RGBA',(48,48),data).resize((16,16),Image.Resampling.LANCZOS)
+    bg=Counter(list(im.getdata())).most_common(1)[0][0]
+    base=sum(bg)/3
+    inter=union=err=0
+    for y in range(16):
+        for x in range(16):
+            c=im.getpixel((x,y))
+            observed=max(0,min(1,(sum(c)/3-base)/(237-base)))
+            expected=template.getpixel((x,y))[3]/255*alpha_scale
+            ob=observed>.25; eb=expected>.25
+            inter+=ob and eb
+            union+=ob or eb
+            err+=abs(observed-expected)
+    return {'iou':round(inter/union if union else 1,3),'similarity':round(1-err/256,3),'bg':bg}
+
+def icon_present(path,box,stem,alpha_scale=1.0):
+    m=icon_match(path,box,stem,alpha_scale)
+    return m['iou']>=.55 and m['similarity']>=.9,m
+
+
+def loader_ring_metrics(path,cx=780,cy=820):
+    im=Image.open(path).convert('RGB')
+    ring=inner=0
+    for y in range(cy-8,cy+8):
+        for x in range(cx-8,cx+8):
+            d=((x-cx)**2+(y-cy)**2)**0.5
+            lit=sum(im.getpixel((x,y)))>160
+            if lit and 4.0<=d<=7.8: ring+=1
+            if lit and d<2.5: inner+=1
+    angular=0
+    for deg in range(360):
+        a=deg*3.141592653589793/180.0
+        hit=False
+        for radius in (5.2,6.0,6.8):
+            x=round(cx+math.cos(a)*radius)
+            y=round(cy+math.sin(a)*radius)
+            if sum(im.getpixel((x,y)))>160: hit=True
+        angular+=hit
+    return {'ring':ring,'inner':inner,'angular_coverage':round(angular/360,3),'center':px(path,cx,cy)}
+
 def composer_metrics(path):
     im=Image.open(path).convert('RGB')
     # The inline composer fill is exact input rgb(43,43,43). Restricting to the
@@ -315,6 +364,10 @@ check('reopened full view restores floating composer',composer_metrics(reopened)
 click(910,862); time.sleep(.5)
 focused=shot(wid,'10-focused-drawer.png')
 check('floating input focus reveals operation drawer',near(px(focused,710,820),(22,22,22)) and composer_metrics(focused) is not None,(px(focused,710,820),composer_metrics(focused)))
+minus_ok,minus_icon=icon_present(focused,(716,812,732,828),'lucide_minus')
+expand_icon_ok,expand_icon=icon_present(focused,(744,812,760,828),'lucide_chevron_up')
+grip_icon_ok,grip_icon=icon_present(focused,(1236,812,1252,828),'lucide_grip_vertical')
+check('floating header renders extracted lucide minus chevron and grip vectors',minus_ok and expand_icon_ok and grip_icon_ok,{'minus':minus_icon,'expand':expand_icon,'grip':grip_icon})
 type_text('floating probe'); time.sleep(.35)
 typed=shot(wid,'11-typed-floating.png')
 check('floating composer accepts real text input',typed.read_bytes()!=focused.read_bytes(),'focused/typed screenshots differ')
@@ -368,6 +421,8 @@ for settle_i in range(14):
     minimized_left_edge=floating_left_edge_fast()
 check('minimize lands exact floating bubble geometry',collapsed_left_edge==704 and minimized_left_edge==1216,(collapsed_left_edge,minimized_left_edge,minimize_series[:12]))
 check('minimize control collapses to floating bubble',near(px(minimized,1225,845),(22,22,22)) and composer_metrics(minimized) is None,(px(minimized,1225,845),composer_metrics(minimized)))
+message_icon_ok,message_icon=icon_present(minimized,(1232,852,1248,868),'lucide_message_circle',0.6)
+check('minimized bubble renders extracted lucide message-circle vector',message_icon_ok,message_icon)
 crossing_live=[]
 restore_series=[]
 for attempt in range(3):
@@ -435,6 +490,9 @@ click(910,862); time.sleep(.2)
 click(1244,820); time.sleep(.35)
 menu_shot=shot(wid,'19-grip-menu.png')
 check('grip click opens floating options menu',near(px(menu_shot,1200,730),(43,43,43)),px(menu_shot,1200,730))
+maximize_ok,maximize_icon=icon_present(menu_shot,(1060,734,1076,750),'lucide_maximize_2')
+menu_minus_ok,menu_minus_icon=icon_present(menu_shot,(1060,768,1076,784),'lucide_minus')
+check('floating menu renders extracted lucide maximize and minus vectors',maximize_ok and menu_minus_ok,{'maximize':maximize_icon,'minus':menu_minus_icon})
 key('Escape'); time.sleep(.25)
 menu_escape=shot(wid,'19a-menu-escape.png')
 check('escape closes floating options menu',not near(px(menu_escape,1200,730),(43,43,43)),px(menu_escape,1200,730))
@@ -561,9 +619,12 @@ time.sleep(1.0)
 running_shot=shot(wid,'28-running-duration-placeholder.png')
 text_box=(755,848,1050,875)
 check('floating composer shows running-duration state while agent is in flight',composer_metrics(running_shot) is not None and count_changed(before_running,running_shot,text_box)>30,(composer_metrics(running_shot),count_changed(before_running,running_shot,text_box)))
+loader_metrics=loader_ring_metrics(running_shot)
+check('running status renders extracted loader-circle ring vector',loader_metrics['ring']>=12 and loader_metrics['inner']==0 and loader_metrics['angular_coverage']>=0.81 and loader_metrics['angular_coverage']<=0.9,loader_metrics)
 time.sleep(2.2)
 running_later=shot(wid,'28b-running-duration-later.png')
 check('running-duration placeholder advances in whole seconds',count_changed(running_shot,running_later,text_box)>10 and count_bright(running_later,(710,735,1255,795))<20,(count_changed(running_shot,running_later,text_box),count_bright(running_later,(710,735,1255,795))))
+check('loader-circle vector rotates while running',count_changed(running_shot,running_later,(772,812,788,828))>8,count_changed(running_shot,running_later,(772,812,788,828)))
 time.sleep(2.8)
 running_done=shot(wid,'29-running-duration-done.png')
 check('running-duration fixture completes through real mock provider',running_done.read_bytes()!=running_later.read_bytes() and count_bright(running_done,(710,735,1255,795))>35,(running_done.read_bytes()!=running_later.read_bytes(),count_bright(running_done,(710,735,1255,795))))

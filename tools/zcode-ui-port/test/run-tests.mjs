@@ -1638,6 +1638,14 @@ test('side pane full view generation extracts upstream state geometry icons copy
   assert.match(artifact, /pub floating_cross_ease_y1: f32 = 0\.0/);
   assert.match(artifact, /pub floating_cross_ease_x2: f32 = 0\.2/);
   assert.match(artifact, /pub floating_cross_ease_y2: f32 = 1\.0/);
+  assert.match(artifact, /pub floating_loader_viewbox_size: f32 = 24\.0/);
+  assert.match(artifact, /pub floating_loader_radius: f32 = 9\.0/);
+  assert.match(artifact, /pub floating_loader_stroke_width: f32 = 2\.0/);
+  assert.match(artifact, /pub floating_loader_spin_ms: f32 = 1000\.0/);
+  assert.match(artifact, /pub floating_loader_center_x: f32 = 12\.0/);
+  assert.match(artifact, /pub floating_loader_center_y: f32 = 11\.9996/);
+  assert.match(artifact, /pub floating_loader_start_rad: f32 = 0\.0/);
+  assert.match(artifact, /pub floating_loader_span_rad: f32 = 5\.0265/);
   assert.match(artifact, /pub memory_max_entries: f32 = 50\.0/);
   assert.match(artifact, /pub floating_header_height: f32 = 40\.0/);
   assert.match(artifact, /pub floating_drawer_tuck_height: f32 = 16\.0/);
@@ -1670,5 +1678,17 @@ test('side pane full view generation extracts upstream state geometry icons copy
   assert.equal(report.labels.expandMessages, 'Expand messages');
   assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('multi-state surface')));
   assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('one SessionPane instance')));
+  assert.equal(report.semantics.lucideIcons.lucide_minus.nodes.length, 1);
+  assert.equal(report.semantics.lucideIcons.lucide_minus.nodes[0].attrs.d, 'M5 12h14');
+  assert.equal(report.semantics.lucideIcons.lucide_maximize_2.nodes.length, 4);
+  assert.equal(report.semantics.lucideIcons.lucide_grip_vertical.nodes.filter((node) => node.tag === 'circle').length, 6);
+  assert.match(report.semantics.lucideIcons.lucide_message_circle.nodes[0].attrs.d, /^M2\.992 16\.342/);
+  assert.match(report.semantics.lucideIcons.lucide_loader_circle.nodes[0].attrs.d, /a9 9 0 1 1/);
+  for (const file of ['chevron-up.svg', 'grip-vertical.svg', 'loader-circle.svg', 'maximize-2.svg', 'message-circle.svg', 'minus.svg']) {
+    const svgPath = path.join(here, '../../../assets/icons/lucide-source', file);
+    assert.ok(fs.existsSync(svgPath), file);
+    const svg = fs.readFileSync(svgPath, 'utf8');
+    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">/);
+  }
   assert.equal(report.unsupported.length, 0);
 });

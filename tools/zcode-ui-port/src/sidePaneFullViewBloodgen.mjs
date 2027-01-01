@@ -239,6 +239,191 @@ function extractIconPaths(iconPath, report) {
   return result;
 }
 
+
+const SIDE_PANE_LUCIDE_IMPORTS = [
+  ['ChevronDownIcon', 'chevron-down', 'lucide_chevron_down'],
+  ['ChevronUpIcon', 'chevron-up', 'lucide_chevron_up'],
+  ['GripVerticalIcon', 'grip-vertical', 'lucide_grip_vertical'],
+  ['LoaderCircle', 'loader-circle', 'lucide_loader_circle'],
+  ['Maximize2Icon', 'maximize-2', 'lucide_maximize_2'],
+  ['MessageCircleIcon', 'message-circle', 'lucide_message_circle'],
+  ['MinusIcon', 'minus', 'lucide_minus'],
+  ['XIcon', 'x', 'lucide_x'],
+];
+
+function parseLucideIconModule(modulePath, report) {
+  const text = fs.readFileSync(modulePath, 'utf8');
+  const source = ts.createSourceFile(modulePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  let initializer = null;
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === '__iconNode' && node.initializer && ts.isArrayLiteralExpression(node.initializer)) initializer = node.initializer;
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!initializer) {
+    report.push({ source: modulePath, reason: 'Lucide __iconNode array missing', impact: 'floating composer icon vectors cannot be extracted faithfully' });
+    return [];
+  }
+  const nodes = [];
+  for (const element of initializer.elements) {
+    if (!ts.isArrayLiteralExpression(element) || element.elements.length < 2) {
+      report.push({ source: modulePath, reason: 'unsupported Lucide __iconNode element shape', impact: 'a floating composer icon vector element cannot be extracted faithfully' });
+      continue;
+    }
+    const tagNode = element.elements[0];
+    const attrsNode = element.elements[1];
+    if (!ts.isStringLiteral(tagNode) || !ts.isObjectLiteralExpression(attrsNode)) {
+      report.push({ source: modulePath, reason: 'unsupported Lucide __iconNode tag or attribute object', impact: 'a floating composer icon vector element cannot be extracted faithfully' });
+      continue;
+    }
+    const attrs = {};
+    for (const prop of attrsNode.properties) {
+      if (!ts.isPropertyAssignment(prop)) {
+        report.push({ source: modulePath, reason: 'unsupported Lucide vector attribute property kind', impact: 'a floating composer icon vector attribute cannot be extracted faithfully' });
+        continue;
+      }
+      const name = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : prop.name.getText(source);
+      if (name === 'key') continue;
+      if (ts.isStringLiteral(prop.initializer) || ts.isNumericLiteral(prop.initializer)) attrs[name] = prop.initializer.text;
+      else report.push({ source: modulePath, reason: `unsupported Lucide vector attribute value for ${name}`, impact: 'a floating composer icon vector attribute cannot be extracted faithfully' });
+    }
+    nodes.push({ tag: tagNode.text, attrs });
+  }
+  if (nodes.length === 0) report.push({ source: modulePath, reason: 'Lucide __iconNode array contained no vector nodes', impact: 'floating composer icon vectors cannot be extracted faithfully' });
+  return nodes;
+}
+
+function xmlEscape(value) {
+  return String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+}
+
+function svgAttributeName(name) {
+  if (name === 'viewBox') return name;
+  return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+}
+
+function lucideSvgFromNodes(nodes, defaults) {
+  const body = nodes.map((node) => {
+    const attrs = Object.entries(node.attrs).map(([name, value]) => ` ${name}="${xmlEscape(value)}"`).join('');
+    return `<${node.tag}${attrs}/>`;
+  }).join('');
+  const attrs = Object.entries(defaults.attrs).map(([name, value]) => ` ${name}="${xmlEscape(value)}"`).join('');
+  return `<svg${attrs}>${body}</svg>
+`;
+}
+
+function lucideImportsFromSource(hostPath) {
+  const text = fs.readFileSync(hostPath, 'utf8');
+  const source = ts.createSourceFile(hostPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const imports = new Set();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || statement.moduleSpecifier.text !== 'lucide-react') continue;
+    const named = statement.importClause?.namedBindings;
+    if (!named || !ts.isNamedImports(named)) continue;
+    for (const element of named.elements) imports.add(element.name.text);
+  }
+  return imports;
+}
+
+function lucideDefaultAttributes(zcodeRoot, report) {
+  const modulePath = path.join(zcodeRoot, 'node_modules/lucide-react/dist/esm/defaultAttributes.mjs');
+  const text = fs.readFileSync(modulePath, 'utf8');
+  const source = ts.createSourceFile(modulePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const result = { attrs: {}, width: 0, strokeWidth: 0 };
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'defaultAttributes' && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
+      for (const prop of node.initializer.properties) {
+        if (!ts.isPropertyAssignment(prop)) continue;
+        const name = prop.name.getText(source);
+        if (ts.isStringLiteral(prop.initializer) || ts.isNumericLiteral(prop.initializer)) result.attrs[svgAttributeName(name)] = prop.initializer.text;
+        if ((name === 'width' || name === 'strokeWidth') && ts.isNumericLiteral(prop.initializer)) result[name] = Number(prop.initializer.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!(result.width > 0) || !(result.strokeWidth > 0) || !result.attrs.viewBox) report.push({ source: modulePath, reason: 'Lucide default width/strokeWidth/viewBox attributes missing', impact: 'floating composer SVG assets and loader vector metrics cannot be generated faithfully' });
+  return result;
+}
+
+
+function parseLoaderCircleArc(d, report, source) {
+  const tokens = d.match(/[a-zA-Z]|-?(?:\d+\.\d+|\.\d+|\d+)(?:e[+-]?\d+)?/gi) ?? [];
+  const unsupported = (reason) => {
+    report.push({ source, reason, impact: 'floating running loader arc geometry cannot be generated faithfully' });
+    return { radius: 0, centerX: 0, centerY: 0, startRad: 0, spanRad: 0 };
+  };
+  if (tokens.length !== 11 || tokens[0] !== 'M' || tokens[3] !== 'a') return unsupported(`unsupported loader-circle path commands: ${d}`);
+  const nums = [tokens[1], tokens[2], tokens[4], tokens[5], tokens[6], tokens[7], tokens[8], tokens[9], tokens[10]].map(Number);
+  if (nums.some((value) => !Number.isFinite(value))) return unsupported(`unsupported loader-circle path numbers: ${d}`);
+  const [sx, sy, rx, ry, xRotation, largeArc, sweep, dx, dy] = nums;
+  if (!(rx > 0) || rx !== ry || xRotation !== 0 || largeArc !== 1 || sweep !== 1) return unsupported(`unsupported loader-circle elliptical arc parameters: ${d}`);
+  const ex = sx + dx;
+  const ey = sy + dy;
+  const chord = Math.hypot(ex - sx, ey - sy);
+  if (!(chord > 0) || chord > rx * 2 + 0.01) return unsupported(`unsupported loader-circle arc chord: ${d}`);
+  const mx = (sx + ex) / 2;
+  const my = (sy + ey) / 2;
+  const ux = (ex - sx) / chord;
+  const uy = (ey - sy) / chord;
+  const h = Math.sqrt(Math.max(0, rx * rx - (chord / 2) ** 2));
+  const candidates = [
+    { x: mx - uy * h, y: my + ux * h },
+    { x: mx + uy * h, y: my - ux * h },
+  ];
+  const tau = Math.PI * 2;
+  const measured = candidates.map((center) => {
+    const start = Math.atan2(sy - center.y, sx - center.x);
+    const end = Math.atan2(ey - center.y, ex - center.x);
+    let span = (end - start) % tau;
+    if (span < 0) span += tau;
+    const radiusError = Math.max(Math.abs(Math.hypot(sx - center.x, sy - center.y) - rx), Math.abs(Math.hypot(ex - center.x, ey - center.y) - rx));
+    return { center, start, span, large: span > Math.PI, radiusError };
+  }).filter((candidate) => candidate.radiusError < 0.01);
+  const matching = measured.filter((candidate) => candidate.large === (largeArc === 1));
+  if (matching.length !== 1) return unsupported(`ambiguous loader-circle arc center: ${d}`);
+  const chosen = matching[0];
+  return { radius: rx, centerX: chosen.center.x, centerY: chosen.center.y, startRad: chosen.start, spanRad: chosen.span };
+}
+
+function loaderCircleMetrics(zcodeRoot, report) {
+  const defaults = lucideDefaultAttributes(zcodeRoot, report);
+  const modulePath = path.join(zcodeRoot, 'node_modules/lucide-react/dist/esm/icons/loader-circle.mjs');
+  const nodes = fs.existsSync(modulePath) ? parseLucideIconModule(modulePath, report) : [];
+  const d = nodes.find((node) => node.tag === 'path')?.attrs?.d ?? '';
+  const arc = parseLoaderCircleArc(d, report, modulePath);
+  const radius = arc.radius;
+  const themePath = path.join(zcodeRoot, 'node_modules/tailwindcss/theme.css');
+  const themeText = fs.existsSync(themePath) ? fs.readFileSync(themePath, 'utf8') : '';
+  const spinSeconds = Number((themeText.match(/--animate-spin:\s*spin\s+(\d+(?:\.\d+)?)s\s+linear\s+infinite/) ?? [])[1] ?? 0);
+  if (!(spinSeconds > 0)) report.push({ source: themePath, reason: 'Tailwind animate-spin duration missing', impact: 'floating running loader motion cannot be generated faithfully' });
+  return { viewBox: defaults.width, strokeWidth: defaults.strokeWidth, radius, centerX: arc.centerX, centerY: arc.centerY, startRad: arc.startRad, spanRad: arc.spanRad, spinMs: spinSeconds * 1000 };
+}
+
+function extractSidePaneLucideIcons(zcodeRoot, hostPath, outDir, report) {
+  const hostImports = lucideImportsFromSource(hostPath);
+  const defaults = lucideDefaultAttributes(zcodeRoot, report);
+  const extracted = {};
+  fs.mkdirSync(outDir, { recursive: true });
+  for (const [component, moduleName, stem] of SIDE_PANE_LUCIDE_IMPORTS) {
+    if (!hostImports.has(component)) {
+      report.push({ source: hostPath, reason: `ConversationHost no longer imports ${component} from lucide-react`, impact: 'floating composer icon extraction no longer follows upstream source' });
+      continue;
+    }
+    const modulePath = path.join(zcodeRoot, 'node_modules/lucide-react/dist/esm/icons', `${moduleName}.mjs`);
+    if (!fs.existsSync(modulePath)) {
+      report.push({ source: modulePath, reason: 'pinned lucide-react icon module missing', impact: 'floating composer icon vectors cannot be extracted faithfully' });
+      continue;
+    }
+    const nodes = parseLucideIconModule(modulePath, report);
+    const svg = lucideSvgFromNodes(nodes, defaults);
+    const outPath = path.join(outDir, `${moduleName}.svg`);
+    fs.writeFileSync(outPath, svg);
+    extracted[stem] = { component, moduleName, nodes, svgBytes: Buffer.byteLength(svg) };
+  }
+  return extracted;
+}
+
 function parseSimpleIconPath(d, report, source) {
   const match = d.match(/^M(\d+(?:\.\d+)?) (\d+(?:\.\d+)?)H(\d+(?:\.\d+)?)V(\d+(?:\.\d+)?)$/);
   if (!match) {
@@ -341,6 +526,7 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const crossingKeyframe = floatingCrossingKeyframe(hostPath, report);
   if (crossingKeyframe.durationMs !== floatingMotionMs) report.push({ source: hostPath, reason: 'floating crossing keyframe duration differs from host geometry duration', impact: 'crossing transform timing cannot be generated faithfully' });
   const transformOriginContract = floatingTransformOriginContract(modelPath, report);
+  const loaderMetrics = loaderCircleMetrics(zcodeRoot, report);
 
   const answerBubbleClass = canonicalClasses(jsxClassText(hostPath, 'button', 'block w-full', report));
   const answerBubbleMapped = mapTailwindClasses(answerBubbleClass);
@@ -391,6 +577,14 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_cross_ease_y1: crossingKeyframe.easeY1,
     floating_cross_ease_x2: crossingKeyframe.easeX2,
     floating_cross_ease_y2: crossingKeyframe.easeY2,
+    floating_loader_viewbox_size: loaderMetrics.viewBox,
+    floating_loader_radius: loaderMetrics.radius,
+    floating_loader_stroke_width: loaderMetrics.strokeWidth,
+    floating_loader_spin_ms: loaderMetrics.spinMs,
+    floating_loader_center_x: loaderMetrics.centerX,
+    floating_loader_center_y: loaderMetrics.centerY,
+    floating_loader_start_rad: loaderMetrics.startRad,
+    floating_loader_span_rad: loaderMetrics.spanRad,
     memory_max_entries: memoryNumeric.TASK_SIDE_PANE_MEMORY_MAX_ENTRIES ?? 0,
     floating_header_height: hostNumeric.FLOATING_HEADER_HEIGHT_PX ?? 0,
     floating_drawer_tuck_height: hostNumeric.DRAWER_TUCK_UNDER_COMPOSER_PX ?? 0,
@@ -440,7 +634,8 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
 
   const bloodNumber = (value) => {
     const numeric = Number(value);
-    return Number.isInteger(numeric) ? numeric.toFixed(1) : String(Number(numeric.toFixed(4)));
+    const rounded = Number(numeric.toFixed(4));
+    return Number.isInteger(rounded) ? rounded.toFixed(1) : String(rounded);
   };
   const fields = Object.entries(spec).map(([key, value]) => `    pub ${key}: f32 = ${bloodNumber(value)}`).join('\n');
   const values = `
@@ -528,5 +723,8 @@ export function writeGeneratedSidePaneFullView(zcodeRoot, bloodOut, upstream = {
   const generated = generateBloodSidePaneFullView(zcodeRoot, upstream);
   fs.mkdirSync(path.dirname(bloodOut), { recursive: true });
   fs.writeFileSync(bloodOut, generated.source);
+  const hostPath = path.join(zcodeRoot, 'packages/ui/src/side-pane-full-view/ConversationHost.tsx');
+  const lucideOut = path.join(path.dirname(path.dirname(bloodOut)), 'assets/icons/lucide-source');
+  generated.semantics.lucideIcons = extractSidePaneLucideIcons(zcodeRoot, hostPath, lucideOut, generated.report);
   return generated;
 }
