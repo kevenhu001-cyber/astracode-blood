@@ -40,7 +40,7 @@ for line in subprocess.run(['ps','-eo','pid,args'],text=True,capture_output=True
 time.sleep(.15)
 mock_proc=subprocess.Popen(['python3',str(ROOT/'scripts/mock_openai.py')],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 time.sleep(.35)
-env=os.environ.copy(); env.update({'ASTRACODE_HOME':str(home),'HOME':str(home),'XDG_CONFIG_HOME':str(home/'.config'),'ASTRACODE_UI_SCALE':'1.0','ASTRACODE_SIDE_PANE_CROSSING_MS':'750','ASTRACODE_SIDE_PANE_GEOMETRY_TRACE':str(trace_dir),'DISPLAY':os.environ.get('ASTRACODE_XDISPLAY',':99'),'XDG_SESSION_TYPE':'x11','XAUTHORITY':'/home/ubuntu/.Xauthority'})
+env=os.environ.copy(); env.update({'ASTRACODE_HOME':str(home),'HOME':str(home),'XDG_CONFIG_HOME':str(home/'.config'),'ASTRACODE_UI_SCALE':'1.0','ASTRACODE_SIDE_PANE_CROSSING_MS':'750','ASTRACODE_SIDE_PANE_MENU_MS':'750','ASTRACODE_SIDE_PANE_GEOMETRY_TRACE':str(trace_dir),'DISPLAY':os.environ.get('ASTRACODE_XDISPLAY',':99'),'XDG_SESSION_TYPE':'x11','XAUTHORITY':'/home/ubuntu/.Xauthority'})
 log=open(OUT/'app.log','w'); proc=subprocess.Popen([str(binary)],cwd=repo,env=env,stdout=log,stderr=subprocess.STDOUT)
 time.sleep(1.8)
 os.environ['DISPLAY']=env['DISPLAY']
@@ -56,17 +56,58 @@ def click(x,y):
 def tap(x,y):
     run(['xdotool','mousemove',str(x),str(y),'mousedown','1'])
     time.sleep(.025); run(['xdotool','mouseup','1'])
-def drag(x1,y1,x2,y2,steps=8,settle=.45):
-    run(['xdotool','mousemove',str(x1),str(y1),'mousedown','1'])
+def drag(x1,y1,x2,y2,steps=12,settle=.45):
+    # Give the native hit tester a real hover sample at the grip before the
+    # button-down edge; combining move+down in one xdotool invocation is fast
+    # enough on Xvfb to occasionally miss drag creation under load.
+    run(['xdotool','mousemove',str(x1),str(y1)])
+    time.sleep(.06)
+    run(['xdotool','mousedown','1'])
     for i in range(1,steps+1):
         x=round(x1+(x2-x1)*i/steps); y=round(y1+(y2-y1)*i/steps)
         run(['xdotool','mousemove',str(x),str(y)])
-        time.sleep(.025)
+        time.sleep(.03)
     run(['xdotool','mouseup','1'])
     if settle>0: time.sleep(settle)
     run(['xdotool','mousemove','650','800'])
+def window_geometry(wid):
+    info=cap(['xwininfo','-id',wid]).stdout
+    def number(label):
+        match=re.search(label+r':\s+(-?\d+)',info)
+        return int(match.group(1)) if match else 0
+    return (number('Absolute upper-left X'),number('Absolute upper-left Y'),number('Width'),number('Height'))
+
 def shot(wid,name):
-    path=OUT/name; run(['import','-window',wid,str(path)]); return path
+    # ImageMagick import costs 80-250ms per frame on this software-rendered
+    # Xvfb display, which is longer than the upstream 100ms menu animation.
+    # scrot's area capture is much cheaper for ordinary state screenshots.
+    path=OUT/name
+    # scrot creates foo_000.png instead of overwriting an existing foo.png;
+    # repeated real-time probes must sample the latest frame at the stable path.
+    path.unlink(missing_ok=True)
+    x,y,width,height=window_geometry(wid)
+    run(['scrot','-a',f'{x},{y},{width},{height}',str(path)])
+    return path
+
+def capture_action_frames(wid,name,action,lead=.35,tail=.45):
+    # The 100ms upstream menu motion is shorter than one ImageMagick capture.
+    # Record the real X11 window continuously at 30fps instead of pretending
+    # that slow one-shot screenshots are reliably timed animation frames.
+    frame_dir=OUT/name
+    shutil.rmtree(frame_dir,ignore_errors=True); frame_dir.mkdir()
+    x,y,width,height=window_geometry(wid)
+    output=str(frame_dir/'f%03d.png')
+    display_name=os.environ.get('DISPLAY',':99')
+    cmd=['ffmpeg','-hide_banner','-loglevel','error','-f','x11grab','-framerate','30','-video_size',f'{width}x{height}','-i',f'{display_name}+{x},{y}','-t',str(lead+tail),output]
+    proc=subprocess.Popen(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    time.sleep(lead)
+    action()
+    time.sleep(tail)
+    try:
+        proc.communicate(timeout=4)
+    except subprocess.TimeoutExpired:
+        proc.kill(); proc.communicate()
+    return sorted(frame_dir.glob('f*.png'))
 
 def px(path,x,y): return Image.open(path).convert('RGB').getpixel((x,y))
 def near(c,target,tol=2): return all(abs(c[i]-target[i])<=tol for i in range(3))
@@ -482,7 +523,7 @@ start_metrics=composer_global_metrics(anchor_memory)
 drag(819,452,1250,820,settle=0)
 time.sleep(.02)
 mid_snap=shot(wid,'17b-snap-motion.png')
-time.sleep(.48)
+time.sleep(.75)
 bottom_back=shot(wid,'18-dragged-bottom-right.png')
 end_metrics=composer_global_metrics(bottom_back)
 mid_metrics=composer_global_metrics(mid_snap)
@@ -497,20 +538,17 @@ check('dragging back snaps floating window to bottom-right anchor',composer_metr
 # first action switches to the conversation surface.
 click(910,862); time.sleep(.2)
 menu_before=shot(wid,'18b-menu-before.png')
-tap(1244,820)
-menu_candidates=[]
-for capture_index,capture_delay in enumerate((0.0,0.03,0.06,0.09)):
-    if capture_delay>0: time.sleep(capture_delay)
-    menu_candidates.append(shot(wid,f'18c-menu-entrance-{capture_index}.png'))
-time.sleep(.25)
+menu_frames=capture_action_frames(wid,'18c-menu-entrance-frames',lambda:tap(1244,820),lead=.3,tail=.9)
+time.sleep(.1)
 menu_shot=shot(wid,'19-grip-menu.png')
 menu_motion_box=(1048,730,1256,812)
 menu_motion=[]
-for candidate in menu_candidates:
+for candidate in menu_frames:
     appear=count_changed(menu_before,candidate,menu_motion_box)
     still=count_changed(candidate,menu_shot,menu_motion_box)
-    menu_motion.append({'path':candidate.name,'appear':appear,'still_moving':still,'balance':min(appear,still)})
+    menu_motion.append({'path':candidate.name,'appear':appear,'still_moving':still,'balance':min(appear,still),'frame':str(candidate)})
 menu_best=max(menu_motion,key=lambda item:item['balance'])
+if menu_best['balance']>0: shutil.copy2(menu_best['frame'],OUT/'18c-menu-entrance-mid.png')
 menu_appear=menu_best['appear']
 menu_still_moving=menu_best['still_moving']
 check('floating menu entrance animates instead of appearing fully formed',menu_appear>100 and menu_still_moving>100,{'appear':menu_appear,'still_moving':menu_still_moving,'selected':menu_best['path'],'candidates':[{k:v for k,v in item.items() if k!='path'} for item in menu_motion]})
@@ -525,10 +563,19 @@ check('enter without a highlighted item does not activate pointer-opened menu',n
 key('Down'); time.sleep(.28)
 menu_pointer_down=shot(wid,'19a1-menu-pointer-down.png')
 check('first arrow key after pointer open highlights first item',near(px(menu_pointer_down,1230,753),(54,54,54)) and near(px(menu_pointer_down,1230,786),(43,43,43)),(px(menu_pointer_down,1230,753),px(menu_pointer_down,1230,786)))
-key('Escape'); time.sleep(.25)
+menu_exit_frames=capture_action_frames(wid,'19a-menu-exit-frames',lambda:key('Escape'),lead=.3,tail=.9)
+time.sleep(.1)
 menu_escape=shot(wid,'19a-menu-escape.png')
+menu_exit_motion=[]
+for candidate in menu_exit_frames:
+    changed_from_open=count_changed(menu_pointer_down,candidate,menu_motion_box)
+    changed_to_closed=count_changed(candidate,menu_escape,menu_motion_box)
+    menu_exit_motion.append({'path':candidate.name,'changed_from_open':changed_from_open,'changed_to_closed':changed_to_closed,'balance':min(changed_from_open,changed_to_closed),'frame':str(candidate)})
+menu_exit_best=max(menu_exit_motion,key=lambda item:item['balance'])
+if menu_exit_best['balance']>0: shutil.copy2(menu_exit_best['frame'],OUT/'19a-menu-exit-mid.png')
+check('floating menu exit animates fade and zoom instead of disappearing instantly',menu_exit_best['changed_from_open']>100 and menu_exit_best['changed_to_closed']>100,{'changed_from_open':menu_exit_best['changed_from_open'],'changed_to_closed':menu_exit_best['changed_to_closed'],'selected':menu_exit_best['path'],'candidates':[{k:v for k,v in item.items() if k!='path'} for item in menu_exit_motion]})
 check('escape closes floating options menu',not near(px(menu_escape,1200,738),(43,43,43)),px(menu_escape,1200,738))
-key('space'); time.sleep(.25)
+key('space'); time.sleep(.9)
 menu_keyboard=shot(wid,'19b-menu-keyboard.png')
 check('keyboard space reopens menu and highlights first item',near(px(menu_keyboard,1230,753),(54,54,54)) and near(px(menu_keyboard,1230,786),(43,43,43)),(px(menu_keyboard,1230,753),px(menu_keyboard,1230,786)))
 row_samples=(px(menu_keyboard,1200,735),px(menu_keyboard,1200,753),px(menu_keyboard,1200,767),px(menu_keyboard,1200,769),px(menu_keyboard,1200,790),px(menu_keyboard,1200,804))
@@ -555,14 +602,24 @@ click(1240,860); time.sleep(1.0)
 menu_accept_restored=shot(wid,'19b7-menu-accept-restored.png')
 check('bubble restores composer after keyboard minimize acceptance',composer_metrics(menu_accept_restored) is not None,composer_metrics(menu_accept_restored))
 before_outside=shot(wid,'19c-before-outside-click.png')
-click(1244,820); time.sleep(.3)
-click(910,862); time.sleep(.2)
+click(1244,820); time.sleep(.9)
+outside_menu_open=shot(wid,'19c1-menu-before-outside-click.png')
+outside_exit_frames=capture_action_frames(wid,'19c2-menu-outside-exit-frames',lambda:tap(910,862),lead=.3,tail=1.0)
+time.sleep(.1)
 outside_click=shot(wid,'19d-menu-outside-click.png')
+outside_exit_motion=[]
+for candidate in outside_exit_frames:
+    changed_from_open=count_changed(outside_menu_open,candidate,menu_motion_box)
+    changed_to_closed=count_changed(candidate,outside_click,menu_motion_box)
+    outside_exit_motion.append({'path':candidate.name,'changed_from_open':changed_from_open,'changed_to_closed':changed_to_closed,'balance':min(changed_from_open,changed_to_closed),'frame':str(candidate)})
+outside_exit_best=max(outside_exit_motion,key=lambda item:item['balance'])
+if outside_exit_best['balance']>0: shutil.copy2(outside_exit_best['frame'],OUT/'19c2-menu-outside-exit-mid.png')
+check('outside dismissal animates floating menu exit instead of disappearing instantly',outside_exit_best['changed_from_open']>100 and outside_exit_best['changed_to_closed']>100,{'changed_from_open':outside_exit_best['changed_from_open'],'changed_to_closed':outside_exit_best['changed_to_closed'],'selected':outside_exit_best['path'],'candidates':[{k:v for k,v in item.items() if k!='path'} for item in outside_exit_motion]})
 check('outside click dismisses menu without a blocking overlay',not near(px(outside_click,1200,738),(43,43,43)),px(outside_click,1200,738))
 type_text('z'); time.sleep(.2)
 outside_typed=shot(wid,'19e-outside-click-typed.png')
 check('outside click still reaches the floating composer',outside_typed.read_bytes()!=before_outside.read_bytes() and outside_typed.read_bytes()!=outside_click.read_bytes(),'typing changed composer after outside click')
-click(1244,820); time.sleep(.3)
+click(1244,820); time.sleep(.9)
 click(1100,753); time.sleep(.55)
 menu_conv=shot(wid,'20-menu-conversation.png')
 check('floating menu open action switches to conversation surface',near(px(menu_conv,500,100),(22,22,22)) and not near(px(menu_conv,1000,100),(32,32,32)),(px(menu_conv,500,100),px(menu_conv,1000,100)))
@@ -708,9 +765,14 @@ key('Return')
 time.sleep(1.8)
 first_permission=shot(wid,'25-first-permission.png')
 check('first write permission appears before minimize',count_color(first_permission,(1000,650,1265,880),(255,255,255))>80,count_color(first_permission,(1000,650,1265,880),(255,255,255)))
-click(724,608); time.sleep(.35)
+# The permission host may still be in its extracted 150ms geometry transition
+# when the first white pixels become visible. Let that real transition settle
+# before clicking the header minimize control; faster scrot capture no longer
+# provides the accidental settle delay that ImageMagick import previously did.
+time.sleep(.2)
+click(724,608); time.sleep(.95)
 minimized_permission=shot(wid,'26-minimized-before-second-permission.png')
-check('floating composer can minimize while first permission is pending',composer_metrics(minimized_permission) is None,composer_metrics(minimized_permission))
+check('floating composer can minimize while first permission is pending',near(px(minimized_permission,1225,845),(22,22,22)) and composer_metrics(minimized_permission) is None,(px(minimized_permission,1225,845),composer_metrics(minimized_permission)))
 key('1')
 restored_blocking=shot(wid,'27-blocking-restored.png')
 for restore_wait in range(20):

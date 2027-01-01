@@ -435,6 +435,12 @@ struct DesktopState {
     side_pane_floating_geom_w: f32 = 0.0
     side_pane_floating_geom_h: f32 = 0.0
     side_pane_floating_menu_open: bool = false
+    side_pane_floating_menu_open_start_ns: u64 = 0u64
+    side_pane_floating_menu_open_animating: bool = false
+    side_pane_floating_menu_motion_ms: f32 = 100.0
+    side_pane_floating_menu_closing: bool = false
+    side_pane_floating_menu_close_start_ns: u64 = 0u64
+    side_pane_floating_menu_close_pending: bool = false
     side_pane_floating_menu_highlight: u64 = 0u64
     side_pane_floating_menu_highlight_active: bool = false
     side_pane_floating_menu_typeahead: str = ""
@@ -10589,7 +10595,6 @@ fn mark_permission_roll(mut s: DesktopState, next_mode: str) {
 
 fn popover_duration_ticks(id: str) -> u64 {
     if id == "tooltip" { return 9u64 }
-    if id == "floating-menu" { return (zcode_side_pane_full_view_spec().floating_menu_motion_ms.to_u64() + 15u64) / 16u64 }
     6u64
 }
 
@@ -10600,8 +10605,9 @@ fn queue_popover_motion(mut s: DesktopState, id: str) {
 }
 
 fn flush_popover_motion(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) {
-    if s.popover_motion_pending {
+    if s.popover_motion_pending || s.side_pane_floating_menu_close_pending {
         s.popover_motion_pending = false
+        s.side_pane_floating_menu_close_pending = false
         cmds.after(std.time.millis(16i64), .Tick)
     }
 }
@@ -11052,6 +11058,23 @@ fn service_motion_timers(mut s: DesktopState) -> bool needs { std.sys.Clock, std
         s.popover_motion_ticks -= dec
         changed = true
         if s.popover_motion_ticks == 0u64 { s.popover_motion_id = "" } else { s.popover_motion_pending = true }
+    }
+    if s.side_pane_floating_menu_open_animating {
+        let open_elapsed_ns = if now > s.side_pane_floating_menu_open_start_ns { now - s.side_pane_floating_menu_open_start_ns } else { 0u64 }
+        let open_elapsed_ms = open_elapsed_ns.to_f32() / 1000000.0
+        changed = true
+        if open_elapsed_ms >= s.side_pane_floating_menu_motion_ms { s.side_pane_floating_menu_open_animating = false }
+    }
+    if s.side_pane_floating_menu_closing {
+        let close_elapsed_ns = if now > s.side_pane_floating_menu_close_start_ns { now - s.side_pane_floating_menu_close_start_ns } else { 0u64 }
+        let close_elapsed_ms = close_elapsed_ns.to_f32() / 1000000.0
+        changed = true
+        if close_elapsed_ms >= s.side_pane_floating_menu_motion_ms {
+            s.side_pane_floating_menu_closing = false
+            s.side_pane_floating_menu_highlight_active = false
+            s.side_pane_floating_menu_typeahead = ""
+            s.side_pane_floating_menu_typeahead_ns = 0u64
+        } else { s.side_pane_floating_menu_close_pending = true }
     }
     if s.dialog_close_ticks > 0u64 {
         let dec = if steps > s.dialog_close_ticks { s.dialog_close_ticks } else { steps }
@@ -23736,6 +23759,11 @@ fn side_pane_full_clear(mut s: DesktopState) {
     let index = side_pane_full_entry_index(s)
     s.side_pane_floating_focused = false
     s.side_pane_floating_menu_open = false
+    s.side_pane_floating_menu_open_start_ns = 0u64
+    s.side_pane_floating_menu_open_animating = false
+    s.side_pane_floating_menu_closing = false
+    s.side_pane_floating_menu_close_start_ns = 0u64
+    s.side_pane_floating_menu_close_pending = false
     s.side_pane_floating_drag_armed = false
     s.side_pane_floating_dragging = false
     if index == std.u64.MAX { return }
@@ -23913,6 +23941,19 @@ fn side_pane_mark_minimized_crossing(mut s: DesktopState) {
     s.side_pane_floating_minimized_crossing = true
     s.side_pane_floating_minimized_cross_serial += 1u64
     s.side_pane_floating_minimized_cross_eased = 0.0
+}
+
+fn side_pane_floating_note_blocking(mut s: DesktopState) {
+    if side_pane_full_view_surface(s) != "side-pane" {
+        s.side_pane_floating_blocking_seen = ""
+        return
+    }
+    let blocking_id = if s.pending_permissions.len() > 0u64 { s.pending_permissions[0].call.id.clone() } else { "" }
+    if blocking_id.is_empty() {
+        s.side_pane_floating_blocking_seen = ""
+    } else if side_pane_full_floating_stored(s) != "minimized" {
+        s.side_pane_floating_blocking_seen = blocking_id
+    }
 }
 
 fn side_pane_floating_status_sync(mut s: DesktopState) {
@@ -24161,26 +24202,86 @@ fn floating_menu_item_height(spec: ZCodeSidePaneFullViewSpec, font_size: f32) ->
     if content_height > spec.floating_menu_item_min_height { content_height } else { spec.floating_menu_item_min_height }
 }
 
+fn configured_floating_menu_motion_ms() -> f32 needs { std.sys.Env } {
+    let raw = std.sys.Env.var("ASTRACODE_SIDE_PANE_MENU_MS") ?? ""
+    if raw == "450" { return 450.0 }
+    if raw == "750" { return 750.0 }
+    if raw == "1200" { return 1200.0 }
+    zcode_side_pane_full_view_spec().floating_menu_motion_ms
+}
+
+fn floating_menu_present(s: DesktopState) -> bool {
+    s.side_pane_floating_menu_open || s.side_pane_floating_menu_closing
+}
+
+fn open_floating_menu(mut s: DesktopState) needs { std.sys.Clock } {
+    s.side_pane_floating_menu_open = true
+    s.side_pane_floating_menu_open_start_ns = std.sys.Clock.wall().ns.to_u64()
+    s.side_pane_floating_menu_open_animating = true
+    s.side_pane_floating_menu_closing = false
+    s.side_pane_floating_menu_close_start_ns = 0u64
+    s.side_pane_floating_menu_close_pending = false
+    s.side_pane_floating_menu_blur_serial += 1u64
+    s.side_pane_floating_menu_highlight_active = false
+    s.side_pane_floating_menu_typeahead = ""
+    s.side_pane_floating_menu_typeahead_ns = 0u64
+}
+
+fn start_floating_menu_close(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock } {
+    s.side_pane_floating_menu_open = false
+    s.side_pane_floating_menu_open_animating = false
+    if !s.side_pane_floating_menu_closing {
+        s.side_pane_floating_menu_closing = true
+        s.side_pane_floating_menu_close_start_ns = std.sys.Clock.wall().ns.to_u64()
+        s.side_pane_floating_menu_close_pending = true
+        flush_popover_motion(mut s, mut cmds)
+    }
+}
+
+fn close_floating_menu_animated(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock } {
+    if s.side_pane_floating_menu_open { start_floating_menu_close(mut s, mut cmds) }
+}
+
 fn floating_menu_motion_progress(s: DesktopState) -> f32 {
     let spec = zcode_side_pane_full_view_spec()
-    if s.popover_motion_id != "floating-menu" || s.popover_motion_ticks == 0u64 { return 1.0 }
-    let elapsed_frames = popover_duration_ticks("floating-menu").to_f32() - s.popover_motion_ticks.to_f32()
-    let raw = ui.clamp01(elapsed_frames / (spec.floating_menu_motion_ms / 16.0))
+    if s.side_pane_floating_menu_open_start_ns == 0u64 { return 1.0 }
+    let elapsed_ns = if s.now_ns > s.side_pane_floating_menu_open_start_ns { s.now_ns - s.side_pane_floating_menu_open_start_ns } else { 0u64 }
+    let elapsed_ms = elapsed_ns.to_f32() / 1000000.0
+    let raw = ui.clamp01(elapsed_ms / s.side_pane_floating_menu_motion_ms)
     css_cubic_bezier_y(raw, spec.floating_menu_ease_x1, spec.floating_menu_ease_y1, spec.floating_menu_ease_x2, spec.floating_menu_ease_y2)
+}
+
+fn floating_menu_close_progress(s: DesktopState) -> f32 {
+    let spec = zcode_side_pane_full_view_spec()
+    if !s.side_pane_floating_menu_closing { return 0.0 }
+    if s.side_pane_floating_menu_close_start_ns == 0u64 { return 1.0 }
+    let elapsed_ns = if s.now_ns > s.side_pane_floating_menu_close_start_ns { s.now_ns - s.side_pane_floating_menu_close_start_ns } else { 0u64 }
+    let elapsed_ms = elapsed_ns.to_f32() / 1000000.0
+    let raw = ui.clamp01(elapsed_ms / s.side_pane_floating_menu_motion_ms)
+    css_cubic_bezier_y(raw, spec.floating_menu_exit_ease_x1, spec.floating_menu_exit_ease_y1, spec.floating_menu_exit_ease_x2, spec.floating_menu_exit_ease_y2)
 }
 
 fn floating_menu_motion_scale(s: DesktopState) -> f32 {
     let spec = zcode_side_pane_full_view_spec()
+    if s.side_pane_floating_menu_closing {
+        let close = floating_menu_close_progress(s)
+        return 1.0 + (spec.floating_menu_exit_zoom_end - 1.0) * close
+    }
     spec.floating_menu_zoom_start + (1.0 - spec.floating_menu_zoom_start) * floating_menu_motion_progress(s)
 }
 
 fn floating_menu_motion_opacity(s: DesktopState) -> f32 {
     let spec = zcode_side_pane_full_view_spec()
+    if s.side_pane_floating_menu_closing {
+        let close = floating_menu_close_progress(s)
+        return 1.0 + (spec.floating_menu_exit_opacity_end - 1.0) * close
+    }
     spec.floating_menu_opacity_start + (1.0 - spec.floating_menu_opacity_start) * floating_menu_motion_progress(s)
 }
 
 fn floating_menu_motion_y_offset(s: DesktopState) -> f32 {
     let spec = zcode_side_pane_full_view_spec()
+    if s.side_pane_floating_menu_closing { return 0.0 }
     (1.0 - floating_menu_motion_progress(s)) * spec.floating_menu_slide_px
 }
 
@@ -24850,7 +24951,7 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
             }
         }
         floating_answer_bubble_layer(mut v, s, abs_x, abs_y, window_w, window_h, anchor, sidebar_w, slot_w, slot_h, slot_top)
-        if s.side_pane_floating_menu_open && !minimized {
+        if floating_menu_present(s) && !minimized {
             let menu_w = spec.floating_menu_width
             let menu_pad = spec.floating_menu_padding + spec.floating_menu_border_width
             let menu_item_h = floating_menu_item_height(spec, ztheme_ui(s).text_ui_base)
@@ -26891,10 +26992,17 @@ fn close_menu_overlays(mut s: DesktopState) {
     s.hook_menu_kind = ""
     s.hook_scope_projects_open = false
     s.side_pane_floating_menu_open = false
+    s.side_pane_floating_menu_open_start_ns = 0u64
+    s.side_pane_floating_menu_open_animating = false
+    s.side_pane_floating_menu_closing = false
+    s.side_pane_floating_menu_close_start_ns = 0u64
+    s.side_pane_floating_menu_close_pending = false
 }
 
-fn close_menu_overlays_with_dialogs(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) {
+fn close_menu_overlays_with_dialogs(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock } {
+    let floating_menu_should_close = s.side_pane_floating_menu_open
     close_menu_overlays(mut s)
+    if floating_menu_should_close { start_floating_menu_close(mut s, mut cmds) }
     s.skill_actions_menu_open = false
     s.agent_tools_menu_open = false
     s.agent_model_menu_open = false
@@ -32837,7 +32945,7 @@ fn on(
             s.side_pane_floating_focused = true
         }
         .ApplyFloatingMenuBlur { serial } => {
-            if serial == s.side_pane_floating_menu_blur_serial { s.side_pane_floating_menu_open = false }
+            if serial == s.side_pane_floating_menu_blur_serial { close_floating_menu_animated(mut s, mut cmds) }
         }
         .FloatingMinimizedCrossingFrame { serial, frame } => {
             if serial == s.side_pane_floating_minimized_cross_serial && s.side_pane_floating_minimized_crossing {
@@ -32863,7 +32971,7 @@ fn on(
                 side_pane_full_write(mut s, "side-pane", "minimized")
                 s.side_pane_floating_minimized_cross_start_ns = std.sys.Clock.wall().ns.to_u64()
                 side_pane_begin_minimized_crossing(mut cmds, s.side_pane_floating_minimized_cross_serial)
-                s.side_pane_floating_menu_open = false
+                close_floating_menu_animated(mut s, mut cmds)
                 if s.pending_permissions.len() > 0u64 {
                     cmds.after(std.time.millis(30i64), .PermissionFocusSelection)
                 }
@@ -32875,7 +32983,7 @@ fn on(
                 side_pane_full_write(mut s, "side-pane", "collapsed")
                 s.side_pane_floating_minimized_cross_start_ns = std.sys.Clock.wall().ns.to_u64()
                 side_pane_begin_minimized_crossing(mut cmds, s.side_pane_floating_minimized_cross_serial)
-                s.side_pane_floating_menu_open = false
+                close_floating_menu_animated(mut s, mut cmds)
                 if s.pending_permissions.len() > 0u64 {
                     cmds.after(std.time.millis(30i64), .PermissionFocusSelection)
                 } else {
@@ -32884,25 +32992,16 @@ fn on(
             }
         }
         .ToggleFloatingMenu => {
-            s.side_pane_floating_menu_open = !s.side_pane_floating_menu_open
             if s.side_pane_floating_menu_open {
-                s.side_pane_floating_menu_blur_serial += 1u64
-                s.side_pane_floating_menu_highlight_active = false
-                s.side_pane_floating_menu_typeahead = ""
-                s.side_pane_floating_menu_typeahead_ns = 0u64
-                start_popover_motion(mut s, mut cmds, "floating-menu")
+                close_floating_menu_animated(mut s, mut cmds)
+            } else {
+                open_floating_menu(mut s)
             }
         }
         .OpenFloatingMenuKeyboard { last } => {
-            if !s.side_pane_floating_menu_open {
-                s.side_pane_floating_menu_open = true
-                s.side_pane_floating_menu_blur_serial += 1u64
-            }
+            if !s.side_pane_floating_menu_open { open_floating_menu(mut s) }
             s.side_pane_floating_menu_highlight = if last { 1u64 } else { 0u64 }
             s.side_pane_floating_menu_highlight_active = true
-            s.side_pane_floating_menu_typeahead = ""
-            s.side_pane_floating_menu_typeahead_ns = 0u64
-            start_popover_motion(mut s, mut cmds, "floating-menu")
         }
         .FloatingMenuMove { forward } => {
             if s.side_pane_floating_menu_open {
@@ -32944,17 +33043,14 @@ fn on(
             }
         }
         .CloseFloatingMenu => {
-            s.side_pane_floating_menu_open = false
-            s.side_pane_floating_menu_highlight_active = false
-            s.side_pane_floating_menu_typeahead = ""
-            s.side_pane_floating_menu_typeahead_ns = 0u64
+            close_floating_menu_animated(mut s, mut cmds)
             s.side_pane_floating_focused = true
         }
         .OpenConversationFromFloating => {
             if !side_pane_full_surface_stored(s).is_empty() {
                 side_pane_full_write(mut s, "conversation", side_pane_full_floating_stored(s))
                 s.side_pane_floating_focused = false
-                s.side_pane_floating_menu_open = false
+                close_floating_menu_animated(mut s, mut cmds)
             }
         }
         .DismissFloatingAnswer => {
@@ -33876,7 +33972,7 @@ fn load_state() -> DesktopState needs { std.sys.Env, std.sys.Fs, std.sys.Clock, 
     let theme_preference = if valid_theme_preference(config.theme) { config.theme.clone() } else { "auto".clone() }
     let input_history = core.load_input_history_at(root)
     let input_history_index = input_history.len()
-    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, terminal_font_family: config.terminal_font_family.clone(), terminal_font_family_edit: ui.TextField {}, shortcut_overrides: config.shortcut_bindings.clone(), side_pane_floating_anchor: floating_anchor_valid(config.side_pane_floating_anchor), desktop_zoom_level: desktop_zoom_clamp_level(config.desktop_zoom_level), sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
+    let state = DesktopState { theme: resolve_theme_preference(theme_preference), theme_preference, workspace, workspace_branch: workspace_git_branch(workspace), greeting: zcode_greeting_text(), workspace_upstream: workspace_git_upstream(workspace), workspaces: move workspaces, models: move models, model_config_ids: move model_config_ids, model_backend_ids: move model_backend_ids, model_input_costs: move model_input_costs, model_output_costs: move model_output_costs, model_context_windows: move model_context_windows, model_provider_ids: move model_provider_ids, model_provider_kinds: move model_provider_kinds, sessions: sessions.clone(), session_id: "s$now".clone(), config_root: root.clone(), permission_mode: config.permission_mode.clone(), reasoning_effort: config.reasoning_effort.clone(), message_stream_show_reasoning: config.message_stream_show_reasoning, message_stream_show_todos: config.message_stream_show_todos, total_tokens_reminder_enabled: config.total_tokens_reminder_enabled, reply_language: config.reply_language.clone(), ui_font_size_px: appearance_clamp_u64(config.ui_font_size_px, zcode_appearance_settings_spec().min_ui_font_size.to_u64(), zcode_appearance_settings_spec().max_ui_font_size.to_u64()), code_light_theme: appearance_valid_code_theme(config.code_light_theme, "github-light"), code_dark_theme: appearance_valid_code_theme(config.code_dark_theme, "github-dark"), code_show_line_numbers: config.code_show_line_numbers, code_wrap_long_lines: config.code_wrap_long_lines, code_font_size_px: appearance_clamp_u64(config.code_font_size_px, zcode_appearance_settings_spec().min_code_font_size.to_u64(), zcode_appearance_settings_spec().max_code_font_size.to_u64()), terminal_inherit_profile: config.terminal_inherit_profile, terminal_font_family: config.terminal_font_family.clone(), terminal_font_family_edit: ui.TextField {}, shortcut_overrides: config.shortcut_bindings.clone(), side_pane_floating_anchor: floating_anchor_valid(config.side_pane_floating_anchor), side_pane_floating_menu_motion_ms: configured_floating_menu_motion_ms(), desktop_zoom_level: desktop_zoom_clamp_level(config.desktop_zoom_level), sidebar_width: if config.sidebar_width > 0.0 { config.sidebar_width.to_f32() } else { zcode_workspace_shell_spec().sidebar_default_width }, sidebar_view: if config.sidebar_view.is_empty() { "projects".clone() } else { config.sidebar_view.clone() }, side_pane_width: config.side_pane_width.to_f32(), file_manager_nav_width: if config.file_nav_width > 0.0 { config.file_nav_width.to_f32() } else { 192.0 }, session_cache: move session_cache, session_workspaces: move session_workspaces, automation_defs: core.load_automations_at(root) catch { _ => [] }, memory_entries: core.load_memory_at(root), input_history: move input_history, input_history_index, now_ns, user_name }
     state.reply_language_edit.set(config.reply_language)
     state.appearance_ui_font_size_edit.set("${state.ui_font_size_px}")
     state.appearance_code_font_size_edit.set("${state.code_font_size_px}")
@@ -34227,6 +34323,7 @@ fn run_window(
         let drained = drain_agent_updates(mut state, ui_ch, terminal_req_sink)
         drained += drain_catalog_updates(mut state, catalog_ch, perm)
         drained += drain_permission_requests(mut state, perm)
+        side_pane_floating_note_blocking(mut state)
         if drained > 0u64 { scene.invalidate() }
         if draft_waterfall_active(state) { scene.invalidate() }
         if service_desktop_zoom(mut sh, mut state) { scene.invalidate() }
@@ -37314,24 +37411,47 @@ test "generated floating menu metrics match upstream dropdown contract" {
     assert spec.floating_menu_ease_y1 == 0.1
     assert spec.floating_menu_ease_x2 == 0.25
     assert spec.floating_menu_ease_y2 == 1.0
+    assert spec.floating_menu_exit_zoom_end == 0.95
+    assert spec.floating_menu_exit_opacity_end == 0.0
+    assert spec.floating_menu_exit_ease_x1 == 0.25
+    assert spec.floating_menu_exit_ease_y1 == 0.1
+    assert spec.floating_menu_exit_ease_x2 == 0.25
+    assert spec.floating_menu_exit_ease_y2 == 1.0
+    assert spec.floating_menu_exit_overflow_hidden == 1.0
     assert spec.floating_menu_shadow_dy == 4.0
     assert spec.floating_menu_shadow_blur == 6.0
     assert spec.floating_menu_shadow_spread == -1.0
     assert spec.floating_menu_shadow_alpha == 0.1
     assert floating_menu_item_height(spec, 14.0) == 30.75
     let motion_state = DesktopState {}
-    motion_state.popover_motion_id = "floating-menu"
-    motion_state.popover_motion_ticks = 7u64
+    motion_state.side_pane_floating_menu_open = true
+    motion_state.side_pane_floating_menu_open_start_ns = 1000000000u64
+    motion_state.now_ns = 1000000000u64
     assert floating_menu_motion_scale(motion_state) == 0.95
     assert floating_menu_motion_opacity(motion_state) == 0.0
     assert floating_menu_motion_y_offset(motion_state) == 8.0
-    motion_state.popover_motion_ticks = 6u64
+    motion_state.now_ns = 1016000000u64
     assert (floating_menu_motion_scale(motion_state) - 0.9603181).abs() < 0.0002
     assert (floating_menu_motion_opacity(motion_state) - 0.2063614).abs() < 0.0002
     assert (floating_menu_motion_y_offset(motion_state) - 6.3491091).abs() < 0.0002
-    motion_state.popover_motion_ticks = 0u64
+    motion_state.now_ns = 1100000000u64
     assert floating_menu_motion_scale(motion_state) == 1.0
     assert floating_menu_motion_opacity(motion_state) == 1.0
+    assert floating_menu_motion_y_offset(motion_state) == 0.0
+    motion_state.side_pane_floating_menu_open = false
+    motion_state.side_pane_floating_menu_closing = true
+    motion_state.side_pane_floating_menu_close_start_ns = 1000000000u64
+    motion_state.now_ns = 1000000000u64
+    assert floating_menu_motion_scale(motion_state) == 1.0
+    assert floating_menu_motion_opacity(motion_state) == 1.0
+    assert floating_menu_motion_y_offset(motion_state) == 0.0
+    motion_state.now_ns = 1016000000u64
+    assert (floating_menu_motion_scale(motion_state) - 0.9896819).abs() < 0.0002
+    assert (floating_menu_motion_opacity(motion_state) - 0.7936386).abs() < 0.0002
+    assert floating_menu_motion_y_offset(motion_state) == 0.0
+    motion_state.now_ns = 1100000000u64
+    assert floating_menu_motion_scale(motion_state) == 0.95
+    assert floating_menu_motion_opacity(motion_state) == 0.0
     assert floating_menu_motion_y_offset(motion_state) == 0.0
 }
 
@@ -37385,6 +37505,27 @@ test "floating answer bubble baseline only shows a newly completed turn" {
     assert side_pane_current_answer(s).is_empty()
     side_pane_floating_status_sync(mut s)
     assert side_pane_current_answer(s).is_empty()
+}
+
+test "blocking owner is recorded before floating composer minimizes" {
+    let s = DesktopState { workspace: "/repo-one", session_id: "owner-one" }
+    s.history.push(core.ChatMessage.user("materialized"))
+    s.side_pane_manual_open = true
+    s.side_pane_full_workspaces.push(s.workspace.clone())
+    s.side_pane_full_sessions.push(s.session_id.clone())
+    s.side_pane_full_surfaces.push("side-pane")
+    s.side_pane_full_floatings.push("collapsed")
+    s.pending_permissions.push(core.PermissionRequest { call: core.ToolCall { id: "perm-first", name: "write_file", arguments_json: "{}" } })
+    side_pane_floating_note_blocking(mut s)
+    assert s.side_pane_floating_blocking_seen == "perm-first"
+    side_pane_full_write(mut s, "side-pane", "minimized")
+    side_pane_floating_note_blocking(mut s)
+    assert s.side_pane_floating_blocking_seen == "perm-first"
+    s.pending_permissions[0].call.id = "perm-next"
+    side_pane_floating_note_blocking(mut s)
+    assert s.side_pane_floating_blocking_seen == "perm-first"
+    side_pane_floating_status_sync(mut s)
+    assert side_pane_full_floating_stored(s) == "collapsed"
 }
 
 test "blocking interaction restores minimized floating composer once" {

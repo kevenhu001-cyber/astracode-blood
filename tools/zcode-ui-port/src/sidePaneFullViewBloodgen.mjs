@@ -480,7 +480,7 @@ function adapterBoundaries(modelPath, hostPath, panelPath, dropdownPath) {
     {
       source: sourceLocation(hostPath, 'DropdownMenuContent'),
       reason: 'the upstream grip uses Radix DropdownMenu semantics with keyboard highlight/typeahead, collision-aware positioning, focus management, and animated menu content',
-      currentHandling: 'the Blood adaptation extracts the shared dropdown and host width contract into generated metrics, implements real wrap/home/end/typeahead keyboard highlighting, extracted entrance motion, and non-modal outside dismissal, but does not move native focus into each menu item, does not yet implement the closing exit animation, and implements only the normal top/end placement used by this floating host',
+      currentHandling: 'the Blood adaptation extracts the shared dropdown and host width contract into generated metrics, implements real wrap/home/end/typeahead keyboard highlighting, extracted entrance and closing exit motion, and non-modal outside dismissal; it does not move native focus into each menu item and implements only the normal top/end placement used by this floating host',
       impact: 'visible menu geometry and primary keyboard/mouse operation are real and measured, while complete Radix focus/typeahead/collision behavior cannot yet be claimed',
       futureSolution: 'hoist the menu to a stable root overlay with addressable item focus IDs and port the remaining Radix focus, typeahead, scroll, and collision state machine',
     },
@@ -588,10 +588,18 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const menuEaseKeyword = animateInMatch?.[1] ?? '';
   const menuEasePoints = cssKeywordControlPoints(menuEaseKeyword);
   if (!menuEasePoints) report.push({ source: animateCssPath, reason: `unsupported tw-animate enter easing keyword: ${menuEaseKeyword}`, impact: 'floating menu entrance timing cannot be generated faithfully' });
+  const animateOutMatch = animateCss.match(/--animate-out:\s*exit[^;]*var\(--tw-ease,([a-z-]+)\)/);
+  const menuExitEaseKeyword = animateOutMatch?.[1] ?? '';
+  const menuExitEasePoints = cssKeywordControlPoints(menuExitEaseKeyword);
+  if (!menuExitEasePoints) report.push({ source: animateCssPath, reason: `unsupported tw-animate exit easing keyword: ${menuExitEaseKeyword}`, impact: 'floating menu exit timing cannot be generated faithfully' });
   const menuSlideMatch = menuContentBaseClass.match(/data-\[side=top\]:slide-in-from-bottom-(\d+(?:\.\d+)?)/);
   const menuZoomMatch = menuContentBaseClass.match(/zoom-in-(\d+(?:\.\d+)?)/);
   const menuFadeMatch = menuContentBaseClass.match(/fade-in-(\d+(?:\.\d+)?)/);
   if (!menuSlideMatch || !menuZoomMatch || !menuFadeMatch) report.push({ source: dropdownPath, reason: 'dropdown entrance slide/zoom/fade class contract missing', impact: 'floating menu entrance animation cannot be generated faithfully' });
+  const menuExitZoomMatch = menuContentBaseClass.match(/data-closed:zoom-out-(\d+(?:\.\d+)?)/);
+  const menuExitFadeMatch = menuContentBaseClass.match(/data-closed:fade-out-(\d+(?:\.\d+)?)/);
+  const menuExitOverflowHidden = menuContentBaseClass.includes('data-[state=closed]:overflow-hidden');
+  if (!menuExitZoomMatch || !menuExitFadeMatch || !menuExitOverflowHidden) report.push({ source: dropdownPath, reason: 'dropdown exit zoom/fade/overflow class contract missing', impact: 'floating menu exit animation cannot be generated faithfully' });
   const tailwindThemePath = path.join(rootDir, 'node_modules/tailwindcss/theme.css');
   const tailwindTheme = fs.existsSync(tailwindThemePath) ? fs.readFileSync(tailwindThemePath, 'utf8') : '';
   const shadowMdMatch = tailwindTheme.match(/--shadow-md:\s*0\s+([0-9.]+)px\s+([0-9.]+)px\s+(-?[0-9.]+)px\s+rgb\(0\s+0\s+0\s*\/\s*([0-9.]+)\)/);
@@ -689,6 +697,13 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_menu_ease_y1: menuEasePoints?.[1] ?? 0,
     floating_menu_ease_x2: menuEasePoints?.[2] ?? 0,
     floating_menu_ease_y2: menuEasePoints?.[3] ?? 0,
+    floating_menu_exit_zoom_end: Number(menuExitZoomMatch?.[1] ?? 100) / 100,
+    floating_menu_exit_opacity_end: Number(menuExitFadeMatch?.[1] ?? 100) / 100,
+    floating_menu_exit_ease_x1: menuExitEasePoints?.[0] ?? 0,
+    floating_menu_exit_ease_y1: menuExitEasePoints?.[1] ?? 0,
+    floating_menu_exit_ease_x2: menuExitEasePoints?.[2] ?? 0,
+    floating_menu_exit_ease_y2: menuExitEasePoints?.[3] ?? 0,
+    floating_menu_exit_overflow_hidden: menuExitOverflowHidden ? 1 : 0,
     floating_menu_shadow_dy: Number(shadowMdMatch?.[1] ?? 0),
     floating_menu_shadow_blur: Number(shadowMdMatch?.[2] ?? 0),
     floating_menu_shadow_spread: Number(shadowMdMatch?.[3] ?? 0),
