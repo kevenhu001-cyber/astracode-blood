@@ -99,6 +99,7 @@ function parseOne(cls) {
     base = base.slice(idx + 1);
   }
   const out = {};
+  if (states.length === 0 && base.endsWith('!')) base = base.slice(0, -1);
   let handled = false;
   if (base.startsWith('text-ui-')) {
     const parts = base.slice(5).split('/');
@@ -138,7 +139,12 @@ function parseOne(cls) {
     if (size[1] === 'max-w' && normalized in MAX_WIDTHS) value = MAX_WIDTHS[normalized];
     const minViewport = normalized.match(/^min\((\d+(?:\.\d+)?)vw,(\d+(?:\.\d+)?)rem\)$/u);
     if (minViewport) value = { minViewportFraction: Number(minViewport[1]) / 100, maxPx: Number(minViewport[2]) * 16 };
-    if (value != null) {
+    const percent = normalized.match(/^([0-9]+(?:\.[0-9]+)?)%$/);
+    if (percent && size[1].startsWith('max-')) {
+      out[size[1] === 'max-w' ? 'maxWidthPercent' : 'maxHeightPercent'] = Number(percent[1]);
+      handled = true;
+    }
+    if (!handled && value != null) {
       if (size[1].startsWith('min-')) out[size[1] === 'min-w' ? 'minWidth' : 'minHeight'] = value;
       else if (size[1].startsWith('max-')) out[size[1] === 'max-w' ? 'maxWidth' : 'maxHeight'] = value;
       else assignSize(out, size[1], value);

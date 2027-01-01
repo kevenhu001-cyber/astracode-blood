@@ -1,58 +1,76 @@
-ZCode Command Center / quickpick first-stage validation
-Date: 2026-12-28
+ZCode Command Center automated source-conversion validation
+Date: 2026-12-31
 
-Reference source read directly:
+Pinned upstream inputs read directly:
 - /home/ubuntu/repos/zcode/packages/ui/src/command-center/CommandCenterDialog.tsx
+- /home/ubuntu/repos/zcode/packages/ui/src/command-center/commandCenterSearchHistory.ts
 - /home/ubuntu/repos/zcode/packages/ui/src/quickpick/quickPickStyles.ts
+- /home/ubuntu/repos/zcode/packages/ui/src/quickpick/HighlightedMatchText.tsx
 - /home/ubuntu/repos/zcode/packages/ui/src/components/ui/command.tsx
 - /home/ubuntu/repos/zcode/packages/ui/src/components/ui/dialog.tsx
-- ZCode vendored lucide-1.17.0.js for exact List, Rocket, MessagesSquare, MessageSquare, and File vector assets.
+- /home/ubuntu/repos/zcode/packages/ui/src/i18n/locales/en-US.ts
+- /home/ubuntu/repos/zcode/packages/ui/src/styles.css
 
-Implemented and validated in real Linux X11 GUI (/tmp/planpanel-repo, mock OpenAI-compatible configuration):
-1. Ctrl+K opens a top-position command-center overlay. Ctrl+K now reliably focuses the search input without requiring a mouse click; the initial missing `command-center-header` path segment in the programmatic focus id was fixed.
-2. Layout copied from source measurements: near-top 64/80px positioning, max 512px dialog width, black/60 backdrop, rounded-2xl dialog, compact 2px dialog padding, 32px rounded-full search row, 24px rounded-full scope buttons, 32px rounded-xl result rows, section heading rhythm, no custom footer.
-3. Empty/default ordering is Recent changes, Recent tasks, then command groups. Search ordering is commands, conversations, files. Command rows are grouped as Suggested / Navigation / Panels / Configure / App rather than one incorrect generic section.
-4. Query prefixes match ZCode: `>` commands, `#` conversations, `@` files. Whitespace-separated query parts all must match. Clicking a manual scope after an explicit prefix strips the prefix while preserving the query, matching ZCode `setScope` behavior.
-5. Scope buttons use newly generated exact Lucide List/Rocket/MessagesSquare/File assets. Conversation rows use exact MessageSquare; file rows use exact generic File. Lucide license is included.
-6. Recent changes rows show real green/red `+add -del` metadata. Recent task rows show workspace and relative time, and the active task is excluded from the default Recent tasks context section as in ZCode.
-7. Keyboard validation: Ctrl+K focus, typing without clicking, `@app` search, Enter opened the real file preview; reopening and Down/Down/Enter opened a real saved conversation; Escape closed the overlay. Mouse wheel scrolling through the result list was also validated.
-8. Dark and light themes were both inspected in the running Linux GUI.
-8d. Conversation-snippet follow-up validated in the real Linux GUI: searching `exercise tools` produced ZCode-style two-line conversation rows with the matching transcript snippet under the title, workspace metadata and relative timestamp. Clicking the first snippet row opened the correct `exercise tools` session. Snippet rows use the same 20px title-line + 16px snippet-line structure as ZCode (44px total row height). Screenshot: conversation-snippets.png.
-8c. Highlight/material-icon follow-up validated in the real Linux GUI: query matches in row titles are segmented with ZCode's semibold foreground treatment and exact Zai accent fills (`#001d3d` dark / `#ebf4ff` light); file results now use rasterized ZCode material file icons with extension/filename resolution. `.txt` alpha files showed blue document icons, while `app.js` showed the yellow JavaScript icon. Screenshots: highlight-material-document.png, highlight-material-javascript.png.
-8b. Search-history follow-up validated in the real Linux GUI: selecting an `@alpha` file result persisted a scoped history entry; reopening the empty command center showed a ZCode-style bottom History section with a rounded `@ alpha` chip and trash action; clicking the chip restored `@alpha`, activated Files scope, and showed the scoped file results; clicking trash cleared persisted history. Screenshots: search-history-chip.png, search-history-picked.png, search-history-cleared.png.
-8a. More-results follow-up validated in the real Linux GUI with five alpha-* files: all-scope search initially showed three file rows plus a 28px "More results" row; clicking it expanded the section in place up to the ZCode 80-result cap; a controlled keyboard pass also expanded it with Down/Down/Down/Enter. Expansion resets when the query or scope changes or the dialog closes.
-9. Fixed a real scene invalidation bug discovered during validation: keyboard file-open previously loaded the preview state but did not repaint it. `service_terminal_file_preview` now reports a load and invalidates the scene, so keyboard-opened previews appear reliably.
-10. Windows packaging had a pre-existing asset gap: only 60 of 172 icon files were listed in the WiX installer. The icon component was regenerated to include all current icon assets and licenses, so the newly added Lucide assets and older missing icons are actually packaged. Linux/macOS packaging scripts also include the Lucide license.
+Automated conversion implemented:
+1. `tools/zcode-ui-port/src/commandCenterBloodgen.mjs` uses the TypeScript compiler AST for exported constants, class literals, locale inputs, and JSX element class extraction; it is not a manual string-replacement rewrite.
+2. Generated output is `desktop/zcode_command_center_generated.blood`; the machine-readable extraction/unsupported/boundary report is `tools/zcode-ui-port/reports/command-center-report.json`.
+3. The generated spec carries upstream dialog width/radius/padding/border, backdrop alpha, top insets, max-height reserves, list padding, header/input/scope geometry, group padding, effective 34.75px command rows, 34.75px group headings, 52px transcript-snippet rows, 36px title-only conversation rows, timestamp metrics, More-results geometry, history-chip/header geometry, result limits, and exact English copy.
+4. History header extraction was corrected from browser evidence: the 24px clear/expand action is taller than the inherited 22.75px text line, so the generated effective header height is 32px (8px top padding + 24px action), not 30.75px.
+5. Tailwind extraction now handles trailing simple important markers such as `rounded-2xl!` without treating important as a different visual value, and extracts arbitrary percentage max-widths such as `max-w-[45%]` for metadata. Arbitrary selector/behavioral utilities remain explicit unsupported entries instead of being silently applied to the wrong element.
+6. Browser-equivalent border-box semantics were corrected in the Blood adapter: the input row, scope buttons, and history chips add their extracted 1px border width to content inset because pkg/ui borders do not inset child layout.
+7. Linux command-center text uses the host system-ui/fontconfig faces at extracted CSS line boxes for this surface. This matches the pinned Linux Chromium reference, whose scope/input widths resolve through DejaVu Sans in the validation environment.
+8. Match highlighting is no longer text-color-only: the adapter measures the semibold match width with native text measurement and renders the extracted 4px-radius accent inline box. In the pinned Linux font environment it matches Chromium's 16px inline mark box.
+9. A real upstream-incompatible behavior was fixed from browser evidence: title-only conversation matches no longer fabricate the first transcript message as a snippet. Content matches still produce real transcript snippets; title-only matches use ZCode's single title line inside the two-line flex container and a 36px row.
+10. The More-results row now includes the extracted 2px `mt-0.5` separation before its 28px row.
 
-Automated checks:
-- `blood test desktop`: 70/70 passed after More-results, search-history, match-highlight, and material-icon regression tests.
-- Full workspace `blood test`: 176/176 passed (133 executed, 43 cached) after More-results, search-history, match-highlight, material-icon, and transcript-snippet regression tests.
-- Full workspace `blood check`: passed after the transcript-snippet batch.
-- Full workspace `blood check`: passed.
-- `blood lint desktop` still reports the repository's pre-existing warning backlog; no command-center-specific warning remains after hoisting the overlay style.
+Real ZCode reference capture:
+- `tools/zcode-ui-port/validation/capture_zcode_command_center_reference.mjs` renders the pinned ZCode `CommandCenterDialog` in Chromium through the real Vite module graph with services/tasks/intl stubs only at host boundaries.
+- CSS animations/transitions are disabled for stable final-state DOM measurement.
+- Reference scenarios are committed under `browser-reference/`: default, `@alpha` files, transcript snippet, title-only conversation, default with search history, collapsed More results, and expanded More results. They are copied here so the X11 validator is reproducible without a live ZCode server.
+- Important reference facts: dialog 512px wide at x384/y80; input wrap x395/y91/490x32; search icon lane x406/y99/16x16; file rows x391/width498/height34.75; group heading height34.75; active Files tab x615.015625/width64.734375; active All tab x395/width51.359375; snippet row height52; plain conversation row height36; mark `alpha` x423/y213.75/43.6875x16; history dialog height591; history chip `#workflow` x399/y640/90.734375x20; collapsed More dialog height268; More row x391/y311/498x28; expanded dialog height307.5.
+
+Real Blood X11 measurement:
+- Harness: `tools/zcode-ui-port/validation/validate_command_center_x11.py`.
+- Binary: real `target/bin/astracode-desktop` on Xvfb :99 with `ASTRACODE_UI_SCALE=1000` so Chromium CSS px and Blood physical px are comparable.
+- Data: real workspace file scan for alpha files plus a real persisted Astracode session containing transcript text. No mock rows are injected into the desktop UI.
+- Interactions measured: Ctrl+K open, typing `@alpha`, three Down-selected file rows, mouse click on All scope, mouse focus in input, Ctrl+A replacement, real conversation-snippet query, title-only conversation query, Enter activation, persisted scoped history, clicking the real history chip, plain `alpha` All-scope search, hovering/clicking the real More-results row, and expansion to five real file rows.
+- Final result: 135/135 passed. Full output is committed as `x11-measurement.txt` in this directory.
+- Exact matches include dialog x/y/width, input x/y/width/height within raster tolerance, active scope positions, row x/width, history-chip position, More-row hover geometry, and close-on-Enter. Fractional browser heights rasterize to the nearest physical pixel; all such differences are within the explicit tolerance and the actual diffs are recorded rather than hidden.
+- Highlight marks are measured by exact accent-color connected components. The validator reconstructs the outer vertical raster edge from the exact-color core because the browser inline box starts at fractional y213.75 and has rounded/antialiased edges; it does not mask the region or lower the geometry tolerance.
+
+Measured examples from final run:
+- Files dialog: actual 384,80,512x238; reference 384,80,512x238.
+- Input wrap: actual 395,91,490x32; reference identical.
+- File rows: actual x391/width498, y205/240/275; reference x391/width498, y204.75/239.5/274.25.
+- Highlight mark: actual x423/y214/43x16; reference x423/y213.75/43.6875x16.
+- Active Files scope: actual x615/y129/64x24; reference x615.015625/y129/64.734375x24.
+- Active All scope after mouse click: actual x395/y129/51x24; reference x395/y129/51.359375x24.
+- Snippet row: actual x391/y205/498x51; reference x391/y204.75/498x52.
+- Plain title-only conversation row: actual x391/y205/498x35; reference x391/y204.75/498x36.
+- Search-history dialog: actual x384/y80/512x591.5; reference x384/y80/512x591.
+- Search-history chip: actual x399/y640/90x20; reference x399/y640/90.734375x20. Clicking it restored the scoped `#workflow` query and the 36px title-only conversation result.
+- More-results collapsed dialog: actual height268; reference height268. Hover row actual x391/y311/498x28; reference identical. Clicking expanded real file rows to actual height307 vs reference307.5.
+- Enter activated the selected conversation, opened its real transcript, and closed the command center; no input border remained in the measured dialog region.
 
 Evidence screenshots:
-- light-default.png: final light-theme default command center with grouped sections.
-- dark-default.png: final dark-theme default command center.
-- light-scrolled.png: manual mouse-wheel scrolling through grouped results.
-- scope-strip-prefix.png: `@app` followed by clicking Commands stripped the explicit prefix and activated Commands, matching ZCode behavior.
-- file-open-keyboard.png: `@app` + Enter opened the real app.js preview.
-- conversation-open-keyboard.png: Down/Down/Enter opened a real saved conversation.
-- more-results-preview.png: five matching alpha files collapse to three rows plus a ZCode-style More results row.
-- more-results-expanded.png: expanding More results reveals all five matching file rows in place.
-- search-history-chip.png: bottom ZCode-style History section with scoped `@alpha` chip.
-- search-history-picked.png: clicking the chip restored `@alpha` and Files scope.
-- search-history-cleared.png: trash action cleared the persisted history section.
-- highlight-material-document.png: highlighted alpha matches beside ZCode material document icons.
-- highlight-material-javascript.png: `app` search highlighted in `app.js` beside the ZCode material JavaScript icon.
-- conversation-snippets.png: `exercise tools` search with two-line transcript-snippet conversation rows.
+- measured-files-rows.png: real Blood X11 crop of `@alpha` file results, Files scope, selected row, icons, and accent match marks.
+- measured-snippet-row.png: real Blood X11 crop of a two-line transcript-snippet row.
+- measured-plain-conversation-row.png: real Blood X11 crop of a title-only conversation row.
+- measured-history-chip.png: real Blood X11 crop of the default sections and persisted scoped history chip.
+- measured-more-results.png: real Blood X11 crop of the hovered More-results row.
+- x11-measurement.txt: complete final 135/135 measurement log.
+- The older screenshots in this directory still document earlier manual feature validation. They are superseded for geometry by the measured-* captures above.
 
-Honest remaining gaps:
-1. Search history chips/history persistence are implemented per workspace with a 20-entry cap, dedupe, scoped prefixes, collapsed/expanded chip rows, picker restore, and clear action. Layout wrapping is manually estimated because Blood has no flex-wrap primitive.
-2. HighlightedMatchText-style inline match highlighting is implemented for row titles and file-directory metadata using ASCII-case-insensitive byte matching; Unicode case folding and true locale collation are not identical to JavaScript `toLocaleLowerCase`.
-3. More results/expanded-section rows are implemented for conversation/file search sections. Recent changes/tasks intentionally do not show More rows in default context mode, matching ZCode.
-4. File rows now use a common subset of ZCode's type-specific material file-icon set (30+ extensions/names). Less common ZCode material icons are not yet bundled, and Files Side Pane/tool rows still use Astracode's older generic file treatment.
-5. Conversation search does not yet include message-content snippets or multi-line snippet rows.
-6. Keyboard Up/Down changes the active row but does not yet force the row into view when the list is scrolled; Blood's public Scroll API does not expose an obvious offset setter. Manual wheel scrolling works.
-7. Command contents are real Astracode actions, not a literal clone of ZCode cloud/login/docs/community commands that conflict with Astracode's BYOK/no-login product boundary.
-8. The command-center modal itself is validated on Linux; Windows/macOS rendering has not been physically inspected.
+Automated checks completed after the final source state:
+- `blood test desktop`: 211/211 passed.
+- converter test suite: 56/56 passed.
+- workspace `blood check`: passed.
+- desktop release binary build: passed.
+- full `tools/zcode-ui-port` `all` extraction pipeline: passed; regeneration produced no unrelated tracked-file drift.
+- command-center converter extraction itself completes with zero hard extraction failures.
+
+Honest unsupported/boundary state:
+1. The generated report currently records 12 unsupported Tailwind utility instances, including shadow-md, the overridden upstream max-h min() expression, scrollbar-hide, focus outline behavior, cmdk group/cursor markers, responsive ml-auto, and inline-grid/place-items-center in history actions. These are explicit report entries with source locations.
+2. Ten adapter boundaries remain explicit: flex-wrap intrinsic chip rows, exact browser/SVG file and Lucide icon artwork, browser font-metric inline mark box heights outside the pinned Linux font environment, measured CSS text truncation/ellipsis behavior, cmdk IME/typeahead/scroll-into-view ownership, multi-layer browser shadows, packed workspace indexing, Unicode locale lowercase/highlighting, Radix modal/focus/animation details, and intentionally omitted ZCode cloud/login/docs commands.
+3. Search history, More results, material file icons, match highlighting, snippets, real commands/files/conversations, scope prefixes, keyboard/mouse activation, and persistence are real Astracode functionality; they are not static fixtures. Complex Unicode/flex-wrap/cmdk edge behavior is not falsely claimed as complete.
+4. Linux X11 is physically measured. Windows/macOS command-center rendering is compile/package coverage only and has not been physically inspected in this task.

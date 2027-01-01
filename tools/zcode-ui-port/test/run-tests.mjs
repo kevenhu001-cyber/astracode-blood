@@ -26,6 +26,7 @@ import { generateBloodUserInputBody } from '../src/userInputBodyBloodgen.mjs';
 import { generateBloodUserRowActions } from '../src/userRowActionsBloodgen.mjs';
 import { generateBloodTooltip } from '../src/tooltipBloodgen.mjs';
 import { generateBloodToast } from '../src/toastBloodgen.mjs';
+import { generateBloodCommandCenter } from '../src/commandCenterBloodgen.mjs';
 import { generateBloodControlHint } from '../src/controlHintBloodgen.mjs';
 import { generateBloodToolExecute } from '../src/toolExecuteBloodgen.mjs';
 import { generateBloodToolSummary } from '../src/toolSummaryBloodgen.mjs';
@@ -1613,6 +1614,68 @@ test('shortcut settings generation extracts command table geometry search metric
   assert.equal(report.labels.keySearchEmpty, 'No command is bound to {keys}');
   assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('DOM KeyboardEvent.code')));
   assert.ok(report.adapterBoundaries.some((item) => item.reason.includes('native application menu accelerators')));
+});
+
+
+test('command center generation extracts upstream geometry labels limits and semantics', () => {
+  const candidates = [
+    process.env.ZCODE_ROOT,
+    path.resolve(here, '../../../zcode-upstream'),
+    '/home/ubuntu/repos/zcode',
+  ].filter(Boolean);
+  const zcodeRoot = candidates.find((candidate) => fs.existsSync(path.join(candidate, 'packages/ui/src/command-center/CommandCenterDialog.tsx')));
+  assert.ok(zcodeRoot, 'pinned ZCode checkout is required for command-center conversion test');
+  const generated = generateBloodCommandCenter(zcodeRoot, { repository: 'test', commit: 'fixture' });
+  assert.equal(generated.spec.dialogWidth, 512);
+  assert.equal(generated.spec.dialogRadius, 16);
+  assert.equal(generated.spec.backdropAlpha, 0.6);
+  assert.equal(generated.spec.dialogPadding, 2);
+  assert.equal(generated.spec.smallTopInset, 64);
+  assert.equal(generated.spec.largeTopInset, 80);
+  assert.equal(generated.spec.smallMaxHeightReserve, 72);
+  assert.equal(generated.spec.largeMaxHeightReserve, 96);
+  assert.equal(generated.spec.listMaxHeight, 440);
+  assert.equal(generated.spec.listViewportReserve, 240);
+  assert.equal(generated.spec.inputHeight, 32);
+  assert.equal(generated.spec.inputPaddingX, 10);
+  assert.equal(generated.spec.inputLineHeight, 20);
+  assert.equal(generated.spec.searchIconSize, 16);
+  assert.equal(generated.spec.itemIconSize, 14);
+  assert.equal(generated.spec.emptyPaddingX, 16);
+  assert.equal(generated.spec.emptyPaddingY, 20);
+  assert.equal(generated.spec.scopeButtonHeight, 24);
+  assert.equal(generated.spec.scopeButtonPaddingX, 8);
+  assert.equal(generated.spec.scopeButtonLineHeight, 14);
+  assert.equal(generated.spec.groupPadding, 4);
+  assert.equal(generated.spec.groupHeadingEffectiveHeight, 34.75);
+  assert.equal(generated.spec.snippetTitleLineHeight, 20);
+  assert.equal(generated.spec.snippetLineHeight, 16);
+  assert.equal(generated.spec.snippetRowHeight, 52);
+  assert.equal(generated.spec.plainConversationRowHeight, 36);
+  assert.equal(generated.spec.historyHeaderEffectiveHeight, 32);
+  assert.equal(generated.spec.historyHeaderPaddingTop, 8);
+  assert.equal(generated.spec.metadataLineHeight, 14);
+  assert.equal(generated.spec.timestampFontSize, 12);
+  assert.equal(generated.spec.timestampLineHeight, 22.75);
+  assert.equal(generated.spec.timestampMaxWidth, 48);
+  assert.equal(generated.spec.itemMinHeight, 32);
+  assert.equal(generated.spec.itemPaddingX, 10);
+  assert.equal(generated.spec.itemLineHeight, 22.75);
+  assert.equal(generated.spec.itemEffectiveHeight, 34.75);
+  assert.equal(generated.spec.sectionLimit, 3);
+  assert.equal(generated.spec.fileResultLimit, 80);
+  assert.equal(generated.spec.historyLimit, 20);
+  assert.equal(generated.spec.historyChipMaxWidth, 176);
+  assert.equal(generated.spec.historyCollapsedMaxHeight, 34);
+  assert.equal(generated.labels.placeholder, 'Search actions, tasks, or files');
+  assert.equal(generated.labels.scopeCommands, 'Actions');
+  assert.equal(generated.labels.moreResults, 'Show more results');
+  assert.deepEqual(generated.semantics.queryPrefixes, { commands: '>', conversations: '#', files: '@' });
+  assert.equal(generated.semantics.expansionResetsOnQueryOrScopeChange, true);
+  assert.ok(generated.report.some((item) => item.reason.includes('shadow-md')));
+  assert.ok(generated.boundaries.some((boundary) => boundary.reason.includes('flex-wrap')));
+  assert.match(generated.blood, /pub dialog_width: f32 = 512\.0/);
+  assert.match(generated.blood, /zcode_command_center_more_results/);
 });
 
 test('side pane full view generation extracts upstream state geometry icons copy and inline composer metrics', () => {

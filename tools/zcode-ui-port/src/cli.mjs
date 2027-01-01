@@ -25,6 +25,7 @@ import { writeGeneratedUserInputBody } from './userInputBodyBloodgen.mjs';
 import { writeGeneratedUserRowActions } from './userRowActionsBloodgen.mjs';
 import { writeGeneratedTooltip } from './tooltipBloodgen.mjs';
 import { writeGeneratedToast } from './toastBloodgen.mjs';
+import { writeGeneratedCommandCenter } from './commandCenterBloodgen.mjs';
 import { writeGeneratedControlHint } from './controlHintBloodgen.mjs';
 import { writeGeneratedToolExecute } from './toolExecuteBloodgen.mjs';
 import { writeGeneratedToolSummary } from './toolSummaryBloodgen.mjs';
@@ -208,6 +209,27 @@ function extractToast() {
     adapterBoundaries: generated.boundaries,
   });
   console.log(`toast: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
+}
+
+function extractCommandCenter() {
+  const zcodeRoot = path.resolve(argValue('--zcode', upstream.localCheckout));
+  const bloodOut = path.resolve(argValue('--blood-out', path.join(repoRoot, 'desktop/zcode_command_center_generated.blood')));
+  const generated = writeGeneratedCommandCenter(zcodeRoot, bloodOut, upstream);
+  const reportPath = path.resolve(argValue('--report', path.join(toolRoot, 'reports/command-center-report.json')));
+  const portableBoundaries = generated.boundaries.map((boundary) => ({
+    ...boundary,
+    source: boundary.source ? { ...boundary.source, file: path.relative(zcodeRoot, boundary.source.file) } : boundary.source,
+  }));
+  writeJson(reportPath, {
+    upstream: { ...upstream, localCheckout: '<zcode-checkout>' },
+    generatedBlood: path.relative(repoRoot, bloodOut),
+    extractedSpec: generated.spec,
+    labels: generated.labels,
+    semantics: generated.semantics,
+    unsupported: generated.report,
+    adapterBoundaries: portableBoundaries,
+  });
+  console.log(`command-center: wrote ${path.relative(repoRoot, bloodOut)}; report ${path.relative(repoRoot, reportPath)}`);
 }
 
 function extractProviderSettings() {
@@ -1027,6 +1049,7 @@ if (command === 'all') {
   extractUserRowActions();
   extractTooltip();
   extractToast();
+  extractCommandCenter();
   extractControlHint();
   extractToolExecute();
   extractToolSummary();
@@ -1073,6 +1096,7 @@ if (command === 'all') {
   if (command === 'user-row-actions') extractUserRowActions();
   if (command === 'tooltip') extractTooltip();
   if (command === 'toast') extractToast();
+  if (command === 'command-center') extractCommandCenter();
   if (command === 'control-hint') extractControlHint();
   if (command === 'tool-execute') extractToolExecute();
   if (command === 'tool-summary') extractToolSummary();
@@ -1102,7 +1126,7 @@ if (command === 'all') {
   if (command === 'mcp-settings') extractMcpSettings();
   if (command === 'settings-frame') extractSettingsFrame();
 }
-if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'toast', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'todo-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'skills', 'hooks', 'behavior-settings', 'appearance-settings', 'terminal-settings', 'shortcut-settings', 'side-pane-full-view', 'subagents', 'mcp-settings', 'settings-frame', 'all'].includes(command)) {
+if (!['tokens', 'component', 'shell', 'sidebar', 'composer', 'provider-settings', 'memory-settings', 'personalization', 'workspace-file-search', 'provider-models', 'provider-model-dialog', 'provider-detail', 'user-message', 'user-input-body', 'user-row-actions', 'tooltip', 'toast', 'command-center', 'control-hint', 'tool-execute', 'tool-summary', 'reasoning', 'read-tool', 'inline-diff', 'web-tools', 'skill-tool', 'fallback-tool', 'mcp-tool', 'agent-tool', 'task-output-tool', 'todo-tool', 'task-stop-tool', 'switch-mode-tool', 'edit-tool', 'permission-dialog', 'commands', 'skills', 'hooks', 'behavior-settings', 'appearance-settings', 'terminal-settings', 'shortcut-settings', 'side-pane-full-view', 'subagents', 'mcp-settings', 'settings-frame', 'all'].includes(command)) {
   console.error(`unknown command ${command}`);
   process.exit(2);
 }

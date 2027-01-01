@@ -2845,6 +2845,16 @@ fn zcode_border_over_input(theme: ui.tokens.Theme, hover: bool) -> ui.Color {
     zcode_border_over(theme, ztheme(theme).input, hover)
 }
 
+fn zcode_selected_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    ui.Color.over_srgb(bg, ink, if theme is .Dark { 0.10 } else { 0.05 })
+}
+
+fn zcode_surface_hover_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
+    ui.Color.over_srgb(bg, ink, 0.05)
+}
+
 fn zcode_border_half_over(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
     let ink = if theme is .Dark { ui.Color.from_rgb(0xffffffu32, 1.0) } else { ui.Color.from_rgb(0x0d0d0du32, 1.0) }
     ui.Color.over_srgb(bg, ink, 0.05)
@@ -11605,6 +11615,14 @@ fn command_center_input_id() -> ui.Id {
     ui.key("root-stack").child("command-center-overlay").child("command-center-positioner").child("command-center-center").child("command-center-dialog").child("command-center-header").child("command-center-input-row").child("command-center-search")
 }
 
+fn command_center_css_font(size: f32, face: u8, line_height: f32) -> ui.Font {
+    let system_face = if face == FONT_REGULAR { 0u8 } else if face == FONT_MEDIUM { 1u8 } else if face == FONT_SEMIBOLD { 2u8 } else { 3u8 }
+    let font = ui.Font.sized(size, system_face)
+    font.line_height = line_height
+    font.trim_line_height = false
+    font
+}
+
 fn history_hex_digit(nibble: u8) -> u8 {
     if nibble < 10u8 { '0' + nibble } else { 'A' + (nibble - 10u8) }
 }
@@ -11641,7 +11659,7 @@ fn load_command_center_history(mut s: DesktopState) needs { std.sys.Fs } {
         if scope != "all" && scope != "commands" && scope != "conversations" && scope != "files" { continue }
         let updated_at = std.num.parse_u64(parts[3u64]) catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 }
         s.command_center_history.push(CommandCenterHistoryEntry { query: percent_decode_path(parts[2u64]), scope, updated_at })
-        if s.command_center_history.len() >= 20u64 { break }
+        if s.command_center_history.len() >= zcode_command_center_spec().history_limit.to_u64() { break }
     }
 }
 
@@ -11673,7 +11691,7 @@ fn remember_command_center_search(mut s: DesktopState, forced_scope: str) needs 
     next_entries.push(CommandCenterHistoryEntry { query: query.clone(), scope, updated_at: s.now_ns })
     let dedupe = ascii_lower(query)
     for entry in s.command_center_history {
-        if next_entries.len() >= 20u64 { break }
+        if next_entries.len() >= zcode_command_center_spec().history_limit.to_u64() { break }
         if ascii_lower(entry.query) != dedupe {
             next_entries.push(entry.clone())
         }
@@ -11755,7 +11773,7 @@ fn command_center_push_snippet(mut snippets: Vec<str>, snippet: str) {
     snippets.push(snippet.clone())
 }
 
-fn command_center_session_snippets(session: core.Session, query: str, title_matches: bool) -> Vec<str> {
+fn command_center_session_snippets(session: core.Session, query: str) -> Vec<str> {
     let snippets: Vec<str> = []
     let needle = ascii_lower(query.trim())
     let searchable = command_center_session_search_text(session)
@@ -11778,9 +11796,6 @@ fn command_center_session_snippets(session: core.Session, query: str, title_matc
             command_center_push_snippet(mut snippets, snippet)
         }
         search_start = match_pos + needle.len()
-    }
-    if snippets.len() == 0u64 && title_matches {
-        command_center_push_snippet(mut snippets, ui.tokens.fit(searchable, 140u64, ui.tokens.Cut.Right))
     }
     snippets
 }
@@ -11865,18 +11880,18 @@ fn command_center_rows(s: DesktopState) -> Vec<CommandCenterRow> {
 
     if include_commands {
         let command_specs: Vec<CommandCenterRow> = [
-            CommandCenterRow { id: "cmd-new-chat", section: "Suggested", title: "New chat", shortcut: "Ctrl+N", icon: ICON_COMPOSE, action: "new-chat" },
-            CommandCenterRow { id: "cmd-search-chats", section: "Navigation", title: "Search chats", icon: ICON_SEARCH, action: "search-chats" },
-            CommandCenterRow { id: "cmd-files", section: "Panels", title: "Open Files", icon: ICON_FOLDER, action: "open-files" },
-            CommandCenterRow { id: "cmd-review", section: "Panels", title: "Open Review", icon: ICON_BRANCH, action: "open-review" },
-            CommandCenterRow { id: "cmd-tasks", section: "Panels", title: "Open Tasks", icon: ICON_CLOCK, action: "open-tasks" },
-            CommandCenterRow { id: "cmd-terminal", section: "Panels", title: "Toggle terminal", icon: ICON_TERMINAL, action: "toggle-terminal" },
-            CommandCenterRow { id: "cmd-sidebar", section: "Panels", title: "Toggle sidebar", icon: ICON_SIDEBAR, action: "toggle-sidebar" },
-            CommandCenterRow { id: "cmd-refresh-review", section: "Panels", title: "Refresh review", icon: ICON_REFRESH, action: "refresh-review" },
-            CommandCenterRow { id: "cmd-model", section: "Configure", title: "Choose model", shortcut: "Ctrl+M", icon: ICON_BRAIN, action: "open-model-menu" },
-            CommandCenterRow { id: "cmd-theme", section: "Configure", title: "Toggle theme", icon: ICON_SUN, action: "toggle-theme" },
-            CommandCenterRow { id: "cmd-settings", section: "Configure", title: "Open settings", shortcut: "Ctrl+,", icon: ICON_SETTINGS, action: "open-settings" },
-            CommandCenterRow { id: "cmd-copy-path", section: "App", title: "Copy workspace path", icon: ICON_COPY, action: "copy-workspace-path" }
+            CommandCenterRow { id: "cmd-new-chat", section: zcode_command_center_section_suggested(), title: "New chat", shortcut: "Ctrl+N", icon: ICON_COMPOSE, action: "new-chat" },
+            CommandCenterRow { id: "cmd-search-chats", section: zcode_command_center_section_navigation(), title: "Search chats", icon: ICON_SEARCH, action: "search-chats" },
+            CommandCenterRow { id: "cmd-files", section: zcode_command_center_section_panels(), title: "Open Files", icon: ICON_FOLDER, action: "open-files" },
+            CommandCenterRow { id: "cmd-review", section: zcode_command_center_section_panels(), title: "Open Review", icon: ICON_BRANCH, action: "open-review" },
+            CommandCenterRow { id: "cmd-tasks", section: zcode_command_center_section_panels(), title: "Open Tasks", icon: ICON_CLOCK, action: "open-tasks" },
+            CommandCenterRow { id: "cmd-terminal", section: zcode_command_center_section_panels(), title: "Toggle terminal", icon: ICON_TERMINAL, action: "toggle-terminal" },
+            CommandCenterRow { id: "cmd-sidebar", section: zcode_command_center_section_panels(), title: "Toggle sidebar", icon: ICON_SIDEBAR, action: "toggle-sidebar" },
+            CommandCenterRow { id: "cmd-refresh-review", section: zcode_command_center_section_panels(), title: "Refresh review", icon: ICON_REFRESH, action: "refresh-review" },
+            CommandCenterRow { id: "cmd-model", section: zcode_command_center_section_configure(), title: "Choose model", shortcut: "Ctrl+M", icon: ICON_BRAIN, action: "open-model-menu" },
+            CommandCenterRow { id: "cmd-theme", section: zcode_command_center_section_configure(), title: "Toggle theme", icon: ICON_SUN, action: "toggle-theme" },
+            CommandCenterRow { id: "cmd-settings", section: zcode_command_center_section_configure(), title: "Open settings", shortcut: "Ctrl+,", icon: ICON_SETTINGS, action: "open-settings" },
+            CommandCenterRow { id: "cmd-copy-path", section: zcode_command_center_section_app(), title: "Copy workspace path", icon: ICON_COPY, action: "copy-workspace-path" }
         ]
         for row in command_specs {
             let search_text = "${row.title} ${row.action}"
@@ -11890,67 +11905,73 @@ fn command_center_rows(s: DesktopState) -> Vec<CommandCenterRow> {
         let shown = 0u64
         let total = 0u64
         let expanded = scope == "conversations" || command_center_section_is_expanded(s, "conversations")
-        let limit = if has_query { if expanded { 80u64 } else { 3u64 } } else if scope == "conversations" { 80u64 } else { 3u64 }
+        let spec = zcode_command_center_spec()
+        let result_limit = spec.task_result_limit.to_u64()
+        let section_limit = spec.section_limit.to_u64()
+        let limit = if has_query { if expanded { result_limit } else { section_limit } } else if scope == "conversations" { result_limit } else { spec.context_section_limit.to_u64() }
         for i in 0..s.sessions.len() {
-            if total >= 80u64 { break }
+            if total >= result_limit { break }
             if !has_query && s.sessions[i] == s.session_id { continue }
             let title = if i < s.session_cache.len() && !s.session_cache[i].title.is_empty() { s.session_cache[i].title.clone() } else { s.sessions[i].clone() }
             let workspace_name = if i < s.session_cache.len() { path_basename(s.session_cache[i].workspace) } else { "" }
             let updated_label = if i < s.session_cache.len() { session_age_label(s.session_cache[i].updated_at, s.now_ns) } else { "" }
             let search_text = "$title $workspace_name"
             let title_matches = command_center_matches(query, search_text)
-            let snippets: Vec<str> = if has_query && i < s.session_cache.len() { command_center_session_snippets(s.session_cache[i], query, title_matches) } else { [] }
+            let snippets: Vec<str> = if has_query && i < s.session_cache.len() { command_center_session_snippets(s.session_cache[i], query) } else { [] }
             if snippets.len() == 0u64 {
                 if !title_matches { continue }
                 total += 1u64
                 if shown < limit {
-                    conversation_rows.push(CommandCenterRow { id: "session-$i", section: if has_query { "Conversations" } else { "Recent tasks" }, title: title.clone(), meta: workspace_name.clone(), trailing: updated_label.clone(), icon: ICON_MESSAGE, action: "session", index: i })
+                    conversation_rows.push(CommandCenterRow { id: "session-$i", section: if has_query { zcode_command_center_conversations() } else { zcode_command_center_recent_tasks() }, title: title.clone(), meta: workspace_name.clone(), trailing: updated_label.clone(), icon: ICON_MESSAGE, action: "session", index: i })
                     shown += 1u64
                 }
             } else {
                 for snippet_i in 0..snippets.len() {
-                    if total >= 80u64 { break }
+                    if total >= result_limit { break }
                     total += 1u64
                     if shown < limit {
-                        conversation_rows.push(CommandCenterRow { id: "session-$i-snippet-$snippet_i", section: "Conversations", title: title.clone(), meta: workspace_name.clone(), trailing: updated_label.clone(), snippet: snippets[snippet_i].clone(), icon: ICON_MESSAGE, action: "session", index: i })
+                        conversation_rows.push(CommandCenterRow { id: "session-$i-snippet-$snippet_i", section: zcode_command_center_conversations(), title: title.clone(), meta: workspace_name.clone(), trailing: updated_label.clone(), snippet: snippets[snippet_i].clone(), icon: ICON_MESSAGE, action: "session", index: i })
                         shown += 1u64
                     }
                 }
             }
         }
-        if has_query && scope == "all" && !expanded && total > 3u64 {
-            conversation_rows.push(CommandCenterRow { id: "more-conversations", section: "Conversations", title: "More results", icon: ICON_CHEVRON_DOWN, action: "expand-section", payload: "conversations" })
+        if has_query && scope == "all" && !expanded && total > section_limit {
+            conversation_rows.push(CommandCenterRow { id: "more-conversations", section: zcode_command_center_conversations(), title: zcode_command_center_more_results(), icon: ICON_CHEVRON_DOWN, action: "expand-section", payload: "conversations" })
         }
     }
 
     if include_files {
         let shown = 0u64
-        let limit = if has_query { if scope == "files" { 80u64 } else { 3u64 } } else if scope == "files" { 80u64 } else { 3u64 }
+        let spec = zcode_command_center_spec()
+        let result_limit = spec.file_result_limit.to_u64()
+        let section_limit = spec.section_limit.to_u64()
+        let limit = if has_query { if scope == "files" { result_limit } else { section_limit } } else if scope == "files" { result_limit } else { spec.context_section_limit.to_u64() }
         if !has_query {
             for chunk in split_diff_file_chunks(s.latest_diff) {
                 if shown >= limit { break }
                 let path = diff_file_path(chunk)
                 if path.is_empty() { continue }
                 let stats = diff_stats(chunk)
-                file_rows.push(CommandCenterRow { id: "changed-$path", section: "Recent changes", title: path.clone(), meta: "+${stats.0} -${stats.1}", icon: command_center_file_icon(path), action: "file", payload: path })
+                file_rows.push(CommandCenterRow { id: "changed-$path", section: zcode_command_center_recent_changes(), title: path.clone(), meta: "+${stats.0} -${stats.1}", icon: command_center_file_icon(path), action: "file", payload: path })
                 shown += 1u64
             }
         } else {
             let total = 0u64
             let expanded = scope == "files" || command_center_section_is_expanded(s, "files")
-            if expanded { limit = 80u64 }
+            if expanded { limit = result_limit }
             for path in s.workspace_files {
-                if total >= 80u64 { break }
+                if total >= result_limit { break }
                 if !command_center_matches(query, path) { continue }
                 total += 1u64
                 if shown < limit {
                     let owned_path = path.clone()
-                    file_rows.push(CommandCenterRow { id: "file-$owned_path", section: "Files", title: path_basename(owned_path), meta: path_parent_dir(owned_path), icon: command_center_file_icon(owned_path), action: "file", payload: owned_path })
+                    file_rows.push(CommandCenterRow { id: "file-$owned_path", section: zcode_command_center_files(), title: path_basename(owned_path), meta: path_parent_dir(owned_path), icon: command_center_file_icon(owned_path), action: "file", payload: owned_path })
                     shown += 1u64
                 }
             }
-            if scope == "all" && !expanded && total > 3u64 {
-                file_rows.push(CommandCenterRow { id: "more-files", section: "Files", title: "More results", icon: ICON_CHEVRON_DOWN, action: "expand-section", payload: "files" })
+            if scope == "all" && !expanded && total > section_limit {
+                file_rows.push(CommandCenterRow { id: "more-files", section: zcode_command_center_files(), title: zcode_command_center_more_results(), icon: ICON_CHEVRON_DOWN, action: "expand-section", payload: "files" })
             }
         }
     }
@@ -11968,27 +11989,33 @@ fn command_center_rows(s: DesktopState) -> Vec<CommandCenterRow> {
 }
 
 fn command_center_scope_button(mut v: ui.View<Msg>, key: str, label: str, icon: u64, scope: str, active: bool, s: DesktopState) {
-    let t = chrome_theme(s.theme)
+    let z = ztheme_ui(s)
+    let spec = zcode_command_center_spec()
     let row_id = v.scope_id().child(key)
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), border_w: 0.5, border: .Some(if active { t.border } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
-        app_icon(mut v, "${key}-icon", s, icon, 12.0)
-        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { t.text } else { t.muted }), font: ui.Font.sized(14.0, FONT_MEDIUM) }))
+    let active_bg = zcode_selected_over(s.theme, z.popover)
+    let inactive_hover = zcode_surface_hover_over(s.theme, z.popover)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(spec.scope_button_height), align: .Center, gap: spec.scope_button_gap, pad: ui.Insets.xy(spec.scope_button_padding_x + spec.scope_button_border_width, 0.0), style: v.style(ui.Style { radius: spec.scope_button_radius, bg: .Some(if active { active_bg } else { ui.Color.clear() }), border_w: spec.scope_button_border_width, border: .Some(if active { zcode_border_over(s.theme, active_bg, false) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_bg } else { inactive_hover }), pressed_bg: .Some(if active { active_bg } else { inactive_hover }), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+        app_icon_alpha(mut v, "${key}-icon", s, icon, spec.scope_button_icon_size, if active { 1.0 } else { 0.7 })
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(if active { z.foreground } else { z.foreground_subtle }), font: command_center_css_font(z.text_ui_base, FONT_MEDIUM, spec.scope_button_line_height) }))
     }
     v.on_click(.SetCommandCenterScope { scope: scope.clone() })
 }
 
-fn command_center_list_height(rows: Vec<CommandCenterRow>) -> f32 {
-    if rows.len() == 0u64 { return 64.0 }
-    let total: f32 = 4.0
+fn command_center_list_height(rows: Vec<CommandCenterRow>, viewport_h: f32, has_query: bool) -> f32 {
+    let spec = zcode_command_center_spec()
+    if rows.len() == 0u64 { return spec.empty_padding_y * 2.0 + spec.item_line_height }
+    let total: f32 = spec.list_padding_y * 2.0
     let last_section = ""
     for row in rows {
         if row.section != last_section {
             last_section = row.section.clone()
-            total += 40.0
+            total += spec.group_padding * 2.0 + spec.group_heading_effective_height
         }
-        total += if row.action == "expand-section" { 28.0 } else if !row.snippet.is_empty() { 44.0 } else { 32.0 }
+        total += if row.action == "expand-section" { spec.more_row_height + spec.more_row_margin_top } else if !row.snippet.is_empty() { spec.snippet_row_height } else if row.action == "session" && has_query { spec.plain_conversation_row_height } else { spec.item_effective_height }
     }
-    if total > 440.0 { 440.0 } else { total }
+    let viewport_cap = viewport_h - spec.list_viewport_reserve
+    let cap = if viewport_cap < spec.list_max_height { viewport_cap } else { spec.list_max_height }
+    if total > cap { cap } else { total }
 }
 
 fn command_center_highlight_query(s: DesktopState) -> str {
@@ -12017,7 +12044,7 @@ fn command_center_match_marks(text: str, query: str) -> Vec<bool> {
     marks
 }
 
-fn command_center_highlighted_text(mut v: ui.View<Msg>, key: str, text: str, query: str, color: ui.Color, theme: ui.tokens.Theme) {
+fn command_center_highlighted_text(mut v: ui.View<Msg>, key: str, text: str, query: str, color: ui.Color, theme: ui.tokens.Theme, line_height: f32) {
     let t = chrome_theme(theme)
     let marks = command_center_match_marks(text, query)
     let any_match = false
@@ -12026,7 +12053,7 @@ fn command_center_highlighted_text(mut v: ui.View<Msg>, key: str, text: str, que
     }
     v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 0.0 }) { mut v =>
         if !any_match {
-            v.text("${key}-single", text, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+            v.text("${key}-single", text, v.style(ui.Style { color: .Some(color), font: command_center_css_font(zcode_command_center_spec().item_font_size, FONT_REGULAR, line_height), text_trim: .Cap }))
         } else {
             let cursor = 0u64
             let part_i = 0u64
@@ -12036,9 +12063,13 @@ fn command_center_highlighted_text(mut v: ui.View<Msg>, key: str, text: str, que
                 while end < text.len() && marks[end] == marked { end += 1u64 }
                 let segment = text[cursor..end].clone()
                 if marked {
-                    v.text("$key-part-$part_i", segment, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_SEMIBOLD), text_trim: .Cap, radius: 2.0, bg: .Some(zai_accent_fill(theme)) }))
+                    let mark_font = command_center_css_font(zcode_command_center_spec().item_font_size, FONT_SEMIBOLD, line_height)
+                    let mark_w = v.measure_text(segment, mark_font)
+                    v.row("$key-part-$part_i", ui.Box { w: .Fixed(mark_w), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: zcode_command_center_spec().highlight_radius, bg: .Some(zai_accent_fill(theme)) }) }) { mut v =>
+                        v.text("$key-part-$part_i-text", segment, v.style(ui.Style { color: .Some(t.text), font: mark_font, text_trim: .Cap }))
+                    }
                 } else {
-                    v.text("$key-part-$part_i", segment, v.style(ui.Style { color: .Some(color), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                    v.text("$key-part-$part_i", segment, v.style(ui.Style { color: .Some(color), font: command_center_css_font(zcode_command_center_spec().item_font_size, FONT_REGULAR, line_height), text_trim: .Cap }))
                 }
                 part_i += 1u64
                 cursor = end
@@ -12056,7 +12087,8 @@ fn command_center_history_chip_width(entry: CommandCenterHistoryEntry) -> f32 {
     let prefix_w = if command_center_scope_prefix(entry.scope).is_empty() { 0.0 } else { 14.0 }
     let text_w = entry.query.len().to_f32() * 7.0
     let raw = 20.0 + prefix_w + text_w
-    if raw > 176.0 { 176.0 } else if raw < 36.0 { 36.0 } else { raw }
+    let max_width = zcode_command_center_spec().history_chip_max_width
+    if raw > max_width { max_width } else if raw < 36.0 { 36.0 } else { raw }
 }
 
 fn command_center_history_entry_line(entries: Vec<CommandCenterHistoryEntry>, index: u64, width_limit: f32) -> u64 {
@@ -12070,7 +12102,7 @@ fn command_center_history_entry_line(entries: Vec<CommandCenterHistoryEntry>, in
             used = 0.0
         }
         if i == index { return line }
-        used += chip_w + 6.0
+        used += chip_w + zcode_command_center_spec().history_region_gap
     }
     0u64
 }
@@ -12082,19 +12114,24 @@ fn command_center_history_line_count(entries: Vec<CommandCenterHistoryEntry>, wi
 
 fn command_center_history_height(s: DesktopState, width_limit: f32) -> f32 {
     if !command_center_history_visible(s) { return 0.0 }
+    let spec = zcode_command_center_spec()
     let lines = if s.command_center_history_expanded { command_center_history_line_count(s.command_center_history, width_limit) } else { 1u64 }
-    30.0 + (lines.to_f32() * 26.0)
+    let header_h = spec.history_header_effective_height
+    let region_h = spec.history_region_padding_top + spec.history_region_padding_bottom + (lines.to_f32() * spec.history_chip_min_height) + ((lines - 1u64).to_f32() * spec.history_region_gap)
+    header_h + region_h
 }
 
 fn command_center_history_chip(mut v: ui.View<Msg>, key: str, entry: CommandCenterHistoryEntry, index: u64, width: f32, s: DesktopState) {
-    let t = chrome_theme(s.theme)
-    let prefix = command_center_scope_prefix(entry.scope)
+    let z = ztheme_ui(s)
+    let spec = zcode_command_center_spec()
+    let prefix = zcode_command_center_scope_prefix(entry.scope)
     let chip_id = v.scope_id().child(key)
-    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(20.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 10.0, bg: .Some(ui.Color.clear()), border_w: 0.5, border: .Some(t.border), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: chip_id }) }) { mut v =>
+    let hover_bg = zcode_surface_hover_over(s.theme, z.popover)
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(spec.history_chip_min_height), align: .Center, gap: spec.history_chip_gap, pad: ui.Insets.xy(spec.history_chip_padding_x + spec.history_chip_border_width, 0.0), style: v.style(ui.Style { radius: spec.history_chip_min_height / 2.0, bg: .Some(ui.Color.clear()), border_w: spec.history_chip_border_width, border: .Some(zcode_border_over(s.theme, z.popover, false)), hover_bg: .Some(hover_bg), pressed_bg: .Some(hover_bg), transition: .Curve(motion.SNAP.enter), focus_for: chip_id }) }) { mut v =>
         if !prefix.is_empty() {
-            v.text("${key}-prefix", prefix, v.style(ui.Style { color: .Some(interactive_accent(s.theme)), font: ui.Font.sized(12.0, ui.FACE_MONO) }))
+            v.text("${key}-prefix", prefix, v.style(ui.Style { color: .Some(z.brand), font: ui.Font.sized(z.text_ui_xs, ui.FACE_MONO) }))
         }
-        v.text("${key}-query", ui.tokens.fit(entry.query, 22u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-query", ui.tokens.fit(entry.query, 22u64, ui.tokens.Cut.Right), v.style(ui.Style { color: .Some(z.foreground_subtle), font: command_center_css_font(z.text_ui_base, FONT_REGULAR, spec.metadata_line_height), text_trim: .Cap }))
     }
     v.on_click(.PickCommandCenterHistory { index })
 }
@@ -12684,30 +12721,38 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
     let rows = command_center_rows(s)
     let row_count = rows.len()
     let active_scope = command_center_resolved_query(s.command_center_query.value, s.command_center_scope).1
+    let has_query = !command_center_resolved_query(s.command_center_query.value, s.command_center_scope).0.trim().is_empty()
     let highlight_query = command_center_highlight_query(s)
     let input_id = command_center_input_id()
     let viewport_w = v.width()
     let viewport_h = v.height()
+    let spec = zcode_command_center_spec()
+    let z = ztheme_ui(s)
     let available_w = viewport_w - 32.0
-    let dialog_w = if available_w < 512.0 { available_w } else { 512.0 }
-    let history_width_limit = dialog_w - 68.0
+    let dialog_w = if available_w < spec.dialog_width { available_w } else { spec.dialog_width }
+    let chrome_w = spec.dialog_padding * 2.0 + spec.dialog_border_width * 2.0
+    let history_width_limit = dialog_w - chrome_w - spec.history_region_padding_x - spec.history_region_padding_right
     let history_h = command_center_history_height(s, history_width_limit)
-    let desired_h = 81.0 + command_center_list_height(rows) + history_h
-    let max_dialog_h = viewport_h - 96.0
+    let list_h = command_center_list_height(rows, viewport_h, has_query)
+    let header_block_h = spec.header_padding * 2.0 + spec.input_height + spec.scope_row_margin_top + spec.scope_button_height + spec.scope_row_bottom_padding + 1.0
+    let desired_h = chrome_w + header_block_h + list_h + history_h
+    let is_small = viewport_w < spec.small_breakpoint
+    let max_dialog_h = viewport_h - if is_small { spec.small_max_height_reserve } else { spec.large_max_height_reserve }
     let dialog_h = if desired_h > max_dialog_h && max_dialog_h > 180.0 { max_dialog_h } else { desired_h }
-    let top_inset = if viewport_w < 640.0 { 64.0 } else { 80.0 }
+    let top_inset = if is_small { spec.small_top_inset } else { spec.large_top_inset }
+    let dialog_inset = spec.dialog_padding + spec.dialog_border_width
     v.stack("command-center-overlay", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
-        v.rect("command-center-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.60)), pad: ui.Insets.zero() }) })
+        v.rect("command-center-backdrop", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, linear_alpha_for_srgb_black_over(z.background, spec.backdrop_alpha))), pad: ui.Insets.zero() }) })
         v.on_click(.CloseCommandCenter)
         v.col("command-center-positioner", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.spacer("command-center-top-inset", .Fixed(1.0), .Fixed(top_inset))
             v.row("command-center-center", ui.Box { w: .Fill, h: .Hug }) { mut v =>
                 v.spacer("command-center-left-fill", .Fill, .Fixed(1.0))
-                v.col("command-center-dialog", ui.Box { w: .Fixed(dialog_w), h: .Fixed(dialog_h), pad: ui.Insets.all(2.0), style: v.style(ui.Style {
-                    radius: 16.0
-                    bg: .Some(glass_menu_fill(s.theme))
-                    border_w: 0.5
-                    border: .Some(glass_control_border(s.theme))
+                v.col("command-center-dialog", ui.Box { w: .Fixed(dialog_w), h: .Fixed(dialog_h), pad: ui.Insets.all(dialog_inset), style: v.style(ui.Style {
+                    radius: spec.dialog_radius
+                    bg: .Some(z.popover)
+                    border_w: spec.dialog_border_width
+                    border: .Some(zcode_border_over(s.theme, z.popover, false))
                     shadow_blur: 12.0
                     shadow_dy: 4.0
                     shadow_alpha: if s.theme is .Dark { 0.32 } else { 0.16 }
@@ -12716,18 +12761,18 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                     fade_enter: true
                     fade_exit: true
                 }) }) { mut v =>
-                    v.col("command-center-header", ui.Box { w: .Fill, h: .Fixed(80.0), pad: ui.Insets.all(8.0), gap: 6.0 }) { mut v =>
-                        v.row("command-center-input-row", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 16.0, bg: .Some(composer_surface_fill(s.theme)), border_w: 0.5, border: .Some(glass_control_border(s.theme)) }) }) { mut v =>
-                            app_icon(mut v, "command-center-search-icon", s, ICON_SEARCH, 14.0)
+                    v.col("command-center-header", ui.Box { w: .Fill, h: .Fixed(spec.header_padding * 2.0 + spec.input_height + spec.scope_row_margin_top + spec.scope_button_height + spec.scope_row_bottom_padding), pad: ui.Insets.all(spec.header_padding), gap: spec.scope_row_margin_top }) { mut v =>
+                        v.row("command-center-input-row", ui.Box { w: .Fill, h: .Fixed(spec.input_height), align: .Center, gap: spec.input_gap, pad: ui.Insets.xy(spec.input_padding_x + spec.input_border_width, 0.0), style: v.style(ui.Style { radius: spec.input_radius, bg: .Some(z.input_focused), border_w: spec.input_border_width, border: .Some(zcode_border_over_input(s.theme, true)) }) }) { mut v =>
+                            app_icon_alpha(mut v, "command-center-search-icon", s, ICON_SEARCH, spec.search_icon_size, 0.4)
                             let input_st = v.style(ui.Style {
                                 pad: ui.Insets.xy(0.0, 2.0)
                                 radius: 16.0
                                 bg: .Some(ui.Color.clear())
-                                color: .Some(if s.command_center_query.value.is_empty() { t.subtle } else { t.text })
-                                font: ui.Font.sized(14.0, FONT_REGULAR)
+                                color: .Some(if s.command_center_query.value.is_empty() { z.foreground_subtlest } else { z.foreground })
+                                font: command_center_css_font(z.text_ui_base, FONT_REGULAR, spec.input_line_height)
                                 focus_for: input_id
                             })
-                            v.text_field("command-center-search", "Search commands, chats, files...", s.command_center_query, .{ style: input_st }, |move c| command_center_search_changed(move c))
+                            v.text_field("command-center-search", zcode_command_center_placeholder(), s.command_center_query, .{ style: input_st }, |move c| command_center_search_changed(move c))
                             v.on_input(|move e| match move e {
                                 ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => .Send(Msg.CommandCenterMove { forward: true }),
                                 ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => .Send(Msg.CommandCenterMove { forward: false }),
@@ -12736,18 +12781,18 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                 _ => .Pass,
                             })
                         }
-                        v.row("command-center-scopes", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, gap: 4.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.0 } }) { mut v =>
-                            command_center_scope_button(mut v, "cc-scope-all", "All", ICON_LIST, "all", active_scope == "all", s)
-                            command_center_scope_button(mut v, "cc-scope-commands", "Commands", ICON_ROCKET, "commands", active_scope == "commands", s)
-                            command_center_scope_button(mut v, "cc-scope-conversations", "Conversations", ICON_MESSAGES, "conversations", active_scope == "conversations", s)
-                            command_center_scope_button(mut v, "cc-scope-files", "Files", ICON_FILE, "files", active_scope == "files", s)
+                        v.row("command-center-scopes", ui.Box { w: .Fill, h: .Fixed(spec.scope_button_height + spec.scope_row_bottom_padding), align: .Center, gap: spec.scope_row_gap, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: spec.scope_row_bottom_padding } }) { mut v =>
+                            command_center_scope_button(mut v, "cc-scope-all", zcode_command_center_scope_all(), ICON_LIST, "all", active_scope == "all", s)
+                            command_center_scope_button(mut v, "cc-scope-commands", zcode_command_center_scope_commands(), ICON_ROCKET, "commands", active_scope == "commands", s)
+                            command_center_scope_button(mut v, "cc-scope-conversations", zcode_command_center_scope_conversations(), ICON_MESSAGES, "conversations", active_scope == "conversations", s)
+                            command_center_scope_button(mut v, "cc-scope-files", zcode_command_center_scope_files(), ICON_FILE, "files", active_scope == "files", s)
                         }
                     }
-                    v.rect("command-center-header-border", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero_separator(s.theme)), pad: ui.Insets.zero() }) })
-                    v.scroll("command-center-results", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                    v.rect("command-center-header-border", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(zcode_border_over(s.theme, z.popover, false)), pad: ui.Insets.zero() }) })
+                    v.scroll("command-center-results", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(spec.list_padding_x, spec.list_padding_y) }) { mut v =>
                         if row_count == 0u64 {
-                            v.row("command-center-empty-row", ui.Box { w: .Fill, h: .Fixed(56.0), align: .Center, justify: .Center }) { mut v =>
-                                v.text("command-center-empty", "No results", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                            v.row("command-center-empty-row", ui.Box { w: .Fill, h: .Fixed(spec.empty_padding_y * 2.0 + spec.item_line_height), align: .Center, justify: .Center }) { mut v =>
+                                v.text("command-center-empty", zcode_command_center_no_results(), v.style(ui.Style { color: .Some(z.foreground_subtle), font: command_center_css_font(z.text_ui_base, FONT_REGULAR, spec.item_line_height) }))
                             }
                         } else {
                             let last_section = ""
@@ -12755,30 +12800,38 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                 let row = rows[row_i]
                                 if row.section != last_section {
                                     last_section = row.section.clone()
-                                    v.text("command-center-section-$row_i", row.section, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_MEDIUM), pad: ui.Insets.xy(10.0, 6.0) }))
+                                    v.spacer("command-center-group-top-$row_i", .Fixed(1.0), .Fixed(spec.group_padding))
+                                    v.row("command-center-section-row-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.group_heading_effective_height), align: .Center }) { mut v =>
+                                        v.text("command-center-section-$row_i", row.section, v.style(ui.Style { color: .Some(z.foreground_subtle), font: command_center_css_font(z.text_ui_base, FONT_MEDIUM, spec.item_line_height), pad: ui.Insets.xy(spec.group_heading_padding_x, spec.group_heading_padding_y) }))
+                                    }
                                 }
                                 let active = row_i == s.command_center_active
                                 let is_more_row = row.action == "expand-section"
                                 let row_id = v.scope_id().child("command-center-row-$row_i")
-                                let row_h = if is_more_row { 28.0 } else if !row.snippet.is_empty() { 44.0 } else { 32.0 }
-                                let row_pad = if is_more_row { ui.Insets { left: 32.0, top: 0.0, right: 10.0, bottom: 0.0 } } else { ui.Insets.xy(10.0, 0.0) }
-                                v.row("command-center-row-$row_i", ui.Box { w: .Fill, h: .Fixed(row_h), align: .Center, gap: 8.0, pad: row_pad, style: v.style(ui.Style { radius: 12.0, bg: .Some(if active { hero_default_fill(s.theme) } else { ui.Color.clear() }), hover_bg: .Some(if active { active_hover_fill(s.theme) } else { hero_hover_fill(s.theme) }), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
+                                let row_h = if is_more_row { spec.more_row_height } else if !row.snippet.is_empty() { spec.snippet_row_height } else if row.action == "session" && has_query { spec.plain_conversation_row_height } else { spec.item_effective_height }
+                                let row_pad = if is_more_row { ui.Insets { left: spec.more_row_left_padding, top: 0.0, right: spec.more_row_padding_x, bottom: 0.0 } } else { ui.Insets.xy(spec.item_padding_x, 0.0) }
+                                if is_more_row {
+                                    v.spacer("command-center-more-margin-$row_i", .Fixed(1.0), .Fixed(spec.more_row_margin_top))
+                                }
+                                v.row("command-center-row-$row_i", ui.Box { w: .Fill, h: .Fixed(row_h), align: .Center, gap: spec.item_gap, pad: row_pad, style: v.style(ui.Style { radius: spec.item_radius, bg: .Some(if active { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), transition: .Curve(motion.SNAP.enter), focus_for: row_id }) }) { mut v =>
                                     if is_more_row {
-                                        v.text("command-center-row-title-$row_i", row.title, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
-                                        app_icon(mut v, "command-center-row-icon-$row_i", s, row.icon, 14.0)
+                                        v.text("command-center-row-title-$row_i", row.title, v.style(ui.Style { color: .Some(t.muted), font: command_center_css_font(zcode_command_center_spec().item_font_size, FONT_REGULAR, spec.item_line_height), text_trim: .Cap }))
+                                        app_icon_alpha(mut v, "command-center-row-icon-$row_i", s, row.icon, spec.item_icon_size, 0.7)
                                     } else {
-                                        app_icon(mut v, "command-center-row-icon-$row_i", s, row.icon, 14.0)
-                                        if !row.snippet.is_empty() {
+                                        app_icon_alpha(mut v, "command-center-row-icon-$row_i", s, row.icon, spec.item_icon_size, if row.action == "file" { 1.0 } else { 0.7 })
+                                        if row.action == "session" && has_query {
                                             v.col("command-center-row-text-$row_i", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 0.0 }) { mut v =>
-                                                v.row("command-center-row-title-line-$row_i", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, gap: 0.0 }) { mut v =>
-                                                    command_center_highlighted_text(mut v, "command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), highlight_query, t.text, s.theme)
+                                                v.row("command-center-row-title-line-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.snippet_title_line_height), align: .Center, gap: 0.0 }) { mut v =>
+                                                    command_center_highlighted_text(mut v, "command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), highlight_query, t.text, s.theme, spec.snippet_title_line_height)
                                                 }
-                                                v.row("command-center-row-snippet-line-$row_i", ui.Box { w: .Fill, h: .Fixed(16.0), align: .Center, gap: 0.0 }) { mut v =>
-                                                    command_center_highlighted_text(mut v, "command-center-row-snippet-$row_i", ui.tokens.fit(row.snippet, 52u64, ui.tokens.Cut.Right), highlight_query, t.muted, s.theme)
+                                                if !row.snippet.is_empty() {
+                                                    v.row("command-center-row-snippet-line-$row_i", ui.Box { w: .Fill, h: .Fixed(spec.snippet_line_height), align: .Center, gap: 0.0 }) { mut v =>
+                                                        command_center_highlighted_text(mut v, "command-center-row-snippet-$row_i", ui.tokens.fit(row.snippet, 52u64, ui.tokens.Cut.Right), highlight_query, t.muted, s.theme, spec.snippet_line_height)
+                                                    }
                                                 }
                                             }
                                         } else {
-                                            command_center_highlighted_text(mut v, "command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), highlight_query, t.text, s.theme)
+                                            command_center_highlighted_text(mut v, "command-center-row-title-$row_i", ui.tokens.fit(row.title, 42u64, ui.tokens.Cut.Right), highlight_query, t.text, s.theme, spec.item_line_height)
                                         }
                                         v.spacer("command-center-row-fill-$row_i", .Fill, .Fill)
                                         if !row.meta.is_empty() {
@@ -12786,47 +12839,51 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                                 let stat_parts = std.text.split(row.meta, " ")
                                                 v.row("command-center-row-stats-$row_i", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 4.0 }) { mut v =>
                                                     if stat_parts.len() > 0u64 {
-                                                        v.text("command-center-row-stat-add-$row_i", stat_parts[0u64], v.style(ui.Style { color: .Some(diff_addition_bar(s.theme)), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                                        v.text("command-center-row-stat-add-$row_i", stat_parts[0u64], v.style(ui.Style { color: .Some(diff_addition_bar(s.theme)), font: command_center_css_font(zcode_command_center_spec().item_font_size, FONT_REGULAR, spec.metadata_line_height) }))
                                                     }
                                                     if stat_parts.len() > 1u64 {
-                                                        v.text("command-center-row-stat-del-$row_i", stat_parts[1u64], v.style(ui.Style { color: .Some(diff_deletion_bar(s.theme)), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                                        v.text("command-center-row-stat-del-$row_i", stat_parts[1u64], v.style(ui.Style { color: .Some(diff_deletion_bar(s.theme)), font: command_center_css_font(zcode_command_center_spec().item_font_size, FONT_REGULAR, spec.metadata_line_height) }))
                                                     }
                                                 }
                                             } else {
-                                                command_center_highlighted_text(mut v, "command-center-row-meta-$row_i", ui.tokens.fit(row.meta, 30u64, ui.tokens.Cut.Middle), highlight_query, t.muted, s.theme)
+                                                command_center_highlighted_text(mut v, "command-center-row-meta-$row_i", ui.tokens.fit(row.meta, 30u64, ui.tokens.Cut.Middle), highlight_query, t.muted, s.theme, spec.metadata_line_height)
                                             }
                                         }
                                         if !row.trailing.is_empty() {
-                                            v.text("command-center-row-trailing-$row_i", row.trailing, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
+                                            v.text("command-center-row-trailing-$row_i", row.trailing, v.style(ui.Style { color: .Some(ztheme_ui(s).foreground_subtlest), font: command_center_css_font(spec.timestamp_font_size, FONT_REGULAR, spec.timestamp_line_height), text_trim: .Cap }))
                                         }
                                         if !row.shortcut.is_empty() {
-                                            v.row("command-center-row-shortcut-$row_i", ui.Box { w: .Hug, h: .Fixed(16.0), align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: 2.0 }) }) { mut v =>
-                                                v.text("command-center-row-shortcut-text-$row_i", row.shortcut, v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, FONT_REGULAR) }))
+                                            v.row("command-center-row-shortcut-$row_i", ui.Box { w: .Hug, h: .Fixed(spec.shortcut_pill_height), align: .Center, pad: ui.Insets.xy(spec.shortcut_pill_padding_x, 0.0), style: v.style(ui.Style { bg: .Some(hero_segment(s.theme)), radius: spec.shortcut_pill_radius }) }) { mut v =>
+                                                v.text("command-center-row-shortcut-text-$row_i", row.shortcut, v.style(ui.Style { color: .Some(t.muted), font: command_center_css_font(zcode_command_center_spec().item_font_size, FONT_REGULAR, spec.metadata_line_height) }))
                                             }
                                         }
                                     }
                                 }
                                 v.on_click(.CommandCenterPick { action: row.action.clone(), payload: row.payload.clone(), index: row.index })
+                                let section_ends = row_i + 1u64 == rows.len() || rows[row_i + 1u64].section != row.section
+                                if section_ends {
+                                    v.spacer("command-center-group-bottom-$row_i", .Fixed(1.0), .Fixed(spec.group_padding))
+                                }
                             }
                         }
                     }
                     if command_center_history_visible(s) {
                         let line_count = if s.command_center_history_expanded { command_center_history_line_count(s.command_center_history, history_width_limit) } else { 1u64 }
                         v.col("command-center-history", ui.Box { w: .Fill, h: .Fixed(history_h) }) { mut v =>
-                            v.row("command-center-history-header", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
-                                v.text("command-center-history-title", "History", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, FONT_MEDIUM) }))
+                            v.row("command-center-history-header", ui.Box { w: .Fill, h: .Fixed(spec.history_header_effective_height), align: .Center, gap: spec.history_header_gap, pad: ui.Insets { left: spec.history_header_padding_x, top: spec.history_header_padding_top, right: spec.history_header_padding_x, bottom: 0.0 } }) { mut v =>
+                                v.text("command-center-history-title", zcode_command_center_history(), v.style(ui.Style { color: .Some(z.foreground_subtle), font: command_center_css_font(z.text_ui_sm, FONT_MEDIUM, spec.item_line_height) }))
                                 v.spacer("command-center-history-title-fill", .Fill, .Fill)
                                 let clear_id = v.scope_id().child("command-center-history-clear")
-                                v.row("command-center-history-clear", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: clear_id }) }) { mut v =>
-                                    app_icon(mut v, "command-center-history-clear-icon", s, ICON_TRASH, 14.0)
+                                v.row("command-center-history-clear", ui.Box { w: .Fixed(spec.history_action_size), h: .Fixed(spec.history_action_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.history_action_radius, hover_bg: .Some(zcode_surface_hover_over(s.theme, z.popover)), pressed_bg: .Some(zcode_surface_hover_over(s.theme, z.popover)), transition: .Curve(motion.SNAP.enter), focus_for: clear_id }) }) { mut v =>
+                                    app_icon_alpha(mut v, "command-center-history-clear-icon", s, ICON_TRASH, spec.history_action_icon_size, 0.7)
                                 }
                                 v.on_click(.ClearCommandCenterHistory)
                             }
                             v.stack("command-center-history-chip-region", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                                v.col("command-center-history-chip-lines", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 44.0, bottom: 8.0 }, gap: 6.0 }) { mut v =>
-                                    for line_i in 0..6u64 {
+                                v.col("command-center-history-chip-lines", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: spec.history_region_padding_x, top: spec.history_region_padding_top, right: spec.history_region_padding_right, bottom: spec.history_region_padding_bottom }, gap: spec.history_region_gap }) { mut v =>
+                                    for line_i in 0..spec.history_limit.to_u64() {
                                         if line_i < line_count {
-                                            v.row("command-center-history-line-$line_i", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
+                                            v.row("command-center-history-line-$line_i", ui.Box { w: .Fill, h: .Fixed(spec.history_chip_min_height), align: .Center, gap: spec.history_region_gap }) { mut v =>
                                                 for entry_i in 0..s.command_center_history.len() {
                                                     if command_center_history_entry_line(s.command_center_history, entry_i, history_width_limit) == line_i {
                                                         let entry = s.command_center_history[entry_i]
@@ -12837,13 +12894,13 @@ fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
                                         }
                                     }
                                 }
-                                if s.command_center_history.len() > 6u64 {
+                                if s.command_center_history.len() > spec.history_visible_chip_threshold.to_u64() {
                                     v.row("command-center-history-expand-position", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                                         v.spacer("command-center-history-expand-left", .Fill, .Fill)
-                                        v.col("command-center-history-expand-column", ui.Box { w: .Fixed(36.0), h: .Fill, pad: ui.Insets { left: 0.0, top: 4.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+                                        v.col("command-center-history-expand-column", ui.Box { w: .Fixed(spec.history_expand_right + spec.history_action_size), h: .Fill, pad: ui.Insets { left: 0.0, top: spec.history_expand_top, right: spec.history_expand_right, bottom: 0.0 } }) { mut v =>
                                             let expand_id = v.scope_id().child("command-center-history-expand")
-                                            v.row("command-center-history-expand", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: expand_id }) }) { mut v =>
-                                                app_icon(mut v, "command-center-history-expand-icon", s, if s.command_center_history_expanded { ICON_CHEVRON_UP } else { ICON_CHEVRON_DOWN }, 14.0)
+                                            v.row("command-center-history-expand", ui.Box { w: .Fixed(spec.history_action_size), h: .Fixed(spec.history_action_size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: spec.history_action_radius, hover_bg: .Some(zcode_surface_hover_over(s.theme, z.popover)), pressed_bg: .Some(zcode_surface_hover_over(s.theme, z.popover)), transition: .Curve(motion.SNAP.enter), focus_for: expand_id }) }) { mut v =>
+                                                app_icon_alpha(mut v, "command-center-history-expand-icon", s, if s.command_center_history_expanded { ICON_CHEVRON_UP } else { ICON_CHEVRON_DOWN }, spec.history_action_icon_size, 0.7)
                                             }
                                             v.on_click(.ToggleCommandCenterHistoryExpanded)
                                         }
@@ -35748,12 +35805,11 @@ test "command center conversation search produces zcode style snippets" {
         }
     }
     assert snippet_rows == 1u64
-    let snippets = command_center_session_snippets(session, "needle", false)
+    let snippets = command_center_session_snippets(session, "needle")
     assert snippets.len() == 1u64
     assert snippets[0u64].starts_with("...")
-    let fallback = command_center_session_snippets(session, "unmatched-title", true)
-    assert fallback.len() == 1u64
-    assert fallback[0u64].contains("First setup")
+    let title_only = command_center_session_snippets(session, "unmatched-title")
+    assert title_only.len() == 0u64
 }
 
 test "command center search history persists dedupes and clears per workspace" {
