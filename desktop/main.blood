@@ -445,6 +445,7 @@ struct DesktopState {
     side_pane_floating_menu_highlight_active: bool = false
     side_pane_floating_menu_typeahead: str = ""
     side_pane_floating_menu_typeahead_ns: u64 = 0u64
+    side_pane_floating_menu_focus_serial: u64 = 0u64
     side_pane_floating_drag_armed: bool = false
     side_pane_floating_dragging: bool = false
     side_pane_floating_drag_x: f32 = 0.0
@@ -1170,7 +1171,12 @@ enum Msg {
     ApplyFloatingComposerBlur { serial: u64 }
     FloatingMenuBlur
     CancelFloatingMenuBlur
+    FloatingMenuContentFocused
+    FloatingMenuItemFocused { index: u64 }
     ApplyFloatingMenuBlur { serial: u64 }
+    SyncFloatingMenuFocus
+    SyncFloatingMenuTriggerFocus
+    FloatingMenuContentPointer
     FloatingMinimizedCrossingFrame { serial: u64, frame: u64 }
     EndFloatingMinimizedCrossing { serial: u64 }
     ToggleFloatingExpanded { from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32 }
@@ -5052,6 +5058,29 @@ fn composer_prompt_parent_id_floating() -> ui.Id {
 
 fn floating_grip_focus_id() -> ui.Id {
     ui.key("root-stack").child("full-view-floating-composer-positioner").child("full-view-floating-position-layer").child("full-view-floating-composer-row").child("full-view-floating-window").child("full-view-floating-composer").child("full-view-floating-header").child("floating-grip")
+}
+
+fn floating_menu_content_focus_id() -> ui.Id {
+    ui.key("root-stack").child("full-view-floating-composer-positioner").child("floating-menu-position-layer").child("floating-menu-row").child("floating-grip-menu")
+}
+
+fn floating_menu_item_focus_id(index: u64) -> ui.Id {
+    floating_menu_content_focus_id().child(if index == 0u64 { "floating-menu-open-conversation" } else { "floating-menu-minimize" })
+}
+
+fn floating_menu_focus_trace(s: DesktopState, event: str) needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.sys.Env.var("ASTRACODE_SIDE_PANE_GEOMETRY_TRACE") ?? ""
+    if dir.is_empty() { return }
+    std.sys.write_text(std.path.join(dir, "menu-focus-${s.side_pane_floating_menu_focus_serial}-$event.txt"), event) catch { std.sys.IoError { .. } => return }
+}
+
+fn focus_floating_menu_target(s: DesktopState, mut cmds: ui.Cmds<Msg>) {
+    if !s.side_pane_floating_menu_open { return }
+    if s.side_pane_floating_menu_highlight_active {
+        cmds.focus(floating_menu_item_focus_id(s.side_pane_floating_menu_highlight))
+    } else {
+        cmds.focus(floating_menu_content_focus_id())
+    }
 }
 
 fn composer_prompt_id(empty: bool) -> ui.Id {
@@ -24141,9 +24170,9 @@ fn floating_lucide_loader(mut v: ui.View<Msg>, key: str, size: f32, ink: ui.Colo
 
 fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32, sidebar_w: f32) {
     let key = "floating-grip"
-    let target_id = v.scope_id().child(key)
     let menu_open = s.side_pane_floating_menu_open
-    let st = v.style(ui.Style { radius: 8.0, bg: .Some(if s.side_pane_floating_menu_open { ztheme_ui(s).selected } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
+    let menu_typeahead_empty = s.side_pane_floating_menu_typeahead.is_empty()
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(if s.side_pane_floating_menu_open { ztheme_ui(s).selected } else { ui.Color.clear() }), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter) })
     v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: st }) { mut v =>
         app_icon(mut v, "floating-grip-icon", s, ICON_LUCIDE_GRIP_VERTICAL, 16.0)
     }
@@ -24169,7 +24198,7 @@ fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y:
         ui.InputEvent { kind: .Key { key: .Home, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuHomeEnd { end: false }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .End, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuHomeEnd { end: true }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuAccept) } else { .Send(Msg.OpenFloatingMenuKeyboard { last: false }) },
-        ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuAccept) } else { .Send(Msg.OpenFloatingMenuKeyboard { last: false }) },
+        ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => if menu_open { if menu_typeahead_empty { .Send(Msg.FloatingMenuAccept) } else { .Send(Msg.FloatingMenuTypeahead { text: " " }) } } else { .Send(Msg.OpenFloatingMenuKeyboard { last: false }) },
         ui.InputEvent { kind: .Text { text }, .. } => if menu_open { .Send(Msg.FloatingMenuTypeahead { text: text.clone() }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuTypeahead { text: std.text.from_scalar(ch) }) } else { .Pass },
         _ => .Pass,
@@ -24178,19 +24207,28 @@ fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y:
 }
 
 fn floating_menu_item(mut v: ui.View<Msg>, key: str, index: u64, icon: u64, label: str, s: DesktopState, move msg: Msg) {
-    let target_id = v.scope_id().child(key)
     let spec = zcode_side_pane_full_view_spec()
     let z = ztheme_ui(s)
     let highlighted = s.side_pane_floating_menu_highlight_active && s.side_pane_floating_menu_highlight == index
-    let st = v.style(ui.Style { radius: spec.floating_menu_item_radius, bg: .Some(if highlighted { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), focus_for: target_id })
+    let typeahead_empty = s.side_pane_floating_menu_typeahead.is_empty()
+    let hover_bg: Option<ui.Color> = if s.side_pane_floating_menu_highlight_active { .None } else { .Some(z.menu_hover) }
+    let st = v.style(ui.Style { radius: spec.floating_menu_item_radius, bg: .Some(if highlighted { z.menu_hover } else { ui.Color.clear() }), hover_bg, pressed_bg: .Some(z.menu_hover) })
     v.row(key, ui.Box { w: .Fill, h: .Fixed(floating_menu_item_height(spec, z.text_ui_base)), align: .Center, gap: spec.floating_menu_item_gap, pad: ui.Insets.xy(spec.floating_menu_item_pad_x, spec.floating_menu_item_pad_y), style: st }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 16.0)
         v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
     }
     v.on_click(move msg)
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.CancelFloatingMenuBlur),
-        ui.InputEvent { kind: .Move, .. } => .Send(Msg.FloatingMenuHighlight { index }),
+        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.FloatingMenuItemFocused { index }),
+        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingMenuBlur),
+        ui.InputEvent { kind: .Move, .. } => if highlighted { .Take } else { .Send(Msg.FloatingMenuHighlight { index }) },
+        ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => .Send(Msg.CloseFloatingMenu),
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => .Send(Msg.FloatingMenuMove { forward: true }),
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => .Send(Msg.FloatingMenuMove { forward: false }),
+        ui.InputEvent { kind: .Key { key: .Home, .. }, .. } => .Send(Msg.FloatingMenuHomeEnd { end: false }),
+        ui.InputEvent { kind: .Key { key: .End, .. }, .. } => .Send(Msg.FloatingMenuHomeEnd { end: true }),
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.FloatingMenuAccept),
+        ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => if typeahead_empty { .Send(Msg.FloatingMenuAccept) } else { .Send(Msg.FloatingMenuTypeahead { text: " " }) },
         ui.InputEvent { kind: .Text { text }, .. } => .Send(Msg.FloatingMenuTypeahead { text: text.clone() }),
         ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, .. } => .Send(Msg.FloatingMenuTypeahead { text: std.text.from_scalar(ch) }),
         _ => .Pass,
@@ -24214,7 +24252,7 @@ fn floating_menu_present(s: DesktopState) -> bool {
     s.side_pane_floating_menu_open || s.side_pane_floating_menu_closing
 }
 
-fn open_floating_menu(mut s: DesktopState) needs { std.sys.Clock } {
+fn open_floating_menu(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock } {
     s.side_pane_floating_menu_open = true
     s.side_pane_floating_menu_open_start_ns = std.sys.Clock.wall().ns.to_u64()
     s.side_pane_floating_menu_open_animating = true
@@ -24225,17 +24263,21 @@ fn open_floating_menu(mut s: DesktopState) needs { std.sys.Clock } {
     s.side_pane_floating_menu_highlight_active = false
     s.side_pane_floating_menu_typeahead = ""
     s.side_pane_floating_menu_typeahead_ns = 0u64
+    cmds.after(std.time.millis(16i64), .SyncFloatingMenuFocus)
+}
+
+fn begin_floating_menu_close(mut s: DesktopState) -> bool needs { std.sys.Clock } {
+    s.side_pane_floating_menu_open = false
+    s.side_pane_floating_menu_open_animating = false
+    if s.side_pane_floating_menu_closing { return false }
+    s.side_pane_floating_menu_closing = true
+    s.side_pane_floating_menu_close_start_ns = std.sys.Clock.wall().ns.to_u64()
+    s.side_pane_floating_menu_close_pending = true
+    true
 }
 
 fn start_floating_menu_close(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock } {
-    s.side_pane_floating_menu_open = false
-    s.side_pane_floating_menu_open_animating = false
-    if !s.side_pane_floating_menu_closing {
-        s.side_pane_floating_menu_closing = true
-        s.side_pane_floating_menu_close_start_ns = std.sys.Clock.wall().ns.to_u64()
-        s.side_pane_floating_menu_close_pending = true
-        flush_popover_motion(mut s, mut cmds)
-    }
+    if begin_floating_menu_close(mut s) { flush_popover_motion(mut s, mut cmds) }
 }
 
 fn close_floating_menu_animated(mut s: DesktopState, mut cmds: ui.Cmds<Msg>) needs { std.sys.Clock } {
@@ -24283,6 +24325,42 @@ fn floating_menu_motion_y_offset(s: DesktopState) -> f32 {
     let spec = zcode_side_pane_full_view_spec()
     if s.side_pane_floating_menu_closing { return 0.0 }
     (1.0 - floating_menu_motion_progress(s)) * spec.floating_menu_slide_px
+}
+
+fn floating_menu_base_rect(s: DesktopState, abs_x: f32, abs_y: f32, window_w: f32) -> (f32, f32, f32, f32) {
+    let spec = zcode_side_pane_full_view_spec()
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let menu_w = spec.floating_menu_width
+    let menu_pad = spec.floating_menu_padding + spec.floating_menu_border_width
+    let menu_item_h = floating_menu_item_height(spec, ztheme_ui(s).text_ui_base)
+    let menu_h = menu_pad * 2.0 + menu_item_h * 2.0 + spec.floating_menu_gap
+    let raw_menu_x = abs_x + window_w - menu_w - 8.0
+    let menu_x = if raw_menu_x < 8.0 { 8.0 } else if raw_menu_x + menu_w > viewport_w - 8.0 { viewport_w - menu_w - 8.0 } else { raw_menu_x }
+    let trigger_top = abs_y + (spec.floating_header_height - 24.0) / 2.0
+    let above_y = trigger_top - menu_h - spec.floating_menu_side_offset
+    let menu_y = if above_y >= 8.0 { above_y } else { abs_y + spec.floating_header_height + spec.floating_menu_side_offset }
+    (menu_x, menu_y, menu_w, menu_h)
+}
+
+fn floating_menu_rect_contains(rect: (bool, f32, f32, f32, f32), x: f32, y: f32) -> bool {
+    rect.0 && x >= rect.1 && x < rect.1 + rect.3 && y >= rect.2 && y < rect.2 + rect.4
+}
+
+fn floating_menu_current_rect(s: DesktopState) -> (bool, f32, f32, f32, f32) {
+    let empty: (bool, f32, f32, f32, f32) = (false, 0.0, 0.0, 0.0, 0.0)
+    if !floating_menu_present(s) || side_pane_full_floating_stored(s) == "minimized" { return empty }
+    let target = floating_resting_geometry_target(s)
+    if !target.0 { return empty }
+    let abs_x = target.1
+    let abs_y = target.2
+    let window_w = target.3
+    if s.side_pane_floating_geom_active && !s.side_pane_floating_drag_armed && !s.side_pane_floating_minimized_crossing {
+        abs_x = s.side_pane_floating_geom_x
+        abs_y = s.side_pane_floating_geom_y
+        window_w = s.side_pane_floating_geom_w
+    }
+    let rect = floating_menu_base_rect(s, abs_x, abs_y, window_w)
+    (true, rect.0, rect.1, rect.2, rect.3)
 }
 
 fn floating_menu_label(index: u64) -> str {
@@ -24952,24 +25030,37 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
         }
         floating_answer_bubble_layer(mut v, s, abs_x, abs_y, window_w, window_h, anchor, sidebar_w, slot_w, slot_h, slot_top)
         if floating_menu_present(s) && !minimized {
-            let menu_w = spec.floating_menu_width
+            let menu_rect = floating_menu_base_rect(s, abs_x, abs_y, window_w)
+            let menu_x = menu_rect.0
+            let base_menu_y = menu_rect.1
+            let menu_w = menu_rect.2
+            let menu_h = menu_rect.3
             let menu_pad = spec.floating_menu_padding + spec.floating_menu_border_width
-            let menu_item_h = floating_menu_item_height(spec, ztheme_ui(s).text_ui_base)
-            let menu_h = menu_pad * 2.0 + menu_item_h * 2.0 + spec.floating_menu_gap
-            let raw_menu_x = abs_x + window_w - menu_w - 8.0
-            let menu_x = if raw_menu_x < 8.0 { 8.0 } else if raw_menu_x + menu_w > viewport_w - 8.0 { viewport_w - menu_w - 8.0 } else { raw_menu_x }
-            let trigger_top = abs_y + (spec.floating_header_height - 24.0) / 2.0
-            let above_y = trigger_top - menu_h - spec.floating_menu_side_offset
-            let base_menu_y = if above_y >= 8.0 { above_y } else { abs_y + spec.floating_header_height + spec.floating_menu_side_offset }
             let menu_y = base_menu_y + floating_menu_motion_y_offset(s)
             v.col("floating-menu-position-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), gap: 0.0, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
                 v.spacer("floating-menu-top-space", .Fixed(0.0), .Fixed(menu_y))
                 v.row("floating-menu-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                     v.spacer("floating-menu-left-space", .Fixed(menu_x), .Fixed(0.0))
+                    let menu_typeahead_empty = s.side_pane_floating_menu_typeahead.is_empty()
                     v.col("floating-grip-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: spec.floating_menu_gap, pad: ui.Insets.all(menu_pad), style: v.style(ui.Style { radius: spec.floating_menu_radius, bg: .Some(ztheme_ui(s).menu), border_w: spec.floating_menu_border_width, border: .Some(ztheme_ui(s).border), shadow_blur: spec.floating_menu_shadow_blur, shadow_dy: spec.floating_menu_shadow_dy, shadow_alpha: spec.floating_menu_shadow_alpha, scale: floating_menu_motion_scale(s), opacity: floating_menu_motion_opacity(s), anchor_x: 1.0, anchor_y: 1.0 }) }) { mut v =>
                         floating_menu_item(mut v, "floating-menu-open-conversation", 0u64, ICON_LUCIDE_MAXIMIZE_2, zcode_side_pane_full_view_open_conversation_label(), s, .OpenConversationFromFloating)
                         floating_menu_item(mut v, "floating-menu-minimize", 1u64, ICON_LUCIDE_MINUS, zcode_side_pane_full_view_minimize_label(), s, .MinimizeFloatingComposer)
                     }
+                    v.on_input(|move e| match move e {
+                        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.FloatingMenuContentFocused),
+                        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingMenuBlur),
+                        ui.InputEvent { kind: .Move, .. } => .Send(Msg.FloatingMenuContentPointer),
+                        ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => .Send(Msg.CloseFloatingMenu),
+                        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => .Send(Msg.FloatingMenuMove { forward: true }),
+                        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => .Send(Msg.FloatingMenuMove { forward: false }),
+                        ui.InputEvent { kind: .Key { key: .Home, .. }, .. } => .Send(Msg.FloatingMenuHomeEnd { end: false }),
+                        ui.InputEvent { kind: .Key { key: .End, .. }, .. } => .Send(Msg.FloatingMenuHomeEnd { end: true }),
+                        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.FloatingMenuAccept),
+                        ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => if menu_typeahead_empty { .Send(Msg.FloatingMenuAccept) } else { .Send(Msg.FloatingMenuTypeahead { text: " " }) },
+                        ui.InputEvent { kind: .Text { text }, .. } => .Send(Msg.FloatingMenuTypeahead { text: text.clone() }),
+                        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, .. } => .Send(Msg.FloatingMenuTypeahead { text: std.text.from_scalar(ch) }),
+                        _ => .Pass,
+                    })
                 }
             }
         }
@@ -32911,6 +33002,10 @@ fn on(
         }
         .SetFloatingComposerFocus { focused, line } => {
             s.side_pane_floating_focus_serial += 1u64
+            if focused && line == 999999u64 {
+                s.side_pane_floating_menu_focus_serial += 1u64
+                floating_menu_focus_trace(s, "grip-focus")
+            }
             if focused { s.side_pane_floating_focus_line = line }
             s.side_pane_floating_focused = focused
         }
@@ -32937,15 +33032,31 @@ fn on(
             s.side_pane_floating_focused = false
             if s.side_pane_floating_menu_open {
                 s.side_pane_floating_menu_blur_serial += 1u64
-                cmds.after(std.time.millis(80i64), .ApplyFloatingMenuBlur { serial: s.side_pane_floating_menu_blur_serial })
+                cmds.after(std.time.millis(16i64), .ApplyFloatingMenuBlur { serial: s.side_pane_floating_menu_blur_serial })
             }
         }
         .CancelFloatingMenuBlur => {
             s.side_pane_floating_menu_blur_serial += 1u64
             s.side_pane_floating_focused = true
         }
+        .FloatingMenuContentFocused => {
+            s.side_pane_floating_menu_blur_serial += 1u64
+            s.side_pane_floating_focused = true
+            s.side_pane_floating_menu_focus_serial += 1u64
+            floating_menu_focus_trace(s, "content-focus")
+        }
+        .FloatingMenuItemFocused { index } => {
+            s.side_pane_floating_menu_blur_serial += 1u64
+            s.side_pane_floating_focused = true
+            s.side_pane_floating_menu_focus_serial += 1u64
+            floating_menu_focus_trace(s, "item-$index-focus")
+        }
         .ApplyFloatingMenuBlur { serial } => {
-            if serial == s.side_pane_floating_menu_blur_serial { close_floating_menu_animated(mut s, mut cmds) }
+            if serial == s.side_pane_floating_menu_blur_serial {
+                s.side_pane_floating_menu_focus_serial += 1u64
+                floating_menu_focus_trace(s, "close-blur")
+                close_floating_menu_animated(mut s, mut cmds)
+            }
         }
         .FloatingMinimizedCrossingFrame { serial, frame } => {
             if serial == s.side_pane_floating_minimized_cross_serial && s.side_pane_floating_minimized_crossing {
@@ -32995,11 +33106,13 @@ fn on(
             if s.side_pane_floating_menu_open {
                 close_floating_menu_animated(mut s, mut cmds)
             } else {
-                open_floating_menu(mut s)
+                open_floating_menu(mut s, mut cmds)
             }
         }
         .OpenFloatingMenuKeyboard { last } => {
-            if !s.side_pane_floating_menu_open { open_floating_menu(mut s) }
+            s.side_pane_floating_menu_focus_serial += 1u64
+            floating_menu_focus_trace(s, "open-keyboard")
+            if !s.side_pane_floating_menu_open { open_floating_menu(mut s, mut cmds) }
             s.side_pane_floating_menu_highlight = if last { 1u64 } else { 0u64 }
             s.side_pane_floating_menu_highlight_active = true
         }
@@ -33011,12 +33124,14 @@ fn on(
                     s.side_pane_floating_menu_highlight = if forward { (s.side_pane_floating_menu_highlight + 1u64) % 2u64 } else if s.side_pane_floating_menu_highlight == 0u64 { 1u64 } else { 0u64 }
                 }
                 s.side_pane_floating_menu_highlight_active = true
+                cmds.focus(floating_menu_item_focus_id(s.side_pane_floating_menu_highlight))
             }
         }
         .FloatingMenuHomeEnd { end } => {
             if s.side_pane_floating_menu_open {
                 s.side_pane_floating_menu_highlight = if end { 1u64 } else { 0u64 }
                 s.side_pane_floating_menu_highlight_active = true
+                cmds.focus(floating_menu_item_focus_id(s.side_pane_floating_menu_highlight))
             }
         }
         .FloatingMenuTypeahead { text } => {
@@ -33028,12 +33143,32 @@ fn on(
                 let (index, active) = floating_menu_typeahead_match(s.side_pane_floating_menu_typeahead.clone(), s.side_pane_floating_menu_highlight, s.side_pane_floating_menu_highlight_active)
                 s.side_pane_floating_menu_highlight = index
                 s.side_pane_floating_menu_highlight_active = active
+                if active { cmds.focus(floating_menu_item_focus_id(index)) }
             }
         }
         .FloatingMenuHighlight { index } => {
             if s.side_pane_floating_menu_open && index < 2u64 {
                 s.side_pane_floating_menu_highlight = index
                 s.side_pane_floating_menu_highlight_active = true
+                cmds.focus(floating_menu_item_focus_id(index))
+            }
+        }
+        .FloatingMenuContentPointer => {
+            if s.side_pane_floating_menu_open {
+                s.side_pane_floating_menu_highlight_active = false
+                cmds.focus(floating_menu_content_focus_id())
+            }
+        }
+        .SyncFloatingMenuFocus => {
+            focus_floating_menu_target(s, mut cmds)
+        }
+        .SyncFloatingMenuTriggerFocus => {
+            if s.side_pane_floating_menu_open {
+            } else if s.side_pane_floating_menu_closing {
+                cmds.after(std.time.millis(32i64), .SyncFloatingMenuTriggerFocus)
+            } else {
+                s.side_pane_floating_focused = true
+                cmds.focus(floating_grip_focus_id())
             }
         }
         .FloatingMenuAccept => {
@@ -33043,8 +33178,10 @@ fn on(
             }
         }
         .CloseFloatingMenu => {
+            s.side_pane_floating_menu_focus_serial += 1u64
+            floating_menu_focus_trace(s, "close-keyboard")
             close_floating_menu_animated(mut s, mut cmds)
-            s.side_pane_floating_focused = true
+            cmds.after(std.time.millis(32i64), .SyncFloatingMenuTriggerFocus)
         }
         .OpenConversationFromFloating => {
             if !side_pane_full_surface_stored(s).is_empty() {
@@ -34281,6 +34418,40 @@ fn register_ui_fonts(mut sh: ui.Window) needs { ui.WindowHost, ExePathSys, std.s
     let _ = sh.font(FONT_BOLD, font_file(exe_dir, "Inter-Bold.otf"), 3u8)
 }
 
+fn poll_desktop_inputs(
+    mut sh: ui.Window,
+    wait_ms: u64,
+    mut ev: [ui.engine.HostEvent],
+    mut w: ui.Scene<Msg>,
+    mut state: DesktopState,
+    text: ui.OutlineText,
+    draw: |DesktopState, mut ui.View<Msg>| -> () from { draw },
+    on: |mut DesktopState, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on },
+) -> bool needs { ui.WindowHost, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    if w.quit { return false }
+    if !floating_menu_present(state) {
+        return sh.poll_inputs_with(wait_ms, mut ev, mut w, mut state, text, draw, on)
+    }
+    let n = sh.poll_window(wait_ms, mut ev, mut w, text)
+    for i in 0..n {
+        if ev[i].kind == ui.engine.EV_DOWN && state.side_pane_floating_menu_open {
+            let pointer_x = ev[i].a.to_f32() / 16.0
+            let pointer_y = ev[i].b.to_f32() / 16.0
+            let rect = floating_menu_current_rect(state)
+            if rect.0 {
+                let inside = floating_menu_rect_contains(rect, pointer_x, pointer_y)
+                if !inside {
+                    state.side_pane_floating_menu_focus_serial += 1u64
+                    floating_menu_focus_trace(state, "close-outside-pointerdown")
+                    let _ = begin_floating_menu_close(mut state)
+                }
+            }
+        }
+        if !sh.route_event_with(ev[i], mut w, mut state, draw, on) { return false }
+    }
+    true
+}
+
 /// Standard `ui.run` event loop with Astracode's bundled typefaces and a practical minimum size.
 fn run_window(
     title: str,
@@ -34315,7 +34486,7 @@ fn run_window(
     while open {
         open = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
-            sh.poll_inputs_with(16u64, mut into, mut scene, mut state, text, draw, on)
+            poll_desktop_inputs(mut sh, 16u64, mut into, mut scene, mut state, text, draw, on)
         }
         let viewport = scene.vp()
         state.viewport_w = viewport.w
@@ -37423,6 +37594,24 @@ test "generated floating menu metrics match upstream dropdown contract" {
     assert spec.floating_menu_shadow_spread == -1.0
     assert spec.floating_menu_shadow_alpha == 0.1
     assert floating_menu_item_height(spec, 14.0) == 30.75
+    let rect_state = DesktopState { workspace: "/repo-one", session_id: "owner-one", viewport_w: 1280.0, viewport_h: 900.0, sidebar_width: 264.0, show_sidebar: true }
+    rect_state.history.push(core.ChatMessage.user("materialized"))
+    rect_state.side_pane_manual_open = true
+    rect_state.side_pane_full_workspaces.push(rect_state.workspace.clone())
+    rect_state.side_pane_full_sessions.push(rect_state.session_id.clone())
+    rect_state.side_pane_full_surfaces.push("side-pane")
+    rect_state.side_pane_full_floatings.push("collapsed")
+    rect_state.side_pane_floating_menu_open = true
+    let rect = floating_menu_current_rect(rect_state)
+    assert rect.0
+    assert rect.1 == 1048.0
+    assert rect.2 == 732.5
+    assert rect.3 == 208.0
+    assert rect.4 == 73.5
+    assert floating_menu_rect_contains(rect, 1048.0, 732.5)
+    assert floating_menu_rect_contains(rect, 1255.9, 805.9)
+    assert !floating_menu_rect_contains(rect, 1047.9, 732.5)
+    assert !floating_menu_rect_contains(rect, 1048.0, 806.0)
     let motion_state = DesktopState {}
     motion_state.side_pane_floating_menu_open = true
     motion_state.side_pane_floating_menu_open_start_ns = 1000000000u64
