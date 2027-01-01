@@ -110,6 +110,9 @@ class H(BaseHTTPRequestHandler):
         elif not saw_tool and 'measure mcp permission' in latest_user_text:
             args=json.dumps({'server':'validation-mcp','name':'echo','arguments':{'text':'hello permission'}},separators=(',',':'))
             events=reasoning_events+[{"id":"mcpperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"mcppermcall1","type":"function","function":{"name":"mcp_call_tool","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
+        elif body.get('messages') and body.get('messages')[-1].get('role') == 'user' and 'measure floating shell permission' in latest_user_text:
+            args=json.dumps({'command':'printf alpha > shell-proof.txt # floating_wrap_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'},separators=(',',':'))
+            events=reasoning_events+[{"id":"floatshellperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"floatshellpermcall1","type":"function","function":{"name":"shell","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
         elif not saw_tool and 'measure shell permission' in latest_user_text:
             args=json.dumps({'command':'printf alpha > shell-proof.txt'},separators=(',',':'))
             events=reasoning_events+[{"id":"shellperm1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"shellpermcall1","type":"function","function":{"name":"shell","arguments":args}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}]
@@ -136,7 +139,7 @@ class H(BaseHTTPRequestHandler):
         elif 'measure floating running' in latest_user_text:
             time.sleep(5.5)
             events=final_events('floating running duration done')
-        elif not saw_tool and 'exercise two writes' in latest_user_text:
+        elif body.get('messages') and body.get('messages')[-1].get('role') == 'user' and 'exercise two writes' in latest_user_text:
             write_one=json.dumps({'path':'hello.txt','content':'first permission write'},separators=(',',':'))
             write_two=json.dumps({'path':'second.txt','content':'second permission write'},separators=(',',':'))
             events=reasoning_events+[{"id":"twowrites1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"twowritea","type":"function","function":{"name":"write_file","arguments":write_one}},{"index":1,"id":"twowriteb","type":"function","function":{"name":"write_file","arguments":write_two}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":14,"completion_tokens":8}}]

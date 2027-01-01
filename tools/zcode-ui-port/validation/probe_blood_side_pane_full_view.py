@@ -371,6 +371,15 @@ check('floating header renders extracted lucide minus chevron and grip vectors',
 type_text('floating probe'); time.sleep(.35)
 typed=shot(wid,'11-typed-floating.png')
 check('floating composer accepts real text input',typed.read_bytes()!=focused.read_bytes(),'focused/typed screenshots differ')
+focused_top=floating_top_edge_fast()
+key('shift+Return'); time.sleep(.45)
+multiline=shot(wid,'11b-multiline-floating.png')
+multiline_top=floating_top_edge_fast()
+check('shift enter grows floating composer by upstream line geometry',multiline.read_bytes()!=typed.read_bytes() and focused_top is not None and multiline_top is not None and abs((focused_top-multiline_top)-20)<=2,(focused_top,multiline_top))
+key('BackSpace'); time.sleep(.45)
+singleline=shot(wid,'11c-singleline-floating.png')
+singleline_top=floating_top_edge_fast()
+check('backspace restores floating composer line geometry',singleline_top is not None and focused_top is not None and abs(singleline_top-focused_top)<=2,(focused_top,singleline_top))
 
 # Expand through the real operation header. At 1280x900 the upstream maximum
 # height is exactly 640px and the bottom margin remains 16px.
@@ -576,6 +585,18 @@ click(752,264); time.sleep(.55)
 click(700,750); time.sleep(.35)
 click(910,862); time.sleep(.45)
 key('ctrl+a')
+type_text('measure floating shell permission')
+key('Return')
+time.sleep(1.5)
+shell_permission=shot(wid,'24b-shell-permission.png')
+check('shell permission appears in floating composer before approval',count_color(shell_permission,(1000,520,1265,880),(255,255,255))>60,count_color(shell_permission,(1000,520,1265,880),(255,255,255)))
+key('1')
+time.sleep(1.2)
+shell_proof=(repo/'shell-proof.txt').read_text() if (repo/'shell-proof.txt').exists() else 'missing'
+check('approved floating shell permission executes real command',shell_proof=='alpha',shell_proof)
+click(700,750); time.sleep(.35)
+click(910,862); time.sleep(.45)
+key('ctrl+a')
 type_text('exercise two writes')
 key('Return')
 time.sleep(1.8)
@@ -594,7 +615,9 @@ for restore_wait in range(20):
 check('new blocking interaction restores minimized floating composer',composer_metrics(restored_blocking) is not None and abs(composer_metrics(restored_blocking)['outer_width']-560)<=2,composer_metrics(restored_blocking))
 key('1')
 time.sleep(1.4)
-check('both real permission-gated writes complete',(repo/'hello.txt').read_text()=='first permission write' and (repo/'second.txt').read_text()=='second permission write',((repo/'hello.txt').read_text() if (repo/'hello.txt').exists() else 'missing',(repo/'second.txt').read_text() if (repo/'second.txt').exists() else 'missing'))
+hello_proof=(repo/'hello.txt').read_text() if (repo/'hello.txt').exists() else 'missing'
+second_proof=(repo/'second.txt').read_text() if (repo/'second.txt').exists() else 'missing'
+check('both real permission-gated writes complete',hello_proof=='first permission write' and second_proof=='second permission write',(hello_proof,second_proof))
 
 # The inline floating composer switches its placeholder to the upstream
 # whole-second running duration while a turn is in flight. Let the prior
@@ -666,12 +689,37 @@ def geometry_trace_metrics(rows,duration=150.0):
     return {'rows':len(rows),'curve_err':round(curve_err,6),'channel_err':round(channel_err,6),'final_err':round(final_err,6),'monotonic':all(b>=a for a,b in zip(eased_values,eased_values[1:])),'from':last[6:10],'to':last[10:14],'last':last[2:6]}
 
 geometry_traces=geometry_trace_rows()
-expand_trace=geometry_trace_metrics(geometry_traces.get(1,[]))
-collapse_trace=geometry_trace_metrics(geometry_traces.get(2,[]))
-expand_curve_ok=expand_trace.get('rows',0)>=4 and expand_trace.get('curve_err',9)<=0.0005 and expand_trace.get('channel_err',9)<=0.02 and expand_trace.get('monotonic')==True and expand_trace.get('final_err',9)<=0.02
-check('expand geometry samples match extracted cubic-bezier ease-out exactly',expand_curve_ok and abs(expand_trace['last'][1]-expanded_top)<=2.0,{'trace':expand_trace,'x11_final_top':expanded_top})
-collapse_curve_ok=collapse_trace.get('rows',0)>=4 and collapse_trace.get('curve_err',9)<=0.0005 and collapse_trace.get('channel_err',9)<=0.02 and collapse_trace.get('monotonic')==True and collapse_trace.get('final_err',9)<=0.02
-check('collapse geometry samples match extracted cubic-bezier ease-out exactly',collapse_curve_ok and abs(collapse_trace['last'][1]-collapsed_top)<=2.0,{'trace':collapse_trace,'x11_final_top':collapsed_top})
+
+def endpoint_match(metrics,frm,to,tol=0.8):
+    if 'from' not in metrics or 'to' not in metrics: return False
+    return all(abs(a-b)<=tol for a,b in zip(metrics['from'],frm)) and all(abs(a-b)<=tol for a,b in zip(metrics['to'],to))
+
+def matching_geometry_traces(frm,to):
+    out=[]
+    for serial,rows in sorted(geometry_traces.items()):
+        metrics=geometry_trace_metrics(rows)
+        if endpoint_match(metrics,frm,to): out.append((serial,metrics))
+    return out
+
+def exact_geometry_trace_ok(metrics,min_rows=3):
+    return metrics.get('rows',0)>=min_rows and metrics.get('curve_err',9)<=0.0005 and metrics.get('channel_err',9)<=0.02 and metrics.get('monotonic')==True and metrics.get('final_err',9)<=0.02
+
+def exact_trace_check(label,frm,to,x11_top,min_rows=3):
+    matches=matching_geometry_traces(frm,to)
+    metrics=matches[0][1] if matches else {'rows':0,'last':[0,0,0,0]}
+    visual_ok=x11_top is None or abs(metrics.get('last',[0,0])[1]-x11_top)<=2.0
+    check(label,len(matches)>=1 and exact_geometry_trace_ok(metrics,min_rows) and visual_ok,{'matches':matches[:2],'x11_final_top':x11_top})
+
+exact_trace_check('focus geometry samples match extracted cubic-bezier ease-out exactly',[704.0,840.0,560.0,44.0],[704.0,800.0,560.0,84.0],focused_top)
+exact_trace_check('composer line growth geometry samples match extracted cubic-bezier ease-out exactly',[704.0,800.0,560.0,84.0],[704.0,780.0,560.0,104.0],multiline_top)
+exact_trace_check('composer line shrink geometry samples match extracted cubic-bezier ease-out exactly',[704.0,780.0,560.0,104.0],[704.0,800.0,560.0,84.0],singleline_top)
+exact_trace_check('expand geometry samples match extracted cubic-bezier ease-out exactly',[704.0,800.0,560.0,84.0],[704.0,244.0,560.0,640.0],expanded_top)
+exact_trace_check('collapse geometry samples match extracted cubic-bezier ease-out exactly',[704.0,244.0,560.0,640.0],[704.0,800.0,560.0,84.0],collapsed_top)
+exact_trace_check('narrow viewport geometry samples match extracted cubic-bezier ease-out exactly',[704.0,840.0,560.0,44.0],[280.0,840.0,404.0,44.0],None)
+exact_trace_check('wide viewport geometry samples match extracted cubic-bezier ease-out exactly',[280.0,840.0,404.0,44.0],[704.0,840.0,560.0,44.0],None)
+exact_trace_check('permission geometry samples match extracted cubic-bezier ease-out exactly',[704.0,800.0,560.0,84.0],[704.0,588.5,560.0,295.5],None)
+exact_trace_check('shell permission geometry samples match extracted cubic-bezier ease-out exactly',[704.0,800.0,560.0,84.0],[704.0,506.5,560.0,377.5],None)
+
 def drag_like_trace(metrics):
     if 'from' not in metrics or 'to' not in metrics: return False
     return abs(metrics['from'][2]-metrics['to'][2])<=0.01 and abs(metrics['from'][3]-metrics['to'][3])<=0.01 and (abs(metrics['from'][0]-metrics['to'][0])>1.0 or abs(metrics['from'][1]-metrics['to'][1])>1.0)

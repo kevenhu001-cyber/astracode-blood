@@ -387,14 +387,18 @@ struct DesktopState {
     side_pane_floating_blocking_seen: str = ""
     side_pane_active_turn_key: str = ""
     side_pane_floating_focused: bool = false
+    side_pane_floating_focus_line: u64 = 0u64
     side_pane_floating_focus_serial: u64 = 0u64
+    side_pane_floating_permission_height: f32 = 0.0
     side_pane_floating_menu_blur_serial: u64 = 0u64
     side_pane_floating_minimized_crossing: bool = false
     side_pane_floating_minimized_cross_serial: u64 = 0u64
     side_pane_floating_minimized_cross_eased: f32 = 0.0
     side_pane_floating_minimized_cross_start_ns: u64 = 0u64
     side_pane_floating_geom_active: bool = false
+    side_pane_floating_geom_target_valid: bool = false
     side_pane_floating_geom_serial: u64 = 0u64
+    side_pane_floating_geom_frame: u64 = 0u64
     side_pane_floating_geom_start_ns: u64 = 0u64
     side_pane_floating_geom_from_x: f32 = 0.0
     side_pane_floating_geom_from_y: f32 = 0.0
@@ -1129,16 +1133,14 @@ enum Msg {
     PickSidePaneTab { tab: str }
     ToggleSidePaneFullView
     PickFullViewSurface { surface: str }
-    SetFloatingComposerFocus { focused: bool }
-    FloatingComposerBlur
+    SetFloatingComposerFocus { focused: bool, line: u64 }
+    FloatingComposerBlur { line: u64 }
     ApplyFloatingComposerBlur { serial: u64 }
     FloatingMenuBlur
     CancelFloatingMenuBlur
     ApplyFloatingMenuBlur { serial: u64 }
     FloatingMinimizedCrossingFrame { serial: u64, frame: u64 }
     EndFloatingMinimizedCrossing { serial: u64 }
-    FloatingGeometryFrame { serial: u64, frame: u64 }
-    EndFloatingGeometry { serial: u64 }
     ToggleFloatingExpanded { from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32 }
     MinimizeFloatingComposer
     RestoreFloatingComposer
@@ -8677,6 +8679,192 @@ fn permission_preview_height(mut v: ui.View<Msg>, req: core.PermissionRequest, s
     }
 }
 
+
+fn host_measure_font(sh: ui.Window, text: str, font: ui.Font) -> f32 needs { ui.WindowHost } {
+    sh.measure_text(text, font.effective_pt(), font.face, "")
+}
+
+fn hard_wrap_host_measured_text(sh: ui.Window, text: str, avail_width: f32, font: ui.Font) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    let current = ""
+    for c in text.chars() {
+        let candidate = current.clone()
+        candidate.push_char(c)
+        if !current.is_empty() && host_measure_font(sh, candidate, font) > avail_width {
+            out.push(current.clone())
+            current = ""
+            current.push_char(c)
+        } else {
+            current = move candidate
+        }
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    if out.len() == 0u64 { out.push(" ") }
+    out
+}
+
+fn wrap_host_measured_visual_line(sh: ui.Window, line: str, avail_width: f32, font: ui.Font) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    if line.is_empty() {
+        out.push(" ")
+        return out
+    }
+    if host_measure_font(sh, line, font) <= avail_width {
+        out.push(line.clone())
+        return out
+    }
+    let current = ""
+    let i = 0u64
+    while i < line.len() {
+        let whitespace = failure_space_byte(line.byte(i))
+        let j = i
+        while j < line.len() && failure_space_byte(line.byte(j)) == whitespace {
+            j += 1u64
+        }
+        let token = line[i..j].clone()
+        let token_w = host_measure_font(sh, token, font)
+        if token_w > avail_width {
+            if !current.is_empty() {
+                out.push(current.clone())
+                current = ""
+            }
+            let chunks = hard_wrap_host_measured_text(sh, token, avail_width, font)
+            if chunks.len() > 0u64 {
+                for chunk_i in 0..chunks.len() - 1u64 {
+                    out.push(chunks[chunk_i].clone())
+                }
+                current = chunks[chunks.len() - 1u64].clone()
+            }
+        } else {
+            let candidate = current.clone()
+            candidate.push(token)
+            if !current.is_empty() && host_measure_font(sh, candidate, font) > avail_width {
+                out.push(current.clone())
+                current = token.clone()
+            } else {
+                current = move candidate
+            }
+        }
+        i = j
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    if out.len() == 0u64 { out.push(" ") }
+    out
+}
+
+fn host_measured_visual_text_lines(sh: ui.Window, text: str, avail_width: f32, font: ui.Font) -> Vec<str> needs { ui.WindowHost } {
+    let out: Vec<str> = []
+    if avail_width <= 1.0 {
+        let raw = split_exact_lines(text)
+        if raw.len() == 0u64 { out.push(" ") } else { out = move raw }
+        return out
+    }
+    for line in split_exact_lines(text) {
+        for wrapped in wrap_host_measured_visual_line(sh, line, avail_width, font) {
+            out.push(wrapped.clone())
+        }
+        if out.len() >= 240u64 { return out }
+    }
+    if out.len() == 0u64 { out.push(" ") }
+    out
+}
+
+fn tool_shell_detail_outer_height_host(sh: ui.Window, info: ToolMessageInfo, s: DesktopState, panel_outer_w: f32) -> f32 needs { ui.WindowHost } {
+    let spec = zcode_tool_execute_spec()
+    let command = core.json_field_or_empty(info.arguments_json, "command")
+    let output = tool_output_display(info)
+    let mono = ui.Font.sized(spec.command_font_size, ui.FACE_MONO)
+    mono.line_height = spec.command_line_height
+    mono.trim_line_height = false
+    let output_mono = ui.Font.sized(spec.output_font_size, ui.FACE_MONO)
+    output_mono.line_height = spec.output_line_height
+    output_mono.trim_line_height = false
+    let panel_pad_x = spec.panel_padding_x + spec.panel_border_width
+    let panel_pad_y = spec.panel_padding_y + spec.panel_border_width
+    let output_text_w = if panel_outer_w > panel_pad_x * 2.0 { panel_outer_w - panel_pad_x * 2.0 } else { panel_outer_w }
+    let prompt_w = host_measure_font(sh, "0", mono)
+    let exact_command_text_w = if output_text_w > prompt_w + spec.command_gap_x { output_text_w - prompt_w - spec.command_gap_x } else { output_text_w }
+    let command_lines = if command.is_empty() { 0u64 } else { host_measured_visual_text_lines(sh, command, exact_command_text_w, mono).len() }
+    let output_lines = if output.is_empty() { 0u64 } else { host_measured_visual_text_lines(sh, output, output_text_w, output_mono).len() }
+    let natural_command_h = command_lines.to_f32() * spec.command_line_height
+    let collapsed_command_h = if natural_command_h > spec.command_collapsed_max_height { spec.command_collapsed_max_height } else { natural_command_h }
+    let command_expanded = tool_message_expanded(s, "permission-preview-execute-command")
+    let expanded_command_h = if natural_command_h > spec.command_expanded_max_height { spec.command_expanded_max_height } else { natural_command_h }
+    let command_h = if command_expanded { expanded_command_h } else { collapsed_command_h }
+    let command_grid_h = if command.is_empty() {
+        0.0
+    } else if command_lines > 3u64 || command_expanded {
+        command_h + spec.command_gap_y + spec.toggle_height
+    } else {
+        command_h
+    }
+    let output_h = if output.is_empty() {
+        0.0
+    } else {
+        let natural_output_h = output_lines.to_f32() * spec.output_line_height
+        if natural_output_h > spec.output_max_height { spec.output_max_height } else { natural_output_h }
+    }
+    let panel_content_h = if command_grid_h > 0.0 && output_h > 0.0 { command_grid_h + spec.panel_gap + output_h } else { command_grid_h + output_h }
+    spec.content_top_padding + panel_content_h + panel_pad_y * 2.0 + spec.panel_margin_bottom
+}
+
+fn permission_preview_height_host(sh: ui.Window, req: core.PermissionRequest, s: DesktopState, content_width: f32) -> f32 needs { ui.WindowHost } {
+    let spec = zcode_permission_spec()
+    let row_h = spec.label_line_height
+    let kind = permission_preview_kind(req)
+    if kind == "execute" && spec.execute_force_open != 0.0 {
+        row_h + tool_shell_detail_outer_height_host(sh, permission_tool_info(req), s, content_width)
+    } else if kind == "skill" && spec.skill_force_open != 0.0 {
+        let info = permission_tool_info(req)
+        let skill_spec = zcode_skill_tool_spec()
+        let chip_row_h = skill_spec.line_height + (skill_spec.chip_padding_y * 2.0)
+        let args = tool_skill_args_text(info)
+        let header_h = if args.is_empty() { chip_row_h } else { chip_row_h + skill_spec.header_gap_y + skill_spec.line_height }
+        let output_h = skill_spec.line_height
+        let panel_h = (skill_spec.panel_border_width * 2.0) + (skill_spec.panel_padding_y * 2.0) + header_h + skill_spec.panel_gap_y + output_h
+        row_h + skill_spec.content_top_padding + panel_h + skill_spec.panel_margin_bottom
+    } else if kind == "fallback" && spec.fallback_force_open != 0.0 {
+        row_h + permission_fallback_detail_height()
+    } else {
+        row_h
+    }
+}
+
+fn permission_card_target_height_host(sh: ui.Window, s: DesktopState, outer_width: f32) -> f32 needs { ui.WindowHost } {
+    if s.pending_permissions.len() == 0u64 { return 0.0 }
+    let req = s.pending_permissions[0u64]
+    if core.is_exit_plan_mode_tool_name(req.call.name) {
+        return 246.0 + ((plan_feedback_visible_line_count(s) - 1u64).to_f32() * 22.0)
+    }
+    let spec = zcode_permission_spec()
+    let content_width = if outer_width > (spec.inner_padding + spec.outer_border_width) * 2.0 { outer_width - (spec.inner_padding + spec.outer_border_width) * 2.0 } else { outer_width }
+    let reason_h = if permission_request_reason(req).is_empty() { 0.0 } else { spec.reason_line_height + spec.content_gap }
+    let content_h = spec.title_line_height + spec.content_gap + reason_h + permission_preview_height_host(sh, req, s, content_width)
+    content_h + (spec.inner_gap * 2.0) + 119.0 + 32.0 + ((spec.inner_padding + spec.outer_border_width) * 2.0)
+}
+
+fn service_side_pane_permission_measurement(sh: ui.Window, mut s: DesktopState) -> bool needs { ui.WindowHost } {
+    let active = side_pane_full_view_surface(s) == "side-pane" && s.pending_permissions.len() > 0u64
+    if !active {
+        if s.side_pane_floating_permission_height == 0.0 { return false }
+        s.side_pane_floating_permission_height = 0.0
+        return true
+    }
+    let spec = zcode_side_pane_full_view_spec()
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let shell_spec = zcode_workspace_shell_spec()
+    let sidebar_w = if s.show_sidebar { clamp_workspace_sidebar_width(s.sidebar_width, viewport_w) } else { shell_spec.sidebar_collapsed_width }
+    let slot_w = viewport_w - sidebar_w
+    let width_bound = slot_w - spec.floating_margin * 2.0
+    let composer_w = if width_bound < spec.floating_width { width_bound } else { spec.floating_width }
+    if composer_w < 240.0 { return false }
+    let dock_w = if side_pane_full_floating_stored(s) == "expanded" { composer_w - 2.0 } else { composer_w }
+    let measured = permission_card_target_height_host(sh, s, dock_w)
+    if std.f32.abs(measured - s.side_pane_floating_permission_height) <= 0.01 { return false }
+    s.side_pane_floating_permission_height = measured
+    true
+}
+
 fn permission_card_target_height_view(mut v: ui.View<Msg>, s: DesktopState, outer_width: f32) -> f32 {
     if s.pending_permissions.len() == 0u64 { return 0.0 }
     let req = s.pending_permissions[0u64]
@@ -9200,8 +9388,8 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
     })
     v.text_field("prompt", placeholder, f, .{ style: st }, |move c| composer_changed(move c))
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true }),
-        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingComposerBlur),
+        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line: 999998u64 }),
+        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingComposerBlur { line: 999998u64 }),
         ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteComposer { line: 0u64, lines_parent }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else { .Send(Msg.InputHistoryMove { forward: true }) },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else { .Send(Msg.InputHistoryMove { forward: false }) },
@@ -9230,8 +9418,8 @@ fn composer_line_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Th
     })
     v.text_field(key, placeholder, f, .{ style: st }, |move c| composer_line_changed(line, move c))
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true }),
-        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingComposerBlur),
+        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line }),
+        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingComposerBlur { line }),
         ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteComposer { line, lines_parent }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else if line + 1u64 < line_count { .Send(Msg.MoveComposerLine { line, forward: true, target: down_id }) } else if draft_blank { .Send(Msg.InputHistoryMove { forward: true }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else if line > 0u64 { .Send(Msg.MoveComposerLine { line, forward: false, target: up_id }) } else if draft_blank { .Send(Msg.InputHistoryMove { forward: false }) } else { .Pass },
@@ -10792,7 +10980,7 @@ fn service_behavior_text_measurement(sh: ui.Window, mut s: DesktopState) -> bool
     changed
 }
 
-fn service_motion_timers(mut s: DesktopState) -> bool needs { std.sys.Clock } {
+fn service_motion_timers(mut s: DesktopState) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let now = std.sys.Clock.wall().ns.to_u64()
     if s.motion_service_ns == 0u64 {
         s.motion_service_ns = now
@@ -10837,6 +11025,7 @@ fn service_motion_timers(mut s: DesktopState) -> bool needs { std.sys.Clock } {
             changed = true
         }
     }
+    if service_side_pane_floating_geometry(mut s, now) { changed = true }
     changed
 }
 
@@ -23890,8 +24079,8 @@ fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y:
         }
     })
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true }),
-        ui.InputEvent { kind: .Blur, .. } => if menu_open { .Send(Msg.FloatingMenuBlur) } else { .Send(Msg.SetFloatingComposerFocus { focused: false }) },
+        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line: 999999u64 }),
+        ui.InputEvent { kind: .Blur, .. } => if menu_open { .Send(Msg.FloatingMenuBlur) } else { .Send(Msg.FloatingComposerBlur { line: 999999u64 }) },
         ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if menu_open { .Send(Msg.CloseFloatingMenu) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.ToggleFloatingMenu),
         ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => .Send(Msg.ToggleFloatingMenu),
@@ -23992,12 +24181,31 @@ fn side_pane_cancel_floating_geometry(mut s: DesktopState) {
     s.side_pane_floating_geom_active = false
 }
 
-fn side_pane_begin_floating_geometry(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32) needs { std.sys.Clock } {
+fn side_pane_store_floating_geometry(mut s: DesktopState, x: f32, y: f32, w: f32, h: f32) {
+    s.side_pane_floating_geom_target_valid = true
+    s.side_pane_floating_geom_active = false
+    s.side_pane_floating_geom_from_x = x
+    s.side_pane_floating_geom_from_y = y
+    s.side_pane_floating_geom_from_w = w
+    s.side_pane_floating_geom_from_h = h
+    s.side_pane_floating_geom_to_x = x
+    s.side_pane_floating_geom_to_y = y
+    s.side_pane_floating_geom_to_w = w
+    s.side_pane_floating_geom_to_h = h
+    s.side_pane_floating_geom_x = x
+    s.side_pane_floating_geom_y = y
+    s.side_pane_floating_geom_w = w
+    s.side_pane_floating_geom_h = h
+}
+
+fn side_pane_begin_floating_geometry(mut s: DesktopState, from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32) needs { std.sys.Clock } {
     if floating_geometry_same(from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h) {
-        side_pane_cancel_floating_geometry(mut s)
+        side_pane_store_floating_geometry(mut s, to_x, to_y, to_w, to_h)
         return
     }
+    s.side_pane_floating_geom_target_valid = true
     s.side_pane_floating_geom_serial += 1u64
+    s.side_pane_floating_geom_frame = 0u64
     s.side_pane_floating_geom_active = true
     s.side_pane_floating_geom_start_ns = std.sys.Clock.wall().ns.to_u64()
     s.side_pane_floating_geom_from_x = from_x
@@ -24012,7 +24220,6 @@ fn side_pane_begin_floating_geometry(mut s: DesktopState, mut cmds: ui.Cmds<Msg>
     s.side_pane_floating_geom_y = from_y
     s.side_pane_floating_geom_w = from_w
     s.side_pane_floating_geom_h = from_h
-    cmds.after(std.time.millis(0i64), .FloatingGeometryFrame { serial: s.side_pane_floating_geom_serial, frame: 1u64 })
 }
 
 fn floating_geometry_channel(from: f32, to: f32, eased: f32) -> f32 {
@@ -24024,6 +24231,107 @@ fn floating_geometry_trace(s: DesktopState, frame: u64, elapsed_ms: f32, eased: 
     if dir.is_empty() { return }
     let text = "$elapsed_ms,$eased,${s.side_pane_floating_geom_x},${s.side_pane_floating_geom_y},${s.side_pane_floating_geom_w},${s.side_pane_floating_geom_h},${s.side_pane_floating_geom_from_x},${s.side_pane_floating_geom_from_y},${s.side_pane_floating_geom_from_w},${s.side_pane_floating_geom_from_h},${s.side_pane_floating_geom_to_x},${s.side_pane_floating_geom_to_y},${s.side_pane_floating_geom_to_w},${s.side_pane_floating_geom_to_h}\n"
     std.sys.write_text(std.path.join(dir, "geometry-${s.side_pane_floating_geom_serial}-$frame.csv"), text) catch { std.sys.IoError { .. } => return }
+}
+
+fn floating_resting_geometry_target(s: DesktopState) -> (bool, f32, f32, f32, f32) {
+    let empty: (bool, f32, f32, f32, f32) = (false, 0.0, 0.0, 0.0, 0.0)
+    if side_pane_full_view_surface(s) != "side-pane" { return empty }
+    let floating = side_pane_full_floating_stored(s)
+    if floating.is_empty() || floating == "minimized" || s.side_pane_floating_minimized_crossing { return empty }
+    let spec = zcode_side_pane_full_view_spec()
+    let viewport_w = if s.viewport_w > 1.0 { s.viewport_w } else { 1280.0 }
+    let viewport_h = if s.viewport_h > 1.0 { s.viewport_h } else { 800.0 }
+    let shell_spec = zcode_workspace_shell_spec()
+    let sidebar_w = if s.show_sidebar { clamp_workspace_sidebar_width(s.sidebar_width, viewport_w) } else { shell_spec.sidebar_collapsed_width }
+    let terminal_h = if s.terminal_visible { s.terminal_height } else { 0.0 }
+    let slot_w = viewport_w - sidebar_w
+    let slot_top = spec.tab_bar_height
+    let raw_slot_h = viewport_h - terminal_h - slot_top
+    let slot_h = if raw_slot_h < 0.0 { 0.0 } else { raw_slot_h }
+    let width_bound = slot_w - spec.floating_margin * 2.0
+    let composer_w = if width_bound < spec.floating_width { width_bound } else { spec.floating_width }
+    if composer_w < 240.0 || slot_h < 120.0 { return empty }
+    let expanded = floating == "expanded"
+    let permission_active = s.pending_permissions.len() > 0u64
+    let permission_h = if permission_active { s.side_pane_floating_permission_height } else { 0.0 }
+    if permission_active && !expanded && permission_h <= 1.0 { return empty }
+    let window_w = composer_w
+    let composer_h = floating_window_collapsed_height(s)
+    let header_visible = expanded || s.side_pane_floating_focused || s.side_pane_floating_menu_open || s.side_pane_floating_dragging || permission_active
+    let window_h = if expanded {
+        floating_window_expanded_height(slot_h)
+    } else {
+        (if permission_active { permission_h } else { composer_h }) + (if header_visible { spec.floating_header_height } else { 0.0 })
+    }
+    let pos = floating_anchor_position(side_pane_full_anchor_stored(s), slot_w, slot_h, window_w, window_h)
+    (true, sidebar_w + pos.0, slot_top + pos.1, window_w, window_h)
+}
+
+fn side_pane_advance_floating_geometry(mut s: DesktopState, now_ns: u64) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !s.side_pane_floating_geom_active { return false }
+    let spec = zcode_side_pane_full_view_spec()
+    let duration = floating_geometry_motion_ms(spec).to_f32()
+    let elapsed_ns = if now_ns > s.side_pane_floating_geom_start_ns { now_ns - s.side_pane_floating_geom_start_ns } else { 0u64 }
+    let elapsed_ms = elapsed_ns.to_f32() / 1000000.0
+    let t = std.num.min<f32>(elapsed_ms / duration, 1.0)
+    let eased = floating_geometry_ease(spec, t)
+    s.side_pane_floating_geom_frame += 1u64
+    s.side_pane_floating_geom_x = floating_geometry_channel(s.side_pane_floating_geom_from_x, s.side_pane_floating_geom_to_x, eased)
+    s.side_pane_floating_geom_y = floating_geometry_channel(s.side_pane_floating_geom_from_y, s.side_pane_floating_geom_to_y, eased)
+    s.side_pane_floating_geom_w = floating_geometry_channel(s.side_pane_floating_geom_from_w, s.side_pane_floating_geom_to_w, eased)
+    s.side_pane_floating_geom_h = floating_geometry_channel(s.side_pane_floating_geom_from_h, s.side_pane_floating_geom_to_h, eased)
+    floating_geometry_trace(s, s.side_pane_floating_geom_frame, elapsed_ms, eased)
+    if t < 1.0 { return true }
+    s.side_pane_floating_geom_x = s.side_pane_floating_geom_to_x
+    s.side_pane_floating_geom_y = s.side_pane_floating_geom_to_y
+    s.side_pane_floating_geom_w = s.side_pane_floating_geom_to_w
+    s.side_pane_floating_geom_h = s.side_pane_floating_geom_to_h
+    floating_geometry_trace(s, 999999u64, duration, 1.0)
+    s.side_pane_floating_geom_active = false
+    true
+}
+
+fn service_side_pane_floating_geometry(mut s: DesktopState, now_ns: u64) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let changed = false
+    if s.side_pane_floating_drag_armed {
+        if s.side_pane_floating_geom_active {
+            side_pane_cancel_floating_geometry(mut s)
+            changed = true
+        }
+        return changed
+    }
+    let target = floating_resting_geometry_target(s)
+    if !target.0 {
+        if s.side_pane_floating_geom_active {
+            side_pane_cancel_floating_geometry(mut s)
+            changed = true
+        }
+        s.side_pane_floating_geom_target_valid = false
+        return changed
+    }
+    if !s.side_pane_floating_geom_target_valid {
+        side_pane_store_floating_geometry(mut s, target.1, target.2, target.3, target.4)
+    } else if !floating_geometry_same(s.side_pane_floating_geom_to_x, s.side_pane_floating_geom_to_y, s.side_pane_floating_geom_to_w, s.side_pane_floating_geom_to_h, target.1, target.2, target.3, target.4) {
+        let from_x = s.side_pane_floating_geom_to_x
+        let from_y = s.side_pane_floating_geom_to_y
+        let from_w = s.side_pane_floating_geom_to_w
+        let from_h = s.side_pane_floating_geom_to_h
+        if s.side_pane_floating_geom_active {
+            let spec = zcode_side_pane_full_view_spec()
+            let duration = floating_geometry_motion_ms(spec).to_f32()
+            let elapsed_ns = if now_ns > s.side_pane_floating_geom_start_ns { now_ns - s.side_pane_floating_geom_start_ns } else { 0u64 }
+            let t = std.num.min<f32>((elapsed_ns.to_f32() / 1000000.0) / duration, 1.0)
+            let eased = floating_geometry_ease(spec, t)
+            from_x = floating_geometry_channel(s.side_pane_floating_geom_from_x, s.side_pane_floating_geom_to_x, eased)
+            from_y = floating_geometry_channel(s.side_pane_floating_geom_from_y, s.side_pane_floating_geom_to_y, eased)
+            from_w = floating_geometry_channel(s.side_pane_floating_geom_from_w, s.side_pane_floating_geom_to_w, eased)
+            from_h = floating_geometry_channel(s.side_pane_floating_geom_from_h, s.side_pane_floating_geom_to_h, eased)
+        }
+        side_pane_begin_floating_geometry(mut s, from_x, from_y, from_w, from_h, target.1, target.2, target.3, target.4)
+        changed = true
+    }
+    if side_pane_advance_floating_geometry(mut s, now_ns) { changed = true }
+    changed
 }
 
 fn floating_transform_anchor_x(anchor: str) -> f32 {
@@ -32225,13 +32533,16 @@ fn on(
                 if surface != "side-pane" { s.side_pane_floating_focused = false }
             }
         }
-        .SetFloatingComposerFocus { focused } => {
+        .SetFloatingComposerFocus { focused, line } => {
             s.side_pane_floating_focus_serial += 1u64
+            if focused { s.side_pane_floating_focus_line = line }
             s.side_pane_floating_focused = focused
         }
-        .FloatingComposerBlur => {
-            s.side_pane_floating_focus_serial += 1u64
-            cmds.after(std.time.millis(120i64), .ApplyFloatingComposerBlur { serial: s.side_pane_floating_focus_serial })
+        .FloatingComposerBlur { line } => {
+            if line == s.side_pane_floating_focus_line {
+                s.side_pane_floating_focus_serial += 1u64
+                cmds.after(std.time.millis(120i64), .ApplyFloatingComposerBlur { serial: s.side_pane_floating_focus_serial })
+            }
         }
         .ApplyFloatingComposerBlur { serial } => {
             if serial == s.side_pane_floating_focus_serial && side_pane_full_floating_stored(s) != "minimized" {
@@ -32242,7 +32553,7 @@ fn on(
             if !side_pane_full_surface_stored(s).is_empty() && side_pane_full_floating_stored(s) != "minimized" {
                 let next = if side_pane_full_floating_stored(s) == "expanded" { "collapsed" } else { "expanded" }
                 side_pane_full_write(mut s, "side-pane", next)
-                side_pane_begin_floating_geometry(mut s, mut cmds, from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h)
+                side_pane_begin_floating_geometry(mut s, from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h)
                 cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
             }
         }
@@ -32259,41 +32570,6 @@ fn on(
         }
         .ApplyFloatingMenuBlur { serial } => {
             if serial == s.side_pane_floating_menu_blur_serial { s.side_pane_floating_menu_open = false }
-        }
-        .FloatingGeometryFrame { serial, frame } => {
-            if serial == s.side_pane_floating_geom_serial && s.side_pane_floating_geom_active {
-                let spec = zcode_side_pane_full_view_spec()
-                let duration = floating_geometry_motion_ms(spec).to_f32()
-                let elapsed_ms = (std.sys.Clock.wall().ns.to_u64() - s.side_pane_floating_geom_start_ns).to_f32() / 1000000.0
-                let t = std.num.min<f32>(elapsed_ms / duration, 1.0)
-                let eased = floating_geometry_ease(spec, t)
-                s.side_pane_floating_geom_x = floating_geometry_channel(s.side_pane_floating_geom_from_x, s.side_pane_floating_geom_to_x, eased)
-                s.side_pane_floating_geom_y = floating_geometry_channel(s.side_pane_floating_geom_from_y, s.side_pane_floating_geom_to_y, eased)
-                s.side_pane_floating_geom_w = floating_geometry_channel(s.side_pane_floating_geom_from_w, s.side_pane_floating_geom_to_w, eased)
-                s.side_pane_floating_geom_h = floating_geometry_channel(s.side_pane_floating_geom_from_h, s.side_pane_floating_geom_to_h, eased)
-                floating_geometry_trace(s, frame, elapsed_ms, eased)
-                if t < 1.0 {
-                    cmds.after(std.time.millis(16i64), .FloatingGeometryFrame { serial, frame: frame + 1u64 })
-                } else {
-                    s.side_pane_floating_geom_x = s.side_pane_floating_geom_to_x
-                    s.side_pane_floating_geom_y = s.side_pane_floating_geom_to_y
-                    s.side_pane_floating_geom_w = s.side_pane_floating_geom_to_w
-                    s.side_pane_floating_geom_h = s.side_pane_floating_geom_to_h
-                    floating_geometry_trace(s, 999999u64, duration, 1.0)
-                    s.side_pane_floating_geom_active = false
-                }
-            }
-        }
-        .EndFloatingGeometry { serial } => {
-            if serial == s.side_pane_floating_geom_serial {
-                s.side_pane_floating_geom_x = s.side_pane_floating_geom_to_x
-                s.side_pane_floating_geom_y = s.side_pane_floating_geom_to_y
-                s.side_pane_floating_geom_w = s.side_pane_floating_geom_to_w
-                s.side_pane_floating_geom_h = s.side_pane_floating_geom_to_h
-                let spec = zcode_side_pane_full_view_spec()
-                floating_geometry_trace(s, 999999u64, floating_geometry_motion_ms(spec).to_f32(), 1.0)
-                s.side_pane_floating_geom_active = false
-            }
         }
         .FloatingMinimizedCrossingFrame { serial, frame } => {
             if serial == s.side_pane_floating_minimized_cross_serial && s.side_pane_floating_minimized_crossing {
@@ -32361,7 +32637,7 @@ fn on(
             side_pane_dismiss_answer(mut s)
             if !side_pane_full_surface_stored(s).is_empty() {
                 side_pane_full_write(mut s, "side-pane", "expanded")
-                side_pane_begin_floating_geometry(mut s, mut cmds, from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h)
+                side_pane_begin_floating_geometry(mut s, from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h)
                 cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
             }
         }
@@ -32405,7 +32681,7 @@ fn on(
                     }
                     let target = floating_anchor_position(anchor, slot_w, slot_h, window_w, window_h)
                     let slot_top = zcode_side_pane_full_view_spec().tab_bar_height
-                    side_pane_begin_floating_geometry(mut s, mut cmds, sidebar_w + clamped.0, slot_top + clamped.1, window_w, window_h, sidebar_w + target.0, slot_top + target.1, window_w, window_h)
+                    side_pane_begin_floating_geometry(mut s, sidebar_w + clamped.0, slot_top + clamped.1, window_w, window_h, sidebar_w + target.0, slot_top + target.1, window_w, window_h)
                     cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
                 } else if restore {
                     cmds.send(.RestoreFloatingComposer)
@@ -33632,6 +33908,7 @@ fn run_window(
         if service_terminal_file_preview(mut state) { scene.invalidate() }
         if service_terminal_font(mut sh, mut state) { scene.invalidate() }
         if service_behavior_text_measurement(sh, mut state) { scene.invalidate() }
+        if service_side_pane_permission_measurement(sh, mut state) { scene.invalidate() }
         state.now_ns = std.sys.Clock.wall().ns.to_u64()
         if service_automations(mut state) { scene.invalidate() }
         if service_motion_timers(mut state) { scene.invalidate() }
