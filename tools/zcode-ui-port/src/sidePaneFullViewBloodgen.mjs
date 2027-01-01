@@ -110,6 +110,16 @@ function canonicalClasses(classes) {
   return classes.replace(/(^|\s)!([A-Za-z][\w-]*)/g, (_all, prefix, name) => `${prefix}${name}`);
 }
 
+function cssEaseOutControlPoints(easing, report, source, label) {
+  const cssEasingControlPoints = {
+    'ease-out': [0, 0, 0.2, 1],
+  };
+  const points = cssEasingControlPoints[easing];
+  if (points) return points;
+  report.push({ source, reason: `${label} easing keyword has no extracted cubic-bezier control points: ${easing}`, impact: `${label} timing cannot be generated faithfully` });
+  return [0, 0, 0, 0];
+}
+
 function floatingCrossingKeyframe(hostPath, report) {
   const text = fs.readFileSync(hostPath, 'utf8');
   const source = ts.createSourceFile(hostPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -152,15 +162,7 @@ function floatingCrossingKeyframe(hostPath, report) {
   if (!(result.scaleStart > 0) || !(result.scaleEnd > 0) || result.opacityStart !== 0 || result.opacityEnd !== 1 || !(result.durationMs > 0) || result.easing !== 'ease-out') {
     report.push({ source: hostPath, reason: 'floating crossing opacity/scale keyframes are missing or no longer match upstream', impact: 'minimized crossing transform cannot be generated faithfully' });
   }
-  const cssEasingControlPoints = {
-    'ease-out': [0, 0, 0.2, 1],
-  };
-  const points = cssEasingControlPoints[result.easing];
-  if (points) {
-    [result.easeX1, result.easeY1, result.easeX2, result.easeY2] = points;
-  } else {
-    report.push({ source: hostPath, reason: `floating crossing easing keyword has no extracted cubic-bezier control points: ${result.easing}`, impact: 'crossing transform easing cannot be generated faithfully' });
-  }
+  [result.easeX1, result.easeY1, result.easeX2, result.easeY2] = cssEaseOutControlPoints(result.easing, report, hostPath, 'crossing transform');
   return result;
 }
 
@@ -456,9 +458,9 @@ function adapterBoundaries(modelPath, hostPath, panelPath) {
     {
       source: sourceLocation(modelPath, 'resolveNearestFloatingAnchor'),
       reason: 'upstream animates drag snap and minimize/restore transitions',
-      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, native 150ms geometry interpolation for ordinary non-drag floating geometry changes, and the source-extracted opacity 0 / scale 0.92 to opacity 1 / scale 1 minimized-crossing transform evaluated through the extracted CSS ease-out cubic-bezier control points; geometry snaps while dragging and across minimized crossings, while exact geometry browser easing remains an approximation',
-      impact: 'positions, persistence, ordinary geometry continuity, crossing geometry snapping, and crossing scale/fade timing/curve are real, while exact browser geometry easing is not yet 1:1',
-      futureSolution: 'drive extracted geometry through exact cubic-bezier native transition primitives or an exact keyed no-remount host projection',
+      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, and wall-clock cubic-bezier geometry sampling for expand/collapse, answer-click expansion, and drag-release snap using the source-extracted CSS ease-out control points; geometry snaps while dragging and across minimized crossings, while the source-extracted opacity 0 / scale 0.92 to opacity 1 / scale 1 minimized-crossing transform uses the extracted crossing curve',
+      impact: 'positions, persistence, measured expand/collapse/answer-open/drag-release geometry timing, crossing geometry snapping, and crossing scale/fade timing/curve are real; focus/permission/viewport-driven retargeting still uses the prior native spring fallback or snaps in some edge cases',
+      futureSolution: 'generalize exact cubic-bezier geometry retargeting to focus, permission, composer-line, viewport, and interrupted-transition inputs and connect it to an exact keyed no-remount host projection',
     },
   ];
 }
@@ -522,6 +524,8 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const hostFloatingClass = canonicalClasses(jsxClassText(hostPath, 'div', 'transition-[left,top,width,height]', report));
   const floatingMotionMs = Number((hostFloatingClass.match(/duration-(\d+(?:\.\d+)?)/) ?? [])[1] ?? 0);
   if (!(floatingMotionMs > 0) || !hostFloatingClass.includes('ease-out')) report.push({ source: hostPath, reason: 'floating host no longer exposes upstream duration/ease-out geometry transition classes', impact: 'floating motion timing cannot be generated faithfully' });
+  const geometryEaseName = hostFloatingClass.includes('ease-out') ? 'ease-out' : '';
+  const [geometryEaseX1, geometryEaseY1, geometryEaseX2, geometryEaseY2] = cssEaseOutControlPoints(geometryEaseName, report, hostPath, 'floating geometry');
 
   const crossingKeyframe = floatingCrossingKeyframe(hostPath, report);
   if (crossingKeyframe.durationMs !== floatingMotionMs) report.push({ source: hostPath, reason: 'floating crossing keyframe duration differs from host geometry duration', impact: 'crossing transform timing cannot be generated faithfully' });
@@ -569,6 +573,10 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_minimized_size: numeric.FLOATING_MINIMIZED_SIZE_PX ?? 0,
     floating_drag_threshold: numeric.FLOATING_DRAG_CLICK_THRESHOLD_PX ?? 0,
     floating_motion_ms: floatingMotionMs,
+    floating_geometry_ease_x1: geometryEaseX1,
+    floating_geometry_ease_y1: geometryEaseY1,
+    floating_geometry_ease_x2: geometryEaseX2,
+    floating_geometry_ease_y2: geometryEaseY2,
     floating_cross_scale_start: crossingKeyframe.scaleStart,
     floating_cross_scale_end: crossingKeyframe.scaleEnd,
     floating_cross_opacity_start: crossingKeyframe.opacityStart,

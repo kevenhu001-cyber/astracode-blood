@@ -7,7 +7,7 @@ from Xlib import display as xdisplay
 ROOT=Path('/home/ubuntu/repos/astracode-blood')
 OUT=Path('/tmp/side-pane-full-view-probe')
 shutil.rmtree(OUT,ignore_errors=True)
-repo=OUT/'repo'; home=OUT/'home'; repo.mkdir(parents=True); home.mkdir()
+repo=OUT/'repo'; home=OUT/'home'; trace_dir=OUT/'geometry-trace'; repo.mkdir(parents=True); home.mkdir(); trace_dir.mkdir()
 config={'providers':[{'id':'mock','kind':'openai','base_url':'http://127.0.0.1:18231/v1','api_key_env':'','api_key':'mock-key','enabled':True}], 'models':[{'id':'mock-model','provider_id':'mock','model':'mock-model','display_name':'Mock Model','context_window':128000,'input_cost_per_million':1.25,'output_cost_per_million':2.5,'reasoning':True,'enabled':True}], 'default_model':'mock-model', 'theme':'dark','permission_mode':'default','permission_allow':[],'permission_deny':[],'reasoning_effort':'xhigh','terminal_inherit_profile':False,'terminal_font_family':'','side_pane_width':520.0,'sidebar_width':264.0,'sidebar_view':'projects','file_nav_width':240.0,'mcp_servers':[],'workspaces':[str(repo)],'total_tokens_reminder_enabled':False,'message_stream_show_reasoning':True,'message_stream_show_todos':False,'reply_language':'','ui_font_size_px':14,'code_light_theme':'github-light','code_dark_theme':'github-dark','code_show_line_numbers':True,'code_wrap_long_lines':False,'code_font_size_px':12,'shortcut_bindings':{}}
 (home/'config.json').write_text(json.dumps(config))
 
@@ -40,7 +40,7 @@ for line in subprocess.run(['ps','-eo','pid,args'],text=True,capture_output=True
 time.sleep(.15)
 mock_proc=subprocess.Popen(['python3',str(ROOT/'scripts/mock_openai.py')],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 time.sleep(.35)
-env=os.environ.copy(); env.update({'ASTRACODE_HOME':str(home),'HOME':str(home),'XDG_CONFIG_HOME':str(home/'.config'),'ASTRACODE_UI_SCALE':'1.0','ASTRACODE_SIDE_PANE_CROSSING_MS':'750','DISPLAY':os.environ.get('ASTRACODE_XDISPLAY',':99'),'XDG_SESSION_TYPE':'x11','XAUTHORITY':'/home/ubuntu/.Xauthority'})
+env=os.environ.copy(); env.update({'ASTRACODE_HOME':str(home),'HOME':str(home),'XDG_CONFIG_HOME':str(home/'.config'),'ASTRACODE_UI_SCALE':'1.0','ASTRACODE_SIDE_PANE_CROSSING_MS':'750','ASTRACODE_SIDE_PANE_GEOMETRY_TRACE':str(trace_dir),'DISPLAY':os.environ.get('ASTRACODE_XDISPLAY',':99'),'XDG_SESSION_TYPE':'x11','XAUTHORITY':'/home/ubuntu/.Xauthority'})
 log=open(OUT/'app.log','w'); proc=subprocess.Popen([str(binary)],cwd=repo,env=env,stdout=log,stderr=subprocess.STDOUT)
 time.sleep(1.8)
 os.environ['DISPLAY']=env['DISPLAY']
@@ -461,7 +461,7 @@ time.sleep(.5)
 click(910,862); time.sleep(.2)
 drag(1244,820,760,500)
 dragged=shot(wid,'16-dragged-left-center.png')
-check('dragging grip snaps floating window to left-center anchor',near(px(dragged,300,500),(43,43,43)) and not near(px(dragged,1000,860),(43,43,43)),(px(dragged,300,500),px(dragged,1000,860)))
+check('dragging grip snaps floating window to left-center anchor',near(px(dragged,500,500),(43,43,43)) and not near(px(dragged,1000,860),(43,43,43)),(px(dragged,500,500),px(dragged,1000,860)))
 saved_anchor=json.loads((home/'config.json').read_text()).get('side_pane_floating_anchor','')
 check('floating anchor persists to global desktop preference',saved_anchor=='left-center',saved_anchor)
 key('ctrl+shift+f'); time.sleep(.55)
@@ -628,6 +628,64 @@ check('loader-circle vector rotates while running',count_changed(running_shot,ru
 time.sleep(2.8)
 running_done=shot(wid,'29-running-duration-done.png')
 check('running-duration fixture completes through real mock provider',running_done.read_bytes()!=running_later.read_bytes() and count_bright(running_done,(710,735,1255,795))>35,(running_done.read_bytes()!=running_later.read_bytes(),count_bright(running_done,(710,735,1255,795))))
+
+def probe_css_ease_out(t):
+    lo=0.0; hi=1.0
+    x1,y1,x2,y2=0.0,0.0,0.2,1.0
+    for _ in range(35):
+        u=(lo+hi)*0.5; inv=1.0-u
+        x=3*inv*inv*u*x1+3*inv*u*u*x2+u*u*u
+        if x<t: lo=u
+        else: hi=u
+    u=(lo+hi)*0.5; inv=1.0-u
+    return 3*inv*inv*u*y1+3*inv*u*u*y2+u*u*u
+
+def geometry_trace_rows():
+    out={}
+    for path in trace_dir.glob('geometry-*.csv'):
+        parts=path.stem.split('-')
+        if len(parts)!=3: continue
+        vals=[float(v) for v in path.read_text().strip().split(',')]
+        out.setdefault(int(parts[1]),[]).append((int(parts[2]),vals))
+    return {serial:[vals for _frame,vals in sorted(rows)] for serial,rows in out.items()}
+
+def geometry_trace_metrics(rows,duration=150.0):
+    if not rows: return {'rows':0}
+    curve_err=0.0; channel_err=0.0; final_err=0.0
+    eased_values=[]
+    for vals in rows:
+        elapsed,eased=vals[0],vals[1]
+        current=vals[2:6]; start=vals[6:10]; target=vals[10:14]
+        expected=probe_css_ease_out(min(elapsed/duration,1.0))
+        curve_err=max(curve_err,abs(eased-expected))
+        eased_values.append(eased)
+        for cur,frm,to in zip(current,start,target):
+            channel_err=max(channel_err,abs(cur-(frm+(to-frm)*eased)))
+        final_err=max(final_err,max(abs(cur-to) for cur,to in zip(current,target)) if abs(eased-1.0)<0.0001 else 0.0)
+    last=rows[-1]
+    return {'rows':len(rows),'curve_err':round(curve_err,6),'channel_err':round(channel_err,6),'final_err':round(final_err,6),'monotonic':all(b>=a for a,b in zip(eased_values,eased_values[1:])),'from':last[6:10],'to':last[10:14],'last':last[2:6]}
+
+geometry_traces=geometry_trace_rows()
+expand_trace=geometry_trace_metrics(geometry_traces.get(1,[]))
+collapse_trace=geometry_trace_metrics(geometry_traces.get(2,[]))
+expand_curve_ok=expand_trace.get('rows',0)>=4 and expand_trace.get('curve_err',9)<=0.0005 and expand_trace.get('channel_err',9)<=0.02 and expand_trace.get('monotonic')==True and expand_trace.get('final_err',9)<=0.02
+check('expand geometry samples match extracted cubic-bezier ease-out exactly',expand_curve_ok and abs(expand_trace['last'][1]-expanded_top)<=2.0,{'trace':expand_trace,'x11_final_top':expanded_top})
+collapse_curve_ok=collapse_trace.get('rows',0)>=4 and collapse_trace.get('curve_err',9)<=0.0005 and collapse_trace.get('channel_err',9)<=0.02 and collapse_trace.get('monotonic')==True and collapse_trace.get('final_err',9)<=0.02
+check('collapse geometry samples match extracted cubic-bezier ease-out exactly',collapse_curve_ok and abs(collapse_trace['last'][1]-collapsed_top)<=2.0,{'trace':collapse_trace,'x11_final_top':collapsed_top})
+def drag_like_trace(metrics):
+    if 'from' not in metrics or 'to' not in metrics: return False
+    return abs(metrics['from'][2]-metrics['to'][2])<=0.01 and abs(metrics['from'][3]-metrics['to'][3])<=0.01 and (abs(metrics['from'][0]-metrics['to'][0])>1.0 or abs(metrics['from'][1]-metrics['to'][1])>1.0)
+
+drag_trace_metrics=[(serial,geometry_trace_metrics(rows)) for serial,rows in sorted(geometry_traces.items()) if serial>=3 and drag_like_trace(geometry_trace_metrics(rows))]
+drag_curve_ok=len(drag_trace_metrics)>=2 and all(m.get('rows',0)>=3 and m.get('curve_err',9)<=0.0005 and m.get('channel_err',9)<=0.02 and m.get('monotonic')==True and m.get('final_err',9)<=0.02 for _s,m in drag_trace_metrics[:2])
+check('drag snap geometry samples match extracted cubic-bezier ease-out exactly',drag_curve_ok,drag_trace_metrics[:2])
+answer_trace_metrics=[]
+for serial,rows in sorted(geometry_traces.items()):
+    metrics=geometry_trace_metrics(rows)
+    if serial>=5 and 'from' in metrics and metrics['to'][3]-metrics['from'][3]>100.0:
+        answer_trace_metrics.append((serial,metrics))
+answer_curve_ok=len(answer_trace_metrics)>=1 and all(m.get('rows',0)>=4 and m.get('curve_err',9)<=0.0005 and m.get('channel_err',9)<=0.02 and m.get('monotonic')==True and m.get('final_err',9)<=0.02 for _s,m in answer_trace_metrics[:1])
+check('answer-open geometry samples match extracted cubic-bezier ease-out exactly',answer_curve_ok,answer_trace_metrics[:1])
 
 result={'passed':sum(c['ok'] for c in checks),'total':len(checks),'checks':checks,'app_log_tail':(OUT/'app.log').read_text(errors='replace')[-4000:]}
 (OUT/'result.json').write_text(json.dumps(result,indent=2))

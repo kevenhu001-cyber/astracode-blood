@@ -1630,6 +1630,10 @@ test('side pane full view generation extracts upstream state geometry icons copy
   assert.match(artifact, /pub floating_minimized_size: f32 = 48\.0/);
   assert.match(artifact, /pub floating_drag_threshold: f32 = 4\.0/);
   assert.match(artifact, /pub floating_motion_ms: f32 = 150\.0/);
+  assert.match(artifact, /pub floating_geometry_ease_x1: f32 = 0\.0/);
+  assert.match(artifact, /pub floating_geometry_ease_y1: f32 = 0\.0/);
+  assert.match(artifact, /pub floating_geometry_ease_x2: f32 = 0\.2/);
+  assert.match(artifact, /pub floating_geometry_ease_y2: f32 = 1\.0/);
   assert.match(artifact, /pub floating_cross_scale_start: f32 = 0\.92/);
   assert.match(artifact, /pub floating_cross_scale_end: f32 = 1\.0/);
   assert.match(artifact, /pub floating_cross_opacity_start: f32 = 0\.0/);

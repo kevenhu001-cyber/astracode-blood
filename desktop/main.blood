@@ -393,6 +393,21 @@ struct DesktopState {
     side_pane_floating_minimized_cross_serial: u64 = 0u64
     side_pane_floating_minimized_cross_eased: f32 = 0.0
     side_pane_floating_minimized_cross_start_ns: u64 = 0u64
+    side_pane_floating_geom_active: bool = false
+    side_pane_floating_geom_serial: u64 = 0u64
+    side_pane_floating_geom_start_ns: u64 = 0u64
+    side_pane_floating_geom_from_x: f32 = 0.0
+    side_pane_floating_geom_from_y: f32 = 0.0
+    side_pane_floating_geom_from_w: f32 = 0.0
+    side_pane_floating_geom_from_h: f32 = 0.0
+    side_pane_floating_geom_to_x: f32 = 0.0
+    side_pane_floating_geom_to_y: f32 = 0.0
+    side_pane_floating_geom_to_w: f32 = 0.0
+    side_pane_floating_geom_to_h: f32 = 0.0
+    side_pane_floating_geom_x: f32 = 0.0
+    side_pane_floating_geom_y: f32 = 0.0
+    side_pane_floating_geom_w: f32 = 0.0
+    side_pane_floating_geom_h: f32 = 0.0
     side_pane_floating_menu_open: bool = false
     side_pane_floating_drag_armed: bool = false
     side_pane_floating_dragging: bool = false
@@ -1122,17 +1137,19 @@ enum Msg {
     ApplyFloatingMenuBlur { serial: u64 }
     FloatingMinimizedCrossingFrame { serial: u64, frame: u64 }
     EndFloatingMinimizedCrossing { serial: u64 }
-    ToggleFloatingExpanded
+    FloatingGeometryFrame { serial: u64, frame: u64 }
+    EndFloatingGeometry { serial: u64 }
+    ToggleFloatingExpanded { from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32 }
     MinimizeFloatingComposer
     RestoreFloatingComposer
     ToggleFloatingMenu
     CloseFloatingMenu
     OpenConversationFromFloating
     DismissFloatingAnswer
-    OpenFloatingAnswer
+    OpenFloatingAnswer { from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32 }
     FloatingDragStart { x: f32, y: f32 }
     FloatingDragMove { dx: f32, dy: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32 }
-    FloatingDragEnd { slot_w: f32, slot_h: f32, window_w: f32, window_h: f32, restore: bool, menu: bool }
+    FloatingDragEnd { slot_w: f32, slot_h: f32, window_w: f32, window_h: f32, sidebar_w: f32, restore: bool, menu: bool }
     FloatingDragCancel
     CloseAgentSideTab
     ApprovePlan
@@ -23604,7 +23621,7 @@ fn floating_header_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, 
     }
     let press_key = key.clone()
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => if press_key == "floating-expand" { .Send(Msg.ToggleFloatingExpanded) } else if press_key == "floating-minimize" { .Send(Msg.MinimizeFloatingComposer) } else { .Pass },
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => if press_key == "floating-minimize" { .Send(Msg.MinimizeFloatingComposer) } else { .Pass },
         _ => .Pass,
     })
     v.on_click(move msg)
@@ -23662,6 +23679,7 @@ fn side_pane_dismiss_answer(mut s: DesktopState) {
 }
 
 fn side_pane_mark_minimized_crossing(mut s: DesktopState) {
+    side_pane_cancel_floating_geometry(mut s)
     s.side_pane_floating_minimized_crossing = true
     s.side_pane_floating_minimized_cross_serial += 1u64
     s.side_pane_floating_minimized_cross_eased = 0.0
@@ -23850,7 +23868,7 @@ fn floating_lucide_loader(mut v: ui.View<Msg>, key: str, size: f32, ink: ui.Colo
     v.decorative()
 }
 
-fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) {
+fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32, sidebar_w: f32) {
     let key = "floating-grip"
     let target_id = v.scope_id().child(key)
     let menu_open = s.side_pane_floating_menu_open
@@ -23864,7 +23882,7 @@ fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y:
         } else if ev.kind is .Move {
             .Some(Msg.FloatingDragMove { dx: ev.dx, dy: ev.dy, slot_w, slot_h, window_w, window_h })
         } else if ev.kind is .End {
-            .Some(Msg.FloatingDragEnd { slot_w, slot_h, window_w, window_h, restore: false, menu: true })
+            .Some(Msg.FloatingDragEnd { slot_w, slot_h, window_w, window_h, sidebar_w, restore: false, menu: true })
         } else if ev.kind is .Cancel {
             .Some(Msg.FloatingDragCancel)
         } else {
@@ -23897,11 +23915,31 @@ fn floating_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, s: D
     })
 }
 
-fn floating_operation_header(mut v: ui.View<Msg>, s: DesktopState, expanded: bool, pos_x: f32, pos_y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32) {
+fn floating_toggle_expanded_msg(from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32) -> Msg {
+    .ToggleFloatingExpanded { from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h }
+}
+
+fn floating_expand_button(mut v: ui.View<Msg>, expanded: bool, s: DesktopState, from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32) {
+    let key = "floating-expand"
+    let target_id = v.scope_id().child(key)
+    let st = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
+    v.row(key, ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        app_icon(mut v, "floating-expand-icon", s, if expanded { ICON_LUCIDE_CHEVRON_DOWN } else { ICON_LUCIDE_CHEVRON_UP }, 16.0)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(floating_toggle_expanded_msg(from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h)),
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(floating_toggle_expanded_msg(from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h)),
+        ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => .Send(floating_toggle_expanded_msg(from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h)),
+        _ => .Pass,
+    })
+    attach_zai_control_hint_tooltip(mut v, if expanded { zcode_side_pane_full_view_collapse_messages_label() } else { zcode_side_pane_full_view_expand_messages_label() }, "")
+}
+
+fn floating_operation_header(mut v: ui.View<Msg>, s: DesktopState, expanded: bool, pos_x: f32, pos_y: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32, abs_x: f32, abs_y: f32, toggle_target_x: f32, toggle_target_y: f32, toggle_target_w: f32, toggle_target_h: f32, sidebar_w: f32) {
     let spec = zcode_side_pane_full_view_spec()
     v.row("full-view-floating-header", ui.Box { w: .Fill, h: .Fixed(spec.floating_header_height), align: .Center, gap: 4.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
         floating_header_button(mut v, "floating-minimize", ICON_LUCIDE_MINUS, zcode_side_pane_full_view_minimize_label(), s, .MinimizeFloatingComposer)
-        floating_header_button(mut v, "floating-expand", if expanded { ICON_LUCIDE_CHEVRON_DOWN } else { ICON_LUCIDE_CHEVRON_UP }, if expanded { zcode_side_pane_full_view_collapse_messages_label() } else { zcode_side_pane_full_view_expand_messages_label() }, s, .ToggleFloatingExpanded)
+        floating_expand_button(mut v, expanded, s, abs_x, abs_y, window_w, window_h, toggle_target_x, toggle_target_y, toggle_target_w, toggle_target_h)
         if s.running {
             v.row("floating-running-status", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
                 floating_lucide_loader(mut v, "floating-running-spinner", 16.0, chrome_theme(s.theme).subtle)
@@ -23909,7 +23947,7 @@ fn floating_operation_header(mut v: ui.View<Msg>, s: DesktopState, expanded: boo
             attach_zai_control_hint_tooltip(mut v, "Task running", "")
         }
         v.spacer("floating-header-fill", .Fill, .Fill)
-        floating_grip_button(mut v, s, pos_x, pos_y, slot_w, slot_h, window_w, window_h)
+        floating_grip_button(mut v, s, pos_x, pos_y, slot_w, slot_h, window_w, window_h, sidebar_w)
     }
 }
 
@@ -23931,6 +23969,61 @@ fn floating_geometry_spring(spec: ZCodeSidePaneFullViewSpec) -> motion.Spring {
 
 fn floating_geometry_transition(spec: ZCodeSidePaneFullViewSpec, snap: bool) -> ui.Transition {
     if snap { .Snap } else { .Curve(floating_geometry_spring(spec)) }
+}
+
+fn floating_geometry_ease(spec: ZCodeSidePaneFullViewSpec, t: f32) -> f32 {
+    css_cubic_bezier_y(t, spec.floating_geometry_ease_x1, spec.floating_geometry_ease_y1, spec.floating_geometry_ease_x2, spec.floating_geometry_ease_y2)
+}
+
+fn floating_geometry_motion_ms(spec: ZCodeSidePaneFullViewSpec) -> i64 needs { std.sys.Env } {
+    let raw = std.sys.Env.var("ASTRACODE_SIDE_PANE_GEOMETRY_MS") ?? ""
+    if raw == "450" { return 450i64 }
+    if raw == "750" { return 750i64 }
+    if raw == "1200" { return 1200i64 }
+    spec.floating_motion_ms.to_i64()
+}
+
+fn floating_geometry_same(from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32) -> bool {
+    (from_x - to_x).abs() < 0.01 && (from_y - to_y).abs() < 0.01 && (from_w - to_w).abs() < 0.01 && (from_h - to_h).abs() < 0.01
+}
+
+fn side_pane_cancel_floating_geometry(mut s: DesktopState) {
+    if s.side_pane_floating_geom_active { s.side_pane_floating_geom_serial += 1u64 }
+    s.side_pane_floating_geom_active = false
+}
+
+fn side_pane_begin_floating_geometry(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32) needs { std.sys.Clock } {
+    if floating_geometry_same(from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h) {
+        side_pane_cancel_floating_geometry(mut s)
+        return
+    }
+    s.side_pane_floating_geom_serial += 1u64
+    s.side_pane_floating_geom_active = true
+    s.side_pane_floating_geom_start_ns = std.sys.Clock.wall().ns.to_u64()
+    s.side_pane_floating_geom_from_x = from_x
+    s.side_pane_floating_geom_from_y = from_y
+    s.side_pane_floating_geom_from_w = from_w
+    s.side_pane_floating_geom_from_h = from_h
+    s.side_pane_floating_geom_to_x = to_x
+    s.side_pane_floating_geom_to_y = to_y
+    s.side_pane_floating_geom_to_w = to_w
+    s.side_pane_floating_geom_to_h = to_h
+    s.side_pane_floating_geom_x = from_x
+    s.side_pane_floating_geom_y = from_y
+    s.side_pane_floating_geom_w = from_w
+    s.side_pane_floating_geom_h = from_h
+    cmds.after(std.time.millis(0i64), .FloatingGeometryFrame { serial: s.side_pane_floating_geom_serial, frame: 1u64 })
+}
+
+fn floating_geometry_channel(from: f32, to: f32, eased: f32) -> f32 {
+    from + (to - from) * eased
+}
+
+fn floating_geometry_trace(s: DesktopState, frame: u64, elapsed_ms: f32, eased: f32) needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.sys.Env.var("ASTRACODE_SIDE_PANE_GEOMETRY_TRACE") ?? ""
+    if dir.is_empty() { return }
+    let text = "$elapsed_ms,$eased,${s.side_pane_floating_geom_x},${s.side_pane_floating_geom_y},${s.side_pane_floating_geom_w},${s.side_pane_floating_geom_h},${s.side_pane_floating_geom_from_x},${s.side_pane_floating_geom_from_y},${s.side_pane_floating_geom_from_w},${s.side_pane_floating_geom_from_h},${s.side_pane_floating_geom_to_x},${s.side_pane_floating_geom_to_y},${s.side_pane_floating_geom_to_w},${s.side_pane_floating_geom_to_h}\n"
+    std.sys.write_text(std.path.join(dir, "geometry-${s.side_pane_floating_geom_serial}-$frame.csv"), text) catch { std.sys.IoError { .. } => return }
 }
 
 fn floating_transform_anchor_x(anchor: str) -> f32 {
@@ -23984,7 +24077,7 @@ fn side_pane_begin_minimized_crossing(mut cmds: ui.Cmds<Msg>, serial: u64) needs
     cmds.after(std.time.millis(cross_ms), .EndFloatingMinimizedCrossing { serial })
 }
 
-fn floating_answer_bubble_layer(mut v: ui.View<Msg>, s: DesktopState, abs_x: f32, abs_y: f32, window_w: f32, window_h: f32, anchor: str) {
+fn floating_answer_bubble_layer(mut v: ui.View<Msg>, s: DesktopState, abs_x: f32, abs_y: f32, window_w: f32, window_h: f32, anchor: str, sidebar_w: f32, slot_w: f32, slot_h: f32, slot_top: f32) {
     if side_pane_full_floating_stored(s) != "collapsed" { return }
     let answer = floating_answer_preview(side_pane_current_answer(s))
     if answer.is_empty() { return }
@@ -24027,7 +24120,10 @@ fn floating_answer_bubble_layer(mut v: ui.View<Msg>, s: DesktopState, abs_x: f32
                                 }
                             }
                         }
-                        v.on_click(.OpenFloatingAnswer)
+                        let target_w = window_w
+                        let target_h = floating_window_expanded_height(slot_h)
+                        let target_pos = floating_anchor_position(anchor, slot_w, slot_h, target_w, target_h)
+                        v.on_click(.OpenFloatingAnswer { from_x: abs_x, from_y: abs_y, from_w: window_w, from_h: window_h, to_x: sidebar_w + target_pos.0, to_y: slot_top + target_pos.1, to_w: target_w, to_h: target_h })
                     }
                 }
                 v.col("floating-answer-close-positioner", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), gap: 0.0, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
@@ -24081,14 +24177,34 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
     let pos_y = if s.side_pane_floating_drag_armed { s.side_pane_floating_drag_y } else { resting.1 }
     let abs_x = sidebar_w + pos_x
     let abs_y = slot_top + pos_y
+    let geometry_animating = s.side_pane_floating_geom_active && !minimized && !s.side_pane_floating_drag_armed && !s.side_pane_floating_minimized_crossing
+    if geometry_animating {
+        window_w = s.side_pane_floating_geom_w
+        window_h = s.side_pane_floating_geom_h
+        abs_x = s.side_pane_floating_geom_x
+        abs_y = s.side_pane_floating_geom_y
+        pos_x = abs_x - sidebar_w
+        pos_y = abs_y - slot_top
+    }
+    let geometry_snap = s.side_pane_floating_drag_armed || s.side_pane_floating_minimized_crossing || geometry_animating
+    let collapsed_header_visible = s.side_pane_floating_focused || s.side_pane_floating_menu_open || s.side_pane_floating_dragging || permission_active
+    let toggle_target_w = composer_w
+    let toggle_target_h = if expanded {
+        (if permission_active { permission_h } else { composer_h }) + (if collapsed_header_visible { spec.floating_header_height } else { 0.0 })
+    } else {
+        floating_window_expanded_height(slot_h)
+    }
+    let toggle_target_pos = floating_anchor_position(anchor, slot_w, slot_h, toggle_target_w, toggle_target_h)
+    let toggle_target_x = sidebar_w + toggle_target_pos.0
+    let toggle_target_y = slot_top + toggle_target_pos.1
     let drawer_bg = ztheme_ui(s).background
     v.stack("full-view-floating-composer-positioner", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
         v.col("full-view-floating-position-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
-            v.spacer_styled("full-view-floating-top-space", .Fixed(0.0), .Fixed(abs_y), v.style(ui.Style { transition: floating_geometry_transition(spec, s.side_pane_floating_drag_armed || s.side_pane_floating_minimized_crossing) }))
-            v.spring_size()
+            v.spacer_styled("full-view-floating-top-space", .Fixed(0.0), .Fixed(abs_y), v.style(ui.Style { transition: floating_geometry_transition(spec, geometry_snap) }))
+            if !geometry_animating { v.spring_size() }
             v.row("full-view-floating-composer-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
-                v.spacer_styled("full-view-floating-left-space", .Fixed(abs_x), .Fixed(0.0), v.style(ui.Style { transition: floating_geometry_transition(spec, s.side_pane_floating_drag_armed || s.side_pane_floating_minimized_crossing) }))
-                v.spring_size()
+                v.spacer_styled("full-view-floating-left-space", .Fixed(abs_x), .Fixed(0.0), v.style(ui.Style { transition: floating_geometry_transition(spec, geometry_snap) }))
+                if !geometry_animating { v.spring_size() }
                 if minimized {
                     let bubble_id = v.scope_id().child("full-view-floating-bubble")
                     let bubble_st = v.style(ui.Style { radius: spec.floating_minimized_size / 2.0, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), hover_bg: .Some(zcode_hover_over(s.theme, drawer_bg)), pressed_bg: .Some(hero_pressed_fill(s.theme)), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, scale: floating_cross_scale_value(s, spec), opacity: floating_cross_opacity_value(s, spec), anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: floating_geometry_transition(spec, s.side_pane_floating_minimized_crossing), focus_for: bubble_id })
@@ -24105,7 +24221,7 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                         } else if ev.kind is .Move {
                             .Some(Msg.FloatingDragMove { dx: ev.dx, dy: ev.dy, slot_w, slot_h, window_w, window_h })
                         } else if ev.kind is .End {
-                            .Some(Msg.FloatingDragEnd { slot_w, slot_h, window_w, window_h, restore: true, menu: false })
+                            .Some(Msg.FloatingDragEnd { slot_w, slot_h, window_w, window_h, sidebar_w, restore: true, menu: false })
                         } else if ev.kind is .Cancel {
                             .Some(Msg.FloatingDragCancel)
                         } else {
@@ -24119,10 +24235,10 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                     })
                     attach_zai_control_hint_tooltip(mut v, zcode_side_pane_full_view_restore_label(), "")
                 } else {
-                    v.col("full-view-floating-window", ui.Box { w: .Fixed(window_w), h: .Fixed(window_h), style: v.style(ui.Style { radius: spec.floating_shell_radius, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), clip_children: true, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, scale: floating_cross_scale_value(s, spec), opacity: floating_cross_opacity_value(s, spec), anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: floating_geometry_transition(spec, s.side_pane_floating_drag_armed || s.side_pane_floating_minimized_crossing) }) }) { mut v =>
+                    v.col("full-view-floating-window", ui.Box { w: .Fixed(window_w), h: .Fixed(window_h), style: v.style(ui.Style { radius: spec.floating_shell_radius, bg: .Some(drawer_bg), border_w: 1.0, border: .Some(hero_separator(s.theme)), clip_children: true, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, scale: floating_cross_scale_value(s, spec), opacity: floating_cross_opacity_value(s, spec), anchor_x: floating_transform_anchor_x(anchor), anchor_y: floating_transform_anchor_y(anchor), transition: floating_geometry_transition(spec, geometry_snap) }) }) { mut v =>
                         v.col("full-view-floating-composer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             if header_visible {
-                                floating_operation_header(mut v, s, expanded, pos_x, pos_y, slot_w, slot_h, window_w, window_h)
+                                floating_operation_header(mut v, s, expanded, pos_x, pos_y, slot_w, slot_h, window_w, window_h, abs_x, abs_y, toggle_target_x, toggle_target_y, toggle_target_w, toggle_target_h, sidebar_w)
                             }
                             if expanded {
                                 floating_transcript(mut v, s, composer_w)
@@ -24143,7 +24259,7 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                             }
                         }
                     }
-                    if !s.side_pane_floating_drag_armed && !s.side_pane_floating_minimized_crossing { v.spring_size() }
+                    if !s.side_pane_floating_drag_armed && !s.side_pane_floating_minimized_crossing && !geometry_animating { v.spring_size() }
                 }
                 if minimized && permission_active {
                     v.spacer("floating-hidden-permission-space", .Fixed(viewport_w), .Fixed(0.0))
@@ -24161,7 +24277,7 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                 }
             }
         }
-        floating_answer_bubble_layer(mut v, s, abs_x, abs_y, window_w, window_h, anchor)
+        floating_answer_bubble_layer(mut v, s, abs_x, abs_y, window_w, window_h, anchor, sidebar_w, slot_w, slot_h, slot_top)
         if s.side_pane_floating_menu_open && !minimized {
             let menu_w = 208.0
             let menu_h = 74.0
@@ -32122,10 +32238,11 @@ fn on(
                 s.side_pane_floating_focused = false
             }
         }
-        .ToggleFloatingExpanded => {
+        .ToggleFloatingExpanded { from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h } => {
             if !side_pane_full_surface_stored(s).is_empty() && side_pane_full_floating_stored(s) != "minimized" {
                 let next = if side_pane_full_floating_stored(s) == "expanded" { "collapsed" } else { "expanded" }
                 side_pane_full_write(mut s, "side-pane", next)
+                side_pane_begin_floating_geometry(mut s, mut cmds, from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h)
                 cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
             }
         }
@@ -32142,6 +32259,41 @@ fn on(
         }
         .ApplyFloatingMenuBlur { serial } => {
             if serial == s.side_pane_floating_menu_blur_serial { s.side_pane_floating_menu_open = false }
+        }
+        .FloatingGeometryFrame { serial, frame } => {
+            if serial == s.side_pane_floating_geom_serial && s.side_pane_floating_geom_active {
+                let spec = zcode_side_pane_full_view_spec()
+                let duration = floating_geometry_motion_ms(spec).to_f32()
+                let elapsed_ms = (std.sys.Clock.wall().ns.to_u64() - s.side_pane_floating_geom_start_ns).to_f32() / 1000000.0
+                let t = std.num.min<f32>(elapsed_ms / duration, 1.0)
+                let eased = floating_geometry_ease(spec, t)
+                s.side_pane_floating_geom_x = floating_geometry_channel(s.side_pane_floating_geom_from_x, s.side_pane_floating_geom_to_x, eased)
+                s.side_pane_floating_geom_y = floating_geometry_channel(s.side_pane_floating_geom_from_y, s.side_pane_floating_geom_to_y, eased)
+                s.side_pane_floating_geom_w = floating_geometry_channel(s.side_pane_floating_geom_from_w, s.side_pane_floating_geom_to_w, eased)
+                s.side_pane_floating_geom_h = floating_geometry_channel(s.side_pane_floating_geom_from_h, s.side_pane_floating_geom_to_h, eased)
+                floating_geometry_trace(s, frame, elapsed_ms, eased)
+                if t < 1.0 {
+                    cmds.after(std.time.millis(16i64), .FloatingGeometryFrame { serial, frame: frame + 1u64 })
+                } else {
+                    s.side_pane_floating_geom_x = s.side_pane_floating_geom_to_x
+                    s.side_pane_floating_geom_y = s.side_pane_floating_geom_to_y
+                    s.side_pane_floating_geom_w = s.side_pane_floating_geom_to_w
+                    s.side_pane_floating_geom_h = s.side_pane_floating_geom_to_h
+                    floating_geometry_trace(s, 999999u64, duration, 1.0)
+                    s.side_pane_floating_geom_active = false
+                }
+            }
+        }
+        .EndFloatingGeometry { serial } => {
+            if serial == s.side_pane_floating_geom_serial {
+                s.side_pane_floating_geom_x = s.side_pane_floating_geom_to_x
+                s.side_pane_floating_geom_y = s.side_pane_floating_geom_to_y
+                s.side_pane_floating_geom_w = s.side_pane_floating_geom_to_w
+                s.side_pane_floating_geom_h = s.side_pane_floating_geom_to_h
+                let spec = zcode_side_pane_full_view_spec()
+                floating_geometry_trace(s, 999999u64, floating_geometry_motion_ms(spec).to_f32(), 1.0)
+                s.side_pane_floating_geom_active = false
+            }
         }
         .FloatingMinimizedCrossingFrame { serial, frame } => {
             if serial == s.side_pane_floating_minimized_cross_serial && s.side_pane_floating_minimized_crossing {
@@ -32205,14 +32357,16 @@ fn on(
         .DismissFloatingAnswer => {
             side_pane_dismiss_answer(mut s)
         }
-        .OpenFloatingAnswer => {
+        .OpenFloatingAnswer { from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h } => {
             side_pane_dismiss_answer(mut s)
             if !side_pane_full_surface_stored(s).is_empty() {
                 side_pane_full_write(mut s, "side-pane", "expanded")
+                side_pane_begin_floating_geometry(mut s, mut cmds, from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h)
                 cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
             }
         }
         .FloatingDragStart { x, y } => {
+            side_pane_cancel_floating_geometry(mut s)
             s.side_pane_floating_drag_armed = true
             s.side_pane_floating_dragging = false
             s.side_pane_floating_drag_origin_x = x
@@ -32235,7 +32389,7 @@ fn on(
                 }
             }
         }
-        .FloatingDragEnd { slot_w, slot_h, window_w, window_h, restore, menu } => {
+        .FloatingDragEnd { slot_w, slot_h, window_w, window_h, sidebar_w, restore, menu } => {
             if s.side_pane_floating_drag_armed {
                 let moved = s.side_pane_floating_dragging
                 s.side_pane_floating_drag_armed = false
@@ -32249,6 +32403,9 @@ fn on(
                     core.save_config_at(s.config_root, updated) catch { err =>
                         s.messages.push("Astracode error: could not save floating anchor: ${err.message}".clone())
                     }
+                    let target = floating_anchor_position(anchor, slot_w, slot_h, window_w, window_h)
+                    let slot_top = zcode_side_pane_full_view_spec().tab_bar_height
+                    side_pane_begin_floating_geometry(mut s, mut cmds, sidebar_w + clamped.0, slot_top + clamped.1, window_w, window_h, sidebar_w + target.0, slot_top + target.1, window_w, window_h)
                     cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
                 } else if restore {
                     cmds.send(.RestoreFloatingComposer)
@@ -36596,6 +36753,10 @@ test "css ease out cubic matches upstream browser keyword curve" {
     assert floating_cross_ease(zcode_side_pane_full_view_spec(), 0.1) < floating_cross_ease(zcode_side_pane_full_view_spec(), 0.25)
     assert floating_cross_ease(zcode_side_pane_full_view_spec(), 0.25) < floating_cross_ease(zcode_side_pane_full_view_spec(), 0.5)
     assert floating_cross_ease(zcode_side_pane_full_view_spec(), 0.5) < floating_cross_ease(zcode_side_pane_full_view_spec(), 0.75)
+    assert (floating_geometry_ease(zcode_side_pane_full_view_spec(), 0.1) - 0.3038476).abs() < 0.0002
+    assert (floating_geometry_ease(zcode_side_pane_full_view_spec(), 0.5) - 0.8392451).abs() < 0.0002
+    assert (floating_geometry_ease(zcode_side_pane_full_view_spec(), 0.75) - 0.9642164).abs() < 0.0002
+    assert floating_geometry_channel(10.0, 20.0, 0.25) == 12.5
 }
 
 test "side pane floating anchor geometry matches upstream seven point snapping" {
