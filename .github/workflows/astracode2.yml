@@ -87,24 +87,24 @@ jobs:
           cp -a "$deps_dir/node_modules/." "$GITHUB_WORKSPACE/zcode-upstream/node_modules/"
           mkdir -p "$GITHUB_WORKSPACE/zcode-upstream/packages/client/node_modules/@zcode"
           ln -sfn ../../../services "$GITHUB_WORKSPACE/zcode-upstream/packages/client/node_modules/@zcode/services"
-          sudo mkdir -p /home/ubuntu/repos
-          sudo ln -sfn "$GITHUB_WORKSPACE/zcode-upstream" /home/ubuntu/repos/zcode
       - name: Test and verify ZCode UI port generator
         working-directory: tools/zcode-ui-port
         run: |
           npm ci
           npm test
-          node src/cli.mjs all --zcode /home/ubuntu/repos/zcode
+          node src/cli.mjs all --zcode "$GITHUB_WORKSPACE/zcode-upstream"
           cd "$GITHUB_WORKSPACE"
           python3 - <<'PY2'
           import os
           from pathlib import Path
           workspace = os.environ["GITHUB_WORKSPACE"]
           canonical = "/home/ubuntu/repos/astracode-blood"
+          zcode_workspace = f"{workspace}/zcode-upstream"
+          zcode_canonical = "/home/ubuntu/repos/zcode"
           for folder in (Path("tools/zcode-ui-port/reports"), Path("tools/zcode-ui-port/intermediate")):
               for file in folder.glob("*.json"):
                   text = file.read_text()
-                  file.write_text(text.replace(workspace, canonical))
+                  file.write_text(text.replace(zcode_workspace, zcode_canonical).replace(workspace, canonical))
           PY2
           git diff --exit-code
           test -z "$(git ls-files --others --exclude-standard -- desktop core tools/zcode-ui-port/reports)"
