@@ -110,6 +110,69 @@ function canonicalClasses(classes) {
   return classes.replace(/(^|\s)!([A-Za-z][\w-]*)/g, (_all, prefix, name) => `${prefix}${name}`);
 }
 
+function floatingCrossingKeyframe(hostPath, report) {
+  const text = fs.readFileSync(hostPath, 'utf8');
+  const source = ts.createSourceFile(hostPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const result = { scaleStart: 0, scaleEnd: 0, opacityStart: 0, opacityEnd: 0, durationMs: 0, easing: '' };
+  const objectProp = (object, name) => {
+    for (const prop of object.properties) {
+      if (ts.isPropertyAssignment(prop) && prop.name.getText(source) === name) return prop.initializer;
+    }
+    return null;
+  };
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'animate' && node.arguments.length >= 2) {
+      const frames = node.arguments[0];
+      const options = node.arguments[1];
+      if (ts.isArrayLiteralExpression(frames) && frames.elements.length >= 2 && ts.isObjectLiteralExpression(frames.elements[0]) && ts.isObjectLiteralExpression(frames.elements[1]) && ts.isObjectLiteralExpression(options)) {
+        const first = frames.elements[0];
+        const second = frames.elements[1];
+        const transform = objectProp(first, 'transform');
+        const opacityStart = objectProp(first, 'opacity');
+        const opacityEnd = objectProp(second, 'opacity');
+        const transformEnd = objectProp(second, 'transform');
+        const duration = objectProp(options, 'duration');
+        const easing = objectProp(options, 'easing');
+        const scaleMatch = transform && ts.isStringLiteral(transform) ? transform.text.match(/^scale\((\d+(?:\.\d+)?)\)$/) : null;
+        if (scaleMatch && opacityStart && ts.isNumericLiteral(opacityStart) && opacityEnd && ts.isNumericLiteral(opacityEnd) && duration && ts.isNumericLiteral(duration) && easing && ts.isStringLiteral(easing)) {
+          result.scaleStart = Number(scaleMatch[1]);
+          result.opacityStart = Number(opacityStart.text);
+          result.opacityEnd = Number(opacityEnd.text);
+          result.durationMs = Number(duration.text);
+          result.easing = easing.text;
+          const scaleEndMatch = transformEnd && ts.isStringLiteral(transformEnd) ? transformEnd.text.match(/^scale\((\d+(?:\.\d+)?)\)$/) : null;
+          if (scaleEndMatch) result.scaleEnd = Number(scaleEndMatch[1]);
+          if (!scaleEndMatch) report.push({ source: hostPath, reason: 'floating crossing keyframe no longer ends at a literal scale()', impact: 'crossing transform end state cannot be generated faithfully' });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!(result.scaleStart > 0) || !(result.scaleEnd > 0) || result.opacityStart !== 0 || result.opacityEnd !== 1 || !(result.durationMs > 0) || result.easing !== 'ease-out') {
+    report.push({ source: hostPath, reason: 'floating crossing opacity/scale keyframes are missing or no longer match upstream', impact: 'minimized crossing transform cannot be generated faithfully' });
+  }
+  return result;
+}
+
+function floatingTransformOriginContract(modelPath, report) {
+  const text = fs.readFileSync(modelPath, 'utf8');
+  const start = text.indexOf('export function resolveFloatingTransformOrigin');
+  const end = start >= 0 ? text.indexOf('\n}', start) : -1;
+  const body = start >= 0 && end > start ? text.slice(start, end) : '';
+  const markers = [
+    'anchor.includes("left")',
+    'anchor.includes("right")',
+    'anchor.startsWith("top")',
+    'anchor.startsWith("bottom")',
+  ];
+  const missing = markers.filter((marker) => !body.includes(marker));
+  if (missing.length > 0 || !body.includes('return `${x} ${y}`')) {
+    report.push({ source: modelPath, reason: 'floating transform-origin anchor resolution no longer matches upstream left/right/center and top/bottom/center contract', impact: 'crossing scale origin cannot be adapted faithfully' });
+  }
+  return { xLeftRightCenterContract: missing.length === 0, templateReturn: body.includes('return `${x} ${y}`') };
+}
+
 function readLocaleString(localePath, key, report) {
   const text = fs.readFileSync(localePath, 'utf8');
   const pattern = new RegExp(`"${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}":\\s*"((?:[^"\\\\]|\\\\.)*)"`);
@@ -199,9 +262,9 @@ function adapterBoundaries(modelPath, hostPath, panelPath) {
     {
       source: sourceLocation(modelPath, 'resolveNearestFloatingAnchor'),
       reason: 'upstream animates drag snap and minimize/restore transitions',
-      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, and native 150ms geometry interpolation for ordinary non-drag floating geometry changes; geometry snaps while dragging and across minimized crossings, while the exact CSS ease-out curve and minimized scale/fade remain approximations',
-      impact: 'positions, persistence, ordinary geometry continuity, and crossing geometry snapping are real, while exact browser easing and crossing-minimized scale/fade motion are not yet 1:1',
-      futureSolution: 'drive extracted geometry through Blood native spring/scale/fade transition primitives',
+      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, native 150ms geometry interpolation for ordinary non-drag floating geometry changes, and the source-extracted opacity 0 / scale 0.92 to opacity 1 / scale 1 minimized-crossing transform; geometry snaps while dragging and across minimized crossings, while the exact CSS ease-out curve remains an approximation',
+      impact: 'positions, persistence, ordinary geometry continuity, crossing geometry snapping, and crossing scale/fade motion are real, while exact browser easing is not yet 1:1',
+      futureSolution: 'drive extracted geometry and transform keyframes through exact cubic-bezier native transition primitives or an exact keyed no-remount host projection',
     },
   ];
 }
@@ -266,6 +329,10 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const floatingMotionMs = Number((hostFloatingClass.match(/duration-(\d+(?:\.\d+)?)/) ?? [])[1] ?? 0);
   if (!(floatingMotionMs > 0) || !hostFloatingClass.includes('ease-out')) report.push({ source: hostPath, reason: 'floating host no longer exposes upstream duration/ease-out geometry transition classes', impact: 'floating motion timing cannot be generated faithfully' });
 
+  const crossingKeyframe = floatingCrossingKeyframe(hostPath, report);
+  if (crossingKeyframe.durationMs !== floatingMotionMs) report.push({ source: hostPath, reason: 'floating crossing keyframe duration differs from host geometry duration', impact: 'crossing transform timing cannot be generated faithfully' });
+  const transformOriginContract = floatingTransformOriginContract(modelPath, report);
+
   const answerBubbleClass = canonicalClasses(jsxClassText(hostPath, 'button', 'block w-full', report));
   const answerBubbleMapped = mapTailwindClasses(answerBubbleClass);
   const answerTextClass = canonicalClasses(jsxClassText(hostPath, 'span', 'line-clamp-2', report));
@@ -307,6 +374,10 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_minimized_size: numeric.FLOATING_MINIMIZED_SIZE_PX ?? 0,
     floating_drag_threshold: numeric.FLOATING_DRAG_CLICK_THRESHOLD_PX ?? 0,
     floating_motion_ms: floatingMotionMs,
+    floating_cross_scale_start: crossingKeyframe.scaleStart,
+    floating_cross_scale_end: crossingKeyframe.scaleEnd,
+    floating_cross_opacity_start: crossingKeyframe.opacityStart,
+    floating_cross_opacity_end: crossingKeyframe.opacityEnd,
     memory_max_entries: memoryNumeric.TASK_SIDE_PANE_MEMORY_MAX_ENTRIES ?? 0,
     floating_header_height: hostNumeric.FLOATING_HEADER_HEIGHT_PX ?? 0,
     floating_drawer_tuck_height: hostNumeric.DRAWER_TUCK_UNDER_COMPOSER_PX ?? 0,
@@ -354,7 +425,11 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     durationSecond: readLocaleString(localePath, 'chat.history.duration.second', report),
   };
 
-  const fields = Object.entries(spec).map(([key, value]) => `    pub ${key}: f32 = ${Number(value).toFixed(1)}`).join('\n');
+  const bloodNumber = (value) => {
+    const numeric = Number(value);
+    return Number.isInteger(numeric) ? numeric.toFixed(1) : String(Number(numeric.toFixed(4)));
+  };
+  const fields = Object.entries(spec).map(([key, value]) => `    pub ${key}: f32 = ${bloodNumber(value)}`).join('\n');
   const values = `
 pub fn zcode_side_pane_full_view_enter_surface() -> str {
     ${bloodString(enterSurface)}
@@ -433,7 +508,7 @@ pub fn zcode_side_pane_full_view_spec() -> ZCodeSidePaneFullViewSpec {
     ZCodeSidePaneFullViewSpec {}
 }
 ${values}`;
-  return { spec, labels, semantics: { enterSurface, enterFloating, defaultAnchor: anchor, anchorPreferenceKey, enterIcon: icons.PanelFullViewEnter, exitIcon: icons.PanelFullViewExit }, report, boundaries: adapterBoundaries(modelPath, hostPath, panelPath), source };
+  return { spec, labels, semantics: { enterSurface, enterFloating, defaultAnchor: anchor, anchorPreferenceKey, enterIcon: icons.PanelFullViewEnter, exitIcon: icons.PanelFullViewExit, floatingTransformOriginContract: transformOriginContract }, report, boundaries: adapterBoundaries(modelPath, hostPath, panelPath), source };
 }
 
 export function writeGeneratedSidePaneFullView(zcodeRoot, bloodOut, upstream = {}) {

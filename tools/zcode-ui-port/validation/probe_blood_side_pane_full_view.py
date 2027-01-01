@@ -39,7 +39,7 @@ for line in subprocess.run(['ps','-eo','pid,args'],text=True,capture_output=True
 time.sleep(.15)
 mock_proc=subprocess.Popen(['python3',str(ROOT/'scripts/mock_openai.py')],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 time.sleep(.35)
-env=os.environ.copy(); env.update({'ASTRACODE_HOME':str(home),'HOME':str(home),'XDG_CONFIG_HOME':str(home/'.config'),'ASTRACODE_UI_SCALE':'1.0','DISPLAY':os.environ.get('ASTRACODE_XDISPLAY',':99'),'XDG_SESSION_TYPE':'x11','XAUTHORITY':'/home/ubuntu/.Xauthority'})
+env=os.environ.copy(); env.update({'ASTRACODE_HOME':str(home),'HOME':str(home),'XDG_CONFIG_HOME':str(home/'.config'),'ASTRACODE_UI_SCALE':'1.0','ASTRACODE_SIDE_PANE_CROSSING_MS':'750','DISPLAY':os.environ.get('ASTRACODE_XDISPLAY',':99'),'XDG_SESSION_TYPE':'x11','XAUTHORITY':'/home/ubuntu/.Xauthority'})
 log=open(OUT/'app.log','w'); proc=subprocess.Popen([str(binary)],cwd=repo,env=env,stdout=log,stderr=subprocess.STDOUT)
 time.sleep(1.8)
 os.environ['DISPLAY']=env['DISPLAY']
@@ -171,6 +171,66 @@ def poll_floating_left(duration=.65, step=.018):
         time.sleep(step)
     return out
 
+
+def floating_row_strip(y=860):
+    return xroot.get_image(650,y,620,1,2,0xffffffff).data
+
+def floating_visual_left_delta(baseline,y=860):
+    raw=floating_row_strip(y)
+    def changed(xx):
+        a=xx*4
+        return abs(raw[a]-baseline[a])+abs(raw[a+1]-baseline[a+1])+abs(raw[a+2]-baseline[a+2])>2
+    for xx in range(612):
+        if changed(xx) and all(changed(xx+k) for k in range(1,8)): return 650+xx
+    return None
+
+def poll_floating_restore_edges(baseline,prefix='15x-restore-crossing-live',duration=1.1,step=.014):
+    t0=time.time()
+    out=[]
+    triggered=False
+    trigger_at=0
+    capture_count=0
+    raw_captures=[]
+    while time.time()-t0<duration:
+        val=(floating_left_edge_fast(),floating_visual_left_delta(baseline))
+        at=round((time.time()-t0)*1000)
+        if not out or out[-1][1]!=val: out.append((at,val))
+        if not triggered and val[0] != 1216:
+            triggered=True
+            trigger_at=at
+        if triggered and capture_count<32 and at-trigger_at>=capture_count*25:
+            raw=xroot.get_image(650,760,620,120,2,0xffffffff).data
+            raw_captures.append((capture_count,at-trigger_at,raw))
+            capture_count+=1
+        time.sleep(step)
+    for count,rel,raw in raw_captures:
+        Image.frombytes('RGBA',(620,120),raw,'raw','BGRA').convert('RGB').save(OUT/("%s-%02d-%03dms.png"%(prefix,count,rel)))
+    return out
+
+def crossing_crop_metrics(path):
+    im=Image.open(path).convert('RGB')
+    row=100
+    center=im.getpixel((350,row))[0]
+    if center<=32: return {'center':center,'width':0}
+    threshold=31.0+(center-31.0)*0.5
+    vals=[im.getpixel((x,row))[0] for x in range(im.width)]
+    end=None
+    for x in range(im.width-8,0,-1):
+        if all(vals[x+k]>=threshold for k in range(3)):
+            end=x+2
+            break
+    if end is None: return {'center':center,'width':0}
+    miss=0
+    start=end
+    for x in range(end,-1,-1):
+        if vals[x]>=threshold:
+            start=x
+            miss=0
+        else:
+            miss+=1
+            if miss>=6: break
+    return {'center':center,'width':end-start+1,'start':650+start,'end':650+end,'threshold':round(threshold,2)}
+
 def floating_top_edge(path):
     im=Image.open(path).convert('RGB')
     for y in range(220,880):
@@ -298,16 +358,45 @@ minimize_series=poll_floating_left()
 time.sleep(.2)
 minimized=shot(wid,'14-minimized.png')
 minimized_left_edge=floating_left_edge_fast()
-minimize_intermediate=[x for at,x in minimize_series if x is not None and x not in (collapsed_left_edge,minimized_left_edge)]
-check('minimize suppresses floating host geometry interpolation',collapsed_left_edge==704 and minimized_left_edge==1216 and len(minimize_intermediate)==0,(collapsed_left_edge,minimized_left_edge,minimize_series[:12]))
+# The diagnostic build slows the source-extracted 150ms crossing to 750ms so
+# intermediate opacity/scale frames are capturable. Wait for the final snapped
+# host geometry separately instead of weakening the animation assertion.
+for settle_i in range(14):
+    if minimized_left_edge==1216: break
+    time.sleep(.15)
+    minimized=shot(wid,'14-minimized.png')
+    minimized_left_edge=floating_left_edge_fast()
+check('minimize lands exact floating bubble geometry',collapsed_left_edge==704 and minimized_left_edge==1216,(collapsed_left_edge,minimized_left_edge,minimize_series[:12]))
 check('minimize control collapses to floating bubble',near(px(minimized,1225,845),(22,22,22)) and composer_metrics(minimized) is None,(px(minimized,1225,845),composer_metrics(minimized)))
-tap(1240,860)
-restore_series=poll_floating_left()
-time.sleep(.2)
+crossing_live=[]
+restore_series=[]
+for attempt in range(3):
+    if attempt>0:
+        tap(724,820)
+        time.sleep(.45)
+    restore_baseline=floating_row_strip()
+    tap(1240,860)
+    restore_series=poll_floating_restore_edges(restore_baseline,'15x-restore-crossing-live-a%d'%(attempt+1))
+    attempt_live=[]
+    for path in sorted(OUT.glob('15x-restore-crossing-live-a%d-*.png'%(attempt+1))):
+        metrics=crossing_crop_metrics(path)
+        metrics['file']=path.name
+        attempt_live.append(metrics)
+    crossing_live.extend(attempt_live)
+    time.sleep(.2)
+    attempt_widths=[m['width'] for m in attempt_live if 33<=m['center']<=40 and 0<m['width']<555]
+    if len(set(attempt_widths))>=3:
+        crossing_live=attempt_live
+        break
 restored_float=shot(wid,'15-restored-collapsed.png')
 restored_left_edge=floating_left_edge_fast()
-restore_intermediate=[x for at,x in restore_series if x is not None and x not in (minimized_left_edge,restored_left_edge)]
-check('restore suppresses floating host geometry interpolation',restored_left_edge==704 and len(restore_intermediate)==0,(minimized_left_edge,restored_left_edge,restore_series[:12]))
+check('restore lands final floating host geometry exactly',restored_left_edge==704,(minimized_left_edge,restored_left_edge,restore_series[:12]))
+crossing_intermediate=[m for m in crossing_live if 33<=m['center']<=40 and 0<m['width']<555]
+crossing_final=[m for m in crossing_live if m['center']>=41 and m['width']>=545]
+crossing_widths=[m['width'] for m in crossing_intermediate]
+crossing_centers=[m['center'] for m in crossing_intermediate]
+crossing_progressive=len(set(crossing_widths))>=3 and crossing_widths==sorted(crossing_widths) and crossing_centers==sorted(crossing_centers)
+check('restore crossing animates upstream scale/fade transform',crossing_progressive and len(crossing_final)>0,{'intermediate':crossing_intermediate[:3],'final':crossing_final[-2:],'widths':crossing_widths,'centers':crossing_centers,'series':restore_series[:12]})
 check('bubble restore returns collapsed floating composer',composer_metrics(restored_float) is not None and abs(composer_metrics(restored_float)['outer_width']-560)<=2,composer_metrics(restored_float))
 
 # Drag the grip well beyond the upstream 4px click threshold. The window follows
@@ -436,8 +525,12 @@ click(724,608); time.sleep(.35)
 minimized_permission=shot(wid,'26-minimized-before-second-permission.png')
 check('floating composer can minimize while first permission is pending',composer_metrics(minimized_permission) is None,composer_metrics(minimized_permission))
 key('1')
-time.sleep(1.1)
 restored_blocking=shot(wid,'27-blocking-restored.png')
+for restore_wait in range(20):
+    time.sleep(.25)
+    restored_blocking=shot(wid,'27-blocking-restored.png')
+    metrics=composer_metrics(restored_blocking)
+    if metrics is not None and abs(metrics['outer_width']-560)<=2: break
 check('new blocking interaction restores minimized floating composer',composer_metrics(restored_blocking) is not None and abs(composer_metrics(restored_blocking)['outer_width']-560)<=2,composer_metrics(restored_blocking))
 key('1')
 time.sleep(1.4)

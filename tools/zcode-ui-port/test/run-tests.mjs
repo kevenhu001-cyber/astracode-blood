@@ -1630,6 +1630,10 @@ test('side pane full view generation extracts upstream state geometry icons copy
   assert.match(artifact, /pub floating_minimized_size: f32 = 48\.0/);
   assert.match(artifact, /pub floating_drag_threshold: f32 = 4\.0/);
   assert.match(artifact, /pub floating_motion_ms: f32 = 150\.0/);
+  assert.match(artifact, /pub floating_cross_scale_start: f32 = 0\.92/);
+  assert.match(artifact, /pub floating_cross_scale_end: f32 = 1\.0/);
+  assert.match(artifact, /pub floating_cross_opacity_start: f32 = 0\.0/);
+  assert.match(artifact, /pub floating_cross_opacity_end: f32 = 1\.0/);
   assert.match(artifact, /pub memory_max_entries: f32 = 50\.0/);
   assert.match(artifact, /pub floating_header_height: f32 = 40\.0/);
   assert.match(artifact, /pub floating_drawer_tuck_height: f32 = 16\.0/);
@@ -1652,6 +1656,8 @@ test('side pane full view generation extracts upstream state geometry icons copy
   assert.equal(report.semantics.enterSurface, 'side-pane');
   assert.equal(report.semantics.enterFloating, 'collapsed');
   assert.equal(report.semantics.defaultAnchor, 'bottom-right');
+  assert.equal(report.semantics.floatingTransformOriginContract.xLeftRightCenterContract, true);
+  assert.equal(report.semantics.floatingTransformOriginContract.templateReturn, true);
   assert.deepEqual(report.semantics.enterIcon, ['M13 5H19V11', 'M11 19H5V13']);
   assert.deepEqual(report.semantics.exitIcon, ['M20 10H14V4', 'M4 14H10V20']);
   assert.equal(report.labels.exit, 'Exit full view');
