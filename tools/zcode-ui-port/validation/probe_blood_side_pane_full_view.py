@@ -498,13 +498,22 @@ check('dragging back snaps floating window to bottom-right anchor',composer_metr
 click(910,862); time.sleep(.2)
 menu_before=shot(wid,'18b-menu-before.png')
 tap(1244,820)
-menu_mid=shot(wid,'18c-menu-entrance-mid.png')
-menu_mid_late=shot(wid,'18d-menu-entrance-late.png')
+menu_candidates=[]
+for capture_index,capture_delay in enumerate((0.0,0.03,0.06,0.09)):
+    if capture_delay>0: time.sleep(capture_delay)
+    menu_candidates.append(shot(wid,f'18c-menu-entrance-{capture_index}.png'))
 time.sleep(.25)
 menu_shot=shot(wid,'19-grip-menu.png')
-menu_appear=max(count_changed(menu_before,menu_mid,(1048,730,1256,812)),count_changed(menu_before,menu_mid_late,(1048,730,1256,812)))
-menu_still_moving=max(count_changed(menu_mid,menu_shot,(1048,730,1256,812)),count_changed(menu_mid_late,menu_shot,(1048,730,1256,812)))
-check('floating menu entrance animates instead of appearing fully formed',menu_appear>100 and menu_still_moving>100,{'appear':menu_appear,'still_moving':menu_still_moving})
+menu_motion_box=(1048,730,1256,812)
+menu_motion=[]
+for candidate in menu_candidates:
+    appear=count_changed(menu_before,candidate,menu_motion_box)
+    still=count_changed(candidate,menu_shot,menu_motion_box)
+    menu_motion.append({'path':candidate.name,'appear':appear,'still_moving':still,'balance':min(appear,still)})
+menu_best=max(menu_motion,key=lambda item:item['balance'])
+menu_appear=menu_best['appear']
+menu_still_moving=menu_best['still_moving']
+check('floating menu entrance animates instead of appearing fully formed',menu_appear>100 and menu_still_moving>100,{'appear':menu_appear,'still_moving':menu_still_moving,'selected':menu_best['path'],'candidates':[{k:v for k,v in item.items() if k!='path'} for item in menu_motion]})
 check('grip click opens floating options menu at extracted top/end position',near(px(menu_shot,1200,738),(43,43,43)) and near(px(menu_shot,1200,804),(43,43,43)) and not near(px(menu_shot,1200,732),(43,43,43)),(px(menu_shot,1200,738),px(menu_shot,1200,804),px(menu_shot,1200,732)))
 check('pointer-opened floating menu starts without keyboard highlight',near(px(menu_shot,1230,753),(43,43,43)) and near(px(menu_shot,1230,786),(43,43,43)),(px(menu_shot,1230,753),px(menu_shot,1230,786)))
 maximize_ok,maximize_icon=icon_present(menu_shot,(1061,745,1077,761),'lucide_maximize_2')
@@ -597,6 +606,41 @@ run(['xdotool','windowsize',wid,'1280','900'])
 time.sleep(.9)
 reverse_restored=shot(wid,'09b-reverse-restored-wide.png')
 check('interrupted viewport reverse restores wide floating geometry',composer_metrics(reverse_restored) is not None and abs(composer_metrics(reverse_restored)['outer_width']-560)<=2,composer_metrics(reverse_restored))
+
+# Per-property CSS transitions do not restart unrelated channels. Begin the
+# focus-drawer y/height transition, then retarget only viewport x/width while
+# those vertical channels are still in flight.
+def new_trace_target_since(before,target):
+    for trace_path in set(trace_dir.glob('geometry-*.csv'))-before:
+        try:
+            vals=[float(v) for v in trace_path.read_text().strip().split(',')]
+        except Exception:
+            continue
+        if len(vals)>=14 and all(abs(a-b)<=0.8 for a,b in zip(vals[10:14],target)):
+            return True
+    return False
+
+before_mixed_traces=set(trace_dir.glob('geometry-*.csv'))
+tap(910,862)
+focus_transition_seen=False
+for mixed_wait in range(100):
+    time.sleep(.01)
+    if new_trace_target_since(before_mixed_traces,[704.0,800.0,560.0,84.0]):
+        focus_transition_seen=True
+        break
+run(['xdotool','windowsize',wid,'700','900'])
+mixed_narrow_seen=False
+for mixed_wait in range(100):
+    time.sleep(.01)
+    if new_trace_target_since(before_mixed_traces,[280.0,800.0,404.0,84.0]):
+        mixed_narrow_seen=True
+        break
+time.sleep(.55)
+mixed_narrow=shot(wid,'09c-mixed-focus-viewport-narrow.png')
+run(['xdotool','windowsize',wid,'1280','900'])
+time.sleep(.75)
+mixed_wide=shot(wid,'09d-mixed-focus-viewport-wide.png')
+check('mixed focus and viewport retargeting restores wide floating geometry',focus_transition_seen and mixed_narrow_seen and composer_metrics(mixed_wide) is not None and abs(composer_metrics(mixed_wide)['outer_width']-560)<=2,{'focus_seen':focus_transition_seen,'mixed_seen':mixed_narrow_seen,'wide':composer_metrics(mixed_wide)})
 
 # A completed real agent turn surfaces the upstream answer bubble only in the
 # collapsed floating state. Dismissing it with × preserves the turn baseline;
@@ -714,6 +758,35 @@ time.sleep(2.8)
 running_done=shot(wid,'29-running-duration-done.png')
 check('running-duration fixture completes through real mock provider',running_done.read_bytes()!=running_later.read_bytes() and count_bright(running_done,(710,735,1255,795))>35,(running_done.read_bytes()!=running_later.read_bytes(),count_bright(running_done,(710,735,1255,795))))
 
+# A dedicated second shell-permission turn exercises the hardest mixed case:
+# narrowing changes x/width immediately and also retargets y/height because
+# the upstream permission content wraps at the narrower width; the fast wide
+# restore then reverse-shortens x/width while y/height run independent retargets.
+click(910,862); time.sleep(.45)
+key('ctrl+a')
+type_text('measure floating shell permission')
+key('Return')
+before_permission_mixed=set(trace_dir.glob('geometry-*.csv'))
+permission_mixed_seen=False
+for perm_wait in range(240):
+    time.sleep(.01)
+    if new_trace_target_since(before_permission_mixed,[704.0,506.5,560.0,377.5]):
+        permission_mixed_seen=True
+        break
+run(['xdotool','windowsize',wid,'700','900'])
+permission_narrow_seen=False
+for perm_wait in range(100):
+    time.sleep(.01)
+    if new_trace_target_since(before_permission_mixed,[280.0,486.5,404.0,397.5]):
+        permission_narrow_seen=True
+        break
+run(['xdotool','windowsize',wid,'1280','900'])
+time.sleep(.65)
+permission_mixed_shot=shot(wid,'29c-permission-mixed-viewport.png')
+check('mixed permission and viewport retargeting reaches wide permission geometry',permission_mixed_seen and permission_narrow_seen and count_color(permission_mixed_shot,(1000,520,1265,880),(255,255,255))>60,{'permission_seen':permission_mixed_seen,'narrow_seen':permission_narrow_seen,'white':count_color(permission_mixed_shot,(1000,520,1265,880),(255,255,255))})
+key('1')
+time.sleep(.8)
+
 def probe_css_ease_out(t):
     lo=0.0; hi=1.0
     x1,y1,x2,y2=0.0,0.0,0.2,1.0
@@ -731,6 +804,7 @@ def geometry_trace_rows():
         parts=path.stem.split('-')
         if len(parts)!=3: continue
         vals=[float(v) for v in path.read_text().strip().split(',')]
+        vals.append(float(int(parts[2])))
         out.setdefault(int(parts[1]),[]).append((int(parts[2]),vals))
     return {serial:[vals for _frame,vals in sorted(rows)] for serial,rows in out.items()}
 
@@ -783,6 +857,63 @@ exact_trace_check('narrow viewport geometry samples match extracted cubic-bezier
 exact_trace_check('wide viewport geometry samples match extracted cubic-bezier ease-out exactly',[280.0,840.0,404.0,44.0],[704.0,840.0,560.0,44.0],None)
 exact_trace_check('permission geometry samples match extracted cubic-bezier ease-out exactly',[704.0,800.0,560.0,84.0],[704.0,588.5,560.0,295.5],None)
 exact_trace_check('shell permission geometry samples match extracted cubic-bezier ease-out exactly',[704.0,800.0,560.0,84.0],[704.0,506.5,560.0,377.5],None)
+
+def per_property_trace_metrics(rows):
+    if not rows or len(rows[0])<29: return {'rows':len(rows),'channel_err':999.0,'final_err':999.0}
+    channel_err=0.0
+    starts=[]; durations=[]
+    # base columns end at 15; columns 16..27 carry active,start,duration for x,y,w,h.
+    for vals in rows:
+        frame=vals[-1]
+        if frame>=999999.0: continue
+        now_ns=vals[15]+vals[0]*1000000.0
+        for current_ix,meta_ix in ((2,16),(3,19),(4,22),(5,25)):
+            start_ns=vals[meta_ix+1]; duration=vals[meta_ix+2]
+            if start_ns<=0.0 or duration<=0.0: continue
+            elapsed=max(0.0,now_ns-start_ns)/1000000.0
+            eased=probe_css_ease_out(min(elapsed/duration,1.0))
+            frm=vals[6+(current_ix-2)]; to=vals[10+(current_ix-2)]
+            channel_err=max(channel_err,abs(vals[current_ix]-(frm+(to-frm)*eased)))
+    first=rows[0]; last=rows[-1]
+    starts=[first[17],first[20],first[23],first[26]]
+    durations=[first[18],first[21],first[24],first[27]]
+    final_err=max(abs(cur-to) for cur,to in zip(last[2:6],last[10:14]))
+    return {'rows':len(rows),'channel_err':round(channel_err,6),'final_err':round(final_err,6),'starts':starts,'durations':durations,'first':first[:28],'last':last[:28]}
+
+def extended_traces_target(to):
+    out=[]
+    for serial,rows in sorted(geometry_traces.items()):
+        if rows and len(rows[0])>=29 and all(abs(a-b)<=0.8 for a,b in zip(rows[0][10:14],to)):
+            out.append((serial,rows,per_property_trace_metrics(rows)))
+    return out
+
+focus_mixed=extended_traces_target([280.0,800.0,404.0,84.0])
+focus_mixed_detail=focus_mixed[-1] if focus_mixed else (0,[],{'rows':0,'channel_err':999.0,'final_err':999.0,'starts':[0,0,0,0],'durations':[0,0,0,0]})
+focus_metrics=focus_mixed_detail[2]
+focus_y_continues=False
+focus_vertical_active=False
+focus_start_delta_ms=999.0
+if focus_mixed:
+    mixed_rows=focus_mixed_detail[1]
+    mixed_y_start=mixed_rows[0][20]
+    focus_vertical_active=mixed_rows[0][19]>0.5 and mixed_rows[0][25]>0.5
+    focus_start_delta_ms=(focus_metrics.get('starts',[0,0])[0]-focus_metrics.get('starts',[0,0])[1])/1000000.0
+    for serial,rows in sorted(geometry_traces.items()):
+        if serial>=focus_mixed_detail[0] or not rows: continue
+        if all(abs(a-b)<=0.8 for a,b in zip(rows[0][10:14],[704.0,800.0,560.0,84.0])) and abs(rows[0][15]-mixed_y_start)<=1.0:
+            focus_y_continues=True
+check('mixed focus transition continues vertical property state machines independently',bool(focus_mixed) and focus_y_continues and focus_vertical_active and 1.0<focus_start_delta_ms<150.0 and focus_metrics.get('rows',0)>=3 and focus_metrics.get('channel_err',999.0)<=0.02 and focus_metrics.get('final_err',999.0)<=0.02 and focus_metrics.get('starts',[0,0])[1]<focus_metrics.get('starts',[1,1])[0] and abs(focus_metrics.get('durations',[0,150])[1]-150.0)<=0.01,{'serial':focus_mixed_detail[0],'metrics':focus_metrics,'continues':focus_y_continues,'vertical_active':focus_vertical_active,'start_delta_ms':round(focus_start_delta_ms,3)})
+
+permission_narrow=extended_traces_target([280.0,486.5,404.0,397.5])
+permission_reverse=[]
+for serial,rows in sorted(geometry_traces.items()):
+    if not rows or len(rows[0])<29: continue
+    if not all(abs(a-b)<=0.8 for a,b in zip(rows[0][10:14],[704.0,506.5,560.0,377.5])): continue
+    if rows[0][18]<145.0 and rows[0][24]<145.0:
+        permission_reverse.append((serial,rows,per_property_trace_metrics(rows)))
+permission_reverse_detail=permission_reverse[-1] if permission_reverse else (0,[],{'rows':0,'channel_err':999.0,'final_err':999.0,'starts':[0,0,0,0],'durations':[0,0,0,0]})
+permission_metrics=permission_reverse_detail[2]
+check('mixed permission reverse shortens horizontal properties while vertical properties run full retargets',bool(permission_reverse) and permission_metrics.get('rows',0)>=3 and permission_metrics.get('channel_err',999.0)<=0.02 and permission_metrics.get('final_err',999.0)<=0.02 and permission_metrics.get('durations',[150,150,150,150])[0]<145.0 and permission_metrics.get('durations',[150,150,150,150])[2]<145.0 and abs(permission_metrics.get('durations',[0,0,0,0])[1]-150.0)<=0.01 and abs(permission_metrics.get('durations',[0,0,0,0])[3]-150.0)<=0.01,{'serial':permission_reverse_detail[0],'metrics':permission_metrics,'narrow_serial':permission_narrow[-1][0] if permission_narrow else 0})
 
 def target_match(metrics,to,tol=0.8):
     return 'to' in metrics and all(abs(a-b)<=tol for a,b in zip(metrics['to'],to))

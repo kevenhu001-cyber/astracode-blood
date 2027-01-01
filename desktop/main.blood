@@ -402,6 +402,22 @@ struct DesktopState {
     side_pane_floating_geom_start_ns: u64 = 0u64
     side_pane_floating_geom_duration_ms: f32 = 150.0
     side_pane_floating_geom_reverse_factor: f32 = 1.0
+    side_pane_floating_geom_active_x: bool = false
+    side_pane_floating_geom_active_y: bool = false
+    side_pane_floating_geom_active_w: bool = false
+    side_pane_floating_geom_active_h: bool = false
+    side_pane_floating_geom_start_ns_x: u64 = 0u64
+    side_pane_floating_geom_start_ns_y: u64 = 0u64
+    side_pane_floating_geom_start_ns_w: u64 = 0u64
+    side_pane_floating_geom_start_ns_h: u64 = 0u64
+    side_pane_floating_geom_duration_ms_x: f32 = 150.0
+    side_pane_floating_geom_duration_ms_y: f32 = 150.0
+    side_pane_floating_geom_duration_ms_w: f32 = 150.0
+    side_pane_floating_geom_duration_ms_h: f32 = 150.0
+    side_pane_floating_geom_reverse_factor_x: f32 = 1.0
+    side_pane_floating_geom_reverse_factor_y: f32 = 1.0
+    side_pane_floating_geom_reverse_factor_w: f32 = 1.0
+    side_pane_floating_geom_reverse_factor_h: f32 = 1.0
     side_pane_floating_geom_reverse_start_x: f32 = 0.0
     side_pane_floating_geom_reverse_start_y: f32 = 0.0
     side_pane_floating_geom_reverse_start_w: f32 = 0.0
@@ -24269,13 +24285,29 @@ fn floating_geometry_same(from_x: f32, from_y: f32, from_w: f32, from_h: f32, to
 fn side_pane_cancel_floating_geometry(mut s: DesktopState) {
     if s.side_pane_floating_geom_active { s.side_pane_floating_geom_serial += 1u64 }
     s.side_pane_floating_geom_active = false
+    s.side_pane_floating_geom_active_x = false
+    s.side_pane_floating_geom_active_y = false
+    s.side_pane_floating_geom_active_w = false
+    s.side_pane_floating_geom_active_h = false
 }
 
 fn side_pane_store_floating_geometry(mut s: DesktopState, x: f32, y: f32, w: f32, h: f32) {
     s.side_pane_floating_geom_target_valid = true
     s.side_pane_floating_geom_active = false
+    s.side_pane_floating_geom_active_x = false
+    s.side_pane_floating_geom_active_y = false
+    s.side_pane_floating_geom_active_w = false
+    s.side_pane_floating_geom_active_h = false
     s.side_pane_floating_geom_duration_ms = 150.0
+    s.side_pane_floating_geom_duration_ms_x = 150.0
+    s.side_pane_floating_geom_duration_ms_y = 150.0
+    s.side_pane_floating_geom_duration_ms_w = 150.0
+    s.side_pane_floating_geom_duration_ms_h = 150.0
     s.side_pane_floating_geom_reverse_factor = 1.0
+    s.side_pane_floating_geom_reverse_factor_x = 1.0
+    s.side_pane_floating_geom_reverse_factor_y = 1.0
+    s.side_pane_floating_geom_reverse_factor_w = 1.0
+    s.side_pane_floating_geom_reverse_factor_h = 1.0
     s.side_pane_floating_geom_reverse_start_x = x
     s.side_pane_floating_geom_reverse_start_y = y
     s.side_pane_floating_geom_reverse_start_w = w
@@ -24298,57 +24330,157 @@ fn floating_geometry_reverse_factor(old_eased: f32, old_factor: f32) -> f32 {
     ui.clamp01((old_eased * old_factor + (1.0 - old_factor)).abs())
 }
 
+fn floating_geometry_property_current(spec: ZCodeSidePaneFullViewSpec, from: f32, to: f32, current: f32, start_ns: u64, duration_ms: f32, active: bool, now_ns: u64) -> (f32, f32, f32) {
+    if !active { return (current, 1.0, 0.0) }
+    if duration_ms <= 0.0 { return (to, 1.0, 0.0) }
+    let elapsed_ns = if now_ns > start_ns { now_ns - start_ns } else { 0u64 }
+    let elapsed_ms = elapsed_ns.to_f32() / 1000000.0
+    let t = std.num.min<f32>(elapsed_ms / duration_ms, 1.0)
+    let eased = floating_geometry_ease(spec, t)
+    if t >= 1.0 { return (to, eased, elapsed_ms) }
+    (floating_geometry_channel(from, to, eased), eased, elapsed_ms)
+}
+
 fn side_pane_begin_floating_geometry(mut s: DesktopState, from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32) needs { std.sys.Clock, std.sys.Env } {
-    if floating_geometry_same(from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h) {
+    if floating_geometry_same(from_x, from_y, from_w, from_h, to_x, to_y, to_w, to_h) && !s.side_pane_floating_geom_active {
         side_pane_store_floating_geometry(mut s, to_x, to_y, to_w, to_h)
         return
     }
     let spec = zcode_side_pane_full_view_spec()
     let base_duration = floating_geometry_motion_ms(spec).to_f32()
     let now_ns = std.sys.Clock.wall().ns.to_u64()
-    let duration_ms = base_duration
-    let reverse_factor = 1.0
-    let reverse_start_x = from_x
-    let reverse_start_y = from_y
-    let reverse_start_w = from_w
-    let reverse_start_h = from_h
-    if s.side_pane_floating_geom_active {
-        let old_duration = if s.side_pane_floating_geom_duration_ms > 0.0 { s.side_pane_floating_geom_duration_ms } else { base_duration }
-        let elapsed_ns = if now_ns > s.side_pane_floating_geom_start_ns { now_ns - s.side_pane_floating_geom_start_ns } else { 0u64 }
-        let old_t = std.num.min<f32>((elapsed_ns.to_f32() / 1000000.0) / old_duration, 1.0)
-        let old_eased = floating_geometry_ease(spec, old_t)
-        if floating_geometry_same(s.side_pane_floating_geom_reverse_start_x, s.side_pane_floating_geom_reverse_start_y, s.side_pane_floating_geom_reverse_start_w, s.side_pane_floating_geom_reverse_start_h, to_x, to_y, to_w, to_h) {
-            reverse_factor = floating_geometry_reverse_factor(old_eased, s.side_pane_floating_geom_reverse_factor)
-            duration_ms = base_duration * reverse_factor
-            reverse_start_x = s.side_pane_floating_geom_to_x
-            reverse_start_y = s.side_pane_floating_geom_to_y
-            reverse_start_w = s.side_pane_floating_geom_to_w
-            reverse_start_h = s.side_pane_floating_geom_to_h
+    let started_x = false
+    let started_y = false
+    let started_w = false
+    let started_h = false
+
+    let x_state = floating_geometry_property_current(spec, s.side_pane_floating_geom_from_x, s.side_pane_floating_geom_to_x, if s.side_pane_floating_geom_target_valid { s.side_pane_floating_geom_x } else { from_x }, s.side_pane_floating_geom_start_ns_x, s.side_pane_floating_geom_duration_ms_x, s.side_pane_floating_geom_active_x, now_ns)
+    let cur_x = x_state.0
+    if (cur_x - to_x).abs() < 0.01 {
+        s.side_pane_floating_geom_active_x = false
+        s.side_pane_floating_geom_duration_ms_x = base_duration
+        s.side_pane_floating_geom_reverse_factor_x = 1.0
+        s.side_pane_floating_geom_reverse_start_x = to_x
+        s.side_pane_floating_geom_from_x = to_x
+        s.side_pane_floating_geom_to_x = to_x
+        s.side_pane_floating_geom_x = to_x
+    } else if s.side_pane_floating_geom_active_x && (s.side_pane_floating_geom_to_x - to_x).abs() < 0.01 {
+    } else {
+        let reversing = s.side_pane_floating_geom_active_x && (s.side_pane_floating_geom_reverse_start_x - to_x).abs() < 0.01
+        let old_to = s.side_pane_floating_geom_to_x
+        let factor = if reversing { floating_geometry_reverse_factor(x_state.1, s.side_pane_floating_geom_reverse_factor_x) } else { 1.0 }
+        s.side_pane_floating_geom_duration_ms_x = base_duration * factor
+        s.side_pane_floating_geom_reverse_factor_x = factor
+        s.side_pane_floating_geom_reverse_start_x = if reversing { old_to } else { cur_x }
+        s.side_pane_floating_geom_start_ns_x = now_ns
+        s.side_pane_floating_geom_from_x = cur_x
+        s.side_pane_floating_geom_to_x = to_x
+        s.side_pane_floating_geom_x = cur_x
+        s.side_pane_floating_geom_active_x = true
+        started_x = true
+    }
+
+    let y_state = floating_geometry_property_current(spec, s.side_pane_floating_geom_from_y, s.side_pane_floating_geom_to_y, if s.side_pane_floating_geom_target_valid { s.side_pane_floating_geom_y } else { from_y }, s.side_pane_floating_geom_start_ns_y, s.side_pane_floating_geom_duration_ms_y, s.side_pane_floating_geom_active_y, now_ns)
+    let cur_y = y_state.0
+    if (cur_y - to_y).abs() < 0.01 {
+        s.side_pane_floating_geom_active_y = false
+        s.side_pane_floating_geom_duration_ms_y = base_duration
+        s.side_pane_floating_geom_reverse_factor_y = 1.0
+        s.side_pane_floating_geom_reverse_start_y = to_y
+        s.side_pane_floating_geom_from_y = to_y
+        s.side_pane_floating_geom_to_y = to_y
+        s.side_pane_floating_geom_y = to_y
+    } else if s.side_pane_floating_geom_active_y && (s.side_pane_floating_geom_to_y - to_y).abs() < 0.01 {
+    } else {
+        let reversing = s.side_pane_floating_geom_active_y && (s.side_pane_floating_geom_reverse_start_y - to_y).abs() < 0.01
+        let old_to = s.side_pane_floating_geom_to_y
+        let factor = if reversing { floating_geometry_reverse_factor(y_state.1, s.side_pane_floating_geom_reverse_factor_y) } else { 1.0 }
+        s.side_pane_floating_geom_duration_ms_y = base_duration * factor
+        s.side_pane_floating_geom_reverse_factor_y = factor
+        s.side_pane_floating_geom_reverse_start_y = if reversing { old_to } else { cur_y }
+        s.side_pane_floating_geom_start_ns_y = now_ns
+        s.side_pane_floating_geom_from_y = cur_y
+        s.side_pane_floating_geom_to_y = to_y
+        s.side_pane_floating_geom_y = cur_y
+        s.side_pane_floating_geom_active_y = true
+        started_y = true
+    }
+
+    let w_state = floating_geometry_property_current(spec, s.side_pane_floating_geom_from_w, s.side_pane_floating_geom_to_w, if s.side_pane_floating_geom_target_valid { s.side_pane_floating_geom_w } else { from_w }, s.side_pane_floating_geom_start_ns_w, s.side_pane_floating_geom_duration_ms_w, s.side_pane_floating_geom_active_w, now_ns)
+    let cur_w = w_state.0
+    if (cur_w - to_w).abs() < 0.01 {
+        s.side_pane_floating_geom_active_w = false
+        s.side_pane_floating_geom_duration_ms_w = base_duration
+        s.side_pane_floating_geom_reverse_factor_w = 1.0
+        s.side_pane_floating_geom_reverse_start_w = to_w
+        s.side_pane_floating_geom_from_w = to_w
+        s.side_pane_floating_geom_to_w = to_w
+        s.side_pane_floating_geom_w = to_w
+    } else if s.side_pane_floating_geom_active_w && (s.side_pane_floating_geom_to_w - to_w).abs() < 0.01 {
+    } else {
+        let reversing = s.side_pane_floating_geom_active_w && (s.side_pane_floating_geom_reverse_start_w - to_w).abs() < 0.01
+        let old_to = s.side_pane_floating_geom_to_w
+        let factor = if reversing { floating_geometry_reverse_factor(w_state.1, s.side_pane_floating_geom_reverse_factor_w) } else { 1.0 }
+        s.side_pane_floating_geom_duration_ms_w = base_duration * factor
+        s.side_pane_floating_geom_reverse_factor_w = factor
+        s.side_pane_floating_geom_reverse_start_w = if reversing { old_to } else { cur_w }
+        s.side_pane_floating_geom_start_ns_w = now_ns
+        s.side_pane_floating_geom_from_w = cur_w
+        s.side_pane_floating_geom_to_w = to_w
+        s.side_pane_floating_geom_w = cur_w
+        s.side_pane_floating_geom_active_w = true
+        started_w = true
+    }
+
+    let h_state = floating_geometry_property_current(spec, s.side_pane_floating_geom_from_h, s.side_pane_floating_geom_to_h, if s.side_pane_floating_geom_target_valid { s.side_pane_floating_geom_h } else { from_h }, s.side_pane_floating_geom_start_ns_h, s.side_pane_floating_geom_duration_ms_h, s.side_pane_floating_geom_active_h, now_ns)
+    let cur_h = h_state.0
+    if (cur_h - to_h).abs() < 0.01 {
+        s.side_pane_floating_geom_active_h = false
+        s.side_pane_floating_geom_duration_ms_h = base_duration
+        s.side_pane_floating_geom_reverse_factor_h = 1.0
+        s.side_pane_floating_geom_reverse_start_h = to_h
+        s.side_pane_floating_geom_from_h = to_h
+        s.side_pane_floating_geom_to_h = to_h
+        s.side_pane_floating_geom_h = to_h
+    } else if s.side_pane_floating_geom_active_h && (s.side_pane_floating_geom_to_h - to_h).abs() < 0.01 {
+    } else {
+        let reversing = s.side_pane_floating_geom_active_h && (s.side_pane_floating_geom_reverse_start_h - to_h).abs() < 0.01
+        let old_to = s.side_pane_floating_geom_to_h
+        let factor = if reversing { floating_geometry_reverse_factor(h_state.1, s.side_pane_floating_geom_reverse_factor_h) } else { 1.0 }
+        s.side_pane_floating_geom_duration_ms_h = base_duration * factor
+        s.side_pane_floating_geom_reverse_factor_h = factor
+        s.side_pane_floating_geom_reverse_start_h = if reversing { old_to } else { cur_h }
+        s.side_pane_floating_geom_start_ns_h = now_ns
+        s.side_pane_floating_geom_from_h = cur_h
+        s.side_pane_floating_geom_to_h = to_h
+        s.side_pane_floating_geom_h = cur_h
+        s.side_pane_floating_geom_active_h = true
+        started_h = true
+    }
+
+    s.side_pane_floating_geom_target_valid = true
+    s.side_pane_floating_geom_active = s.side_pane_floating_geom_active_x || s.side_pane_floating_geom_active_y || s.side_pane_floating_geom_active_w || s.side_pane_floating_geom_active_h
+    if started_x || started_y || started_w || started_h {
+        s.side_pane_floating_geom_serial += 1u64
+        s.side_pane_floating_geom_frame = 0u64
+        if started_x {
+            s.side_pane_floating_geom_start_ns = s.side_pane_floating_geom_start_ns_x
+            s.side_pane_floating_geom_duration_ms = s.side_pane_floating_geom_duration_ms_x
+            s.side_pane_floating_geom_reverse_factor = s.side_pane_floating_geom_reverse_factor_x
+        } else if started_y {
+            s.side_pane_floating_geom_start_ns = s.side_pane_floating_geom_start_ns_y
+            s.side_pane_floating_geom_duration_ms = s.side_pane_floating_geom_duration_ms_y
+            s.side_pane_floating_geom_reverse_factor = s.side_pane_floating_geom_reverse_factor_y
+        } else if started_w {
+            s.side_pane_floating_geom_start_ns = s.side_pane_floating_geom_start_ns_w
+            s.side_pane_floating_geom_duration_ms = s.side_pane_floating_geom_duration_ms_w
+            s.side_pane_floating_geom_reverse_factor = s.side_pane_floating_geom_reverse_factor_w
+        } else {
+            s.side_pane_floating_geom_start_ns = s.side_pane_floating_geom_start_ns_h
+            s.side_pane_floating_geom_duration_ms = s.side_pane_floating_geom_duration_ms_h
+            s.side_pane_floating_geom_reverse_factor = s.side_pane_floating_geom_reverse_factor_h
         }
     }
-    s.side_pane_floating_geom_target_valid = true
-    s.side_pane_floating_geom_serial += 1u64
-    s.side_pane_floating_geom_frame = 0u64
-    s.side_pane_floating_geom_active = true
-    s.side_pane_floating_geom_start_ns = now_ns
-    s.side_pane_floating_geom_duration_ms = duration_ms
-    s.side_pane_floating_geom_reverse_factor = reverse_factor
-    s.side_pane_floating_geom_reverse_start_x = reverse_start_x
-    s.side_pane_floating_geom_reverse_start_y = reverse_start_y
-    s.side_pane_floating_geom_reverse_start_w = reverse_start_w
-    s.side_pane_floating_geom_reverse_start_h = reverse_start_h
-    s.side_pane_floating_geom_from_x = from_x
-    s.side_pane_floating_geom_from_y = from_y
-    s.side_pane_floating_geom_from_w = from_w
-    s.side_pane_floating_geom_from_h = from_h
-    s.side_pane_floating_geom_to_x = to_x
-    s.side_pane_floating_geom_to_y = to_y
-    s.side_pane_floating_geom_to_w = to_w
-    s.side_pane_floating_geom_to_h = to_h
-    s.side_pane_floating_geom_x = from_x
-    s.side_pane_floating_geom_y = from_y
-    s.side_pane_floating_geom_w = from_w
-    s.side_pane_floating_geom_h = from_h
 }
 
 fn floating_geometry_channel(from: f32, to: f32, eased: f32) -> f32 {
@@ -24358,7 +24490,11 @@ fn floating_geometry_channel(from: f32, to: f32, eased: f32) -> f32 {
 fn floating_geometry_trace(s: DesktopState, frame: u64, elapsed_ms: f32, eased: f32) needs { std.sys.Env, std.sys.Fs } {
     let dir = std.sys.Env.var("ASTRACODE_SIDE_PANE_GEOMETRY_TRACE") ?? ""
     if dir.is_empty() { return }
-    let text = "$elapsed_ms,$eased,${s.side_pane_floating_geom_x},${s.side_pane_floating_geom_y},${s.side_pane_floating_geom_w},${s.side_pane_floating_geom_h},${s.side_pane_floating_geom_from_x},${s.side_pane_floating_geom_from_y},${s.side_pane_floating_geom_from_w},${s.side_pane_floating_geom_from_h},${s.side_pane_floating_geom_to_x},${s.side_pane_floating_geom_to_y},${s.side_pane_floating_geom_to_w},${s.side_pane_floating_geom_to_h},${s.side_pane_floating_geom_duration_ms},${s.side_pane_floating_geom_start_ns}\n"
+    let active_x = if s.side_pane_floating_geom_active_x { 1u64 } else { 0u64 }
+    let active_y = if s.side_pane_floating_geom_active_y { 1u64 } else { 0u64 }
+    let active_w = if s.side_pane_floating_geom_active_w { 1u64 } else { 0u64 }
+    let active_h = if s.side_pane_floating_geom_active_h { 1u64 } else { 0u64 }
+    let text = "$elapsed_ms,$eased,${s.side_pane_floating_geom_x},${s.side_pane_floating_geom_y},${s.side_pane_floating_geom_w},${s.side_pane_floating_geom_h},${s.side_pane_floating_geom_from_x},${s.side_pane_floating_geom_from_y},${s.side_pane_floating_geom_from_w},${s.side_pane_floating_geom_from_h},${s.side_pane_floating_geom_to_x},${s.side_pane_floating_geom_to_y},${s.side_pane_floating_geom_to_w},${s.side_pane_floating_geom_to_h},${s.side_pane_floating_geom_duration_ms},${s.side_pane_floating_geom_start_ns},$active_x,${s.side_pane_floating_geom_start_ns_x},${s.side_pane_floating_geom_duration_ms_x},$active_y,${s.side_pane_floating_geom_start_ns_y},${s.side_pane_floating_geom_duration_ms_y},$active_w,${s.side_pane_floating_geom_start_ns_w},${s.side_pane_floating_geom_duration_ms_w},$active_h,${s.side_pane_floating_geom_start_ns_h},${s.side_pane_floating_geom_duration_ms_h}\n"
     std.sys.write_text(std.path.join(dir, "geometry-${s.side_pane_floating_geom_serial}-$frame.csv"), text) catch { std.sys.IoError { .. } => return }
 }
 
@@ -24396,6 +24532,25 @@ fn floating_resting_geometry_target(s: DesktopState) -> (bool, f32, f32, f32, f3
     (true, sidebar_w + pos.0, slot_top + pos.1, window_w, window_h)
 }
 
+fn side_pane_sample_floating_geometry(mut s: DesktopState, now_ns: u64) -> bool {
+    if !s.side_pane_floating_geom_active { return false }
+    let spec = zcode_side_pane_full_view_spec()
+    let x_state = floating_geometry_property_current(spec, s.side_pane_floating_geom_from_x, s.side_pane_floating_geom_to_x, s.side_pane_floating_geom_x, s.side_pane_floating_geom_start_ns_x, s.side_pane_floating_geom_duration_ms_x, s.side_pane_floating_geom_active_x, now_ns)
+    s.side_pane_floating_geom_x = x_state.0
+    if s.side_pane_floating_geom_active_x && x_state.1 >= 1.0 { s.side_pane_floating_geom_active_x = false }
+    let y_state = floating_geometry_property_current(spec, s.side_pane_floating_geom_from_y, s.side_pane_floating_geom_to_y, s.side_pane_floating_geom_y, s.side_pane_floating_geom_start_ns_y, s.side_pane_floating_geom_duration_ms_y, s.side_pane_floating_geom_active_y, now_ns)
+    s.side_pane_floating_geom_y = y_state.0
+    if s.side_pane_floating_geom_active_y && y_state.1 >= 1.0 { s.side_pane_floating_geom_active_y = false }
+    let w_state = floating_geometry_property_current(spec, s.side_pane_floating_geom_from_w, s.side_pane_floating_geom_to_w, s.side_pane_floating_geom_w, s.side_pane_floating_geom_start_ns_w, s.side_pane_floating_geom_duration_ms_w, s.side_pane_floating_geom_active_w, now_ns)
+    s.side_pane_floating_geom_w = w_state.0
+    if s.side_pane_floating_geom_active_w && w_state.1 >= 1.0 { s.side_pane_floating_geom_active_w = false }
+    let h_state = floating_geometry_property_current(spec, s.side_pane_floating_geom_from_h, s.side_pane_floating_geom_to_h, s.side_pane_floating_geom_h, s.side_pane_floating_geom_start_ns_h, s.side_pane_floating_geom_duration_ms_h, s.side_pane_floating_geom_active_h, now_ns)
+    s.side_pane_floating_geom_h = h_state.0
+    if s.side_pane_floating_geom_active_h && h_state.1 >= 1.0 { s.side_pane_floating_geom_active_h = false }
+    s.side_pane_floating_geom_active = s.side_pane_floating_geom_active_x || s.side_pane_floating_geom_active_y || s.side_pane_floating_geom_active_w || s.side_pane_floating_geom_active_h
+    true
+}
+
 fn side_pane_advance_floating_geometry(mut s: DesktopState, now_ns: u64) -> bool needs { std.sys.Env, std.sys.Fs } {
     if !s.side_pane_floating_geom_active { return false }
     let spec = zcode_side_pane_full_view_spec()
@@ -24405,19 +24560,11 @@ fn side_pane_advance_floating_geometry(mut s: DesktopState, now_ns: u64) -> bool
     let elapsed_ms = elapsed_ns.to_f32() / 1000000.0
     let t = std.num.min<f32>(elapsed_ms / duration, 1.0)
     let eased = floating_geometry_ease(spec, t)
+    side_pane_sample_floating_geometry(mut s, now_ns)
     s.side_pane_floating_geom_frame += 1u64
-    s.side_pane_floating_geom_x = floating_geometry_channel(s.side_pane_floating_geom_from_x, s.side_pane_floating_geom_to_x, eased)
-    s.side_pane_floating_geom_y = floating_geometry_channel(s.side_pane_floating_geom_from_y, s.side_pane_floating_geom_to_y, eased)
-    s.side_pane_floating_geom_w = floating_geometry_channel(s.side_pane_floating_geom_from_w, s.side_pane_floating_geom_to_w, eased)
-    s.side_pane_floating_geom_h = floating_geometry_channel(s.side_pane_floating_geom_from_h, s.side_pane_floating_geom_to_h, eased)
     floating_geometry_trace(s, s.side_pane_floating_geom_frame, elapsed_ms, eased)
-    if t < 1.0 { return true }
-    s.side_pane_floating_geom_x = s.side_pane_floating_geom_to_x
-    s.side_pane_floating_geom_y = s.side_pane_floating_geom_to_y
-    s.side_pane_floating_geom_w = s.side_pane_floating_geom_to_w
-    s.side_pane_floating_geom_h = s.side_pane_floating_geom_to_h
+    if s.side_pane_floating_geom_active { return true }
     floating_geometry_trace(s, 999999u64, duration, 1.0)
-    s.side_pane_floating_geom_active = false
     true
 }
 
@@ -24442,23 +24589,7 @@ fn service_side_pane_floating_geometry(mut s: DesktopState, now_ns: u64) -> bool
     if !s.side_pane_floating_geom_target_valid {
         side_pane_store_floating_geometry(mut s, target.1, target.2, target.3, target.4)
     } else if !floating_geometry_same(s.side_pane_floating_geom_to_x, s.side_pane_floating_geom_to_y, s.side_pane_floating_geom_to_w, s.side_pane_floating_geom_to_h, target.1, target.2, target.3, target.4) {
-        let from_x = s.side_pane_floating_geom_to_x
-        let from_y = s.side_pane_floating_geom_to_y
-        let from_w = s.side_pane_floating_geom_to_w
-        let from_h = s.side_pane_floating_geom_to_h
-        if s.side_pane_floating_geom_active {
-            let spec = zcode_side_pane_full_view_spec()
-            let base_duration = floating_geometry_motion_ms(spec).to_f32()
-            let duration = if s.side_pane_floating_geom_duration_ms > 0.0 { s.side_pane_floating_geom_duration_ms } else { base_duration }
-            let elapsed_ns = if now_ns > s.side_pane_floating_geom_start_ns { now_ns - s.side_pane_floating_geom_start_ns } else { 0u64 }
-            let t = std.num.min<f32>((elapsed_ns.to_f32() / 1000000.0) / duration, 1.0)
-            let eased = floating_geometry_ease(spec, t)
-            from_x = floating_geometry_channel(s.side_pane_floating_geom_from_x, s.side_pane_floating_geom_to_x, eased)
-            from_y = floating_geometry_channel(s.side_pane_floating_geom_from_y, s.side_pane_floating_geom_to_y, eased)
-            from_w = floating_geometry_channel(s.side_pane_floating_geom_from_w, s.side_pane_floating_geom_to_w, eased)
-            from_h = floating_geometry_channel(s.side_pane_floating_geom_from_h, s.side_pane_floating_geom_to_h, eased)
-        }
-        side_pane_begin_floating_geometry(mut s, from_x, from_y, from_w, from_h, target.1, target.2, target.3, target.4)
+        side_pane_begin_floating_geometry(mut s, s.side_pane_floating_geom_x, s.side_pane_floating_geom_y, s.side_pane_floating_geom_w, s.side_pane_floating_geom_h, target.1, target.2, target.3, target.4)
         changed = true
     }
     if side_pane_advance_floating_geometry(mut s, now_ns) { changed = true }
