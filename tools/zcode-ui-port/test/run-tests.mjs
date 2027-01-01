@@ -1705,7 +1705,14 @@ test('side pane full view generation extracts upstream state geometry icons copy
 
 
 test('toast extraction captures upstream geometry motion and lifecycle constants', () => {
-  const generated = generateBloodToast('/home/ubuntu/repos/zcode', { commit: 'test' });
+  const candidates = [
+    process.env.ZCODE_ROOT,
+    path.resolve(here, '../../../zcode-upstream'),
+    '/home/ubuntu/repos/zcode',
+  ].filter(Boolean);
+  const zcodeRoot = candidates.find((candidate) => fs.existsSync(path.join(candidate, 'packages/ui/src/components/ui/toast.tsx')));
+  assert.ok(zcodeRoot, 'pinned ZCode checkout is required for toast conversion test');
+  const generated = generateBloodToast(zcodeRoot, { commit: 'test' });
   assert.equal(generated.report.length, 0);
   assert.equal(generated.spec.defaultDurationMs, 3000);
   assert.equal(generated.spec.transitionDurationMs, 200);
