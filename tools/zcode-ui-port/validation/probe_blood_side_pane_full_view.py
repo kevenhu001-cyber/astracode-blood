@@ -1,6 +1,7 @@
 import json, os, re, shutil, signal, subprocess, time
 from pathlib import Path
 from PIL import Image
+from Xlib import display as xdisplay
 
 ROOT=Path('/home/ubuntu/repos/astracode-blood')
 OUT=Path('/tmp/side-pane-full-view-probe')
@@ -51,14 +52,18 @@ def click(x,y):
     run(['xdotool','mousemove',str(x),str(y),'mousedown','1'])
     time.sleep(.04); run(['xdotool','mouseup','1'])
     time.sleep(.18); run(['xdotool','mousemove','650','800'])
-def drag(x1,y1,x2,y2,steps=8):
+def tap(x,y):
+    run(['xdotool','mousemove',str(x),str(y),'mousedown','1'])
+    time.sleep(.025); run(['xdotool','mouseup','1'])
+def drag(x1,y1,x2,y2,steps=8,settle=.45):
     run(['xdotool','mousemove',str(x1),str(y1),'mousedown','1'])
     for i in range(1,steps+1):
         x=round(x1+(x2-x1)*i/steps); y=round(y1+(y2-y1)*i/steps)
         run(['xdotool','mousemove',str(x),str(y)])
         time.sleep(.025)
     run(['xdotool','mouseup','1'])
-    time.sleep(.45); run(['xdotool','mousemove','650','800'])
+    if settle>0: time.sleep(settle)
+    run(['xdotool','mousemove','650','800'])
 def shot(wid,name):
     path=OUT/name; run(['import','-window',wid,str(path)]); return path
 
@@ -102,6 +107,76 @@ def composer_metrics(path):
             'outer_left':xr[0]-1,'outer_right':xr[1]+1,'outer_top':yr[0]-1,'outer_bottom':yr[1]+1,
             'outer_width':xr[1]-xr[0]+3,'outer_height':yr[1]-yr[0]+3,
             'right_margin':1279-(xr[1]+1),'bottom_margin':899-(yr[1]+1)}
+
+
+def composer_global_metrics(path):
+    im=Image.open(path).convert('RGB')
+    xs=[]
+    for x in range(264,1270):
+        n=sum(1 for y in range(48,900) if im.getpixel((x,y))==(43,43,43))
+        if n>=12: xs.append(x)
+    ys=[]
+    for y in range(48,900):
+        n=sum(1 for x in range(264,1265) if im.getpixel((x,y))==(43,43,43))
+        if n>=180: ys.append(y)
+    if not xs or not ys: return None
+    def ranges(vals):
+        out=[]; st=pr=vals[0]
+        for v in vals[1:]:
+            if v==pr+1: pr=v
+            else: out.append((st,pr)); st=pr=v
+        out.append((st,pr)); return out
+    xr=max(ranges(xs),key=lambda z:z[1]-z[0])
+    yr=max(ranges(ys),key=lambda z:z[1]-z[0])
+    return {'left':xr[0]-1,'top':yr[0]-1,'right':xr[1]+1,'bottom':yr[1]+1,'width':xr[1]-xr[0]+3,'height':yr[1]-yr[0]+3}
+
+xdisp=xdisplay.Display()
+xroot=xdisp.screen().root
+
+def floating_top_edge_fast(x=704):
+    raw=xroot.get_image(x,220,1,680,2,0xffffffff).data
+    hits=[]
+    for yy in range(680):
+        b,g,r,_a=raw[yy*4:yy*4+4]
+        if (r,g,b)==(31,31,31): hits.append(220+yy)
+    hitset=set(hits)
+    for y in hits:
+        if all(y+k in hitset for k in range(5)): return y
+    return None
+
+def poll_floating_top(duration=.65, step=.018):
+    t0=time.time()
+    out=[]
+    while time.time()-t0<duration:
+        val=floating_top_edge_fast()
+        at=round((time.time()-t0)*1000)
+        if not out or out[-1][1]!=val: out.append((at,val))
+        time.sleep(step)
+    return out
+
+def floating_left_edge_fast(y=860):
+    raw=xroot.get_image(650,y,620,1,2,0xffffffff).data
+    for xx in range(620):
+        b,g,r,_a=raw[xx*4:xx*4+4]
+        if (r,g,b)==(92,92,92): return 650+xx
+    return None
+
+def poll_floating_left(duration=.65, step=.018):
+    t0=time.time()
+    out=[]
+    while time.time()-t0<duration:
+        val=floating_left_edge_fast()
+        at=round((time.time()-t0)*1000)
+        if not out or out[-1][1]!=val: out.append((at,val))
+        time.sleep(step)
+    return out
+
+def floating_top_edge(path):
+    im=Image.open(path).convert('RGB')
+    for y in range(220,880):
+        if all(im.getpixel((704,yy))==(31,31,31) for yy in range(y,min(y+5,900))):
+            return y
+    return None
 
 def window():
     out=cap(['xdotool','search','--name','Astracode']).stdout.strip().splitlines()
@@ -186,8 +261,14 @@ check('floating composer accepts real text input',typed.read_bytes()!=focused.re
 
 # Expand through the real operation header. At 1280x900 the upstream maximum
 # height is exactly 640px and the bottom margin remains 16px.
-click(752,820); time.sleep(.65)
+collapsed_before_expand=floating_top_edge_fast()
+tap(752,820)
+expand_series=poll_floating_top()
+time.sleep(.2)
 expanded=shot(wid,'12-expanded.png')
+expanded_top=floating_top_edge_fast()
+expand_mid_tops=[top for at,top in expand_series if top is not None and collapsed_before_expand is not None and expanded_top is not None and collapsed_before_expand>top>expanded_top]
+check('expand animates floating window height instead of jumping',len(expand_mid_tops)>0,(collapsed_before_expand,expanded_top,expand_series[:12]))
 check('expand control opens upstream 640px floating conversation',near(px(expanded,710,300),(22,22,22)) and near(px(expanded,1260,300),(22,22,22)),(px(expanded,710,300),px(expanded,1260,300)))
 check('expanded floating window keeps composer at the bottom inset',composer_metrics(expanded) is not None and abs(composer_metrics(expanded)['bottom_margin']-17)<=1 and abs(composer_metrics(expanded)['outer_width']-558)<=2,composer_metrics(expanded))
 im_expanded=Image.open(expanded).convert('RGB')
@@ -196,17 +277,37 @@ check('expanded floating transcript renders real seeded content',transcript_text
 
 # Collapse through the same control. Focus remains inside the operation area,
 # so upstream keeps the 40px drawer plus 44px composer visible.
-click(752,264); time.sleep(.55)
+expanded_before_collapse=floating_top_edge_fast()
+tap(752,264)
+collapse_series=poll_floating_top()
+time.sleep(.2)
 collapsed=shot(wid,'13-collapsed-again.png')
+collapsed_top=floating_top_edge_fast()
+collapse_mid_tops=[top for at,top in collapse_series if top is not None and expanded_before_collapse is not None and collapsed_top is not None and expanded_before_collapse<top<collapsed_top]
+check('collapse animates floating window height instead of jumping',len(collapse_mid_tops)>0,(expanded_before_collapse,collapsed_top,collapse_series[:12]))
 check('collapse control returns from expanded messages',not near(px(collapsed,710,300),(22,22,22)),px(collapsed,710,300))
 check('collapsed focused floating window keeps operation drawer',near(px(collapsed,710,820),(22,22,22)),px(collapsed,710,820))
 
 # Minimize to the upstream 48px bubble, then restore the collapsed editor.
-click(724,820); time.sleep(.5)
+# Crossing minimized intentionally snaps geometry rather than interpolating
+# between 560px and 48px host frames; upstream reserves the 150ms motion for a
+# scale/fade transform instead.
+collapsed_left_edge=floating_left_edge_fast()
+tap(724,820)
+minimize_series=poll_floating_left()
+time.sleep(.2)
 minimized=shot(wid,'14-minimized.png')
+minimized_left_edge=floating_left_edge_fast()
+minimize_intermediate=[x for at,x in minimize_series if x is not None and x not in (collapsed_left_edge,minimized_left_edge)]
+check('minimize suppresses floating host geometry interpolation',collapsed_left_edge==704 and minimized_left_edge==1216 and len(minimize_intermediate)==0,(collapsed_left_edge,minimized_left_edge,minimize_series[:12]))
 check('minimize control collapses to floating bubble',near(px(minimized,1225,845),(22,22,22)) and composer_metrics(minimized) is None,(px(minimized,1225,845),composer_metrics(minimized)))
-click(1240,860); time.sleep(.6)
+tap(1240,860)
+restore_series=poll_floating_left()
+time.sleep(.2)
 restored_float=shot(wid,'15-restored-collapsed.png')
+restored_left_edge=floating_left_edge_fast()
+restore_intermediate=[x for at,x in restore_series if x is not None and x not in (minimized_left_edge,restored_left_edge)]
+check('restore suppresses floating host geometry interpolation',restored_left_edge==704 and len(restore_intermediate)==0,(minimized_left_edge,restored_left_edge,restore_series[:12]))
 check('bubble restore returns collapsed floating composer',composer_metrics(restored_float) is not None and abs(composer_metrics(restored_float)['outer_width']-560)<=2,composer_metrics(restored_float))
 
 # Drag the grip well beyond the upstream 4px click threshold. The window follows
@@ -222,8 +323,19 @@ key('ctrl+shift+f'); time.sleep(.75)
 anchor_memory=shot(wid,'17-anchor-memory.png')
 check('floating anchor is remembered across full-view exit and reentry',near(px(anchor_memory,300,480),(43,43,43)),px(anchor_memory,300,480))
 click(550,480); time.sleep(.2)
-drag(819,452,1250,820)
+start_metrics=composer_global_metrics(anchor_memory)
+drag(819,452,1250,820,settle=0)
+time.sleep(.02)
+mid_snap=shot(wid,'17b-snap-motion.png')
+time.sleep(.48)
 bottom_back=shot(wid,'18-dragged-bottom-right.png')
+end_metrics=composer_global_metrics(bottom_back)
+mid_metrics=composer_global_metrics(mid_snap)
+def point_delta(a,b):
+    if a is None or b is None: return 0
+    return ((a['left']-b['left'])**2+(a['top']-b['top'])**2)**0.5
+motion_detail=(start_metrics,mid_metrics,end_metrics,point_delta(start_metrics,mid_metrics),point_delta(mid_metrics,end_metrics))
+check('drag release animates snap geometry instead of jumping',mid_metrics is not None and end_metrics is not None and start_metrics is not None and point_delta(start_metrics,mid_metrics)>20 and point_delta(mid_metrics,end_metrics)>20,motion_detail)
 check('dragging back snaps floating window to bottom-right anchor',composer_metrics(bottom_back) is not None and abs(composer_metrics(bottom_back)['right_margin']-16)<=1 and abs(composer_metrics(bottom_back)['bottom_margin']-16)<=1,composer_metrics(bottom_back))
 
 # A grip click below the drag threshold opens the upstream two-item menu; its
@@ -232,6 +344,20 @@ click(910,862); time.sleep(.2)
 click(1244,820); time.sleep(.35)
 menu_shot=shot(wid,'19-grip-menu.png')
 check('grip click opens floating options menu',near(px(menu_shot,1200,730),(43,43,43)),px(menu_shot,1200,730))
+key('Escape'); time.sleep(.25)
+menu_escape=shot(wid,'19a-menu-escape.png')
+check('escape closes floating options menu',not near(px(menu_escape,1200,730),(43,43,43)),px(menu_escape,1200,730))
+key('space'); time.sleep(.25)
+menu_keyboard=shot(wid,'19b-menu-keyboard.png')
+check('keyboard space reopens floating options menu',near(px(menu_keyboard,1200,730),(43,43,43)),px(menu_keyboard,1200,730))
+before_outside=shot(wid,'19c-before-outside-click.png')
+click(910,862); time.sleep(.2)
+outside_click=shot(wid,'19d-menu-outside-click.png')
+check('outside click dismisses menu without a blocking overlay',not near(px(outside_click,1200,730),(43,43,43)),px(outside_click,1200,730))
+type_text('z'); time.sleep(.2)
+outside_typed=shot(wid,'19e-outside-click-typed.png')
+check('outside click still reaches the floating composer',outside_typed.read_bytes()!=before_outside.read_bytes() and outside_typed.read_bytes()!=outside_click.read_bytes(),'typing changed composer after outside click')
+click(1244,820); time.sleep(.3)
 click(1100,742); time.sleep(.55)
 menu_conv=shot(wid,'20-menu-conversation.png')
 check('floating menu open action switches to conversation surface',near(px(menu_conv,500,100),(22,22,22)) and not near(px(menu_conv,1000,100),(32,32,32)),(px(menu_conv,500,100),px(menu_conv,1000,100)))

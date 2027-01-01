@@ -199,8 +199,8 @@ function adapterBoundaries(modelPath, hostPath, panelPath) {
     {
       source: sourceLocation(modelPath, 'resolveNearestFloatingAnchor'),
       reason: 'upstream animates drag snap and minimize/restore transitions',
-      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, and persistent global anchor preference; snap/minimize geometry currently lands directly without the upstream 150ms motion',
-      impact: 'positions and persistence are correct, while motion continuity is not yet 1:1',
+      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, and native 150ms geometry interpolation for ordinary non-drag floating geometry changes; geometry snaps while dragging and across minimized crossings, while the exact CSS ease-out curve and minimized scale/fade remain approximations',
+      impact: 'positions, persistence, ordinary geometry continuity, and crossing geometry snapping are real, while exact browser easing and crossing-minimized scale/fade motion are not yet 1:1',
       futureSolution: 'drive extracted geometry through Blood native spring/scale/fade transition primitives',
     },
   ];
@@ -262,6 +262,10 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   if (!floatingShellClass.includes('flex-row') || !floatingShellClass.includes('p-2')) report.push({ source: promptEditorPath, reason: 'inline composer shell no longer uses upstream flex-row p-2 geometry', impact: 'floating composer inline geometry cannot be verified' });
   if (!floatingEditorClass.includes('py-1')) report.push({ source: promptEditorPath, reason: 'inline composer editor no longer uses upstream py-1 geometry', impact: 'floating composer editor geometry cannot be verified' });
 
+  const hostFloatingClass = canonicalClasses(jsxClassText(hostPath, 'div', 'transition-[left,top,width,height]', report));
+  const floatingMotionMs = Number((hostFloatingClass.match(/duration-(\d+(?:\.\d+)?)/) ?? [])[1] ?? 0);
+  if (!(floatingMotionMs > 0) || !hostFloatingClass.includes('ease-out')) report.push({ source: hostPath, reason: 'floating host no longer exposes upstream duration/ease-out geometry transition classes', impact: 'floating motion timing cannot be generated faithfully' });
+
   const answerBubbleClass = canonicalClasses(jsxClassText(hostPath, 'button', 'block w-full', report));
   const answerBubbleMapped = mapTailwindClasses(answerBubbleClass);
   const answerTextClass = canonicalClasses(jsxClassText(hostPath, 'span', 'line-clamp-2', report));
@@ -302,6 +306,7 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_expanded_max_height: numeric.FLOATING_EXPANDED_MAX_HEIGHT_PX ?? 0,
     floating_minimized_size: numeric.FLOATING_MINIMIZED_SIZE_PX ?? 0,
     floating_drag_threshold: numeric.FLOATING_DRAG_CLICK_THRESHOLD_PX ?? 0,
+    floating_motion_ms: floatingMotionMs,
     memory_max_entries: memoryNumeric.TASK_SIDE_PANE_MEMORY_MAX_ENTRIES ?? 0,
     floating_header_height: hostNumeric.FLOATING_HEADER_HEIGHT_PX ?? 0,
     floating_drawer_tuck_height: hostNumeric.DRAWER_TUCK_UNDER_COMPOSER_PX ?? 0,
