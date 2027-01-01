@@ -23,6 +23,48 @@ struct DesktopToast {
     variant: str = "default"
     position: str = "top-center"
     enter_ticks: u64 = 0
+    exit_ticks: u64 = 0
+    enter_start_ns: u64 = 0
+    exit_start_ns: u64 = 0
+    closing: bool = false
+    duration_ms: u64 = 3000
+    action_label: str = ""
+    action: str = ""
+    dismissible: bool = false
+    dismiss_label: str = ""
+    dedupe_key: str = ""
+    progress_value: f32 = -1.0
+    progress_label: str = ""
+    progress_tone: str = ""
+    generation: u64 = 0
+}
+
+struct DesktopToastPatch {
+    id: u64 = 0
+    message: str = ""
+    has_message: bool = false
+    variant: str = ""
+    has_variant: bool = false
+    position: str = ""
+    has_position: bool = false
+    duration_ms: u64 = 0
+    has_duration: bool = false
+    action_label: str = ""
+    has_action_label: bool = false
+    action: str = ""
+    has_action: bool = false
+    dismissible: bool = false
+    has_dismissible: bool = false
+    dismiss_label: str = ""
+    has_dismiss_label: bool = false
+    dedupe_key: str = ""
+    has_dedupe_key: bool = false
+    progress_value: f32 = -1.0
+    has_progress_value: bool = false
+    progress_label: str = ""
+    has_progress_label: bool = false
+    progress_tone: str = ""
+    has_progress_tone: bool = false
 }
 
 struct ToolMessageInfo {
@@ -229,6 +271,8 @@ struct DesktopState {
     command_center_history_expanded: bool = false
     toasts: Vec<DesktopToast> = []
     next_toast_id: u64 = 0
+    toast_fixture_auto_copy_pending: bool = false
+    toast_fixture_progress_update_pending: bool = false
     tooltip_visible: bool = false
     tooltip_text: str = ""
     tooltip_copy_text: str = ""
@@ -800,6 +844,11 @@ enum Msg {
     ToggleCommandCenterHistoryExpanded
     ClearCommandCenterHistory
     DismissToast { id: u64 }
+    ToastDurationExpired { id: u64, generation: u64 }
+    FinishToastDismiss { id: u64 }
+    ToastAction { id: u64, action: str }
+    UpdateToast { patch: DesktopToastPatch }
+    ToastFixtureProgressUpdate
     TooltipShow { text: str, copy_text: str, shortcut: str, x: f32, y: f32, w: f32, h: f32 }
     TooltipHide
     TooltipHideNow { serial: u64 }
@@ -1527,7 +1576,8 @@ priv const ICON_LUCIDE_MINUS: u64 = 127u64
 priv const ICON_LUCIDE_MESSAGE_CIRCLE: u64 = 128u64
 priv const ICON_LUCIDE_GRIP_VERTICAL: u64 = 129u64
 priv const ICON_LUCIDE_CHEVRON_UP: u64 = 130u64
-priv const ICON_COUNT: u64 = 131u64
+priv const ICON_LUCIDE_LOADER_CIRCLE: u64 = 131u64
+priv const ICON_COUNT: u64 = 132u64
 priv const ICON_VARIANT_DARK: u64 = 0u64
 priv const ICON_VARIANT_LIGHT: u64 = 1u64
 priv const ICON_VARIANT_ON_LIGHT: u64 = 2u64
@@ -11058,13 +11108,24 @@ fn service_behavior_text_measurement(sh: ui.Window, mut s: DesktopState) -> bool
 
 fn service_motion_timers(mut s: DesktopState) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
     let now = std.sys.Clock.wall().ns.to_u64()
+    let primed_toast_clock = false
+    for toast_i in 0..s.toasts.len() {
+        if s.toasts[toast_i].enter_ticks > 0u64 && s.toasts[toast_i].enter_start_ns == 0u64 {
+            s.toasts[toast_i].enter_start_ns = now
+            primed_toast_clock = true
+        }
+        if s.toasts[toast_i].exit_ticks > 0u64 && s.toasts[toast_i].exit_start_ns == 0u64 {
+            s.toasts[toast_i].exit_start_ns = now
+            primed_toast_clock = true
+        }
+    }
     if s.motion_service_ns == 0u64 {
         s.motion_service_ns = now
-        return false
+        return primed_toast_clock
     }
     let frame_ns = 16_000_000u64
     let elapsed = if now > s.motion_service_ns { now - s.motion_service_ns } else { 0u64 }
-    if elapsed < frame_ns { return false }
+    if elapsed < frame_ns { return primed_toast_clock }
     let steps = elapsed / frame_ns
     if steps > 12u64 { steps = 12u64 }
     s.motion_service_ns += steps * frame_ns
@@ -11113,8 +11174,21 @@ fn service_motion_timers(mut s: DesktopState) -> bool needs { std.sys.Clock, std
     }
     for toast_i in 0..s.toasts.len() {
         if s.toasts[toast_i].enter_ticks > 0u64 {
-            let dec = if steps > s.toasts[toast_i].enter_ticks { s.toasts[toast_i].enter_ticks } else { steps }
-            s.toasts[toast_i].enter_ticks -= dec
+            if s.toasts[toast_i].enter_start_ns == 0u64 { s.toasts[toast_i].enter_start_ns = now }
+            let elapsed_ns = if now > s.toasts[toast_i].enter_start_ns { now - s.toasts[toast_i].enter_start_ns } else { 0u64 }
+            if elapsed_ns.to_f32() / 1000000.0 >= zcode_toast_spec().transition_duration_ms {
+                s.toasts[toast_i].enter_ticks = 0u64
+                s.toasts[toast_i].enter_start_ns = 0u64
+            }
+            changed = true
+        }
+        if s.toasts[toast_i].exit_ticks > 0u64 {
+            if s.toasts[toast_i].exit_start_ns == 0u64 { s.toasts[toast_i].exit_start_ns = now }
+            let elapsed_ns = if now > s.toasts[toast_i].exit_start_ns { now - s.toasts[toast_i].exit_start_ns } else { 0u64 }
+            if elapsed_ns.to_f32() / 1000000.0 >= zcode_toast_spec().transition_duration_ms {
+                s.toasts[toast_i].exit_ticks = 0u64
+                s.toasts[toast_i].exit_start_ns = 0u64
+            }
             changed = true
         }
     }
@@ -12025,8 +12099,453 @@ fn command_center_history_chip(mut v: ui.View<Msg>, key: str, entry: CommandCent
     v.on_click(.PickCommandCenterHistory { index })
 }
 
-fn zai_toast_fill(theme: ui.tokens.Theme) -> ui.Color {
-    if theme is .Dark { ui.Color.from_rgb(0x2b2b2bu32, 0.60) } else { ui.Color.from_rgb(0xffffffu32, 0.60) }
+fn zai_toast_fill(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let z = ztheme(theme)
+    z.toast.with_alpha(linear_alpha_for_srgb_tint_over(bg, z.toast, 0.60))
+}
+
+fn zai_toast_border(theme: ui.tokens.Theme, bg: ui.Color) -> ui.Color {
+    let z = ztheme(theme)
+    let browser_toast = ui.Color.over_srgb(bg, z.toast, 0.60)
+    zcode_border_over(theme, browser_toast, false)
+}
+
+fn toast_corrected_translucent(bg: ui.Color, ink: ui.Color, alpha: f32) -> ui.Color {
+    let opaque_ink = ink.with_alpha(1.0)
+    opaque_ink.with_alpha(linear_alpha_for_srgb_tint_over(bg, opaque_ink, alpha))
+}
+
+fn toast_browser_surface(theme: ui.tokens.Theme, window_bg: ui.Color) -> ui.Color {
+    let z = ztheme(theme)
+    ui.Color.over_srgb(window_bg, z.toast, 0.60)
+}
+
+fn toast_interaction_bg(theme: ui.tokens.Theme, window_bg: ui.Color, ink: ui.Color, alpha: f32) -> ui.Color {
+    toast_corrected_translucent(toast_browser_surface(theme, window_bg), ink, alpha)
+}
+
+fn toast_text_ink(s: DesktopState, ink: ui.Color) -> ui.Color {
+    toast_interaction_bg(s.theme, ztheme_ui(s).background, ink, ink.a)
+}
+
+fn toast_normalized_variant(variant: str) -> str {
+    if variant == "error" { return "warning" }
+    if variant == "info" || variant == "warning" || variant == "success" || variant == "update" || variant == "source-server-update" { return variant.clone() }
+    "default"
+}
+
+fn toast_normalized_position(position: str) -> str {
+    if position == "top" || position == "top-center" { return "top-center" }
+    if position == "top-right" || position == "bottom-left" || position == "bottom-center" { return position.clone() }
+    "top-center"
+}
+
+fn toast_is_notice_variant(variant: str) -> bool {
+    variant == "info" || variant == "warning" || variant == "success"
+}
+
+fn toast_title_body(message: str) -> (str, str) {
+    let ix = message.find("\n") ?? message.len()
+    let title = message[0u64..ix].clone()
+    if ix >= message.len() { return (title, "") }
+    (title, message[ix + 1u64..message.len()].trim().clone())
+}
+
+fn toast_motion_values(toast: DesktopToast, spec: ZCodeToastSpec, now_ns: u64) -> (f32, f32) {
+    let hidden_scale = if toast.position == "top-right" { 1.0 } else { spec.hidden_scale }
+    if toast.closing {
+        let elapsed_ms = if toast.exit_ticks == 0u64 || toast.exit_start_ns == 0u64 || now_ns <= toast.exit_start_ns { 0.0 } else { (now_ns - toast.exit_start_ns).to_f32() / 1000000.0 }
+        let raw = if toast.exit_ticks == 0u64 { 1.0 } else { ui.clamp01(elapsed_ms / spec.transition_duration_ms) }
+        let eased = css_cubic_bezier_y(raw, spec.motion_ease_x1, spec.motion_ease_y1, spec.motion_ease_x2, spec.motion_ease_y2)
+        (1.0 - (1.0 - hidden_scale) * eased, 1.0 - eased)
+    } else {
+        let elapsed_ms = if toast.enter_ticks == 0u64 || toast.enter_start_ns == 0u64 || now_ns <= toast.enter_start_ns { 0.0 } else { (now_ns - toast.enter_start_ns).to_f32() / 1000000.0 }
+        let raw = if toast.enter_ticks == 0u64 { 1.0 } else { ui.clamp01(elapsed_ms / spec.transition_duration_ms) }
+        let eased = css_cubic_bezier_y(raw, spec.motion_ease_x1, spec.motion_ease_y1, spec.motion_ease_x2, spec.motion_ease_y2)
+        (hidden_scale + (1.0 - hidden_scale) * eased, eased)
+    }
+}
+
+fn render_toast_text_lines(mut v: ui.View<Msg>, key: str, text: str, width: f32, font: ui.Font, color: ui.Color) {
+    for raw_i in 0..std.text.split(text, "\n").len() {
+        let raw = std.text.split(text, "\n")[raw_i]
+        let lines = wrap_cssish_text(mut v, raw, width, font)
+        for line_i in 0..lines.len() {
+            v.text("${key}-line-$raw_i-$line_i", lines[line_i], v.style(ui.Style { color: .Some(color), font }))
+        }
+    }
+}
+
+fn toast_close_button(mut v: ui.View<Msg>, key: str, s: DesktopState, id: u64, size: f32, icon_size: f32) {
+    let z = ztheme(s.theme)
+    let hover_bg = toast_interaction_bg(s.theme, ztheme_ui(s).background, z.hover, z.hover.a)
+    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(ui.Style { radius: 6.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hover_bg), pressed_bg: .Some(hover_bg) }) }) { mut v =>
+        app_icon_alpha(mut v, "${key}-icon", s, ICON_LUCIDE_X, icon_size, toast_text_ink(s, z.foreground_subtle).a)
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(.DismissToast { id }),
+        _ => .Pass,
+    })
+}
+
+fn toast_update_dot(mut v: ui.View<Msg>, key: str, s: DesktopState, dot_size: f32, ring_width: f32, margin_top: f32, dot_alpha: f32) {
+    let z = ztheme(s.theme)
+    v.row(key, ui.Box { w: .Fixed(dot_size), h: .Fixed(dot_size + margin_top), align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: margin_top, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.canvas_static("${key}-ring-dot", ui.Size { w: dot_size, h: dot_size }, |mut c| {
+            let center = ui.canvas.Pt.new(c.bounds.w / 2.0, c.bounds.h / 2.0)
+            c.arc(center, dot_size / 2.0 + ring_width / 2.0, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: ring_width, ink: z.accent, caps: ui.CAP_ROUND })
+            let dot_ink = ui.Color.over_srgb(z.accent, z.primary, dot_alpha).with_alpha(1.0)
+            c.arc(center, dot_size / 4.0, 0.0, motion.TAU, ui.canvas.StrokeStyle { width: dot_size / 2.0, ink: dot_ink, caps: ui.CAP_ROUND })
+        })
+    }
+}
+
+fn toast_css_font_line_height(size: f32, face: u8, line_height: f32) -> ui.Font {
+    let system_face = if face == FONT_REGULAR { 0u8 } else if face == FONT_MEDIUM { 1u8 } else if face == FONT_SEMIBOLD { 2u8 } else { 3u8 }
+    commands_css_font_line_height(size, system_face, line_height)
+}
+
+fn toast_box_action_button(mut v: ui.View<Msg>, key: str, s: DesktopState, id: u64, action: str, label: str, height: f32, padding_x: f32, max_width: f32, primary: bool, line_height: f32) {
+    let z = ztheme(s.theme)
+    let font = toast_css_font_line_height(ztheme_ui(s).text_ui_base, FONT_MEDIUM, line_height)
+    let intrinsic_width = padding_x * 2.0 + v.measure_text(label, font)
+    let width = if max_width > 0.0 && intrinsic_width > max_width { max_width } else { intrinsic_width }
+    let bg = if primary { z.primary } else { z.secondary }
+    let fg = if primary { z.primary_foreground } else { z.foreground }
+    let hover_bg = if primary { toast_interaction_bg(s.theme, ztheme_ui(s).background, z.primary, 0.9) } else { toast_interaction_bg(s.theme, ztheme_ui(s).background, z.hover, z.hover.a) }
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(height), align: .Center, justify: .Center, pad: ui.Insets.xy(padding_x, 0.0), style: v.style(ui.Style { radius: 6.0, bg: .Some(bg), hover_bg: .Some(hover_bg), pressed_bg: .Some(hover_bg), clip_children: true }) }) { mut v =>
+        v.text("${key}-label", todo_measured_ellipsis(mut v, label, font, width - padding_x * 2.0), v.style(ui.Style { color: .Some(fg), font, text_trim: .Cap }))
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(.ToastAction { id, action: action.clone() }),
+        _ => .Pass,
+    })
+}
+
+fn toast_notice_action(mut v: ui.View<Msg>, key: str, s: DesktopState, id: u64, action: str, label: str) {
+    let z = ztheme(s.theme)
+    let font = toast_css_font_line_height(ztheme_ui(s).text_ui_base, FONT_MEDIUM, zcode_toast_spec().notice_action_line_height)
+    let label_w = v.measure_text(label, font)
+    let normal_underline = v.style(ui.Style { opacity: 1.0, hover_opacity: .Some(0.0), inherit_hover: true })
+    let hover_underline = v.style(ui.Style { opacity: 0.0, hover_opacity: .Some(1.0), inherit_hover: true })
+    v.col(key, ui.Box { w: .Hug, h: .Fixed(zcode_toast_spec().notice_action_line_height), align: .Start, gap: 0.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), hover_color: .Some(toast_text_ink(s, z.foreground_subtle)), font, text_trim: .Cap }))
+        // CSS text-underline-offset places the rule inside the 19.25px line box. These canvas
+        // nodes keep the upstream layout height while their unclipped strokes paint upward into it.
+        v.canvas_static_styled("${key}-underline", ui.Size { w: label_w, h: 1.0 }, normal_underline, |mut c| {
+            c.line(ui.canvas.Pt.new(0.0, -3.125), ui.canvas.Pt.new(c.bounds.w, -3.125), ui.canvas.StrokeStyle { width: 1.0, ink: z.foreground, caps: ui.CAP_ROUND })
+        })
+        v.canvas_static_styled("${key}-underline-hover", ui.Size { w: label_w, h: 0.01 }, hover_underline, |mut c| {
+            c.line(ui.canvas.Pt.new(0.0, -4.125), ui.canvas.Pt.new(c.bounds.w, -4.125), ui.canvas.StrokeStyle { width: 1.0, ink: toast_text_ink(s, z.foreground_subtle), caps: ui.CAP_ROUND })
+        })
+    }
+    v.on_input(|move e| match move e {
+        ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => .Send(.ToastAction { id, action: action.clone() }),
+        _ => .Pass,
+    })
+}
+
+fn toast_canvas_ink(s: DesktopState, ink: ui.Color) -> ui.Color {
+    toast_text_ink(s, ink)
+}
+
+fn toast_lucide_pt(x: f32, y: f32, scale: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x * scale, y * scale)
+}
+
+fn toast_lucide_icon(mut v: ui.View<Msg>, key: str, s: DesktopState, kind: str, size: f32, raw_ink: ui.Color) {
+    let scale = size / 24.0
+    let stroke_w = 2.0 * scale
+    let ink = toast_canvas_ink(s, raw_ink)
+    v.canvas_static(key, ui.Size { w: size, h: size }, |mut c| {
+        let st = ui.canvas.StrokeStyle { width: stroke_w, ink, caps: ui.CAP_ROUND }
+        if kind == "warning" {
+            // Source geometry from pinned lucide-react triangle-alert.svg. Rounded end caps carry the
+            // line joins at this 16px size; the tiny SVG corner arcs are a recorded subpixel boundary.
+            c.line(toast_lucide_pt(21.73, 18.0, scale), toast_lucide_pt(13.73, 4.0, scale), st)
+            c.line(toast_lucide_pt(13.73, 4.0, scale), toast_lucide_pt(10.27, 4.0, scale), st)
+            c.line(toast_lucide_pt(10.27, 4.0, scale), toast_lucide_pt(2.27, 18.0, scale), st)
+            c.line(toast_lucide_pt(2.27, 18.0, scale), toast_lucide_pt(4.0, 21.0, scale), st)
+            c.line(toast_lucide_pt(4.0, 21.0, scale), toast_lucide_pt(20.0, 21.0, scale), st)
+            c.line(toast_lucide_pt(20.0, 21.0, scale), toast_lucide_pt(21.73, 18.0, scale), st)
+            c.line(toast_lucide_pt(12.0, 9.0, scale), toast_lucide_pt(12.0, 13.0, scale), st)
+            c.line(toast_lucide_pt(12.0, 17.0, scale), toast_lucide_pt(12.0, 17.01, scale), st)
+        } else {
+            c.arc(toast_lucide_pt(12.0, 12.0, scale), 10.0 * scale, 0.0, motion.TAU, st)
+            if kind == "success" {
+                c.line(toast_lucide_pt(9.0, 12.0, scale), toast_lucide_pt(11.0, 14.0, scale), st)
+                c.line(toast_lucide_pt(11.0, 14.0, scale), toast_lucide_pt(15.0, 10.0, scale), st)
+            } else {
+                c.line(toast_lucide_pt(12.0, 16.0, scale), toast_lucide_pt(12.0, 12.0, scale), st)
+                c.line(toast_lucide_pt(12.0, 8.0, scale), toast_lucide_pt(12.0, 8.01, scale), st)
+            }
+        }
+    })
+    v.decorative()
+}
+
+fn toast_progress_content(mut v: ui.View<Msg>, key: str, toast: DesktopToast, s: DesktopState, spec: ZCodeToastSpec, width: f32) {
+    let z = ztheme(s.theme)
+    let zu = ztheme_ui(s)
+    let title_font = toast_css_font_line_height(zu.text_ui_base, FONT_REGULAR, spec.title_line_height)
+    let label_font = toast_css_font_line_height(zu.text_ui_sm, FONT_REGULAR, spec.progress_label_line_height)
+    label_font.tabular_digits = true
+    let (title, _) = toast_title_body(toast.message)
+    v.col(key, ui.Box { w: .Fixed(width), h: .Hug, gap: spec.progress_gap, pad: ui.Insets.xy(0.0, spec.notice_content_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.text("${key}-title", todo_measured_ellipsis(mut v, title, title_font, width), v.style(ui.Style { color: .Some(z.foreground), font: title_font, text_trim: .Cap }))
+        let progress = ui.clamp01(toast.progress_value)
+        let fill_w = width * progress
+        let browser_toast = toast_browser_surface(s.theme, zu.background)
+        let track_bg = toast_corrected_translucent(browser_toast, z.surface_hover, z.surface_hover.a)
+        let browser_track = ui.Color.over_srgb(browser_toast, z.surface_hover.with_alpha(1.0), z.surface_hover.a)
+        let subtle_indicator = toast_corrected_translucent(browser_track, z.foreground_subtle, z.foreground_subtle.a)
+        v.row("${key}-progress-track", ui.Box { w: .Fixed(width), h: .Fixed(spec.progress_height), style: v.style(ui.Style { radius: spec.progress_radius, bg: .Some(track_bg), clip_children: true }) }) { mut v =>
+            let indicator = if toast.progress_tone == "destructive" { z.destructive } else { subtle_indicator }
+            if fill_w > 0.0 {
+                v.rect("${key}-progress-fill", ui.Box { w: .Fixed(fill_w), h: .Fixed(spec.progress_height), style: v.style(ui.Style { radius: spec.progress_height / 2.0, bg: .Some(indicator) }) })
+            }
+        }
+        v.text("${key}-progress-label", toast.progress_label, v.style(ui.Style { color: .Some(toast_text_ink(s, z.foreground_subtle)), font: label_font, text_trim: .Cap }))
+    }
+}
+
+fn toast_notice_body(mut v: ui.View<Msg>, key: str, toast: DesktopToast, s: DesktopState, spec: ZCodeToastSpec, width: f32) {
+    let z = ztheme(s.theme)
+    let zu = ztheme_ui(s)
+    let font = toast_css_font_line_height(zu.text_ui_base, FONT_REGULAR, spec.title_line_height)
+    let action_font = toast_css_font_line_height(zu.text_ui_base, FONT_MEDIUM, spec.notice_action_line_height)
+    let (title, body) = toast_title_body(toast.message)
+    let action_text_w = if toast.action_label.is_empty() { 0.0 } else { v.measure_text(toast.action_label, action_font) }
+    let action_w = if toast.action_label.is_empty() { 0.0 } else { std.f32.min(action_text_w, width / 2.0) + spec.notice_content_gap }
+    let text_w = width - action_w
+    v.row(key, ui.Box { w: .Fixed(width), h: .Hug, gap: spec.notice_content_gap, pad: ui.Insets.xy(0.0, spec.notice_content_padding_y), align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.col("${key}-text", ui.Box { w: .Fixed(text_w), h: .Hug, gap: spec.notice_body_gap, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.text("${key}-title", title, v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+            if !body.is_empty() {
+                render_toast_text_lines(mut v, "${key}-body", body, text_w, font, toast_text_ink(s, z.foreground_subtle))
+            }
+        }
+        if !toast.action_label.is_empty() {
+            toast_notice_action(mut v, "${key}-action", s, toast.id, toast.action, toast.action_label)
+        }
+    }
+}
+
+fn toast_message_view(mut v: ui.View<Msg>, key: str, toast: DesktopToast, s: DesktopState, viewport_w: f32) {
+    let spec = zcode_toast_spec()
+    let z = ztheme(s.theme)
+    let zu = ztheme_ui(s)
+    let variant = toast_normalized_variant(toast.variant)
+    let is_notice = toast_is_notice_variant(variant)
+    let is_update = variant == "update"
+    let is_source = variant == "source-server-update"
+    let width = if is_notice {
+        std.f32.min(spec.notice_width, viewport_w - spec.notice_viewport_margin)
+    } else if is_update {
+        std.f32.min(spec.update_width, viewport_w - spec.update_viewport_margin)
+    } else if is_source {
+        std.f32.min(spec.source_width, viewport_w - spec.source_viewport_margin)
+    } else { 0.0 }
+    let (scale, opacity) = toast_motion_values(toast, spec, s.now_ns)
+    let shell_bg = zai_toast_fill(s.theme, zu.background)
+    let shell_style = v.style(ui.Style { radius: spec.radius, bg: .Some(shell_bg), border_w: spec.border_width, border: .Some(zai_toast_border(s.theme, zu.background)), shadow_blur: spec.shadow_first_blur, shadow_dy: spec.shadow_first_offset_y, shadow_alpha: spec.shadow_first_alpha, scale, opacity, anchor_x: if is_update { 0.0 } else { 0.5 }, anchor_y: if is_update { 1.0 } else { 0.5 }, overlay: true, clip_children: true })
+    let box_w = if width > 0.0 { ui.Sizing.Fixed { pt: width } } else { ui.Sizing.Hug }
+    v.row(key, ui.Box { w: box_w, h: .Hug, pad: ui.Insets.xy(spec.border_width, spec.border_width), style: shell_style }) { mut v =>
+        if is_notice {
+            let icon_kind = if variant == "warning" { "warning" } else if variant == "success" { "success" } else { "info" }
+            v.row("${key}-notice-shell", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: spec.notice_outer_gap, pad: ui.Insets.xy(spec.notice_padding_x, 0.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                v.row("${key}-icon-wrap", ui.Box { w: .Fixed(spec.notice_icon_size), h: .Fixed(spec.notice_icon_size), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    if toast.progress_value >= 0.0 {
+                        floating_lucide_loader(mut v, "${key}-icon", spec.notice_icon_size, toast_text_ink(s, z.foreground_subtle))
+                    } else {
+                        toast_lucide_icon(mut v, "${key}-icon", s, icon_kind, spec.notice_icon_size, if variant == "warning" { z.warning } else { z.foreground_subtle })
+                    }
+                }
+                let close_w = if toast.dismissible { spec.notice_close_size + spec.notice_outer_gap } else { 0.0 }
+                let content_w = width - spec.border_width * 2.0 - spec.notice_padding_x * 2.0 - spec.notice_icon_size - spec.notice_outer_gap - close_w
+                if toast.progress_value >= 0.0 {
+                    toast_progress_content(mut v, "${key}-progress", toast.clone(), s, spec, content_w)
+                } else {
+                    toast_notice_body(mut v, "${key}-content", toast.clone(), s, spec, content_w)
+                }
+                if toast.dismissible {
+                    toast_close_button(mut v, "${key}-close", s, toast.id, spec.notice_close_size, spec.close_icon_size)
+                }
+            }
+        } else if is_update {
+            v.row("${key}-update-shell", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: spec.update_gap, pad: ui.Insets.xy(spec.update_padding_x, spec.update_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                toast_update_dot(mut v, "${key}-dot", s, spec.update_dot_size, spec.update_ring_width, 0.5, 0.8)
+                let measure_font = toast_css_font_line_height(zu.text_ui_base, FONT_MEDIUM, spec.update_title_line_height)
+                let action_intrinsic = if toast.action_label.is_empty() { 0.0 } else { v.measure_text(toast.action_label, measure_font) + spec.update_action_padding_x * 2.0 }
+                let action_actual = if action_intrinsic > spec.update_action_max_width { spec.update_action_max_width } else { action_intrinsic }
+                let action_w = if toast.action_label.is_empty() { 0.0 } else { action_actual + spec.update_gap }
+                let dot_w = spec.update_dot_size + spec.update_gap
+                let text_w = width - spec.border_width * 2.0 - spec.update_padding_x * 2.0 - dot_w - action_w
+                let font = toast_css_font_line_height(zu.text_ui_base, FONT_MEDIUM, spec.update_title_line_height)
+                let body_font = toast_css_font_line_height(zu.text_ui_base, FONT_REGULAR, spec.update_body_line_height)
+                let (title, body) = toast_title_body(toast.message)
+                v.col("${key}-text", ui.Box { w: .Fixed(text_w), h: .Hug, gap: 2.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    v.text("${key}-title", todo_measured_ellipsis(mut v, title, font, text_w), v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+                    if !body.is_empty() {
+                        v.text("${key}-body", todo_measured_ellipsis(mut v, body, body_font, text_w), v.style(ui.Style { color: .Some(toast_text_ink(s, z.foreground_subtle)), font: body_font, text_trim: .Cap }))
+                    }
+                }
+                if !toast.action_label.is_empty() {
+                    toast_box_action_button(mut v, "${key}-action", s, toast.id, toast.action, toast.action_label, spec.update_action_height, spec.update_action_padding_x, spec.update_action_max_width, false, spec.update_title_line_height)
+                }
+            }
+        } else if is_source {
+            v.row("${key}-source-shell", ui.Box { w: .Fill, h: .Hug, align: .Start, gap: spec.source_gap, pad: ui.Insets.xy(spec.source_padding_x, spec.source_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                toast_update_dot(mut v, "${key}-dot", s, spec.source_dot_size, spec.source_ring_width, spec.source_dot_margin_top, 1.0)
+                let close_w = if toast.dismissible { spec.source_close_size + spec.source_gap } else { 0.0 }
+                let measure_font = toast_css_font_line_height(zu.text_ui_base, FONT_MEDIUM, spec.default_text_line_height)
+                let action_actual = if toast.action_label.is_empty() { 0.0 } else { v.measure_text(toast.action_label, measure_font) + spec.source_action_padding_x * 2.0 }
+                let action_w = if toast.action_label.is_empty() { 0.0 } else { action_actual + spec.source_gap }
+                let dot_w = spec.source_dot_size + spec.source_gap
+                let text_w = width - spec.border_width * 2.0 - spec.source_padding_x * 2.0 - dot_w - close_w - action_w
+                let title_font = toast_css_font_line_height(zu.text_ui_base, FONT_MEDIUM, spec.title_line_height)
+                let body_font = toast_css_font_line_height(zu.text_ui_sm, FONT_REGULAR, spec.title_line_height)
+                let (title, body) = toast_title_body(toast.message)
+                v.col("${key}-text", ui.Box { w: .Fixed(text_w), h: .Hug, gap: 4.0, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                    render_toast_text_lines(mut v, "${key}-title", title, text_w, title_font, z.foreground)
+                    if !body.is_empty() {
+                        render_toast_text_lines(mut v, "${key}-body", body, text_w, body_font, toast_text_ink(s, z.foreground_subtle))
+                    }
+                }
+                if !toast.action_label.is_empty() {
+                    toast_box_action_button(mut v, "${key}-action", s, toast.id, toast.action, toast.action_label, spec.source_action_height, spec.source_action_padding_x, 0.0, true, spec.default_text_line_height)
+                }
+                if toast.dismissible {
+                    toast_close_button(mut v, "${key}-close", s, toast.id, spec.source_close_size, spec.close_icon_size)
+                }
+            }
+        } else {
+            v.col("${key}-default-shell", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.xy(spec.default_padding_x, spec.default_padding_y), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+                let font = toast_css_font_line_height(zu.text_ui_base, FONT_REGULAR, spec.default_text_line_height)
+                for line_i in 0..std.text.split(toast.message, "\n").len() {
+                    let line = std.text.split(toast.message, "\n")[line_i]
+                    v.text("${key}-message-$line_i", line, v.style(ui.Style { color: .Some(z.foreground), font, text_trim: .Cap }))
+                }
+            }
+        }
+    }
+}
+
+fn toast_position_stack(mut v: ui.View<Msg>, key: str, position: str, s: DesktopState, viewport_w: f32) {
+    let spec = zcode_toast_spec()
+    let is_bottom = position == "bottom-left" || position == "bottom-center"
+    let horizontal = if position == "top-right" { ui.Align.End } else if position == "bottom-left" { ui.Align.Start } else { ui.Align.Center }
+    let align = if position == "bottom-left" { ui.Align.Start } else if position == "top-right" { ui.Align.End } else { ui.Align.Center }
+    let justify = if is_bottom { ui.Justify.End } else { ui.Justify.Start }
+    let pad = ui.Insets {
+        left: if position == "bottom-left" { spec.edge_inset } else { 0.0 },
+        top: if is_bottom { 0.0 } else { spec.top_inset },
+        right: if position == "top-right" { spec.edge_inset } else { 0.0 },
+        bottom: if is_bottom { spec.edge_inset } else { 0.0 },
+    }
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align, justify, pad, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.col("${key}-items", ui.Box { w: .Hug, h: .Hug, align: horizontal, gap: spec.stack_gap, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            for i in 0..s.toasts.len() {
+                if toast_normalized_position(s.toasts[i].position) == position {
+                    toast_message_view(mut v, "${key}-toast-$i", s.toasts[i].clone(), s, viewport_w)
+                }
+            }
+        }
+    }
+}
+
+fn toast_overlay(mut v: ui.View<Msg>, s: DesktopState) {
+    if s.toasts.len() == 0u64 { return }
+    let viewport_w = v.width()
+    let positions = ["top-center", "top-right", "bottom-left", "bottom-center"]
+    for pos_i in 0..positions.len() {
+        let position = positions[pos_i]
+        let present = false
+        for toast in s.toasts.view_of() {
+            if toast_normalized_position(toast.position) == position { present = true }
+        }
+        if present {
+            toast_position_stack(mut v, "toast-stack-$position", position, s, viewport_w)
+        }
+    }
+}
+
+fn remove_toasts_with_dedupe_key(mut s: DesktopState, dedupe_key: str) {
+    if dedupe_key.is_empty() { return }
+    let i = 0u64
+    while i < s.toasts.len() {
+        if s.toasts[i].dedupe_key == dedupe_key {
+            let _ = s.toasts.remove(i) catch { std.NotFound {} => DesktopToast {} }
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+fn apply_desktop_toast_patch(mut s: DesktopState, patch: DesktopToastPatch) -> u64 {
+    for i in 0..s.toasts.len() {
+        if s.toasts[i].id != patch.id { continue }
+        if patch.has_message { s.toasts[i].message = patch.message.clone() }
+        if patch.has_variant { s.toasts[i].variant = toast_normalized_variant(patch.variant) }
+        if patch.has_position { s.toasts[i].position = toast_normalized_position(patch.position) }
+        if patch.has_action_label { s.toasts[i].action_label = patch.action_label.clone() }
+        if patch.has_action { s.toasts[i].action = patch.action.clone() }
+        if patch.has_dismissible { s.toasts[i].dismissible = patch.dismissible }
+        if patch.has_dismiss_label { s.toasts[i].dismiss_label = patch.dismiss_label.clone() }
+        if patch.has_dedupe_key { s.toasts[i].dedupe_key = patch.dedupe_key.clone() }
+        if patch.has_progress_value { s.toasts[i].progress_value = patch.progress_value }
+        if patch.has_progress_label { s.toasts[i].progress_label = patch.progress_label.clone() }
+        if patch.has_progress_tone { s.toasts[i].progress_tone = patch.progress_tone.clone() }
+        if patch.has_duration && s.toasts[i].duration_ms != patch.duration_ms {
+            s.toasts[i].duration_ms = patch.duration_ms
+            s.toasts[i].generation += 1u64
+            return 2u64
+        }
+        return 1u64
+    }
+    0u64
+}
+
+fn update_desktop_toast(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, patch: DesktopToastPatch) {
+    let id = patch.id
+    let requested_duration = patch.duration_ms
+    let result = apply_desktop_toast_patch(mut s, patch)
+    if result == 2u64 && requested_duration > 0u64 {
+        for i in 0..s.toasts.len() {
+            if s.toasts[i].id == id {
+                cmds.after(std.time.millis(requested_duration.to_i64()), .ToastDurationExpired { id, generation: s.toasts[i].generation })
+                return
+            }
+        }
+    }
+}
+
+priv fn push_desktop_toast_options(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, message: str, variant: str, position: str, action_label: str, action: str, dismissible: bool, dedupe_key: str, duration_ms: u64, progress_value: f32, progress_label: str, progress_tone: str) {
+    s.next_toast_id += 1u64
+    let id = s.next_toast_id
+    remove_toasts_with_dedupe_key(mut s, dedupe_key)
+    s.toasts.push(DesktopToast { id, message: message.clone(), variant: toast_normalized_variant(variant), position: toast_normalized_position(position), enter_ticks: 12u64, duration_ms, action_label: action_label.clone(), action: action.clone(), dismissible, dedupe_key: dedupe_key.clone(), progress_value, progress_label: progress_label.clone(), progress_tone: progress_tone.clone() })
+    cmds.after(std.time.millis(16i64), .Tick)
+    if duration_ms > 0u64 {
+        cmds.after(std.time.millis(duration_ms.to_i64()), .ToastDurationExpired { id, generation: 0u64 })
+    }
+}
+
+fn push_desktop_toast(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, message: str, variant: str, position: str) {
+    push_desktop_toast_options(mut s, mut cmds, message, variant, position, "", "", false, "", 3000u64, -1.0, "", "")
+}
+
+fn begin_toast_dismiss(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, id: u64) {
+    for i in 0..s.toasts.len() {
+        if s.toasts[i].id == id {
+            if s.toasts[i].closing { return }
+            s.toasts[i].closing = true
+            s.toasts[i].exit_ticks = 12u64
+            cmds.after(std.time.millis(16i64), .Tick)
+            cmds.after(std.time.millis(zcode_toast_spec().transition_duration_ms.to_i64()), .FinishToastDismiss { id })
+            return
+        }
+    }
 }
 
 fn zai_tooltip_fill(theme: ui.tokens.Theme) -> ui.Color {
@@ -12157,67 +12676,6 @@ fn attach_tooltip_bubble_input(mut v: ui.View<Msg>) {
         ui.InputEvent { kind: .Leave, .. } => .Send(Msg.TooltipHide),
         _ => .Pass,
     })
-}
-
-fn toast_enter_scale(enter_ticks: u64) -> f32 {
-    if enter_ticks == 0u64 { return 1.0 }
-    let total = 12.0
-    let raw = ui.clamp01((total - enter_ticks.to_f32()) / total)
-    let inv = 1.0 - raw
-    let eased = 1.0 - inv * inv * inv
-    0.98 + 0.02 * eased
-}
-
-fn toast_message_view(mut v: ui.View<Msg>, key: str, toast: DesktopToast, s: DesktopState) {
-    let t = chrome_theme(s.theme)
-    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style { radius: 16.0, bg: .Some(zai_toast_fill(s.theme)), frost: 0.60, glass: .Surface, glass_rim: .Some(subtle_glass_rim()), border_w: 1.0, border: .Some(glass_control_border(s.theme)), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: if s.theme is .Dark { 0.28 } else { 0.16 }, scale: toast_enter_scale(toast.enter_ticks), transition: .Curve(motion.Spring { duration: 0.20, bounce: 0.0 }), fade_enter: true, enter_dy: -4.0, fade_exit: true, clip_children: true }) }) { mut v =>
-        v.text("${key}-message", toast.message, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(14.0, FONT_REGULAR), text_trim: .Cap }))
-    }
-}
-
-fn toast_overlay(mut v: ui.View<Msg>, s: DesktopState) {
-    if s.toasts.len() == 0u64 { return }
-    let top_count = 0u64
-    let bottom_count = 0u64
-    for toast in s.toasts.view_of() {
-        if toast.position == "bottom-left" { bottom_count += 1u64 } else { top_count += 1u64 }
-    }
-    if top_count > 0u64 {
-        v.col("toast-top-center", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 0.0, top: 64.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-            v.row("toast-top-row", ui.Box { w: .Fill, h: .Hug, justify: .Center, gap: 8.0 }) { mut v =>
-                v.col("toast-top-stack", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                    for i in 0..s.toasts.len() {
-                        if s.toasts[i].position != "bottom-left" {
-                            toast_message_view(mut v, "toast-top-$i", s.toasts[i].clone(), s)
-                        }
-                    }
-                }
-            }
-            v.spacer("toast-top-rest", .Fixed(1.0), .Fill)
-        }
-    }
-    if bottom_count > 0u64 {
-        v.col("toast-bottom-left", ui.Box { w: .Fill, h: .Fill, justify: .End, gap: 8.0, pad: ui.Insets { left: 16.0, top: 0.0, right: 0.0, bottom: 16.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-            v.col("toast-bottom-stack", ui.Box { w: .Hug, h: .Hug, align: .Start, gap: 8.0 }) { mut v =>
-                for i in 0..s.toasts.len() {
-                    if s.toasts[i].position == "bottom-left" {
-                        toast_message_view(mut v, "toast-bottom-$i", s.toasts[i].clone(), s)
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn push_desktop_toast(mut s: DesktopState, mut cmds: ui.Cmds<Msg>, message: str, variant: str, position: str) {
-    s.next_toast_id += 1u64
-    let id = s.next_toast_id
-    while s.toasts.len() >= 4u64 {
-        let _ = s.toasts.remove(0u64) catch { std.NotFound {} => break }
-    }
-    s.toasts.push(DesktopToast { id, message: message.clone(), variant: variant.clone(), position: position.clone(), enter_ticks: 12u64 })
-    cmds.after(std.time.millis(16i64), .Tick)
-    cmds.after(std.time.millis(3000i64), .DismissToast { id })
 }
 
 fn command_center_overlay(mut v: ui.View<Msg>, s: DesktopState) {
@@ -29101,6 +29559,14 @@ fn on(
         .Tick => {
             s.tick += 1u64
             s.run_now_ns = std.sys.Clock.now()
+            if s.toast_fixture_auto_copy_pending {
+                s.toast_fixture_auto_copy_pending = false
+                cmds.send(.CopyWorkspacePath)
+            }
+            if s.toast_fixture_progress_update_pending {
+                s.toast_fixture_progress_update_pending = false
+                cmds.send(.ToastFixtureProgressUpdate)
+            }
             drain_agent_updates(mut s, ui_ch, terminal_req_sink)
             drain_catalog_updates(mut s, catalog_ch, perm)
             drain_permission_requests(mut s, perm)
@@ -29126,6 +29592,11 @@ fn on(
             for task in s.background_tasks {
                 if task.state == "running" { any_background_running = true }
             }
+            let toast_animating = false
+            for toast in s.toasts.view_of() {
+                if toast.enter_ticks > 0u64 || toast.exit_ticks > 0u64 { toast_animating = true }
+            }
+            if toast_animating { cmds.after(std.time.millis(16i64), .Tick) }
             if s.running || s.terminal_running || s.catalog_running || s.catalog_loading || s.pending_permissions.len() > 0u64 || (tasks_pane_live && any_background_running) { cmds.after(std.time.millis(80i64), .Tick) }
         }
         .Stream { .. } | .Reasoning { .. } | .Line { .. } | .ToolStarted { .. } | .ToolFinished { .. } | .Done { .. } | .Compacted { .. } | .Failed { .. } | .Diff { .. } | .PlanModeEntered { .. } | .PlanModeExited { .. } => apply_agent_update(mut s, move agent_msg),
@@ -32551,7 +33022,24 @@ fn on(
                 s.messages.push("Astracode error: could not open link".clone())
             }
         }
+        .ToastDurationExpired { id, generation } => {
+            for toast in s.toasts {
+                if toast.id == id && toast.generation == generation && toast.duration_ms > 0u64 {
+                    begin_toast_dismiss(mut s, mut cmds, id)
+                    break
+                }
+            }
+        }
+        .ToastFixtureProgressUpdate => {
+            cmds.after(std.time.millis(100i64), .UpdateToast { patch: DesktopToastPatch { id: 1u64, duration_ms: 2000u64, has_duration: true, progress_value: 0.72, has_progress_value: true, progress_label: "72 of 100 files", has_progress_label: true } })
+        }
+        .UpdateToast { patch } => {
+            update_desktop_toast(mut s, mut cmds, patch)
+        }
         .DismissToast { id } => {
+            begin_toast_dismiss(mut s, mut cmds, id)
+        }
+        .FinishToastDismiss { id } => {
             let i = 0u64
             while i < s.toasts.len() {
                 if s.toasts[i].id == id {
@@ -32560,6 +33048,12 @@ fn on(
                 }
                 i += 1u64
             }
+        }
+        .ToastAction { id, action } => {
+            if action == "copy-workspace-path" {
+                s.clipboard_write_request = s.workspace.clone()
+            }
+            begin_toast_dismiss(mut s, mut cmds, id)
         }
         .TooltipShow { text, copy_text, shortcut, x, y, w, h } => {
             let changed = s.tooltip_text != text || s.tooltip_copy_text != copy_text || s.tooltip_shortcut != shortcut
@@ -34326,6 +34820,7 @@ fn icon_stem(icon: u64) -> str {
         ICON_LUCIDE_MESSAGE_CIRCLE => "lucide_message_circle",
         ICON_LUCIDE_GRIP_VERTICAL => "lucide_grip_vertical",
         ICON_LUCIDE_CHEVRON_UP => "lucide_chevron_up",
+        ICON_LUCIDE_LOADER_CIRCLE => "lucide_loader_circle",
         _ => "plus",
     }
 }
@@ -34366,6 +34861,10 @@ fn icon_file(exe_dir: str, name: str) -> str needs { std.sys.Fs } {
     name.clone()
 }
 
+fn icon_asset_px(_icon: u64) -> u64 {
+    ICON_PX
+}
+
 fn upload_icon_assets(mut sh: ui.Window, mut state: DesktopState) needs { ui.WindowHost, ExePathSys, std.sys.Env, std.sys.Fs } {
     let exe_dir = executable_dir()
     state.icons = Vec.with_capacity<ui.ImageId>(ICON_COUNT * ICON_VARIANT_COUNT)
@@ -34373,8 +34872,9 @@ fn upload_icon_assets(mut sh: ui.Window, mut state: DesktopState) needs { ui.Win
         for icon in 0..ICON_COUNT {
             let file = "${icon_stem(icon)}-${icon_variant_stem(variant)}.rgba"
             let bytes = if icon_asset_upload_needed(variant, icon) { std.sys.Fs.read(icon_file(exe_dir, file)) catch { _ => [] } } else { [] }
-            if bytes.len() == ICON_PX * ICON_PX * 4u64 {
-                state.icons.push(sh.upload_image(bytes.view_of(), ICON_PX, ICON_PX))
+            let px = icon_asset_px(icon)
+            if bytes.len() == px * px * 4u64 {
+                state.icons.push(sh.upload_image(bytes.view_of(), px, px))
             } else {
                 state.icons.push(ui.ImageId.none())
             }
@@ -34522,6 +35022,47 @@ fn run_window(
     0u8
 }
 
+fn install_fixture_toast(mut state: DesktopState, variant: str, position: str) {
+    state.next_toast_id += 1u64
+    let id = state.next_toast_id
+    let toast = if variant == "update" {
+        DesktopToast { id, message: "Update ready\nAstracode 2.0.4", variant: variant.clone(), position: position.clone(), duration_ms: 0u64, action_label: "View", action: "copy-workspace-path" }
+    } else if variant == "source-server-update" {
+        DesktopToast { id, message: "Source server update\nA new plugin source build is available.", variant: variant.clone(), position: position.clone(), duration_ms: 0u64, action_label: "Restart", action: "copy-workspace-path", dismissible: true }
+    } else if variant == "progress" {
+        DesktopToast { id, message: "Exporting logs", variant: "info", position: position.clone(), duration_ms: 0u64, dismissible: true, progress_value: 0.42, progress_label: "42 of 100 files" }
+    } else if variant == "default" {
+        DesktopToast { id, message: "Workspace path copied", variant: variant.clone(), position: position.clone(), duration_ms: 0u64 }
+    } else if variant == "warning" {
+        DesktopToast { id, message: "Settings saved\nThe workspace configuration was updated.", variant: variant.clone(), position: position.clone(), duration_ms: 0u64, dismissible: true }
+    } else if variant == "success" {
+        DesktopToast { id, message: "Settings saved\nThe workspace configuration was updated.", variant: variant.clone(), position: position.clone(), duration_ms: 0u64 }
+    } else {
+        DesktopToast { id, message: "Settings saved\nThe workspace configuration was updated.", variant: variant.clone(), position: position.clone(), duration_ms: 0u64, action_label: "Copy path", action: "copy-workspace-path", dismissible: true, dedupe_key: "fixture" }
+    }
+    toast.enter_ticks = 12u64
+    state.toasts.push(toast)
+}
+
+fn install_toast_fixture(mut state: DesktopState) needs { std.sys.Env } {
+    let mode = std.sys.Env.var("ASTRACODE_TOAST_FIXTURE") ?? ""
+    if mode.is_empty() { return }
+    if mode == "all" {
+        install_fixture_toast(mut state, "info", "top-center")
+        install_fixture_toast(mut state, "update", "bottom-left")
+        install_fixture_toast(mut state, "source-server-update", "top-right")
+        install_fixture_toast(mut state, "progress", "bottom-center")
+        return
+    }
+    if mode == "progress-update" {
+        install_fixture_toast(mut state, "progress", "bottom-center")
+        return
+    }
+    if mode == "auto-copy" { return }
+    let position = if mode == "update" { "bottom-left" } else if mode == "source-server-update" { "top-right" } else if mode == "progress" || mode == "success" { "bottom-center" } else { "top-center" }
+    install_fixture_toast(mut state, mode, position)
+}
+
 fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
     needs { ui.WindowHost, ExePathSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, http.Client, core.CatalogSyncer, core.ModelProvider, core.ToolExecutor, core.PermissionBroker, pty.PtySys, std.os.Libc }
 {
@@ -34560,6 +35101,13 @@ fn run_ui(move state: DesktopState, move perm: PermissionUi) -> u8
         }
         let initial_watch = WatchRequest { workspace: state.workspace.clone(), operation: "attach" }
         let _ = watch_req_sink.try_send(move initial_watch)
+        install_toast_fixture(mut state)
+        if (std.sys.Env.var("ASTRACODE_TOAST_FIXTURE") ?? "") == "auto-copy" {
+            state.toast_fixture_auto_copy_pending = true
+        }
+        if (std.sys.Env.var("ASTRACODE_TOAST_FIXTURE") ?? "") == "progress-update" {
+            state.toast_fixture_progress_update_pending = true
+        }
         let rc = run_window("Astracode", 1280.0, 800.0, move state, terminal_req_sink, ui_ch, catalog_ch, perm, draw, { mut s, move msg, move cmds =>
             on(mut s, move msg, move cmds, req_sink, terminal_req_sink, watch_req_sink, catalog_req_sink, ui_ch, catalog_ch, perm, cancel_sink, steer_sink)
         })
@@ -35125,7 +35673,7 @@ test "command center rows include real commands and match case insensitively" {
     assert ICON_LIST == 41u64
     assert ICON_FILE == 42u64
     assert ICON_MESSAGES == 43u64
-    assert ICON_COUNT == 131u64
+    assert ICON_COUNT == 132u64
     assert icon_stem(ICON_LUCIDE_LIST_TODO) == "lucide_list_todo"
     assert icon_stem(ICON_LUCIDE_CIRCLE) == "lucide_circle"
     assert icon_stem(ICON_LUCIDE_CIRCLE_CHECK_SUCCESS) == "lucide_circle_check_success"
@@ -35155,6 +35703,7 @@ test "command center rows include real commands and match case insensitively" {
     assert icon_stem(ICON_LUCIDE_MESSAGE_CIRCLE) == "lucide_message_circle"
     assert icon_stem(ICON_LUCIDE_GRIP_VERTICAL) == "lucide_grip_vertical"
     assert icon_stem(ICON_LUCIDE_CHEVRON_UP) == "lucide_chevron_up"
+    assert icon_stem(ICON_LUCIDE_LOADER_CIRCLE) == "lucide_loader_circle"
     assert command_center_file_icon("src/app.js") == ICON_FILE_JAVASCRIPT
     assert command_center_file_icon("src/main.tsx") == ICON_FILE_REACT_TS
     assert command_center_file_icon("README.md") == ICON_FILE_MARKDOWN
@@ -36313,11 +36862,81 @@ test "popover zoom starts at zcode scale and settles" {
     assert popover_scale(s, "permission") == 1.0
 }
 
-test "toast zoom starts at zcode scale and settles" {
-    assert toast_enter_scale(12u64) == 0.98
-    let mid = toast_enter_scale(6u64)
-    assert mid > 0.98 && mid < 1.0
-    assert toast_enter_scale(0u64) == 1.0
+test "toast zoom follows zcode wall-clock css curve" {
+    let spec = zcode_toast_spec()
+    let start = 1000000000u64
+    let entering = DesktopToast { enter_ticks: 12u64, enter_start_ns: start }
+    let entered = DesktopToast {}
+    let closing = DesktopToast { closing: true, exit_ticks: 12u64, exit_start_ns: start }
+    assert toast_motion_values(entering, spec, start).0 == spec.hidden_scale
+    assert toast_motion_values(entering, spec, start).1 == 0.0
+    let half_eased = css_cubic_bezier_y(0.5, spec.motion_ease_x1, spec.motion_ease_y1, spec.motion_ease_x2, spec.motion_ease_y2)
+    assert toast_motion_values(entering, spec, start + 100000000u64).1 == half_eased
+    assert toast_motion_values(entering, spec, start + 200000000u64).0 == 1.0
+    assert toast_motion_values(entering, spec, start + 200000000u64).1 == 1.0
+    assert toast_motion_values(entered, spec, start).0 == 1.0
+    assert toast_motion_values(entered, spec, start).1 == 1.0
+    assert toast_motion_values(closing, spec, start).0 == 1.0
+    assert toast_motion_values(closing, spec, start).1 == 1.0
+    assert toast_motion_values(closing, spec, start + 200000000u64).1 == 0.0
+    let top_right_entering = DesktopToast { enter_ticks: 12u64, enter_start_ns: start, position: "top-right" }
+    let top_right_closing = DesktopToast { closing: true, exit_ticks: 6u64, exit_start_ns: start, position: "top-right" }
+    assert toast_motion_values(top_right_entering, spec, start).0 == 1.0
+    assert toast_motion_values(top_right_entering, spec, start).1 == 0.0
+    assert toast_motion_values(top_right_closing, spec, start).0 == 1.0
+}
+
+test "toast dedupe removes same key before append" {
+    let s = DesktopState {}
+    s.toasts.push(DesktopToast { id: 1u64, dedupe_key: "same" })
+    s.toasts.push(DesktopToast { id: 2u64, dedupe_key: "other" })
+    s.toasts.push(DesktopToast { id: 3u64, dedupe_key: "same" })
+    remove_toasts_with_dedupe_key(mut s, "same")
+    assert s.toasts.len() == 1u64
+    assert s.toasts[0u64].id == 2u64
+    s.toasts.push(DesktopToast { id: 4u64, dedupe_key: "same" })
+    assert s.toasts.len() == 2u64
+    assert s.toasts[1u64].id == 4u64
+    remove_toasts_with_dedupe_key(mut s, "")
+    assert s.toasts.len() == 2u64
+}
+
+test "toast patch updates arbitrary fields and duration generation" {
+    let s = DesktopState {}
+    s.toasts.push(DesktopToast { id: 7u64, message: "before", duration_ms: 0u64, progress_value: 0.1 })
+    let result = apply_desktop_toast_patch(mut s, DesktopToastPatch {
+        id: 7u64
+        message: "after\nbody"
+        has_message: true
+        variant: "error"
+        has_variant: true
+        position: "top"
+        has_position: true
+        duration_ms: 1200u64
+        has_duration: true
+        action_label: "Open"
+        has_action_label: true
+        dismissible: true
+        has_dismissible: true
+        progress_value: 0.8
+        has_progress_value: true
+        progress_label: "8 of 10"
+        has_progress_label: true
+    })
+    assert result == 2u64
+    assert s.toasts[0u64].message == "after\nbody"
+    assert s.toasts[0u64].variant == "warning"
+    assert s.toasts[0u64].position == "top-center"
+    assert s.toasts[0u64].duration_ms == 1200u64
+    assert s.toasts[0u64].generation == 1u64
+    assert s.toasts[0u64].action_label == "Open"
+    assert s.toasts[0u64].dismissible
+    assert s.toasts[0u64].progress_value == 0.8
+    assert s.toasts[0u64].progress_label == "8 of 10"
+    let same_duration = apply_desktop_toast_patch(mut s, DesktopToastPatch { id: 7u64, duration_ms: 1200u64, has_duration: true })
+    assert same_duration == 1u64
+    assert s.toasts[0u64].generation == 1u64
+    assert apply_desktop_toast_patch(mut s, DesktopToastPatch { id: 99u64, message: "missing", has_message: true }) == 0u64
 }
 
 test "extension dialogs can use zcode zoom scale" {

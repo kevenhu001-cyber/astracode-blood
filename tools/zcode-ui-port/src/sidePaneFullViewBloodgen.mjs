@@ -318,7 +318,8 @@ function lucideSvgFromNodes(nodes, defaults) {
     return `<${node.tag}${attrs}/>`;
   }).join('');
   const attrs = Object.entries(defaults.attrs).map(([name, value]) => ` ${name}="${xmlEscape(value)}"`).join('');
-  return `<svg${attrs}>${body}</svg>
+  return `<!-- @license lucide-react - ISC; extracted from pinned ZCode node_modules -->
+<svg${attrs}>${body}</svg>
 `;
 }
 

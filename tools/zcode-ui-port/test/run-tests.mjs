@@ -25,6 +25,7 @@ import { generateBloodUserMessage } from '../src/userMessageBloodgen.mjs';
 import { generateBloodUserInputBody } from '../src/userInputBodyBloodgen.mjs';
 import { generateBloodUserRowActions } from '../src/userRowActionsBloodgen.mjs';
 import { generateBloodTooltip } from '../src/tooltipBloodgen.mjs';
+import { generateBloodToast } from '../src/toastBloodgen.mjs';
 import { generateBloodControlHint } from '../src/controlHintBloodgen.mjs';
 import { generateBloodToolExecute } from '../src/toolExecuteBloodgen.mjs';
 import { generateBloodToolSummary } from '../src/toolSummaryBloodgen.mjs';
@@ -1697,7 +1698,30 @@ test('side pane full view generation extracts upstream state geometry icons copy
     const svgPath = path.join(here, '../../../assets/icons/lucide-source', file);
     assert.ok(fs.existsSync(svgPath), file);
     const svg = fs.readFileSync(svgPath, 'utf8');
-    assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">/);
+    assert.match(svg, /^<!-- @license lucide-react - ISC; extracted from pinned ZCode node_modules -->\n<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">/);
   }
   assert.equal(report.unsupported.length, 0);
+});
+
+
+test('toast extraction captures upstream geometry motion and lifecycle constants', () => {
+  const generated = generateBloodToast('/home/ubuntu/repos/zcode', { commit: 'test' });
+  assert.equal(generated.report.length, 0);
+  assert.equal(generated.spec.defaultDurationMs, 3000);
+  assert.equal(generated.spec.transitionDurationMs, 200);
+  assert.equal(generated.spec.radius, 16);
+  assert.equal(generated.spec.borderWidth, 1);
+  assert.equal(generated.spec.noticeWidth, 536);
+  assert.equal(generated.spec.updateWidth, 300);
+  assert.equal(generated.spec.sourceWidth, 480);
+  assert.equal(generated.spec.motionEaseX1, 0.77);
+  assert.equal(generated.spec.motionEaseY1, 0);
+  assert.equal(generated.spec.motionEaseX2, 0.175);
+  assert.equal(generated.spec.motionEaseY2, 1);
+  assert.equal(generated.spec.updateTitleLineHeight, 21);
+  assert.equal(generated.spec.defaultTextLineHeight, 21);
+  assert.equal(generated.spec.noticeActionLineHeight, 19.25);
+  assert.equal(generated.spec.progressLabelLineHeight, 17.142857142857142);
+  assert.match(generated.blood, /pub fn zcode_toast_spec/);
+  assert.ok(generated.boundaries.some((boundary) => boundary.reason.includes('backdrop-filter')));
 });
