@@ -536,6 +536,30 @@ time.sleep(.7)
 restored=shot(wid,'09-restored-wide.png')
 check('wide geometry restores full floating composer width',composer_metrics(restored) is not None and abs(composer_metrics(restored)['outer_width']-560)<=2,composer_metrics(restored))
 
+# CSS transitions deliberately shorten an interrupted reverse instead of
+# restarting the full 150ms. Narrow the viewport and reverse back before the
+# first transition can complete; the trace validation below compares the real
+# reversing factor with the upstream CSS rule.
+before_reverse_traces=set(trace_dir.glob('geometry-*.csv'))
+run(['xdotool','windowsize',wid,'700','900'])
+forward_trace_seen=False
+for reverse_wait in range(100):
+    time.sleep(.01)
+    for trace_path in set(trace_dir.glob('geometry-*.csv'))-before_reverse_traces:
+        try:
+            trace_vals=[float(v) for v in trace_path.read_text().strip().split(',')]
+        except Exception:
+            continue
+        if len(trace_vals)>=14 and all(abs(a-b)<=0.8 for a,b in zip(trace_vals[10:14],[280.0,840.0,404.0,44.0])):
+            forward_trace_seen=True
+            break
+    if forward_trace_seen: break
+time.sleep(.03)
+run(['xdotool','windowsize',wid,'1280','900'])
+time.sleep(.9)
+reverse_restored=shot(wid,'09b-reverse-restored-wide.png')
+check('interrupted viewport reverse restores wide floating geometry',composer_metrics(reverse_restored) is not None and abs(composer_metrics(reverse_restored)['outer_width']-560)<=2,composer_metrics(reverse_restored))
+
 # A completed real agent turn surfaces the upstream answer bubble only in the
 # collapsed floating state. Dismissing it with × preserves the turn baseline;
 # the next completed turn creates a fresh bubble, and clicking it expands the
@@ -672,8 +696,10 @@ def geometry_trace_rows():
         out.setdefault(int(parts[1]),[]).append((int(parts[2]),vals))
     return {serial:[vals for _frame,vals in sorted(rows)] for serial,rows in out.items()}
 
-def geometry_trace_metrics(rows,duration=150.0):
+def geometry_trace_metrics(rows,default_duration=150.0):
     if not rows: return {'rows':0}
+    duration=rows[0][14] if len(rows[0])>14 else default_duration
+    start_ns=rows[0][15] if len(rows[0])>15 else 0.0
     curve_err=0.0; channel_err=0.0; final_err=0.0
     eased_values=[]
     for vals in rows:
@@ -686,7 +712,7 @@ def geometry_trace_metrics(rows,duration=150.0):
             channel_err=max(channel_err,abs(cur-(frm+(to-frm)*eased)))
         final_err=max(final_err,max(abs(cur-to) for cur,to in zip(current,target)) if abs(eased-1.0)<0.0001 else 0.0)
     last=rows[-1]
-    return {'rows':len(rows),'curve_err':round(curve_err,6),'channel_err':round(channel_err,6),'final_err':round(final_err,6),'monotonic':all(b>=a for a,b in zip(eased_values,eased_values[1:])),'from':last[6:10],'to':last[10:14],'last':last[2:6]}
+    return {'rows':len(rows),'curve_err':round(curve_err,6),'channel_err':round(channel_err,6),'final_err':round(final_err,6),'monotonic':all(b>=a for a,b in zip(eased_values,eased_values[1:])),'from':last[6:10],'to':last[10:14],'last':last[2:6],'duration':round(duration,6),'start_ns':start_ns}
 
 geometry_traces=geometry_trace_rows()
 
@@ -719,6 +745,44 @@ exact_trace_check('narrow viewport geometry samples match extracted cubic-bezier
 exact_trace_check('wide viewport geometry samples match extracted cubic-bezier ease-out exactly',[280.0,840.0,404.0,44.0],[704.0,840.0,560.0,44.0],None)
 exact_trace_check('permission geometry samples match extracted cubic-bezier ease-out exactly',[704.0,800.0,560.0,84.0],[704.0,588.5,560.0,295.5],None)
 exact_trace_check('shell permission geometry samples match extracted cubic-bezier ease-out exactly',[704.0,800.0,560.0,84.0],[704.0,506.5,560.0,377.5],None)
+
+def target_match(metrics,to,tol=0.8):
+    return 'to' in metrics and all(abs(a-b)<=tol for a,b in zip(metrics['to'],to))
+
+def reverse_geometry_candidate():
+    wide=[704.0,840.0,560.0,44.0]
+    narrow=[280.0,840.0,404.0,44.0]
+    out=[]
+    for serial,rows in sorted(geometry_traces.items()):
+        reverse=geometry_trace_metrics(rows)
+        if not target_match(reverse,wide): continue
+        if 'from' not in reverse: continue
+        if not (281.0<reverse['from'][0]<703.0 and 405.0<reverse['from'][2]<559.0): continue
+        prior=[]
+        for forward_serial,forward_rows in sorted(geometry_traces.items()):
+            forward=geometry_trace_metrics(forward_rows)
+            if target_match(forward,narrow) and forward.get('start_ns',0.0)<reverse.get('start_ns',0.0):
+                prior.append((forward_serial,forward))
+        if prior:
+            forward_serial,forward=max(prior,key=lambda item:item[1].get('start_ns',0.0))
+            out.append((serial,reverse,forward_serial,forward))
+    return out[-1] if out else None
+
+reverse_candidate=reverse_geometry_candidate()
+if reverse_candidate:
+    reverse_serial,reverse_metrics,forward_serial,forward_metrics=reverse_candidate
+    reverse_rows=geometry_traces[reverse_serial]
+    interrupt_ms=(reverse_metrics.get('start_ns',0.0)-forward_metrics.get('start_ns',0.0))/1000000.0
+    expected_factor=probe_css_ease_out(min(interrupt_ms/150.0,1.0))
+    expected_duration=150.0*expected_factor
+    duration_err=abs(reverse_metrics.get('duration',150.0)-expected_duration)
+else:
+    reverse_serial,reverse_metrics,forward_serial,forward_metrics=0,{'rows':0,'duration':150.0,'start_ns':0.0},0,{'rows':0,'duration':150.0,'start_ns':0.0}
+    reverse_rows=[]
+    interrupt_ms=999.0; expected_factor=0.0; expected_duration=0.0; duration_err=999.0
+reverse_detail={'reverse_serial':reverse_serial,'forward_serial':forward_serial,'interrupt_ms':round(interrupt_ms,3),'duration':reverse_metrics.get('duration'),'expected_duration':round(expected_duration,3),'duration_err':round(duration_err,3),'reverse':reverse_metrics,'forward':forward_metrics}
+check('interrupted reverse geometry uses css reversing shortening factor',reverse_candidate is not None and 1.0<interrupt_ms<145.0 and reverse_metrics.get('duration',999.0)<145.0 and duration_err<=6.0,reverse_detail)
+check('interrupted reverse geometry samples match extracted cubic-bezier ease-out exactly',reverse_candidate is not None and exact_geometry_trace_ok(reverse_metrics,2),reverse_detail)
 
 def drag_like_trace(metrics):
     if 'from' not in metrics or 'to' not in metrics: return False
