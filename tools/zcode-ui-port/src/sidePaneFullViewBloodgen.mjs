@@ -453,9 +453,9 @@ function adapterBoundaries(modelPath, hostPath, panelPath, dropdownPath) {
     {
       source: sourceLocation(hostPath, 'reportFloatingStatus'),
       reason: 'the upstream floating composer is a multi-state surface with answer bubbles, blocking-interaction restore, running-duration placeholder semantics, and exact focus-within/no-remount behavior',
-      currentHandling: 'the Blood adaptation implements real collapsed/expanded/minimized states, focus drawer, drag/menu interactions, running spinner, transcript reuse, per-owner answer bubbles, blocking-interaction restore, and a running-duration placeholder; exact ConversationTimeline turn keys/duration source and exact focus-within/no-remount behavior remain explicit boundaries',
+      currentHandling: 'the Blood adaptation implements real collapsed/expanded/minimized states, focus drawer, drag/menu interactions, running spinner, transcript reuse, per-owner answer bubbles, blocking-interaction restore, and a running-duration placeholder; source-extracted focusout relatedTarget containment is approximated with immediate internal grip/menu ownership cancellation and a one-millisecond native focus-settling window, while exact DOM event.relatedTarget delivery, ConversationTimeline turn keys/duration source, and no-remount behavior remain explicit boundaries',
       impact: 'core floating-window interactions and answer surfacing are real and measured, but exact upstream status reporting fidelity is not yet 1:1',
-      futureSolution: 'extract ConversationTimeline turn reporting and ConversationHost status reducers into the generator and connect them to Astracode core run state',
+      futureSolution: 'extract ConversationTimeline turn reporting and ConversationHost status reducers into the generator, connect them to Astracode core run state, and expose native focus-transition related-target metadata in pkg/ui',
     },
     {
       source: sourceLocation(panelPath, 'data-side-pane-content-slot'),
@@ -553,6 +553,9 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   if (!floatingShellClass.includes('flex-row') || !floatingShellClass.includes('p-2')) report.push({ source: promptEditorPath, reason: 'inline composer shell no longer uses upstream flex-row p-2 geometry', impact: 'floating composer inline geometry cannot be verified' });
   if (!floatingEditorClass.includes('py-1')) report.push({ source: promptEditorPath, reason: 'inline composer editor no longer uses upstream py-1 geometry', impact: 'floating composer editor geometry cannot be verified' });
 
+  const hostSource = fs.readFileSync(hostPath, 'utf8');
+  const focusWithinRelatedTarget = /event\.relatedTarget/.test(hostSource) && /currentTarget\.contains\(next\)/.test(hostSource) ? 1 : 0;
+  if (!focusWithinRelatedTarget) report.push({ source: hostPath, reason: 'floating host no longer uses upstream focusout relatedTarget containment semantics', impact: 'focus drawer ownership cannot be generated faithfully' });
   const hostFloatingClass = canonicalClasses(jsxClassText(hostPath, 'div', 'transition-[left,top,width,height]', report));
   const floatingHeaderClass = canonicalClasses(jsxClassText(hostPath, 'div', 'flex h-10', report));
   const floatingHeaderMapped = mapTailwindClasses(floatingHeaderClass);
@@ -586,7 +589,9 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     return match ? Number(match[1]) : 0;
   })();
   if (!(menuSideOffset > 0)) report.push({ source: dropdownPath, reason: 'DropdownMenuContent default sideOffset missing', impact: 'floating menu position cannot be generated faithfully' });
-  const popperText = fs.existsSync(popperPath) ? fs.readFileSync(popperPath, 'utf8') : '';
+  const popperExists = fs.existsSync(popperPath);
+  const popperText = popperExists ? fs.readFileSync(popperPath, 'utf8') : '';
+  if (!popperExists) report.push({ source: popperPath, reason: 'pinned Radix Popper dependency artifact is missing', impact: 'floating menu collision behavior cannot be extracted reproducibly' });
   const popperAvoidCollisions = /avoidCollisions\s*=\s*true/.test(popperText) ? 1 : 0;
   const popperCollisionPadding = Number((popperText.match(/collisionPaddingProp\s*=\s*(\d+(?:\.\d+)?)/) ?? [])[1] ?? -1);
   const popperShiftIndex = popperText.indexOf('avoidCollisions && shift({');
@@ -701,6 +706,7 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_menu_radius: typeof menuContentBaseMapped.style.borderRadius === 'number' ? menuContentBaseMapped.style.borderRadius : 0,
     floating_menu_border_width: typeof menuContentBaseMapped.style.borderWidth === 'number' ? menuContentBaseMapped.style.borderWidth : 0,
     floating_menu_side_offset: menuSideOffset,
+    floating_focus_within_related_target: focusWithinRelatedTarget,
     floating_menu_trigger_size: typeof smallIconButton.width === 'number' ? smallIconButton.width : 0,
     floating_menu_trigger_right_inset: typeof floatingHeaderMapped.style.padding?.x === 'number' ? floatingHeaderMapped.style.padding.x : 0,
     floating_menu_avoid_collisions: popperAvoidCollisions,

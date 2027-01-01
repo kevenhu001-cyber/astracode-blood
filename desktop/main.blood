@@ -1215,9 +1215,9 @@ enum Msg {
     PickSidePaneTab { tab: str }
     ToggleSidePaneFullView
     PickFullViewSurface { surface: str }
-    SetFloatingComposerFocus { focused: bool, line: u64 }
-    FloatingComposerBlur { line: u64 }
-    ApplyFloatingComposerBlur { serial: u64 }
+    SetFloatingComposerFocus { focused: bool, line: u64, time_ns: u64 }
+    FloatingComposerBlur { line: u64, time_ns: u64 }
+    ApplyFloatingComposerBlur { serial: u64, blur_time_ns: u64 }
     FloatingMenuBlur
     CancelFloatingMenuBlur
     FloatingMenuContentFocused
@@ -5132,6 +5132,12 @@ fn floating_menu_focus_trace(s: DesktopState, event: str) needs { std.sys.Env, s
     let dir = std.sys.Env.var("ASTRACODE_SIDE_PANE_GEOMETRY_TRACE") ?? ""
     if dir.is_empty() { return }
     std.sys.write_text(std.path.join(dir, "menu-focus-${s.side_pane_floating_menu_focus_serial}-$event.txt"), event) catch { std.sys.IoError { .. } => return }
+}
+
+fn floating_focus_trace(s: DesktopState, event: str, content: str) needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.sys.Env.var("ASTRACODE_SIDE_PANE_GEOMETRY_TRACE") ?? ""
+    if dir.is_empty() { return }
+    std.sys.write_text(std.path.join(dir, "focus-within-${s.side_pane_floating_focus_serial}-$event.txt"), content) catch { std.sys.IoError { .. } => return }
 }
 
 fn focus_floating_menu_target(s: DesktopState, mut cmds: ui.Cmds<Msg>) {
@@ -9522,8 +9528,8 @@ fn composer_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Theme, 
     })
     v.text_field("prompt", placeholder, f, .{ style: st }, |move c| composer_changed(move c))
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line: 999998u64 }),
-        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingComposerBlur { line: 999998u64 }),
+        ui.InputEvent { kind: .Focus, time_ns, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line: 999998u64, time_ns }),
+        ui.InputEvent { kind: .Blur, time_ns, .. } => .Send(Msg.FloatingComposerBlur { line: 999998u64, time_ns }),
         ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteComposer { line: 0u64, lines_parent }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else { .Send(Msg.InputHistoryMove { forward: true }) },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else { .Send(Msg.InputHistoryMove { forward: false }) },
@@ -9552,8 +9558,8 @@ fn composer_line_input(mut v: ui.View<Msg>, f: ui.TextField, theme: ui.tokens.Th
     })
     v.text_field(key, placeholder, f, .{ style: st }, |move c| composer_line_changed(line, move c))
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line }),
-        ui.InputEvent { kind: .Blur, .. } => .Send(Msg.FloatingComposerBlur { line }),
+        ui.InputEvent { kind: .Focus, time_ns, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line, time_ns }),
+        ui.InputEvent { kind: .Blur, time_ns, .. } => .Send(Msg.FloatingComposerBlur { line, time_ns }),
         ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, mods, .. } => if ch == 'v' && mods.cmd { .Send(Msg.PasteComposer { line, lines_parent }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: true }) } else if slash_open { .Send(Msg.SlashMove { forward: true }) } else if line + 1u64 < line_count { .Send(Msg.MoveComposerLine { line, forward: true, target: down_id }) } else if draft_blank { .Send(Msg.InputHistoryMove { forward: true }) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if mention_open { .Send(Msg.MentionMove { forward: false }) } else if slash_open { .Send(Msg.SlashMove { forward: false }) } else if line > 0u64 { .Send(Msg.MoveComposerLine { line, forward: false, target: up_id }) } else if draft_blank { .Send(Msg.InputHistoryMove { forward: false }) } else { .Pass },
@@ -24705,8 +24711,8 @@ fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y:
         }
     })
     v.on_input(|move e| match move e {
-        ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line: 999999u64 }),
-        ui.InputEvent { kind: .Blur, .. } => if menu_open { .Send(Msg.FloatingMenuBlur) } else { .Send(Msg.FloatingComposerBlur { line: 999999u64 }) },
+        ui.InputEvent { kind: .Focus, time_ns, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line: 999999u64, time_ns }),
+        ui.InputEvent { kind: .Blur, time_ns, .. } => if menu_open { .Send(Msg.FloatingMenuBlur) } else { .Send(Msg.FloatingComposerBlur { line: 999999u64, time_ns }) },
         ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if menu_open { .Send(Msg.CloseFloatingMenu) } else { .Pass },
         ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuMove { forward: true }) } else { .Send(Msg.OpenFloatingMenuKeyboard { last: false }) },
         ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuMove { forward: false }) } else { .Send(Msg.OpenFloatingMenuKeyboard { last: true }) },
@@ -33567,8 +33573,9 @@ fn on(
                 if surface != "side-pane" { s.side_pane_floating_focused = false }
             }
         }
-        .SetFloatingComposerFocus { focused, line } => {
+        .SetFloatingComposerFocus { focused, line, time_ns } => {
             s.side_pane_floating_focus_serial += 1u64
+            floating_focus_trace(s, "focus", "$time_ns")
             if focused && line == 999999u64 {
                 s.side_pane_floating_menu_focus_serial += 1u64
                 floating_menu_focus_trace(s, "grip-focus")
@@ -33576,14 +33583,19 @@ fn on(
             if focused { s.side_pane_floating_focus_line = line }
             s.side_pane_floating_focused = focused
         }
-        .FloatingComposerBlur { line } => {
+        .FloatingComposerBlur { line, time_ns } => {
             if line == s.side_pane_floating_focus_line {
                 s.side_pane_floating_focus_serial += 1u64
-                cmds.after(std.time.millis(120i64), .ApplyFloatingComposerBlur { serial: s.side_pane_floating_focus_serial })
+                floating_focus_trace(s, "blur", "$time_ns")
+                let blur_delay_ms = if zcode_side_pane_full_view_spec().floating_focus_within_related_target >= 0.5 { 1i64 } else { 120i64 }
+                cmds.after(std.time.millis(blur_delay_ms), .ApplyFloatingComposerBlur { serial: s.side_pane_floating_focus_serial, blur_time_ns: time_ns })
             }
         }
-        .ApplyFloatingComposerBlur { serial } => {
+        .ApplyFloatingComposerBlur { serial, blur_time_ns } => {
             if serial == s.side_pane_floating_focus_serial && side_pane_full_floating_stored(s) != "minimized" {
+                let apply_now_ns = std.sys.Clock.now()
+                let apply_delta_ns = if apply_now_ns >= blur_time_ns { apply_now_ns - blur_time_ns } else { 0u64 }
+                floating_focus_trace(s, "apply", "$blur_time_ns,$apply_now_ns,$apply_delta_ns")
                 s.side_pane_floating_focused = false
             }
         }
@@ -33670,6 +33682,8 @@ fn on(
             }
         }
         .ToggleFloatingMenu => {
+            s.side_pane_floating_focus_serial += 1u64
+            s.side_pane_floating_focused = true
             if s.side_pane_floating_menu_open {
                 close_floating_menu_animated(mut s, mut cmds)
             } else {
@@ -33770,6 +33784,8 @@ fn on(
         }
         .FloatingDragStart { x, y } => {
             side_pane_cancel_floating_geometry(mut s)
+            s.side_pane_floating_focus_serial += 1u64
+            s.side_pane_floating_focused = true
             s.side_pane_floating_drag_armed = true
             s.side_pane_floating_dragging = false
             s.side_pane_floating_drag_origin_x = x
