@@ -71,6 +71,31 @@
     "answer_close_size": 24,
     "answer_close_icon_size": 12,
     "answer_line_height_multiplier": 1.5,
+    "floating_menu_width": 208,
+    "floating_menu_min_width": 128,
+    "floating_menu_gap": 2,
+    "floating_menu_padding": 4,
+    "floating_menu_radius": 8,
+    "floating_menu_border_width": 1,
+    "floating_menu_side_offset": 2,
+    "floating_menu_motion_ms": 100,
+    "floating_menu_slide_px": 8,
+    "floating_menu_zoom_start": 0.95,
+    "floating_menu_opacity_start": 0,
+    "floating_menu_ease_x1": 0.25,
+    "floating_menu_ease_y1": 0.1,
+    "floating_menu_ease_x2": 0.25,
+    "floating_menu_ease_y2": 1,
+    "floating_menu_shadow_dy": 4,
+    "floating_menu_shadow_blur": 6,
+    "floating_menu_shadow_spread": -1,
+    "floating_menu_shadow_alpha": 0.1,
+    "floating_menu_item_min_height": 28,
+    "floating_menu_item_gap": 8,
+    "floating_menu_item_pad_x": 8,
+    "floating_menu_item_pad_y": 4,
+    "floating_menu_item_radius": 6,
+    "floating_menu_item_line_height_multiplier": 1.625,
     "enter_a_x": 13,
     "enter_a_y": 5,
     "enter_a_h": 19,
@@ -320,14 +345,47 @@
     },
     {
       "source": {
+        "file": "packages/ui/src/components/ui/dropdown-menu.tsx",
+        "line": 96,
+        "excerpt": "[&_svg:not([class*='size-'])]:size-4"
+      },
+      "reason": "the upstream dropdown renders SVG icons as resolution-independent browser vectors at 16px",
+      "currentHandling": "the Blood adaptation uses source-extracted Lucide vector assets through the existing pkg/ui bitmap image pipeline; thin horizontal strokes can alias when the 48px asset is minified to 16px",
+      "impact": "icon geometry and provenance are real, but very thin strokes are not yet bit-identical to browser vector rasterization",
+      "futureSolution": "add mipmapped or size-specific image upload generation, or a native vector path primitive, and use it for extracted Lucide icons"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/components/ui/dropdown-menu.tsx",
+        "line": 59,
+        "excerpt": "!shadow-md"
+      },
+      "reason": "the upstream dropdown uses the two-layer Tailwind shadow-md definition with negative spread values",
+      "currentHandling": "the Blood adaptation extracts the shadow contract into generated metrics and applies the dominant first layer natively; pkg/ui has no spread or per-node multi-shadow primitive yet",
+      "impact": "menu elevation is close but not bit-identical at the outermost shadow edge",
+      "futureSolution": "extend pkg/ui shadow painting with spread and multiple shadow layers, then consume both extracted layers directly"
+    },
+    {
+      "source": {
+        "file": "packages/ui/src/side-pane-full-view/ConversationHost.tsx",
+        "line": 47,
+        "excerpt": "DropdownMenuContent"
+      },
+      "reason": "the upstream grip uses Radix DropdownMenu semantics with keyboard highlight/typeahead, collision-aware positioning, focus management, and animated menu content",
+      "currentHandling": "the Blood adaptation extracts the shared dropdown and host width contract into generated metrics, implements real wrap/home/end/typeahead keyboard highlighting, extracted entrance motion, and non-modal outside dismissal, but does not move native focus into each menu item, does not yet implement the closing exit animation, and implements only the normal top/end placement used by this floating host",
+      "impact": "visible menu geometry and primary keyboard/mouse operation are real and measured, while complete Radix focus/typeahead/collision behavior cannot yet be claimed",
+      "futureSolution": "hoist the menu to a stable root overlay with addressable item focus IDs and port the remaining Radix focus, typeahead, scroll, and collision state machine"
+    },
+    {
+      "source": {
         "file": "packages/ui/src/side-pane-full-view/model.ts",
         "line": 116,
         "excerpt": "resolveNearestFloatingAnchor"
       },
       "reason": "upstream animates drag snap and minimize/restore transitions",
-      "currentHandling": "Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, and wall-clock cubic-bezier geometry sampling for expand/collapse, answer-click expansion, and drag-release snap using the source-extracted CSS ease-out control points; geometry snaps while dragging and across minimized crossings, while the source-extracted opacity 0 / scale 0.92 to opacity 1 / scale 1 minimized-crossing transform uses the extracted crossing curve",
-      "impact": "positions, persistence, measured expand/collapse/answer-open/drag-release geometry timing, crossing geometry snapping, and crossing scale/fade timing/curve are real; focus/permission/viewport-driven retargeting still uses the prior native spring fallback or snaps in some edge cases",
-      "futureSolution": "generalize exact cubic-bezier geometry retargeting to focus, permission, composer-line, viewport, and interrupted-transition inputs and connect it to an exact keyed no-remount host projection"
+      "currentHandling": "Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, and wall-clock cubic-bezier geometry sampling for expand/collapse, answer-click expansion, drag-release snap, focus, composer-line, permission, and viewport retargeting using the source-extracted CSS ease-out control points; interrupted reverse retargeting uses the CSS reversing shortening factor for the rectangle as one transition group; geometry snaps while dragging and across minimized crossings, while the source-extracted opacity 0 / scale 0.92 to opacity 1 / scale 1 minimized-crossing transform uses the extracted crossing curve",
+      "impact": "positions, persistence, measured explicit/focus/permission/viewport geometry timing, interrupted rectangle-group reverse shortening, crossing geometry snapping, and crossing scale/fade timing/curve are real; fully independent per-property left/top/width/height transition interruption remains an explicit boundary",
+      "futureSolution": "implement independent per-property CSS transition state machines and connect them to an exact keyed no-remount host projection"
     }
   ]
 }

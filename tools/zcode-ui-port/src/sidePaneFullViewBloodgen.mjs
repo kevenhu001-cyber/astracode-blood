@@ -120,6 +120,14 @@ function cssEaseOutControlPoints(easing, report, source, label) {
   return [0, 0, 0, 0];
 }
 
+function cssKeywordControlPoints(keyword) {
+  const points = {
+    ease: [0.25, 0.1, 0.25, 1],
+    'ease-out': [0, 0, 0.2, 1],
+  };
+  return points[keyword] ?? null;
+}
+
 function floatingCrossingKeyframe(hostPath, report) {
   const text = fs.readFileSync(hostPath, 'utf8');
   const source = ts.createSourceFile(hostPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -439,7 +447,7 @@ function bloodString(value) {
   return JSON.stringify(value);
 }
 
-function adapterBoundaries(modelPath, hostPath, panelPath) {
+function adapterBoundaries(modelPath, hostPath, panelPath, dropdownPath) {
   return [
     {
       source: sourceLocation(hostPath, 'reportFloatingStatus'),
@@ -456,11 +464,32 @@ function adapterBoundaries(modelPath, hostPath, panelPath) {
       futureSolution: 'add a stable host/projection primitive to pkg/ui or keep a fixed keyed native conversation subtree across layout modes',
     },
     {
+      source: sourceLocation(dropdownPath, "[&_svg:not([class*='size-'])]:size-4"),
+      reason: 'the upstream dropdown renders SVG icons as resolution-independent browser vectors at 16px',
+      currentHandling: 'the Blood adaptation uses source-extracted Lucide vector assets through the existing pkg/ui bitmap image pipeline; thin horizontal strokes can alias when the 48px asset is minified to 16px',
+      impact: 'icon geometry and provenance are real, but very thin strokes are not yet bit-identical to browser vector rasterization',
+      futureSolution: 'add mipmapped or size-specific image upload generation, or a native vector path primitive, and use it for extracted Lucide icons',
+    },
+    {
+      source: sourceLocation(dropdownPath, '!shadow-md'),
+      reason: 'the upstream dropdown uses the two-layer Tailwind shadow-md definition with negative spread values',
+      currentHandling: 'the Blood adaptation extracts the shadow contract into generated metrics and applies the dominant first layer natively; pkg/ui has no spread or per-node multi-shadow primitive yet',
+      impact: 'menu elevation is close but not bit-identical at the outermost shadow edge',
+      futureSolution: 'extend pkg/ui shadow painting with spread and multiple shadow layers, then consume both extracted layers directly',
+    },
+    {
+      source: sourceLocation(hostPath, 'DropdownMenuContent'),
+      reason: 'the upstream grip uses Radix DropdownMenu semantics with keyboard highlight/typeahead, collision-aware positioning, focus management, and animated menu content',
+      currentHandling: 'the Blood adaptation extracts the shared dropdown and host width contract into generated metrics, implements real wrap/home/end/typeahead keyboard highlighting, extracted entrance motion, and non-modal outside dismissal, but does not move native focus into each menu item, does not yet implement the closing exit animation, and implements only the normal top/end placement used by this floating host',
+      impact: 'visible menu geometry and primary keyboard/mouse operation are real and measured, while complete Radix focus/typeahead/collision behavior cannot yet be claimed',
+      futureSolution: 'hoist the menu to a stable root overlay with addressable item focus IDs and port the remaining Radix focus, typeahead, scroll, and collision state machine',
+    },
+    {
       source: sourceLocation(modelPath, 'resolveNearestFloatingAnchor'),
       reason: 'upstream animates drag snap and minimize/restore transitions',
-      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, and wall-clock cubic-bezier geometry sampling for expand/collapse, answer-click expansion, and drag-release snap using the source-extracted CSS ease-out control points; geometry snaps while dragging and across minimized crossings, while the source-extracted opacity 0 / scale 0.92 to opacity 1 / scale 1 minimized-crossing transform uses the extracted crossing curve',
-      impact: 'positions, persistence, measured expand/collapse/answer-open/drag-release geometry timing, crossing geometry snapping, and crossing scale/fade timing/curve are real; focus/permission/viewport-driven retargeting still uses the prior native spring fallback or snaps in some edge cases',
-      futureSolution: 'generalize exact cubic-bezier geometry retargeting to focus, permission, composer-line, viewport, and interrupted-transition inputs and connect it to an exact keyed no-remount host projection',
+      currentHandling: 'Blood implements real drag tracking, clamping, seven-point nearest-anchor snapping, persistent global anchor preference, and wall-clock cubic-bezier geometry sampling for expand/collapse, answer-click expansion, drag-release snap, focus, composer-line, permission, and viewport retargeting using the source-extracted CSS ease-out control points; interrupted reverse retargeting uses the CSS reversing shortening factor for the rectangle as one transition group; geometry snaps while dragging and across minimized crossings, while the source-extracted opacity 0 / scale 0.92 to opacity 1 / scale 1 minimized-crossing transform uses the extracted crossing curve',
+      impact: 'positions, persistence, measured explicit/focus/permission/viewport geometry timing, interrupted rectangle-group reverse shortening, crossing geometry snapping, and crossing scale/fade timing/curve are real; fully independent per-property left/top/width/height transition interruption remains an explicit boundary',
+      futureSolution: 'implement independent per-property CSS transition state machines and connect them to an exact keyed no-remount host projection',
     },
   ];
 }
@@ -477,6 +506,7 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const promptEditorPath = path.join(rootDir, 'packages/ui/src/prompt-editor/ChatPromptEditor.tsx');
   const iconsPath = path.join(rootDir, 'packages/ui/src/components/icons/windowIcons.ts');
   const buttonPath = path.join(rootDir, 'packages/ui/src/components/ui/button.tsx');
+  const dropdownPath = path.join(rootDir, 'packages/ui/src/components/ui/dropdown-menu.tsx');
   const localePath = path.join(rootDir, 'packages/ui/src/i18n/locales/en-US.ts');
   const report = [];
 
@@ -540,6 +570,32 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const answerCloseMapped = mapTailwindClasses(answerCloseClass);
   const answerCloseIconClass = canonicalClasses(jsxClassText(hostPath, 'XIcon', 'size-3', report));
   const answerCloseIconMapped = mapTailwindClasses(answerCloseIconClass);
+  const menuContentBaseClass = canonicalClasses(classLiterals(dropdownPath, 'min-w-32', report)[0] ?? '');
+  const menuContentBaseMapped = mapTailwindClasses(menuContentBaseClass);
+  const menuItemClass = canonicalClasses(classLiterals(dropdownPath, 'data-[highlighted]:bg-menu-hover', report)[0] ?? '');
+  const menuItemMapped = mapTailwindClasses(menuItemClass);
+  const menuContentHostClass = canonicalClasses(jsxClassText(hostPath, 'DropdownMenuContent', 'w-52', report));
+  const menuContentHostMapped = mapTailwindClasses(menuContentHostClass);
+  const menuSideOffset = (() => {
+    const text = fs.readFileSync(dropdownPath, 'utf8');
+    const match = text.match(/sideOffset\s*=\s*(\d+(?:\.\d+)?)/);
+    return match ? Number(match[1]) : 0;
+  })();
+  if (!(menuSideOffset > 0)) report.push({ source: dropdownPath, reason: 'DropdownMenuContent default sideOffset missing', impact: 'floating menu position cannot be generated faithfully' });
+  const animateCssPath = path.join(rootDir, 'node_modules/tw-animate-css/dist/tw-animate.css');
+  const animateCss = fs.existsSync(animateCssPath) ? fs.readFileSync(animateCssPath, 'utf8') : '';
+  const animateInMatch = animateCss.match(/--animate-in:\s*enter[^;]*var\(--tw-ease,([a-z-]+)\)/);
+  const menuEaseKeyword = animateInMatch?.[1] ?? '';
+  const menuEasePoints = cssKeywordControlPoints(menuEaseKeyword);
+  if (!menuEasePoints) report.push({ source: animateCssPath, reason: `unsupported tw-animate enter easing keyword: ${menuEaseKeyword}`, impact: 'floating menu entrance timing cannot be generated faithfully' });
+  const menuSlideMatch = menuContentBaseClass.match(/data-\[side=top\]:slide-in-from-bottom-(\d+(?:\.\d+)?)/);
+  const menuZoomMatch = menuContentBaseClass.match(/zoom-in-(\d+(?:\.\d+)?)/);
+  const menuFadeMatch = menuContentBaseClass.match(/fade-in-(\d+(?:\.\d+)?)/);
+  if (!menuSlideMatch || !menuZoomMatch || !menuFadeMatch) report.push({ source: dropdownPath, reason: 'dropdown entrance slide/zoom/fade class contract missing', impact: 'floating menu entrance animation cannot be generated faithfully' });
+  const tailwindThemePath = path.join(rootDir, 'node_modules/tailwindcss/theme.css');
+  const tailwindTheme = fs.existsSync(tailwindThemePath) ? fs.readFileSync(tailwindThemePath, 'utf8') : '';
+  const shadowMdMatch = tailwindTheme.match(/--shadow-md:\s*0\s+([0-9.]+)px\s+([0-9.]+)px\s+(-?[0-9.]+)px\s+rgb\(0\s+0\s+0\s*\/\s*([0-9.]+)\)/);
+  if (!shadowMdMatch) report.push({ source: tailwindThemePath, reason: 'Tailwind shadow-md first-layer contract missing', impact: 'floating menu elevation cannot be generated faithfully' });
   const preflightPath = path.join(rootDir, 'node_modules/tailwindcss/preflight.css');
   const preflightText = fs.existsSync(preflightPath) ? fs.readFileSync(preflightPath, 'utf8') : '';
   const preflightLineHeight = Number((preflightText.match(/line-height:\s*([0-9.]+)/) ?? [])[1] ?? 0);
@@ -618,6 +674,31 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     answer_close_size: typeof smallIconButton.width === 'number' ? smallIconButton.width : 0,
     answer_close_icon_size: typeof answerCloseIconMapped.style.width === 'number' ? answerCloseIconMapped.style.width : 0,
     answer_line_height_multiplier: preflightLineHeight,
+    floating_menu_width: typeof menuContentHostMapped.style.width === 'number' ? menuContentHostMapped.style.width : 0,
+    floating_menu_min_width: typeof menuContentBaseMapped.style.minWidth === 'number' ? menuContentBaseMapped.style.minWidth : 0,
+    floating_menu_gap: typeof menuContentBaseMapped.style.gap === 'number' ? menuContentBaseMapped.style.gap : 0,
+    floating_menu_padding: typeof menuContentBaseMapped.style.padding?.all === 'number' ? menuContentBaseMapped.style.padding.all : 0,
+    floating_menu_radius: typeof menuContentBaseMapped.style.borderRadius === 'number' ? menuContentBaseMapped.style.borderRadius : 0,
+    floating_menu_border_width: typeof menuContentBaseMapped.style.borderWidth === 'number' ? menuContentBaseMapped.style.borderWidth : 0,
+    floating_menu_side_offset: menuSideOffset,
+    floating_menu_motion_ms: Number((menuContentBaseClass.match(/duration-(\d+(?:\.\d+)?)/) ?? [])[1] ?? 0),
+    floating_menu_slide_px: Number(menuSlideMatch?.[1] ?? 0) * 4,
+    floating_menu_zoom_start: Number(menuZoomMatch?.[1] ?? 100) / 100,
+    floating_menu_opacity_start: Number(menuFadeMatch?.[1] ?? 100) / 100,
+    floating_menu_ease_x1: menuEasePoints?.[0] ?? 0,
+    floating_menu_ease_y1: menuEasePoints?.[1] ?? 0,
+    floating_menu_ease_x2: menuEasePoints?.[2] ?? 0,
+    floating_menu_ease_y2: menuEasePoints?.[3] ?? 0,
+    floating_menu_shadow_dy: Number(shadowMdMatch?.[1] ?? 0),
+    floating_menu_shadow_blur: Number(shadowMdMatch?.[2] ?? 0),
+    floating_menu_shadow_spread: Number(shadowMdMatch?.[3] ?? 0),
+    floating_menu_shadow_alpha: Number(shadowMdMatch?.[4] ?? 0),
+    floating_menu_item_min_height: typeof menuItemMapped.style.minHeight === 'number' ? menuItemMapped.style.minHeight : 0,
+    floating_menu_item_gap: typeof menuItemMapped.style.gap === 'number' ? menuItemMapped.style.gap : 0,
+    floating_menu_item_pad_x: typeof menuItemMapped.style.padding?.x === 'number' ? menuItemMapped.style.padding.x : 0,
+    floating_menu_item_pad_y: typeof menuItemMapped.style.padding?.y === 'number' ? menuItemMapped.style.padding.y : 0,
+    floating_menu_item_radius: typeof menuItemMapped.style.borderRadius === 'number' ? menuItemMapped.style.borderRadius : 0,
+    floating_menu_item_line_height_multiplier: typeof menuItemMapped.style.lineHeightEm === 'number' ? menuItemMapped.style.lineHeightEm : 0,
     enter_a_x: enterA[0], enter_a_y: enterA[1], enter_a_h: enterA[2], enter_a_v: enterA[3],
     enter_b_x: enterB[0], enter_b_y: enterB[1], enter_b_h: enterB[2], enter_b_v: enterB[3],
     exit_a_x: exitA[0], exit_a_y: exitA[1], exit_a_h: exitA[2], exit_a_v: exitA[3],
@@ -724,7 +805,7 @@ pub fn zcode_side_pane_full_view_spec() -> ZCodeSidePaneFullViewSpec {
     ZCodeSidePaneFullViewSpec {}
 }
 ${values}`;
-  return { spec, labels, semantics: { enterSurface, enterFloating, defaultAnchor: anchor, anchorPreferenceKey, enterIcon: icons.PanelFullViewEnter, exitIcon: icons.PanelFullViewExit, floatingTransformOriginContract: transformOriginContract }, report, boundaries: adapterBoundaries(modelPath, hostPath, panelPath), source };
+  return { spec, labels, semantics: { enterSurface, enterFloating, defaultAnchor: anchor, anchorPreferenceKey, enterIcon: icons.PanelFullViewEnter, exitIcon: icons.PanelFullViewExit, floatingTransformOriginContract: transformOriginContract }, report, boundaries: adapterBoundaries(modelPath, hostPath, panelPath, dropdownPath), source };
 }
 
 export function writeGeneratedSidePaneFullView(zcodeRoot, bloodOut, upstream = {}) {

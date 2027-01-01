@@ -419,6 +419,10 @@ struct DesktopState {
     side_pane_floating_geom_w: f32 = 0.0
     side_pane_floating_geom_h: f32 = 0.0
     side_pane_floating_menu_open: bool = false
+    side_pane_floating_menu_highlight: u64 = 0u64
+    side_pane_floating_menu_highlight_active: bool = false
+    side_pane_floating_menu_typeahead: str = ""
+    side_pane_floating_menu_typeahead_ns: u64 = 0u64
     side_pane_floating_drag_armed: bool = false
     side_pane_floating_dragging: bool = false
     side_pane_floating_drag_x: f32 = 0.0
@@ -1151,6 +1155,12 @@ enum Msg {
     MinimizeFloatingComposer
     RestoreFloatingComposer
     ToggleFloatingMenu
+    OpenFloatingMenuKeyboard { last: bool }
+    FloatingMenuMove { forward: bool }
+    FloatingMenuHomeEnd { end: bool }
+    FloatingMenuTypeahead { text: str }
+    FloatingMenuHighlight { index: u64 }
+    FloatingMenuAccept
     CloseFloatingMenu
     OpenConversationFromFloating
     DismissFloatingAnswer
@@ -10562,7 +10572,9 @@ fn mark_permission_roll(mut s: DesktopState, next_mode: str) {
 }
 
 fn popover_duration_ticks(id: str) -> u64 {
-    if id == "tooltip" { 9u64 } else { 6u64 }
+    if id == "tooltip" { return 9u64 }
+    if id == "floating-menu" { return (zcode_side_pane_full_view_spec().floating_menu_motion_ms.to_u64() + 15u64) / 16u64 }
+    6u64
 }
 
 fn queue_popover_motion(mut s: DesktopState, id: str) {
@@ -11023,7 +11035,7 @@ fn service_motion_timers(mut s: DesktopState) -> bool needs { std.sys.Clock, std
         let dec = if steps > s.popover_motion_ticks { s.popover_motion_ticks } else { steps }
         s.popover_motion_ticks -= dec
         changed = true
-        if s.popover_motion_ticks == 0u64 { s.popover_motion_id = "" }
+        if s.popover_motion_ticks == 0u64 { s.popover_motion_id = "" } else { s.popover_motion_pending = true }
     }
     if s.dialog_close_ticks > 0u64 {
         let dec = if steps > s.dialog_close_ticks { s.dialog_close_ticks } else { steps }
@@ -24095,26 +24107,91 @@ fn floating_grip_button(mut v: ui.View<Msg>, s: DesktopState, pos_x: f32, pos_y:
         ui.InputEvent { kind: .Focus, .. } => .Send(Msg.SetFloatingComposerFocus { focused: true, line: 999999u64 }),
         ui.InputEvent { kind: .Blur, .. } => if menu_open { .Send(Msg.FloatingMenuBlur) } else { .Send(Msg.FloatingComposerBlur { line: 999999u64 }) },
         ui.InputEvent { kind: .Key { key: .Escape, .. }, .. } => if menu_open { .Send(Msg.CloseFloatingMenu) } else { .Pass },
-        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => .Send(Msg.ToggleFloatingMenu),
-        ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => .Send(Msg.ToggleFloatingMenu),
+        ui.InputEvent { kind: .Key { key: .Down, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuMove { forward: true }) } else { .Send(Msg.OpenFloatingMenuKeyboard { last: false }) },
+        ui.InputEvent { kind: .Key { key: .Up, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuMove { forward: false }) } else { .Send(Msg.OpenFloatingMenuKeyboard { last: true }) },
+        ui.InputEvent { kind: .Key { key: .Home, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuHomeEnd { end: false }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .End, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuHomeEnd { end: true }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Enter, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuAccept) } else { .Send(Msg.OpenFloatingMenuKeyboard { last: false }) },
+        ui.InputEvent { kind: .Key { key: .Space, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuAccept) } else { .Send(Msg.OpenFloatingMenuKeyboard { last: false }) },
+        ui.InputEvent { kind: .Text { text }, .. } => if menu_open { .Send(Msg.FloatingMenuTypeahead { text: text.clone() }) } else { .Pass },
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, .. } => if menu_open { .Send(Msg.FloatingMenuTypeahead { text: std.text.from_scalar(ch) }) } else { .Pass },
         _ => .Pass,
     })
     attach_zai_control_hint_tooltip(mut v, "Drag to move · Click for options", "")
 }
 
-fn floating_menu_item(mut v: ui.View<Msg>, key: str, icon: u64, label: str, s: DesktopState, move msg: Msg) {
+fn floating_menu_item(mut v: ui.View<Msg>, key: str, index: u64, icon: u64, label: str, s: DesktopState, move msg: Msg) {
     let target_id = v.scope_id().child(key)
-    let t = chrome_theme(s.theme)
-    let st = v.style(ui.Style { radius: 7.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(hero_hover_fill(s.theme)), pressed_bg: .Some(hero_pressed_fill(s.theme)), transition: .Curve(motion.SNAP.enter), focus_for: target_id })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: st }) { mut v =>
+    let spec = zcode_side_pane_full_view_spec()
+    let z = ztheme_ui(s)
+    let highlighted = s.side_pane_floating_menu_highlight_active && s.side_pane_floating_menu_highlight == index
+    let st = v.style(ui.Style { radius: spec.floating_menu_item_radius, bg: .Some(if highlighted { z.menu_hover } else { ui.Color.clear() }), hover_bg: .Some(z.menu_hover), pressed_bg: .Some(z.menu_hover), focus_for: target_id })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(floating_menu_item_height(spec, z.text_ui_base)), align: .Center, gap: spec.floating_menu_item_gap, pad: ui.Insets.xy(spec.floating_menu_item_pad_x, spec.floating_menu_item_pad_y), style: st }) { mut v =>
         app_icon(mut v, "${key}-icon", s, icon, 16.0)
-        v.text("${key}-label", label, v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(13.0, FONT_REGULAR), text_trim: .Cap }))
+        v.text("${key}-label", label, v.style(ui.Style { color: .Some(z.foreground), font: ui.Font.sized(z.text_ui_base, FONT_REGULAR), text_trim: .Cap }))
     }
     v.on_click(move msg)
     v.on_input(|move e| match move e {
         ui.InputEvent { kind: .Focus, .. } => .Send(Msg.CancelFloatingMenuBlur),
+        ui.InputEvent { kind: .Move, .. } => .Send(Msg.FloatingMenuHighlight { index }),
+        ui.InputEvent { kind: .Text { text }, .. } => .Send(Msg.FloatingMenuTypeahead { text: text.clone() }),
+        ui.InputEvent { kind: .Key { key: .Char { ch }, .. }, .. } => .Send(Msg.FloatingMenuTypeahead { text: std.text.from_scalar(ch) }),
         _ => .Pass,
     })
+}
+
+fn floating_menu_item_height(spec: ZCodeSidePaneFullViewSpec, font_size: f32) -> f32 {
+    let content_height = font_size * spec.floating_menu_item_line_height_multiplier + spec.floating_menu_item_pad_y * 2.0
+    if content_height > spec.floating_menu_item_min_height { content_height } else { spec.floating_menu_item_min_height }
+}
+
+fn floating_menu_motion_progress(s: DesktopState) -> f32 {
+    let spec = zcode_side_pane_full_view_spec()
+    if s.popover_motion_id != "floating-menu" || s.popover_motion_ticks == 0u64 { return 1.0 }
+    let elapsed_frames = popover_duration_ticks("floating-menu").to_f32() - s.popover_motion_ticks.to_f32()
+    let raw = ui.clamp01(elapsed_frames / (spec.floating_menu_motion_ms / 16.0))
+    css_cubic_bezier_y(raw, spec.floating_menu_ease_x1, spec.floating_menu_ease_y1, spec.floating_menu_ease_x2, spec.floating_menu_ease_y2)
+}
+
+fn floating_menu_motion_scale(s: DesktopState) -> f32 {
+    let spec = zcode_side_pane_full_view_spec()
+    spec.floating_menu_zoom_start + (1.0 - spec.floating_menu_zoom_start) * floating_menu_motion_progress(s)
+}
+
+fn floating_menu_motion_opacity(s: DesktopState) -> f32 {
+    let spec = zcode_side_pane_full_view_spec()
+    spec.floating_menu_opacity_start + (1.0 - spec.floating_menu_opacity_start) * floating_menu_motion_progress(s)
+}
+
+fn floating_menu_motion_y_offset(s: DesktopState) -> f32 {
+    let spec = zcode_side_pane_full_view_spec()
+    (1.0 - floating_menu_motion_progress(s)) * spec.floating_menu_slide_px
+}
+
+fn floating_menu_label(index: u64) -> str {
+    if index == 0u64 { zcode_side_pane_full_view_open_conversation_label() } else { zcode_side_pane_full_view_minimize_label() }
+}
+
+fn floating_menu_typeahead_normalized(move search: str) -> str {
+    if search.len() <= 1u64 { return search }
+    let first = search.byte(0u64)
+    let repeated = true
+    for i in 1u64..search.len() {
+        if search.byte(i) != first { repeated = false }
+    }
+    if repeated { search[0u64..1u64].clone() } else { search }
+}
+
+fn floating_menu_typeahead_match(move search: str, current: u64, has_current: bool) -> (u64, bool) {
+    let needle = ascii_lower(floating_menu_typeahead_normalized(move search))
+    if needle.is_empty() { return (current, has_current) }
+    let start = if has_current { current } else { 0u64 }
+    for offset in 0..2u64 {
+        let index = (start + offset) % 2u64
+        if needle.len() == 1u64 && has_current && index == current { continue }
+        if ascii_lower(floating_menu_label(index)).starts_with(needle) { return (index, true) }
+    }
+    (current, has_current)
 }
 
 fn floating_toggle_expanded_msg(from_x: f32, from_y: f32, from_w: f32, from_h: f32, to_x: f32, to_y: f32, to_w: f32, to_h: f32) -> Msg {
@@ -24397,6 +24474,8 @@ fn floating_transform_anchor_y(anchor: str) -> f32 {
 }
 
 fn css_cubic_bezier_y(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    if t >= 1.0 { return 1.0 }
     let lo: f32 = 0.0
     let hi: f32 = 1.0
     for _ in 0..28 {
@@ -24641,19 +24720,23 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
         }
         floating_answer_bubble_layer(mut v, s, abs_x, abs_y, window_w, window_h, anchor, sidebar_w, slot_w, slot_h, slot_top)
         if s.side_pane_floating_menu_open && !minimized {
-            let menu_w = 208.0
-            let menu_h = 74.0
+            let menu_w = spec.floating_menu_width
+            let menu_pad = spec.floating_menu_padding + spec.floating_menu_border_width
+            let menu_item_h = floating_menu_item_height(spec, ztheme_ui(s).text_ui_base)
+            let menu_h = menu_pad * 2.0 + menu_item_h * 2.0 + spec.floating_menu_gap
             let raw_menu_x = abs_x + window_w - menu_w - 8.0
             let menu_x = if raw_menu_x < 8.0 { 8.0 } else if raw_menu_x + menu_w > viewport_w - 8.0 { viewport_w - menu_w - 8.0 } else { raw_menu_x }
-            let above_y = abs_y - menu_h - 4.0
-            let menu_y = if above_y >= 8.0 { above_y } else { abs_y + spec.floating_header_height + 4.0 }
+            let trigger_top = abs_y + (spec.floating_header_height - 24.0) / 2.0
+            let above_y = trigger_top - menu_h - spec.floating_menu_side_offset
+            let base_menu_y = if above_y >= 8.0 { above_y } else { abs_y + spec.floating_header_height + spec.floating_menu_side_offset }
+            let menu_y = base_menu_y + floating_menu_motion_y_offset(s)
             v.col("floating-menu-position-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), gap: 0.0, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
                 v.spacer("floating-menu-top-space", .Fixed(0.0), .Fixed(menu_y))
                 v.row("floating-menu-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
                     v.spacer("floating-menu-left-space", .Fixed(menu_x), .Fixed(0.0))
-                    v.col("floating-grip-menu", ui.Box { w: .Fixed(menu_w), h: .Hug, gap: 2.0, pad: ui.Insets.all(4.0), style: v.style(ui.Style { radius: 10.0, bg: .Some(ztheme_ui(s).menu), border_w: 0.5, border: .Some(ztheme_ui(s).border), shadow_blur: 18.0, shadow_dy: 8.0, shadow_alpha: 0.22, fade_enter: true, enter_dy: -4.0 }) }) { mut v =>
-                        floating_menu_item(mut v, "floating-menu-open-conversation", ICON_LUCIDE_MAXIMIZE_2, zcode_side_pane_full_view_open_conversation_label(), s, .OpenConversationFromFloating)
-                        floating_menu_item(mut v, "floating-menu-minimize", ICON_LUCIDE_MINUS, zcode_side_pane_full_view_minimize_label(), s, .MinimizeFloatingComposer)
+                    v.col("floating-grip-menu", ui.Box { w: .Fixed(menu_w), h: .Fixed(menu_h), gap: spec.floating_menu_gap, pad: ui.Insets.all(menu_pad), style: v.style(ui.Style { radius: spec.floating_menu_radius, bg: .Some(ztheme_ui(s).menu), border_w: spec.floating_menu_border_width, border: .Some(ztheme_ui(s).border), shadow_blur: spec.floating_menu_shadow_blur, shadow_dy: spec.floating_menu_shadow_dy, shadow_alpha: spec.floating_menu_shadow_alpha, scale: floating_menu_motion_scale(s), opacity: floating_menu_motion_opacity(s), anchor_x: 1.0, anchor_y: 1.0 }) }) { mut v =>
+                        floating_menu_item(mut v, "floating-menu-open-conversation", 0u64, ICON_LUCIDE_MAXIMIZE_2, zcode_side_pane_full_view_open_conversation_label(), s, .OpenConversationFromFloating)
+                        floating_menu_item(mut v, "floating-menu-minimize", 1u64, ICON_LUCIDE_MINUS, zcode_side_pane_full_view_minimize_label(), s, .MinimizeFloatingComposer)
                     }
                 }
             }
@@ -32671,10 +32754,69 @@ fn on(
         }
         .ToggleFloatingMenu => {
             s.side_pane_floating_menu_open = !s.side_pane_floating_menu_open
-            if s.side_pane_floating_menu_open { s.side_pane_floating_menu_blur_serial += 1u64 }
+            if s.side_pane_floating_menu_open {
+                s.side_pane_floating_menu_blur_serial += 1u64
+                s.side_pane_floating_menu_highlight_active = false
+                s.side_pane_floating_menu_typeahead = ""
+                s.side_pane_floating_menu_typeahead_ns = 0u64
+                start_popover_motion(mut s, mut cmds, "floating-menu")
+            }
+        }
+        .OpenFloatingMenuKeyboard { last } => {
+            if !s.side_pane_floating_menu_open {
+                s.side_pane_floating_menu_open = true
+                s.side_pane_floating_menu_blur_serial += 1u64
+            }
+            s.side_pane_floating_menu_highlight = if last { 1u64 } else { 0u64 }
+            s.side_pane_floating_menu_highlight_active = true
+            s.side_pane_floating_menu_typeahead = ""
+            s.side_pane_floating_menu_typeahead_ns = 0u64
+            start_popover_motion(mut s, mut cmds, "floating-menu")
+        }
+        .FloatingMenuMove { forward } => {
+            if s.side_pane_floating_menu_open {
+                if !s.side_pane_floating_menu_highlight_active {
+                    s.side_pane_floating_menu_highlight = if forward { 0u64 } else { 1u64 }
+                } else {
+                    s.side_pane_floating_menu_highlight = if forward { (s.side_pane_floating_menu_highlight + 1u64) % 2u64 } else if s.side_pane_floating_menu_highlight == 0u64 { 1u64 } else { 0u64 }
+                }
+                s.side_pane_floating_menu_highlight_active = true
+            }
+        }
+        .FloatingMenuHomeEnd { end } => {
+            if s.side_pane_floating_menu_open {
+                s.side_pane_floating_menu_highlight = if end { 1u64 } else { 0u64 }
+                s.side_pane_floating_menu_highlight_active = true
+            }
+        }
+        .FloatingMenuTypeahead { text } => {
+            if s.side_pane_floating_menu_open && !text.is_empty() {
+                let typeahead_now = std.sys.Clock.now()
+                if s.side_pane_floating_menu_typeahead_ns == 0u64 || typeahead_now < s.side_pane_floating_menu_typeahead_ns || typeahead_now - s.side_pane_floating_menu_typeahead_ns > 1000000000u64 { s.side_pane_floating_menu_typeahead = "" }
+                s.side_pane_floating_menu_typeahead.push(text)
+                s.side_pane_floating_menu_typeahead_ns = typeahead_now
+                let (index, active) = floating_menu_typeahead_match(s.side_pane_floating_menu_typeahead.clone(), s.side_pane_floating_menu_highlight, s.side_pane_floating_menu_highlight_active)
+                s.side_pane_floating_menu_highlight = index
+                s.side_pane_floating_menu_highlight_active = active
+            }
+        }
+        .FloatingMenuHighlight { index } => {
+            if s.side_pane_floating_menu_open && index < 2u64 {
+                s.side_pane_floating_menu_highlight = index
+                s.side_pane_floating_menu_highlight_active = true
+            }
+        }
+        .FloatingMenuAccept => {
+            if s.side_pane_floating_menu_open && s.side_pane_floating_menu_highlight_active {
+                let index = s.side_pane_floating_menu_highlight
+                if index == 0u64 { cmds.send(.OpenConversationFromFloating) } else { cmds.send(.MinimizeFloatingComposer) }
+            }
         }
         .CloseFloatingMenu => {
             s.side_pane_floating_menu_open = false
+            s.side_pane_floating_menu_highlight_active = false
+            s.side_pane_floating_menu_typeahead = ""
+            s.side_pane_floating_menu_typeahead_ns = 0u64
             s.side_pane_floating_focused = true
         }
         .OpenConversationFromFloating => {
@@ -37016,6 +37158,63 @@ test "generated side pane full view metrics match upstream contract" {
     assert zcode_side_pane_full_view_enter_floating() == "collapsed"
     assert zcode_side_pane_full_view_default_anchor() == "bottom-right"
     assert zcode_side_pane_full_view_exit_label() == "Exit full view"
+}
+
+test "generated floating menu metrics match upstream dropdown contract" {
+    let spec = zcode_side_pane_full_view_spec()
+    assert spec.floating_menu_width == 208.0
+    assert spec.floating_menu_min_width == 128.0
+    assert spec.floating_menu_gap == 2.0
+    assert spec.floating_menu_padding == 4.0
+    assert spec.floating_menu_radius == 8.0
+    assert spec.floating_menu_border_width == 1.0
+    assert spec.floating_menu_side_offset == 2.0
+    assert spec.floating_menu_motion_ms == 100.0
+    assert spec.floating_menu_item_min_height == 28.0
+    assert spec.floating_menu_item_gap == 8.0
+    assert spec.floating_menu_item_pad_x == 8.0
+    assert spec.floating_menu_item_pad_y == 4.0
+    assert spec.floating_menu_item_radius == 6.0
+    assert spec.floating_menu_item_line_height_multiplier == 1.625
+    assert spec.floating_menu_slide_px == 8.0
+    assert spec.floating_menu_zoom_start == 0.95
+    assert spec.floating_menu_opacity_start == 0.0
+    assert spec.floating_menu_ease_x1 == 0.25
+    assert spec.floating_menu_ease_y1 == 0.1
+    assert spec.floating_menu_ease_x2 == 0.25
+    assert spec.floating_menu_ease_y2 == 1.0
+    assert spec.floating_menu_shadow_dy == 4.0
+    assert spec.floating_menu_shadow_blur == 6.0
+    assert spec.floating_menu_shadow_spread == -1.0
+    assert spec.floating_menu_shadow_alpha == 0.1
+    assert floating_menu_item_height(spec, 14.0) == 30.75
+    let motion_state = DesktopState {}
+    motion_state.popover_motion_id = "floating-menu"
+    motion_state.popover_motion_ticks = 7u64
+    assert floating_menu_motion_scale(motion_state) == 0.95
+    assert floating_menu_motion_opacity(motion_state) == 0.0
+    assert floating_menu_motion_y_offset(motion_state) == 8.0
+    motion_state.popover_motion_ticks = 6u64
+    assert (floating_menu_motion_scale(motion_state) - 0.9603181).abs() < 0.0002
+    assert (floating_menu_motion_opacity(motion_state) - 0.2063614).abs() < 0.0002
+    assert (floating_menu_motion_y_offset(motion_state) - 6.3491091).abs() < 0.0002
+    motion_state.popover_motion_ticks = 0u64
+    assert floating_menu_motion_scale(motion_state) == 1.0
+    assert floating_menu_motion_opacity(motion_state) == 1.0
+    assert floating_menu_motion_y_offset(motion_state) == 0.0
+}
+
+test "floating menu typeahead follows radix wrap and repeated character rules" {
+    let (mi, ma) = floating_menu_typeahead_match("m", 0u64, true)
+    assert mi == 1u64 && ma
+    let (oi, oa) = floating_menu_typeahead_match("o", 0u64, true)
+    assert oi == 0u64 && oa
+    let (pi, pa) = floating_menu_typeahead_match("o", 0u64, false)
+    assert pi == 0u64 && pa
+    let (opi, opa) = floating_menu_typeahead_match("open", 0u64, true)
+    assert opi == 0u64 && opa
+    let (ui, ua) = floating_menu_typeahead_match("unknown", 1u64, false)
+    assert ui == 1u64 && !ua
 }
 
 test "floating running placeholder uses upstream whole-second duration copy" {
