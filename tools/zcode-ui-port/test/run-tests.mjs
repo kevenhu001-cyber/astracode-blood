@@ -1638,6 +1638,16 @@ test('side pane full view generation extracts upstream state geometry icons copy
   assert.match(artifact, /pub floating_shell_border_width: f32 = 0\.5/);
   assert.match(artifact, /pub floating_editor_padding_y: f32 = 4\.0/);
   assert.match(artifact, /pub floating_editor_min_height: f32 = 20\.0/);
+  assert.match(artifact, /pub answer_bubble_pad_x: f32 = 16\.0/);
+  assert.match(artifact, /pub answer_bubble_pad_y: f32 = 12\.0/);
+  assert.match(artifact, /pub answer_bubble_radius: f32 = 16\.0/);
+  assert.match(artifact, /pub answer_bubble_border_width: f32 = 1\.0/);
+  assert.match(artifact, /pub answer_bubble_gap: f32 = 8\.0/);
+  assert.match(artifact, /pub answer_max_lines: f32 = 2\.0/);
+  assert.match(artifact, /pub answer_close_offset: f32 = 8\.0/);
+  assert.match(artifact, /pub answer_close_size: f32 = 24\.0/);
+  assert.match(artifact, /pub answer_close_icon_size: f32 = 12\.0/);
+  assert.match(artifact, /pub answer_line_height_multiplier: f32 = 1\.5/);
   assert.equal(report.semantics.enterSurface, 'side-pane');
   assert.equal(report.semantics.enterFloating, 'collapsed');
   assert.equal(report.semantics.defaultAnchor, 'bottom-right');

@@ -185,8 +185,8 @@ function adapterBoundaries(modelPath, hostPath, panelPath) {
     {
       source: sourceLocation(hostPath, 'reportFloatingStatus'),
       reason: 'the upstream floating composer is a multi-state surface with answer bubbles, blocking-interaction restore, running-duration placeholder semantics, and exact focus-within/no-remount behavior',
-      currentHandling: 'the Blood adaptation implements real collapsed/expanded/minimized states, focus drawer, drag/menu interactions, running spinner, and transcript reuse; answer bubbles, blocking-interaction restore, running-duration placeholder, and exact focus-within/no-remount behavior remain explicit boundaries',
-      impact: 'core floating-window interactions are real and measured, but turn-surface status semantics are not yet 1:1',
+      currentHandling: 'the Blood adaptation implements real collapsed/expanded/minimized states, focus drawer, drag/menu interactions, running spinner, transcript reuse, per-owner answer bubbles, blocking-interaction restore, and a running-duration placeholder; exact ConversationTimeline turn keys/duration source and exact focus-within/no-remount behavior remain explicit boundaries',
+      impact: 'core floating-window interactions and answer surfacing are real and measured, but exact upstream status reporting fidelity is not yet 1:1',
       futureSolution: 'extract ConversationTimeline turn reporting and ConversationHost status reducers into the generator and connect them to Astracode core run state',
     },
     {
@@ -251,6 +251,7 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const buttonParsed = parseTsxFile(buttonPath);
   const defaultButton = mapTailwindClasses(cvaVariant(buttonParsed, 'buttonVariants', 'size', 'default', report, buttonPath)).style;
   const iconButton = mapTailwindClasses(cvaVariant(buttonParsed, 'buttonVariants', 'size', 'icon-md', report, buttonPath)).style;
+  const smallIconButton = mapTailwindClasses(cvaVariant(buttonParsed, 'buttonVariants', 'size', 'icon-sm', report, buttonPath)).style;
   const toggleText = fs.readFileSync(togglePath, 'utf8');
   if (!toggleText.includes('active ? "default" : "icon-md"')) report.push({ source: togglePath, reason: 'toggle no longer switches between upstream default and icon-md sizes', impact: 'toggle active/inactive geometry cannot be verified' });
 
@@ -260,6 +261,24 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
   const floatingEditorMapped = mapTailwindClasses(floatingEditorClass);
   if (!floatingShellClass.includes('flex-row') || !floatingShellClass.includes('p-2')) report.push({ source: promptEditorPath, reason: 'inline composer shell no longer uses upstream flex-row p-2 geometry', impact: 'floating composer inline geometry cannot be verified' });
   if (!floatingEditorClass.includes('py-1')) report.push({ source: promptEditorPath, reason: 'inline composer editor no longer uses upstream py-1 geometry', impact: 'floating composer editor geometry cannot be verified' });
+
+  const answerBubbleClass = canonicalClasses(jsxClassText(hostPath, 'button', 'block w-full', report));
+  const answerBubbleMapped = mapTailwindClasses(answerBubbleClass);
+  const answerTextClass = canonicalClasses(jsxClassText(hostPath, 'span', 'line-clamp-2', report));
+  const answerTextMapped = mapTailwindClasses(answerTextClass);
+  const answerCloseClass = canonicalClasses(jsxClassText(hostPath, 'Button', '-top-2', report));
+  const answerCloseMapped = mapTailwindClasses(answerCloseClass);
+  const answerCloseIconClass = canonicalClasses(jsxClassText(hostPath, 'XIcon', 'size-3', report));
+  const answerCloseIconMapped = mapTailwindClasses(answerCloseIconClass);
+  const preflightPath = path.join(rootDir, 'node_modules/tailwindcss/preflight.css');
+  const preflightText = fs.existsSync(preflightPath) ? fs.readFileSync(preflightPath, 'utf8') : '';
+  const preflightLineHeight = Number((preflightText.match(/line-height:\s*([0-9.]+)/) ?? [])[1] ?? 0);
+  if (!(preflightLineHeight > 0)) report.push({ source: preflightPath, reason: 'Tailwind preflight global line-height missing', impact: 'answer bubble text line height cannot be generated faithfully' });
+  const modelText = fs.readFileSync(modelPath, 'utf8');
+  for (const marker of ['replace(/```[\\s\\S]*?(```|$)/g', 'replace(/\\[([^\\]]*)\\]\\([^)]*\\)/g']) {
+    if (!modelText.includes(marker)) report.push({ source: modelPath, reason: `floating answer markdown reducer marker missing: ${marker}`, impact: 'answer bubble text reduction cannot be verified as upstream-derived' });
+  }
+  if (!modelText.includes('resolveFloatingAnswerPreview')) report.push({ source: modelPath, reason: 'resolveFloatingAnswerPreview missing', impact: 'answer bubble text reduction cannot be generated faithfully' });
 
   const icons = extractIconPaths(iconsPath, report);
   const enterA = parseSimpleIconPath(icons.PanelFullViewEnter?.[0] ?? '', report, iconsPath);
@@ -298,6 +317,16 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     floating_shell_border_width: typeof floatingShellMapped.style.borderWidth === 'number' ? floatingShellMapped.style.borderWidth : 0,
     floating_editor_padding_y: typeof floatingEditorMapped.style.padding?.y === 'number' ? floatingEditorMapped.style.padding.y : 0,
     floating_editor_min_height: typeof floatingEditorMapped.style.states?.['[&_[contenteditable]]']?.minHeight === 'number' ? floatingEditorMapped.style.states['[&_[contenteditable]]'].minHeight : 0,
+    answer_bubble_pad_x: typeof answerBubbleMapped.style.padding?.x === 'number' ? answerBubbleMapped.style.padding.x : 0,
+    answer_bubble_pad_y: typeof answerBubbleMapped.style.padding?.y === 'number' ? answerBubbleMapped.style.padding.y : 0,
+    answer_bubble_radius: typeof answerBubbleMapped.style.borderRadius === 'number' ? answerBubbleMapped.style.borderRadius : 0,
+    answer_bubble_border_width: typeof answerBubbleMapped.style.borderWidth === 'number' ? answerBubbleMapped.style.borderWidth : 0,
+    answer_bubble_gap: (() => { const raw = Number((fs.readFileSync(hostPath, 'utf8').match(/bottom-full mb-(\d+(?:\.\d+)?)/) ?? [])[1] ?? 0); return raw * 4; })(),
+    answer_max_lines: typeof answerTextMapped.style.lineClamp === 'number' ? answerTextMapped.style.lineClamp : 0,
+    answer_close_offset: typeof answerCloseMapped.style.top === 'number' ? -answerCloseMapped.style.top : 0,
+    answer_close_size: typeof smallIconButton.width === 'number' ? smallIconButton.width : 0,
+    answer_close_icon_size: typeof answerCloseIconMapped.style.width === 'number' ? answerCloseIconMapped.style.width : 0,
+    answer_line_height_multiplier: preflightLineHeight,
     enter_a_x: enterA[0], enter_a_y: enterA[1], enter_a_h: enterA[2], enter_a_v: enterA[3],
     enter_b_x: enterB[0], enter_b_y: enterB[1], enter_b_h: enterB[2], enter_b_v: enterB[3],
     exit_a_x: exitA[0], exit_a_y: exitA[1], exit_a_h: exitA[2], exit_a_v: exitA[3],
@@ -313,6 +342,11 @@ export function generateBloodSidePaneFullView(zcodeRoot, upstream = {}) {
     collapseMessages: readLocaleString(localePath, 'sidePane.fullView.collapseMessages', report),
     statusRunning: readLocaleString(localePath, 'sidePane.fullView.statusRunning', report),
     statusIdle: readLocaleString(localePath, 'sidePane.fullView.statusIdle', report),
+    workingFor: readLocaleString(localePath, 'chat.history.workingFor', report),
+    durationDay: readLocaleString(localePath, 'chat.history.duration.day', report),
+    durationHour: readLocaleString(localePath, 'chat.history.duration.hour', report),
+    durationMinute: readLocaleString(localePath, 'chat.history.duration.minute', report),
+    durationSecond: readLocaleString(localePath, 'chat.history.duration.second', report),
   };
 
   const fields = Object.entries(spec).map(([key, value]) => `    pub ${key}: f32 = ${Number(value).toFixed(1)}`).join('\n');
@@ -359,6 +393,26 @@ pub fn zcode_side_pane_full_view_expand_messages_label() -> str {
 
 pub fn zcode_side_pane_full_view_collapse_messages_label() -> str {
     ${bloodString(labels.collapseMessages)}
+}
+
+pub fn zcode_side_pane_full_view_working_for_label() -> str {
+    ${bloodString(labels.workingFor)}
+}
+
+pub fn zcode_side_pane_full_view_duration_day_label() -> str {
+    ${bloodString(labels.durationDay)}
+}
+
+pub fn zcode_side_pane_full_view_duration_hour_label() -> str {
+    ${bloodString(labels.durationHour)}
+}
+
+pub fn zcode_side_pane_full_view_duration_minute_label() -> str {
+    ${bloodString(labels.durationMinute)}
+}
+
+pub fn zcode_side_pane_full_view_duration_second_label() -> str {
+    ${bloodString(labels.durationSecond)}
 }
 `;
   const source = `// @generated by tools/zcode-ui-port from ZCode side-pane full-view source. Do not edit by hand.

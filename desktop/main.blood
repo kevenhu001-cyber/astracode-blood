@@ -361,6 +361,8 @@ struct DesktopState {
     show_steps: bool = false
     show_full_history: bool = false
     run_start_tick: u64 = 0
+    run_start_ns: u64 = 0
+    run_now_ns: u64 = 0
     last_duration_ms: u64 = 0
     terminal_visible: bool = false
     terminal_height: f32 = 220.0
@@ -378,6 +380,12 @@ struct DesktopState {
     side_pane_full_surfaces: Vec<str> = []
     side_pane_full_floatings: Vec<str> = []
     side_pane_floating_anchor: str = "bottom-right"
+    side_pane_answer_owners: Vec<str> = []
+    side_pane_answer_initialized: Vec<bool> = []
+    side_pane_answer_seen: Vec<str> = []
+    side_pane_answer_texts: Vec<str> = []
+    side_pane_floating_blocking_seen: str = ""
+    side_pane_active_turn_key: str = ""
     side_pane_floating_focused: bool = false
     side_pane_floating_focus_serial: u64 = 0u64
     side_pane_floating_menu_open: bool = false
@@ -1110,6 +1118,8 @@ enum Msg {
     ToggleFloatingMenu
     CloseFloatingMenu
     OpenConversationFromFloating
+    DismissFloatingAnswer
+    OpenFloatingAnswer
     FloatingDragStart { x: f32, y: f32 }
     FloatingDragMove { dx: f32, dy: f32, slot_w: f32, slot_h: f32, window_w: f32, window_h: f32 }
     FloatingDragEnd { slot_w: f32, slot_h: f32, window_w: f32, window_h: f32, restore: bool, menu: bool }
@@ -8652,11 +8662,20 @@ fn permission_always_description(req: core.PermissionRequest) -> str {
 }
 
 fn permission_row_focus_id(s: DesktopState, index: u64) -> ui.Id {
-    let base = ui.key("root-stack").child("root").child("workspace-area").child("workspace-upper").child("main-inset").child("main").child("conversation-motion-root")
-    if s.messages.len() == 0u64 {
-        base = base.child("draft-empty-visual-stack").child("draft-centered-layout").child("draft-postcontent").child("empty-permission-shell")
+    let base = if side_pane_full_view_surface(s) == "side-pane" {
+        let floating_base = ui.key("root-stack").child("full-view-floating-composer-positioner").child("full-view-floating-position-layer").child("full-view-floating-composer-row")
+        if side_pane_full_floating_stored(s) == "minimized" {
+            floating_base.child("full-view-floating-hidden-window").child("full-view-floating-hidden-composer").child("floating-permission-row").child("floating-permission-shell")
+        } else {
+            floating_base.child("full-view-floating-window").child("full-view-floating-composer").child("floating-permission-row").child("floating-permission-shell")
+        }
     } else {
-        base = base.child("permission-center").child("permission-shell")
+        let normal_base = ui.key("root-stack").child("root").child("workspace-area").child("workspace-upper").child("main-inset").child("main").child("conversation-motion-root")
+        if s.messages.len() == 0u64 {
+            normal_base.child("draft-empty-visual-stack").child("draft-centered-layout").child("draft-postcontent").child("empty-permission-shell")
+        } else {
+            normal_base.child("permission-center").child("permission-shell")
+        }
     }
     let key = if index == 0u64 { "permission-option-allow" } else if index == 1u64 { "permission-option-always" } else { "permission-option-deny" }
     base.child("permission").child("permission-options").child(key)
@@ -10945,6 +10964,41 @@ fn composer_toolbar_compact(width: f32) -> bool {
     width < 500.0
 }
 
+fn floating_duration_unit(value: u64, unit: str) -> str {
+    "${value}$unit"
+}
+
+fn floating_format_working_duration(elapsed_ms: u64) -> str {
+    let total_seconds = if elapsed_ms + 500u64 < 1000u64 { 1u64 } else { (elapsed_ms + 500u64) / 1000u64 }
+    let days = total_seconds / 86400u64
+    let hours = (total_seconds % 86400u64) / 3600u64
+    let minutes = (total_seconds % 3600u64) / 60u64
+    let seconds = total_seconds % 60u64
+    let parts: Vec<str> = []
+    if days > 0u64 { parts.push(floating_duration_unit(days, zcode_side_pane_full_view_duration_day_label())) }
+    if hours > 0u64 { parts.push(floating_duration_unit(hours, zcode_side_pane_full_view_duration_hour_label())) }
+    if minutes > 0u64 { parts.push(floating_duration_unit(minutes, zcode_side_pane_full_view_duration_minute_label())) }
+    if seconds > 0u64 || parts.len() == 0u64 { parts.push(floating_duration_unit(seconds, zcode_side_pane_full_view_duration_second_label())) }
+    let duration = parts[0].clone()
+    if parts.len() > 1u64 {
+        duration.push(" ")
+        duration.push(parts[1])
+    }
+    duration
+}
+
+fn floating_working_duration_text(s: DesktopState) -> str {
+    let elapsed_ns = if s.run_now_ns >= s.run_start_ns { s.run_now_ns - s.run_start_ns } else { 0u64 }
+    floating_format_working_duration(elapsed_ns / 1000000u64)
+}
+
+fn composer_floating_placeholder(s: DesktopState) -> str {
+    if s.running {
+        return std.text.replace(zcode_side_pane_full_view_working_for_label(), "{duration}", floating_working_duration_text(s))
+    }
+    if s.messages.len() == 0u64 { composer_new_task_placeholder(499.0) } else { "Ask for follow-up changes" }
+}
+
 fn composer_new_task_placeholder(width: f32) -> str {
     if composer_toolbar_compact(width) { "Ask Astracode anything…" } else { "Ask Astracode anything, @ to add context, / for commands or capabilities" }
 }
@@ -12857,12 +12911,12 @@ fn composer_editor_area_floating(mut v: ui.View<Msg>, s: DesktopState, shell_id:
                         let down_id = lines_id.child("prompt-line-row-$down_line").child("prompt-line-$down_line")
                         let newline_id = lines_id.child("prompt-line-row-$next_line").child("prompt-line-$next_line")
                         v.row("prompt-line-row-$line_i", ui.Box { w: .Fill, h: .Fixed(composer_spec.editor_line_height), align: .Center }) { mut v =>
-                            composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { if s.messages.len() == 0u64 { composer_new_task_placeholder(0.0) } else { "Ask for follow-up changes" } } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id, shortcut_command_effective_bindings(s, "composerSend"), shortcut_command_effective_bindings(s, "composerInsertNewline"))
+                            composer_line_input(mut v, field, s.theme, shell_id, if line_i == 0u64 && s.composer_text.is_empty() { composer_floating_placeholder(s) } else { "" }, s.mention_open, slash_open, line_i, line_count, at_start, at_end, s.composer_text.trim().is_empty(), self_id, up_id, down_id, newline_id, lines_id, shortcut_command_effective_bindings(s, "composerSend"), shortcut_command_effective_bindings(s, "composerInsertNewline"))
                         }
                     }
                 }
             } else {
-                composer_input(mut v, s.composer, s.theme, shell_id, if s.messages.len() == 0u64 { composer_new_task_placeholder(0.0) } else { "Ask for follow-up changes" }, s.mention_open, slash_open, first_newline_id, lines_id, shortcut_command_effective_bindings(s, "composerSend"), shortcut_command_effective_bindings(s, "composerInsertNewline"))
+                composer_input(mut v, s.composer, s.theme, shell_id, composer_floating_placeholder(s), s.mention_open, slash_open, first_newline_id, lines_id, shortcut_command_effective_bindings(s, "composerSend"), shortcut_command_effective_bindings(s, "composerInsertNewline"))
             }
         }
         v.row("composer-inline-actions", ui.Box { w: .Hug, h: .Fixed(28.0), align: .End, gap: 6.0, pad: ui.Insets.zero(), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
@@ -23554,6 +23608,171 @@ fn floating_header_button(mut v: ui.View<Msg>, key: str, icon: u64, label: str, 
     attach_zai_control_hint_tooltip(mut v, label, "")
 }
 
+fn side_pane_latest_turn(s: DesktopState) -> (str, str) {
+    let last_user = std.u64.MAX
+    for i in 0..s.history.len() {
+        if s.history[i].role == "user" && s.history[i].name != "undo_changes" { last_user = i }
+    }
+    if last_user == std.u64.MAX { return ("", "") }
+    let answer = ""
+    for i in last_user + 1u64..s.history.len() {
+        if s.history[i].role == "assistant" && !s.history[i].error && !s.history[i].content.trim().is_empty() {
+            answer = s.history[i].content.clone()
+        }
+    }
+    // Upstream keys turns by ConversationTimeline identity rather than message
+    // array position. Blood does not yet expose that exact key, so a run-scoped
+    // key is assigned once at submit time; array indices are only a fallback for
+    // pre-existing restored history.
+    let key = if s.side_pane_active_turn_key.is_empty() { "user-$last_user".clone() } else { s.side_pane_active_turn_key.clone() }
+    (key, answer)
+}
+
+fn side_pane_answer_index(s: DesktopState, owner: str) -> u64 {
+    for i in 0..s.side_pane_answer_owners.len() {
+        if s.side_pane_answer_owners[i] == owner { return i }
+    }
+    std.u64.MAX
+}
+
+fn side_pane_answer_ensure_index(mut s: DesktopState, owner: str) -> u64 {
+    let existing = side_pane_answer_index(s, owner)
+    if existing != std.u64.MAX { return existing }
+    s.side_pane_answer_owners.push(owner.clone())
+    s.side_pane_answer_initialized.push(false)
+    s.side_pane_answer_seen.push("")
+    s.side_pane_answer_texts.push("")
+    s.side_pane_answer_owners.len() - 1u64
+}
+
+fn side_pane_current_answer(s: DesktopState) -> str {
+    let owner = side_pane_full_owner_id(s)
+    let index = side_pane_answer_index(s, owner)
+    if index == std.u64.MAX { return "" }
+    s.side_pane_answer_texts[index].clone()
+}
+
+fn side_pane_dismiss_answer(mut s: DesktopState) {
+    let owner = side_pane_full_owner_id(s)
+    let index = side_pane_answer_index(s, owner)
+    if index != std.u64.MAX { s.side_pane_answer_texts[index] = "" }
+}
+
+fn side_pane_floating_status_sync(mut s: DesktopState) {
+    let floating_active = side_pane_full_view_surface(s) == "side-pane"
+    if !floating_active {
+        for i in 0..s.side_pane_answer_initialized.len() {
+            s.side_pane_answer_initialized[i] = false
+        }
+        s.side_pane_floating_blocking_seen = ""
+        return
+    }
+    let blocking_id = if s.pending_permissions.len() > 0u64 { s.pending_permissions[0].call.id.clone() } else { "" }
+    if !blocking_id.is_empty() && blocking_id != s.side_pane_floating_blocking_seen && side_pane_full_floating_stored(s) == "minimized" {
+        side_pane_full_write(mut s, "side-pane", "collapsed")
+    }
+    s.side_pane_floating_blocking_seen = blocking_id
+
+    let turn = side_pane_latest_turn(s)
+    if turn.0.is_empty() { return }
+    let owner = side_pane_full_owner_id(s)
+    let index = side_pane_answer_ensure_index(mut s, owner)
+    if !s.side_pane_answer_initialized[index] {
+        s.side_pane_answer_initialized[index] = true
+        s.side_pane_answer_seen[index] = if s.running { "" } else { turn.0.clone() }
+    } else if !s.running && !turn.1.is_empty() && turn.0 != s.side_pane_answer_seen[index] {
+        s.side_pane_answer_seen[index] = turn.0.clone()
+        s.side_pane_answer_texts[index] = turn.1.clone()
+    }
+}
+
+fn floating_answer_strip_ordered_prefix(text: str) -> str {
+    let digits = 0u64
+    while digits < text.len() && text.byte(digits) >= 48u8 && text.byte(digits) <= 57u8 { digits += 1u64 }
+    if digits > 0u64 && digits + 1u64 < text.len() && (text.byte(digits) == 46u8 || text.byte(digits) == 41u8) && text.byte(digits + 1u64) == 32u8 {
+        return text[digits + 2u64..text.len()].trim()
+    }
+    text.clone()
+}
+
+fn floating_answer_strip_block_prefix(text: str) -> str {
+    let out = text.trim()
+    while out.starts_with("#") {
+        out = out[1u64..out.len()].trim()
+    }
+    if out.starts_with("> ") { out = out[2u64..out.len()].trim() }
+    if out.starts_with("- ") || out.starts_with("* ") || out.starts_with("+ ") { out = out[2u64..out.len()].trim() }
+    floating_answer_strip_ordered_prefix(out)
+}
+
+fn floating_answer_is_space_byte(byte: u8) -> bool {
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+fn floating_answer_remove_paired_emphasis(text: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < text.len() {
+        let marker_len = if text[i..text.len()].starts_with("~~") { 2u64 } else if text.byte(i) == 42u8 { 1u64 } else { 0u64 }
+        if marker_len == 0u64 {
+            let end = i
+            while end < text.len() && text.byte(end) != 42u8 && text.byte(end) != 126u8 { end += 1u64 }
+            out.push(text[i..end])
+            i = end
+            continue
+        }
+        let marker = text[i..i + marker_len].clone()
+        let content_start = i + marker_len
+        let tail = text[content_start..text.len()]
+        let close_rel = tail.find(marker) ?? std.u64.MAX
+        if close_rel == std.u64.MAX || close_rel == 0u64 {
+            out.push(marker)
+            i += marker_len
+            continue
+        }
+        let close = content_start + close_rel
+        let content = text[content_start..close]
+        if floating_answer_is_space_byte(content.byte(0u64)) || floating_answer_is_space_byte(content.byte(content.len() - 1u64)) {
+            out.push(marker)
+            i += marker_len
+        } else {
+            out.push(content)
+            i = close + marker_len
+        }
+    }
+    out
+}
+
+fn floating_answer_plain_line(line: str) -> str {
+    let stripped = floating_answer_strip_block_prefix(line)
+    let out = ""
+    for token in parse_inline_markdown(stripped) {
+        out.push(token.text)
+    }
+    floating_answer_remove_paired_emphasis(out).trim()
+}
+
+fn floating_answer_preview(markdown: str) -> str {
+    let normalized = std.text.replace(std.text.replace(markdown, "\r\n", "\n"), "\r", "\n")
+    let out = ""
+    let in_code = false
+    for line in split_exact_lines(normalized) {
+        let trimmed = line.trim()
+        if trimmed.starts_with("```") {
+            in_code = !in_code
+            continue
+        }
+        if in_code || trimmed.is_empty() { continue }
+        let plain = floating_answer_plain_line(trimmed)
+        if plain.is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(plain)
+    }
+    out = std.text.replace(out, "\t", " ")
+    while out.contains("  ") { out = std.text.replace(out, "  ", " ") }
+    out.trim()
+}
+
 fn clamp_unit_interval(value: f32, upper: f32) -> f32 {
     if value < 0.0 { return 0.0 }
     if value > upper { return upper }
@@ -23683,6 +23902,71 @@ fn floating_transcript(mut v: ui.View<Msg>, s: DesktopState, width: f32) {
     }
 }
 
+fn floating_answer_bubble_layer(mut v: ui.View<Msg>, s: DesktopState, abs_x: f32, abs_y: f32, window_w: f32, window_h: f32, anchor: str) {
+    if side_pane_full_floating_stored(s) != "collapsed" { return }
+    let answer = floating_answer_preview(side_pane_current_answer(s))
+    if answer.is_empty() { return }
+    let zt = ztheme_ui(s)
+    let spec = zcode_side_pane_full_view_spec()
+    let font = ui.Font.sized(zt.text_ui_base, FONT_REGULAR)
+    let content_w = window_w - (spec.answer_bubble_pad_x + spec.answer_bubble_border_width) * 2.0
+    let lines = wrap_measured_visual_line(mut v, answer, content_w, font)
+    let line_count = if lines.len() > spec.answer_max_lines.to_u64() { spec.answer_max_lines.to_u64() } else { lines.len() }
+    if line_count == 0u64 { return }
+    let line_h = zt.text_ui_base * spec.answer_line_height_multiplier
+    let bubble_h = line_count.to_f32() * line_h + (spec.answer_bubble_pad_y + spec.answer_bubble_border_width) * 2.0
+    let bubble_y = if anchor.starts_with("top") { abs_y + window_h + spec.answer_bubble_gap } else { abs_y - bubble_h - spec.answer_bubble_gap }
+    let outer_x = abs_x - spec.answer_close_offset
+    let outer_y = bubble_y - spec.answer_close_offset
+    let outer_w = window_w + spec.answer_close_offset
+    let outer_h = bubble_h + spec.answer_close_offset
+    v.col("floating-answer-position-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), gap: 0.0, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.spacer("floating-answer-top-space", .Fixed(0.0), .Fixed(if outer_y < 0.0 { 0.0 } else { outer_y }))
+        v.row("floating-answer-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+            v.spacer("floating-answer-left-space", .Fixed(if outer_x < 0.0 { 0.0 } else { outer_x }), .Fixed(0.0))
+            v.stack("floating-answer-stack", ui.Box { w: .Fixed(outer_w), h: .Fixed(outer_h) }) { mut v =>
+                v.col("floating-answer-body-positioner", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+                    v.spacer("floating-answer-body-top", .Fixed(0.0), .Fixed(spec.answer_close_offset))
+                    v.row("floating-answer-body-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+                        v.spacer("floating-answer-body-left", .Fixed(spec.answer_close_offset), .Fixed(0.0))
+                        let bubble_id = v.scope_id().child("floating-answer-bubble")
+                        let bubble_st = v.style(ui.Style { radius: spec.answer_bubble_radius, bg: .Some(zt.background), border_w: spec.answer_bubble_border_width, border: .Some(zt.border), hover_bg: .Some(zt.hover), transition: .Curve(motion.SNAP.enter), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.24, focus_for: bubble_id })
+                        v.col("floating-answer-bubble", ui.Box { w: .Fixed(window_w), h: .Fixed(bubble_h), pad: ui.Insets.xy(spec.answer_bubble_pad_x + spec.answer_bubble_border_width, spec.answer_bubble_pad_y + spec.answer_bubble_border_width), gap: 0.0, style: bubble_st }) { mut v =>
+                            for li in 0..line_count {
+                                let line_text = if lines.len() > spec.answer_max_lines.to_u64() && li == 1u64 {
+                                    let rest = lines[1].clone()
+                                    for extra_i in spec.answer_max_lines.to_u64()..lines.len() { rest.push(lines[extra_i]) }
+                                    todo_measured_ellipsis(mut v, rest, font, content_w)
+                                } else {
+                                    lines[li].clone()
+                                }
+                                v.row("answer-line$li", ui.Box { w: .Fill, h: .Fixed(line_h), align: .Center }) { mut v =>
+                                    v.text("answer-line-text$li", line_text, v.style(ui.Style { color: .Some(zt.foreground), font }))
+                                }
+                            }
+                        }
+                        v.on_click(.OpenFloatingAnswer)
+                    }
+                }
+                v.col("floating-answer-close-positioner", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.zero(), gap: 0.0, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+                    v.row("floating-answer-close-row", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+                        let close_id = v.scope_id().child("floating-answer-close")
+                        let close_st = v.style(ui.Style { radius: spec.answer_close_size / 2.0, bg: .Some(zt.background), border_w: spec.answer_bubble_border_width, border: .Some(zt.border), hover_bg: .Some(zt.hover), pressed_bg: .Some(zt.selected), transition: .Curve(motion.SNAP.enter), shadow_blur: 6.0, shadow_dy: 2.0, shadow_alpha: 0.16, focus_for: close_id })
+                        v.row("floating-answer-close", ui.Box { w: .Fixed(spec.answer_close_size), h: .Fixed(spec.answer_close_size), align: .Center, justify: .Center, style: close_st }) { mut v =>
+                            app_icon(mut v, "floating-answer-close-icon", s, ICON_CLOSE, spec.answer_close_icon_size)
+                        }
+                        let press_key = "floating-answer-close"
+                        v.on_input(|move e| match move e {
+                            ui.InputEvent { kind: .Down { button: .Left, .. }, .. } => if press_key == "floating-answer-close" { .Send(Msg.DismissFloatingAnswer) } else { .Pass },
+                            _ => .Pass,
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f32, viewport_w: f32, viewport_h: f32, terminal_h: f32) {
     if side_pane_full_view_surface(s) != "side-pane" { return }
     let spec = zcode_side_pane_full_view_spec()
@@ -23699,13 +23983,16 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
     let anchor = side_pane_full_anchor_stored(s)
     let window_w = if minimized { spec.floating_minimized_size } else { composer_w }
     let composer_h = floating_window_collapsed_height(s)
-    let header_visible = !minimized && (expanded || s.side_pane_floating_focused || s.side_pane_floating_menu_open || s.side_pane_floating_dragging)
+    let dock_w = if expanded { composer_w - 2.0 } else { composer_w }
+    let permission_active = s.pending_permissions.len() > 0u64
+    let permission_h = if permission_active { permission_card_target_height_view(mut v, s, dock_w) } else { 0.0 }
+    let header_visible = !minimized && (expanded || s.side_pane_floating_focused || s.side_pane_floating_menu_open || s.side_pane_floating_dragging || permission_active)
     let window_h = if minimized {
         spec.floating_minimized_size
     } else if expanded {
         floating_window_expanded_height(slot_h)
     } else {
-        composer_h + (if header_visible { spec.floating_header_height } else { 0.0 })
+        (if permission_active { permission_h } else { composer_h }) + (if header_visible { spec.floating_header_height } else { 0.0 })
     }
     let resting = floating_anchor_position(anchor, slot_w, slot_h, window_w, window_h)
     let pos_x = if s.side_pane_floating_drag_armed { s.side_pane_floating_drag_x } else { resting.0 }
@@ -23753,12 +24040,38 @@ fn floating_composer_overlay(mut v: ui.View<Msg>, s: DesktopState, sidebar_w: f3
                             } else if header_visible {
                                 v.spacer("floating-collapsed-drawer-fill", .Fill, .Fill)
                             }
-                            composer_zone_floating(mut v, s, composer_w)
+                            if permission_h > 1.0 && s.pending_permissions.len() > 0u64 {
+                                v.row("floating-permission-row", ui.Box { w: .Fill, h: .Fixed(permission_h), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+                                    v.spacer("floating-permission-left", .Fill, .Fill)
+                                    v.col("floating-permission-shell", ui.Box { w: .Fixed(dock_w), h: .Fixed(permission_h), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+                                        permission_card(mut v, s.pending_permissions[0u64], s.theme, s, dock_w)
+                                    }
+                                    v.spacer("floating-permission-right", .Fill, .Fill)
+                                }
+                            }
+                            if !permission_active {
+                                composer_zone_floating(mut v, s, composer_w)
+                            }
+                        }
+                    }
+                }
+                if minimized && permission_active {
+                    v.spacer("floating-hidden-permission-space", .Fixed(viewport_w), .Fixed(0.0))
+                    v.col("full-view-floating-hidden-window", ui.Box { w: .Fixed(composer_w), h: .Fixed(permission_h), style: v.style(ui.Style { opacity: 0.00001 }) }) { mut v =>
+                        v.col("full-view-floating-hidden-composer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            v.row("floating-permission-row", ui.Box { w: .Fill, h: .Fixed(permission_h), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+                                v.spacer("floating-permission-left", .Fill, .Fill)
+                                v.col("floating-permission-shell", ui.Box { w: .Fixed(dock_w), h: .Fixed(permission_h), pad: ui.Insets.zero(), gap: 0.0 }) { mut v =>
+                                    permission_card(mut v, s.pending_permissions[0u64], s.theme, s, dock_w)
+                                }
+                                v.spacer("floating-permission-right", .Fill, .Fill)
+                            }
                         }
                     }
                 }
             }
         }
+        floating_answer_bubble_layer(mut v, s, abs_x, abs_y, window_w, window_h, anchor)
         if s.side_pane_floating_menu_open && !minimized {
             let menu_w = 208.0
             let menu_h = 74.0
@@ -27747,6 +28060,7 @@ fn on(
                                 s.stream_open = false
                                 s.show_steps = false
                                 s.run_start_tick = s.tick
+                                s.run_start_ns = std.sys.Clock.now()
                                 s.messages.push("• compacting context")
                                 cmds.after(std.time.millis(80i64), .Tick)
                             } else {
@@ -27783,10 +28097,12 @@ fn on(
                 if req_sink.try_send(move req) is .Ok(_) {
                     s.current_run_id = s.next_run_id
                     s.next_run_id += 1u64
+                    s.side_pane_active_turn_key = "run-${s.current_run_id}"
                     s.running = true
                     s.stream_open = false
                     s.show_steps = false
                     s.run_start_tick = s.tick
+                    s.run_start_ns = std.sys.Clock.now()
                     s.messages.push("You: $text")
                     side_pane_full_adopt_draft(mut s)
                     nav_ensure_current(mut s)
@@ -27802,6 +28118,7 @@ fn on(
         }
         .Tick => {
             s.tick += 1u64
+            s.run_now_ns = std.sys.Clock.now()
             drain_agent_updates(mut s, ui_ch, terminal_req_sink)
             drain_catalog_updates(mut s, catalog_ch, perm)
             drain_permission_requests(mut s, perm)
@@ -31710,7 +32027,7 @@ fn on(
             cmds.after(std.time.millis(120i64), .ApplyFloatingComposerBlur { serial: s.side_pane_floating_focus_serial })
         }
         .ApplyFloatingComposerBlur { serial } => {
-            if serial == s.side_pane_floating_focus_serial {
+            if serial == s.side_pane_floating_focus_serial && side_pane_full_floating_stored(s) != "minimized" {
                 s.side_pane_floating_focused = false
             }
         }
@@ -31724,15 +32041,21 @@ fn on(
         .MinimizeFloatingComposer => {
             if !side_pane_full_surface_stored(s).is_empty() {
                 side_pane_full_write(mut s, "side-pane", "minimized")
-                s.side_pane_floating_focused = false
                 s.side_pane_floating_menu_open = false
+                if s.pending_permissions.len() > 0u64 {
+                    cmds.after(std.time.millis(30i64), .PermissionFocusSelection)
+                }
             }
         }
         .RestoreFloatingComposer => {
             if !side_pane_full_surface_stored(s).is_empty() {
                 side_pane_full_write(mut s, "side-pane", "collapsed")
                 s.side_pane_floating_menu_open = false
-                cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
+                if s.pending_permissions.len() > 0u64 {
+                    cmds.after(std.time.millis(30i64), .PermissionFocusSelection)
+                } else {
+                    cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
+                }
             }
         }
         .ToggleFloatingMenu => {
@@ -31746,6 +32069,16 @@ fn on(
                 side_pane_full_write(mut s, "conversation", side_pane_full_floating_stored(s))
                 s.side_pane_floating_focused = false
                 s.side_pane_floating_menu_open = false
+            }
+        }
+        .DismissFloatingAnswer => {
+            side_pane_dismiss_answer(mut s)
+        }
+        .OpenFloatingAnswer => {
+            side_pane_dismiss_answer(mut s)
+            if !side_pane_full_surface_stored(s).is_empty() {
+                side_pane_full_write(mut s, "side-pane", "expanded")
+                cmds.after(std.time.millis(30i64), .RefocusComposer { lines_parent: composer_prompt_parent_id_floating().child("prompt-lines") })
             }
         }
         .FloatingDragStart { x, y } => {
@@ -32499,6 +32832,7 @@ fn on(
             cmds.quit()
         }
     }
+    side_pane_floating_status_sync(mut s)
     update_typeahead_popover_motion(mut s)
     flush_popover_motion(mut s, mut cmds)
     move cmds
@@ -36043,6 +36377,61 @@ test "generated side pane full view metrics match upstream contract" {
     assert zcode_side_pane_full_view_enter_floating() == "collapsed"
     assert zcode_side_pane_full_view_default_anchor() == "bottom-right"
     assert zcode_side_pane_full_view_exit_label() == "Exit full view"
+}
+
+test "floating running placeholder uses upstream whole-second duration copy" {
+    assert floating_format_working_duration(2000u64) == "2s"
+    assert floating_format_working_duration(62000u64) == "1m 2s"
+    let s = DesktopState { running: true, run_start_ns: 0u64, run_now_ns: 2000000000u64 }
+    assert composer_floating_placeholder(s) == "Working for 2s"
+}
+
+test "floating answer preview reduces upstream markdown forms" {
+    let markdown = "## Title\n- **bold** item with [link](https://example.com) and `code`\n```python\nprint(\"hidden\")\n```\n1. ordered   text"
+    let preview = floating_answer_preview(markdown)
+    assert preview == "Title bold item with link and code ordered text"
+    assert floating_answer_plain_line("2 * 3 and snake_case") == "2 * 3 and snake_case"
+    assert floating_answer_plain_line("*paired* and ~~done~~") == "paired and done"
+}
+
+test "floating answer bubble baseline only shows a newly completed turn" {
+    let s = DesktopState { workspace: "/repo-one", session_id: "owner-one" }
+    s.side_pane_manual_open = true
+    s.side_pane_full_workspaces.push(s.workspace.clone())
+    s.side_pane_full_sessions.push(s.session_id.clone())
+    s.side_pane_full_surfaces.push("side-pane".clone())
+    s.side_pane_full_floatings.push("collapsed".clone())
+    s.history.push(core.ChatMessage.user("first"))
+    s.history.push(core.ChatMessage.assistant("existing answer", []))
+    side_pane_floating_status_sync(mut s)
+    assert side_pane_current_answer(s).is_empty()
+    s.history.push(core.ChatMessage.user("second"))
+    s.running = true
+    side_pane_floating_status_sync(mut s)
+    s.history.push(core.ChatMessage.assistant("new answer", []))
+    s.running = false
+    side_pane_floating_status_sync(mut s)
+    assert side_pane_current_answer(s) == "new answer"
+    side_pane_dismiss_answer(mut s)
+    assert side_pane_current_answer(s).is_empty()
+    side_pane_floating_status_sync(mut s)
+    assert side_pane_current_answer(s).is_empty()
+}
+
+test "blocking interaction restores minimized floating composer once" {
+    let s = DesktopState { workspace: "/repo-one", session_id: "owner-one" }
+    s.history.push(core.ChatMessage.user("materialized"))
+    s.side_pane_manual_open = true
+    s.side_pane_full_workspaces.push(s.workspace.clone())
+    s.side_pane_full_sessions.push(s.session_id.clone())
+    s.side_pane_full_surfaces.push("side-pane".clone())
+    s.side_pane_full_floatings.push("minimized".clone())
+    s.pending_permissions.push(core.PermissionRequest { call: core.ToolCall { id: "perm-block", name: "write_file", arguments_json: "{}" } })
+    side_pane_floating_status_sync(mut s)
+    assert side_pane_full_floating_stored(s) == "collapsed"
+    side_pane_full_write(mut s, "side-pane", "minimized")
+    side_pane_floating_status_sync(mut s)
+    assert side_pane_full_floating_stored(s) == "minimized"
 }
 
 test "side pane floating anchor geometry matches upstream seven point snapping" {

@@ -227,6 +227,7 @@ function parseOne(cls) {
   if (!handled && base === 'overflow-y-auto') { out.overflowY = 'auto'; handled = true; }
   if (!handled && base === 'overflow-x-auto') { out.overflowX = 'auto'; handled = true; }
   if (!handled && base === 'truncate') { out.textOverflow = 'ellipsis'; out.overflow = 'hidden'; out.whiteSpace = 'nowrap'; handled = true; }
+  if (!handled && base.match(/^line-clamp-[0-9]+$/)) { out.lineClamp = Number(base.slice('line-clamp-'.length)); out.overflow = 'hidden'; handled = true; }
   if (!handled && base === 'transition-colors') { out.transition = { properties: ['color', 'background-color', 'border-color'], durationMs: 150 }; handled = true; }
   if (!handled && base === 'transition-all') { out.transition = { properties: ['all'], durationMs: 150 }; handled = true; }
   if (!handled && base === 'transition-transform') { out.transition = { properties: ['transform'], durationMs: 150 }; handled = true; }
